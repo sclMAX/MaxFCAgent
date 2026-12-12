@@ -14,7 +14,7 @@ S3. Agnostic: "que sea los mas agnostico y escalable posible".
 - The MCP server is a separate host-Python process that uses the stdlib only, so any MCP client (Claude Code, Codex, Gemini, agy) can use it.
 - The FreeCAD-side code uses only FreeCAD, its bundled Python stdlib and Qt via FreeCAD's `PySide` shim. No pip dependencies on either side.
 
-S4. FreeCAD version: "La ultima release en adelante 26.3". Code targets FreeCAD 26.3+ (`AttachmentSupport`, not the old `Support`). Tests run on the 26.3 binary agreed with the MaxProFrame session.
+S4. FreeCAD version: "La ultima release en adelante 26.3". Code targets FreeCAD 26.3+ (`AttachmentSupport`, not the old `Support`). Tests run on the 26.3 binary agreed with the MaxProFrame session: `/home/max/AppImages/freecad.appimage`, extracted (gitignored) to `.freecad-test/26.3/squashfs-root/`. `usr/bin/freecadcmd --version` prints `FreeCAD 26.3.0 Revision: 20261203`.
 
 S5. License: LGPL ("SI"). LGPL-3.0-only, the same as MaxProFrame.
 
@@ -77,6 +77,7 @@ S10. Resources: "coordinen el uso de recursos para no matar la pc si lanzan vari
 - At most 2 FreeCAD processes run at a time.
 - The lock is never held while idle or waiting for the user.
 - The convention is shared with the MaxProFrame session.
+- `/tmp` is a RAM-backed tmpfs (7.8 GB). AppImages are extracted to disk (`.freecad-test/`), never to `/tmp`; `/tmp` is only for small scratch files.
 
 ## Tasks
 
@@ -99,5 +100,7 @@ L3 (user decisions): "La ultima release en adelante 26.3" / "SI" (LGPL) / "Solid
 L4 (user): "dale" (start Phase 0).
 
 L5 (user): "lo que si coordinen el uso de recursos para no matar la pc si lanzan varias instancias de freecad". The flock convention was sent to the MaxProFrame session; its confirmation and the 26.3 binary path are pending.
+
+L7: The MaxProFrame session accepted S10 and gave the 26.3 binary path. A 1.9 GB extraction to /tmp filled the tmpfs, which killed the first T3 worker (ENOSPC). The extraction was moved to `.freecad-test/26.3`, and the tmpfs rule was added to S10 and sent to MaxProFrame.
 
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
