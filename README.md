@@ -5,4 +5,28 @@ AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD
 Status: Phase 0 spike, which checks whether an external agent can model acceptable parts through the registry. See `odd/tasks/phase0-spike.md`.
 
 - Requires FreeCAD 26.3 or later.
+
+## Try it
+
+The MCP server (`mcp/maxfcagent_mcp.py`) needs only host `python3` >= 3.10. It talks to a bridge that runs inside FreeCAD on 127.0.0.1, found through a bridge file (`$XDG_RUNTIME_DIR/maxfcagent/bridge.json`, or `MAXFCAGENT_BRIDGE_FILE`).
+
+With the FreeCAD GUI:
+
+1. Install the addon (or run `python3 tools/freecad-dev.py`, which starts FreeCAD 26.3 from `.freecad-test/26.3/` in an isolated profile with this checkout linked as an addon).
+2. Click **Start agent bridge** on the MaxFCAgent toolbar. The bridge never starts on its own; the report view prints the bridge file path. **Stop agent bridge** stops it.
+3. Register the MCP server in Claude Code:
+
+   ```sh
+   claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py
+   ```
+
+Without a GUI, the MCP server can start its own private headless FreeCAD (no screenshots or selection):
+
+```sh
+claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <repo>/tools/freecadcmd-locked
+```
+
+`tools/freecadcmd-locked` runs `.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd` under the shared FreeCAD lock (`flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 ...`); any other `FreeCADCmd` path works too.
+
+Tests: `python3 -m unittest discover -s tests/host` (host side, including an end-to-end MCP run against headless FreeCAD 26.3) and `tools/freecadcmd-locked tests/freecad/run_tests.py` (inside FreeCAD).
 - License: LGPL-3.0-only (see `LICENSE`).
