@@ -48,6 +48,24 @@ S8. Bridge and MCP.
 - In the GUI, requests run on the Qt main thread, serialized in FIFO order. Headless (FreeCADCmd), the server runs in the main thread.
 - The MCP server (`mcp/maxfcagent_mcp.py`, host `python3`, stdlib) speaks MCP stdio JSON-RPC 2.0 (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`, `ping`) and forwards to the bridge. It exposes `find_commands`, `call_command`, `inspect_document` and `screenshot`. `screenshot` returns MCP image content.
 - `--headless <FreeCADCmd>` makes the MCP server spawn its own headless FreeCAD bridge, with a private bridge file, for tests and evaluations without a GUI.
+- Bridge wire protocol: one JSON object per line, UTF-8, each way.
+  - Request: `{"id": <int|str>, "token": "<hex>", "method": "ping"|"find"|"call"|"inspect"|"screenshot", "params": {...}}`.
+  - Methods and params:
+    - `ping {}` returns `{"version": str}`.
+    - `find {"query": str, "limit"?: int}` returns `{"tools": [{id, doc, input}]}`.
+    - `call {"tool": str, "params": {...}}` returns the tool result object, including `verification` for mutating tools.
+    - `inspect {}` returns the same as `call document.inspect`.
+    - `screenshot {"view"?: str, "width"?: int, "height"?: int}` returns `{"mime": "image/png", "data": <base64>, "width": int, "height": int}`.
+  - Response: `{"id": <same>, "ok": true, "result": {...}}`, or `{"id": <same>, "ok": false, "error": {"code": str, "message": str, "details"?: any}}`.
+  - Error codes: `unauthorized`, `bad_request`, `unknown_method`, `unknown_tool`, `invalid_params`, `bad_reference`, `gui_required`, `execution_error`.
+- Bridge file lookup, used by both sides: env `MAXFCAGENT_BRIDGE_FILE` if set; else `$XDG_RUNTIME_DIR/maxfcagent/bridge.json`; else `<tempdir>/maxfcagent-<uid>/bridge.json`.
+- Headless entry point: `freecad/maxfcagent/headless_serve.py`, run as `<FreeCADCmd> <repo>/freecad/maxfcagent/headless_serve.py`. It honours `MAXFCAGENT_BRIDGE_FILE` and adds the repo root to `sys.path` itself.
+- MCP tool mapping:
+  - `find_commands {query, limit?}` maps to `find`.
+  - `call_command {command, params}` maps to `call`. A bridge error becomes `isError: true` with the error JSON as text.
+  - `inspect_document {}` maps to `inspect`.
+  - `screenshot {view?, width?, height?}` maps to `screenshot` and returns MCP `image` content.
+  - If the bridge is unreachable, the tool result is `isError: true` with a message saying how to start it.
 
 S9. Reference parts for S2 (dimensions in mm):
 - P1, mounting plate: 100x60x8; four Ø6 through holes centred 10 from both edges at each corner; vertical corner edges filleted R5.
