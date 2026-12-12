@@ -84,7 +84,7 @@ S10. Resources: "coordinen el uso de recursos para no matar la pc si lanzan vari
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 Repo scaffolding: git, LICENSE, README, package.xml, this document | S4-S6 | inline | 6166857, cf9b355, 1309486 |
-| T2 Registry + executor + core tools, headless tests under FreeCADCmd | S3, S4, S7, S10 | worker | |
+| T2 Registry + executor + core tools, headless tests under FreeCADCmd | S3, S4, S7, S10 | worker | 8056536 |
 | T3 MCP stdio server (host python) + tests against a fake bridge | S3, S8 | worker | 083315e |
 | T4 Bridge (token file, Qt dispatch, headless mode) + GUI command + dev launcher + e2e MCP to headless FreeCAD test | S8, S10 | worker | |
 | T5 Evaluation: reference-part checker, Claude Code runs for P1-P3, results report | S2, S9, S10 | inline/worker | |
@@ -104,5 +104,16 @@ L5 (user): "lo que si coordinen el uso de recursos para no matar la pc si lanzan
 L7: The MaxProFrame session accepted S10 and gave the 26.3 binary path. A 1.9 GB extraction to /tmp filled the tmpfs, which killed the first T3 worker (ENOSPC). The extraction was moved to `.freecad-test/26.3`, and the tmpfs rule was added to S10 and sent to MaxProFrame.
 
 L8: T3 done in 083315e: 22 host tests pass (`python3 -m unittest discover -s tests/host`). Resolved choices: only connect failures are retried, so a mutating call is never sent twice; one request per connection; headless child started on the first tool call. The server itself does not apply flock, so whoever runs `--headless` wraps it, as T4/T5 will. Slice boundary: about 900 authored lines (mostly tests) since main; the review slice for T2/T4 starts after 083315e.
+
+L9: T2 done in 8056536. 54 headless tests pass under FreeCADCmd 26.3 with the flock wrapper (re-run by the parent).
+- API for T4: `freecad.maxfcagent.tools.build_registry()`, then `.find()` / `.call()`; `call` raises ToolError(code, message, details) with `.to_dict()`.
+- `selection.get` headless returns empty, as S7 says; `view.screenshot` headless returns gui_required.
+- The GUI paths are not verified yet: offscreen QOpenGLWidget is unsupported, so they need a real GUI session in T4.
+- Launcher gotchas: also insert `<repo>/freecad` into `freecad.__path__`; flush stdout, then `os._exit`; `__name__` is not `"__main__"`.
+- 26.3 API notes:
+  - Pad has no ThroughAll, so `UpToLast` is used.
+  - Midplane is deprecated in favour of SideType.
+  - Solver constraint indices are 1-based.
+  - Sketches on XZ have normal -Y.
 
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
