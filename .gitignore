@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.freecad-test/
+.eval/
+*.FCBak
+.atl/
