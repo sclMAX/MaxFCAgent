@@ -36,8 +36,12 @@ class McpProcess:
         )
         self.lines = queue.Queue()
         self.stderr = []
-        threading.Thread(target=self._pump, args=(self.proc.stdout, self.lines), daemon=True).start()
-        threading.Thread(target=self._drain, daemon=True).start()
+        self._readers = [
+            threading.Thread(target=self._pump, args=(self.proc.stdout, self.lines), daemon=True),
+            threading.Thread(target=self._drain, daemon=True),
+        ]
+        for reader in self._readers:
+            reader.start()
         self._next = 0
 
     @staticmethod
@@ -87,6 +91,8 @@ class McpProcess:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+        for reader in self._readers:  # closing a stream a thread still reads from raises in that thread
+            reader.join(5)
         for s in (self.proc.stdout, self.proc.stderr):
             s.close()
 
