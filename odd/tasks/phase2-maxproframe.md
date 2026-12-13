@@ -86,3 +86,12 @@ S7. **Eval runs.**
 ## Log
 
 L1: The user chose "Arrancar la Fase 2 completa" once MaxProFrame landed `agent_tools.py` (`d4c1a4d`). Branch `feat/phase2-maxproframe` was created from `main` `686cf04`.
+
+L2: T1 landed as e1a908c. MaxProFrame's worked example passes on 26.3 through the real registry, with no change needed in MaxProFrame or in our core:
+- 4 End Miters, each with a 45° miter at A and at B;
+- lengths 640/440/640/440;
+- the BOM and cut list match describe;
+- the frame is undone in one step.
+freecadcmd 26.3 already puts user Mods' `freecad` dirs on `freecad.__path__`. The test skips only on ModuleNotFoundError of the package. Worker suites: FreeCAD 146 OK (skip=0 installed; skip=1 with an empty FREECAD_USER_HOME, so CI stays green), host 124 OK. Note: BOM cells use the locale decimal comma (`45,0`).
+
+L3: T2 landed as 91f504e (developed in worktree .worktrees/phase2-t2, applied as a patch, worktree removed). sketch.create gained `standalone: true`: a document-level sketch whose Placement uses the 26.3 body-plane rotations (XY identity, XZ 90° about X, YZ 120° about (1,1,1)), with an optional offset and `body: null`. RED: 17 errors (unknown field). GREEN: FreeCAD 156 OK, host 124 OK (worker). Review assess: not due (medium, under budget). Slice boundary: the ~400-line slice was passed at 91f504e (409 lines in 3 commits since main); T3 starts a new slice.
