@@ -1,0 +1,88 @@
+# Phase 2: MaxProFrame pilot adapter
+
+This phase is built on branch `feat/phase2-maxproframe`, which starts from `main` at `686cf04`, after the merges of Phase 0 and Phase 1. The goal is to prove the workbench adapter contract (ADR 0001, AGENT_API v1) on a real workbench: an external agent builds a welded frame with mitered corners and its BOM through MaxProFrame's `agent_tools.py`.
+
+## Specs
+
+S1. **Scope and exit criterion.**
+- Phase 2 as agreed: "2 MaxProFrame pilot".
+- It is done when Claude Code, through MCP, builds a welded rectangular frame with four 45° mitered corners and its BOM/cut list on FreeCAD 26.3. The strict checker must pass and the user must accept it visually.
+- The user started the phase by choosing "Arrancar la Fase 2 completa": the core tools, the integration test, the frame checker and 1-3 Claude Code eval runs.
+
+S2. **Constraints carried over:**
+- agnostic, with no pip dependencies;
+- FreeCAD 26.3+;
+- LGPL-3.0-only;
+- SolidCraft as inspiration only;
+- the shared FreeCAD lock and the tmpfs rule (Engram #9081): every FreeCAD launch goes through `tools/freecadcmd-locked`, and FreeCAD is never left running.
+
+MaxProFrame code is never copied into this repo. It is used only as an installed workbench.
+
+S3. **Pilot adapter source.**
+- MaxProFrame branch `feat/headless-factories` ships the adapter:
+  - `d4c1a4d` (agent_tools.py);
+  - `c2cce40` (T4b).
+- It is local and not pushed.
+- On this machine it is installed for FreeCAD 26.3 through the symlink `~/.local/share/FreeCAD/v26-3/Mod/FrameForge -> MaxProFrame`.
+- Its tools are `maxproframe.{find_profiles, make_profile, end_miter, notch, extend_cut, make_bom}`.
+- It has a module-level `describe` hook, which the core `describe` dispatches to.
+- Its skill `agent/skill.md` includes a worked example in two JSON `batch` blocks: a 600x400 rectangle of 40x40x3 square tube, four 45° miters, then the BOM and the cut list.
+- MaxProFrame declares `freecadmin` 1.1.4 and tests on 1.1.4. Its behaviour on 26.3 is unproven: that is the first gate (S4).
+
+S4. **Integration test on 26.3 (the gate).**
+- A FreeCAD-suite test runs the skill's worked example through the real registry and adapters, on a new document, as the agent would.
+- It asserts the following:
+  1. `adapters.list` includes `maxproframe` and nothing is skipped.
+  2. There are four End Miter pieces.
+  3. `describe` of each piece has `"describer": "maxproframe"`, one miter of 45.0° at end A and at end B, and an empty `unresolved_treatments`.
+  4. The lengths are 640/440/640/440 (±0.01 mm).
+  5. `make_bom` returns `bom_rows` and `cut_list_rows` whose lengths match describe's.
+  6. The whole second block is one undo step: one undo removes every profile and miter, and the sketch stays.
+- The test skips, with a clear reason, only when `freecad.maxproframe.agent_tools` cannot be imported. This is the case in CI, because MaxProFrame is not public at that commit.
+- The CI skip gate must keep failing on any other skip, and must not fail on this one.
+- Any 26.3 incompatibility found here is reported to the MaxProFrame session with a reproducer; it is not patched here.
+
+S5. **Sketch outside a PartDesign Body.**
+- `sketch.create` gains a document-level mode for frame paths and other non-solid uses. It is chosen explicitly with `"standalone": true`.
+- The sketch is created at document level. It is attached by placement to the origin plane `XY`/`XZ`/`YZ`, with the same orientation conventions as the body planes; note that the normal of an XZ sketch is -Y.
+- An optional `offset` (mm, along the normal) is accepted.
+- Geometry, constraints and their verification work as in a body sketch, including DOF and solver status.
+- Invalid mixes are `invalid_params` naming the conflict:
+  - `standalone` with `body`;
+  - `standalone` with `face`;
+  - `standalone` without `plane`.
+- A body sketch keeps working unchanged.
+- `skills/partdesign.md` documents the mode in one short paragraph.
+
+S6. **Frame checker and eval prompt.**
+- The eval checker learns a frame spec. For FreeCAD 26.3 with MaxProFrame installed, it loads the saved `.FCStd` and checks:
+  - the count of MaxProFrame pieces;
+  - each piece's end treatments and angles, via MaxProFrame's describe hook;
+  - each piece's lengths against the expected multiset (±0.05 mm);
+  - that a BOM and a cut-list spreadsheet exist, with rows whose lengths match the pieces.
+- Every failure is a specific message, as the P1-P3 checks are.
+- A new eval prompt, P4, describes the frame in plain language, without tool names:
+  - path 600x400 mm;
+  - 40x40x3 square tube;
+  - mitered corners;
+  - BOM and cut list.
+- `run_eval.py` runs P4 like the other parts.
+- The checker has tests: a good frame passes, and a frame with a butt corner or a wrong length fails with the expected message.
+
+S7. **Eval runs.**
+- The user authorized 1-3 Claude Code runs of P4 at the Phase 0 cost, about USD 0.5 each.
+- Results are recorded in `docs/phase0-eval.md` (or a new `docs/phase2-eval.md`): pass/fail, error count and tool-call count.
+- The user then checks the part visually.
+
+## Tasks
+
+| Task | Specs | Edit surfaces | Order |
+|---|---|---|---|
+| T1 | S4 | `tests/freecad/test_maxproframe_pilot.py` (new); the CI skip gate in `.github/workflows/ci.yml` or `tests/freecad/run_tests.py`, only if needed | Starts now |
+| T2 | S5 | `freecad/maxfcagent/tools/sketch.py`, `tests/freecad/test_tools.py` (or a new `tests/freecad/test_sketch_standalone.py`), `freecad/maxfcagent/skills/partdesign.md` | Starts now, in parallel with T1 |
+| T3 | S6 | `tools/check_part.py`, `tools/run_eval.py`, `tools/eval_prompts.json`, `tests/freecad/test_check_part.py`, `tests/host/test_run_eval.py` | After T1, because the gate shows what 26.3 needs |
+| T4 | S7 | `docs/` | Parent, after T1-T3 |
+
+## Log
+
+L1: The user chose "Arrancar la Fase 2 completa" once MaxProFrame landed `agent_tools.py` (`d4c1a4d`). Branch `feat/phase2-maxproframe` was created from `main` `686cf04`.
