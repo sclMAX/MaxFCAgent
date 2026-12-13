@@ -74,6 +74,13 @@ S7. **Eval runs.**
 - Results are recorded in `docs/phase0-eval.md` (or a new `docs/phase2-eval.md`): pass/fail, error count and tool-call count.
 - The user then checks the part visually.
 
+S8. **Viewing workbench parts.** `tools/freecad-dev.py` gains a repeatable `--mod PATH` option. Each PATH must be an existing directory; it is symlinked into the isolated profile's Mod dir under its basename. The option:
+- refuses a name clash with a different target, the same way the MaxFCAgent link already does;
+- leaves existing links alone;
+- needs no change to the lock or profile behaviour.
+
+This lets the user open eval parts made with a workbench (for example MaxProFrame) with that workbench loaded. Tests are in `tests/host/test_lock_path.py`, next to the existing launcher tests.
+
 ## Tasks
 
 | Task | Specs | Edit surfaces | Order |
@@ -82,6 +89,7 @@ S7. **Eval runs.**
 | T2 | S5 | `freecad/maxfcagent/tools/sketch.py`, `tests/freecad/test_tools.py` (or a new `tests/freecad/test_sketch_standalone.py`), `freecad/maxfcagent/skills/partdesign.md` | Starts now, in parallel with T1 |
 | T3 | S6 | `tools/check_part.py`, `tools/run_eval.py`, `tools/eval_prompts.json`, `tests/freecad/test_check_part.py`, `tests/host/test_run_eval.py` | After T1, because the gate shows what 26.3 needs |
 | T4 | S7 | `docs/` | Parent, after T1-T3 |
+| T5 | S8 | `tools/freecad-dev.py`, `tests/host/test_lock_path.py` | After T4, from the user's visual check |
 
 ## Log
 
@@ -110,3 +118,7 @@ Accepted the new `describe` check in the P4 verdict. Worker RED: 4F+18E. GREEN: 
 Follow-up: make the e2e bridge wait tolerate lock contention.
 
 L6: T4 eval: P4 passed 3/3 (runs P4-20261213-094437, -105605 and -105644). Each run made 12 tool calls with 1 harmless error: bad_reference from inspect_document before document.create. Wall time was 31-62 s and each run cost about USD 0.57. Every run used the T2 standalone sketch and batched the four miters. Two earlier attempts hit the Claude 5-hour quota before reaching the model and were moved to .eval/invalid/. The report is docs/phase2-eval.md. The exit criterion is met by the checker; the user's visual acceptance is pending.
+
+L7: The user's visual check of P4-20261213-105644: "El bastidor lo armó pero no con MaxProFrame". The tree is flat, the icons are generic and the base profiles are still visible under the miters. Diagnosis:
+- The file does hold MaxProFrame objects (Profile and TrimmedProfile proxies), but it was opened through tools/freecad-dev.py, whose isolated profile only links MaxFCAgent. That is fixed by T5 (S8).
+- MaxProFrame objects made headless have no view providers. The factories attach them only when GuiUp, and onDocumentRestored does not attach them. Base profiles also keep Visibility=true, because hiding them is done by the GUI view provider. Opened in a GUI, a headless-made frame therefore looks generic and overlapped. This was reported to the MaxProFrame session.
