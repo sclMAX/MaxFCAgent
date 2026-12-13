@@ -5,19 +5,27 @@
 
 The profile is .freecad-test/26.3-profile/ (gitignored): its own config, data, cache and temp dirs, and
 data/FreeCAD/Mod/MaxFCAgent is a symlink to this checkout. FreeCAD runs under the shared lock (S10):
-flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 <AppRun ...>. Output goes to the profile's
-FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
+flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of tools/freecadcmd-locked. Output goes
+to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
 """
 
 import argparse
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APPRUN = ROOT / ".freecad-test" / "26.3" / "squashfs-root" / "AppRun"
 PROFILE = ROOT / ".freecad-test" / "26.3-profile"
-LOCK = ["flock", "-w", "1800", "/run/user/1000/freecad-agents.lock", "nice", "-n", "10"]
+LOCK_BUSY = 75  # flock -E: exit code when the lock is held by someone else
+
+
+def lock_path(environ):
+    """The shared FreeCAD lock (S10), as in tools/freecadcmd-locked."""
+    if environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
+    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()
 
 
 def main():
@@ -54,8 +62,13 @@ def main():
 
     log = PROFILE / "FreeCAD.log"
     print(f"FreeCAD 26.3: {log}", flush=True)
+    lock = lock_path(os.environ)
+    os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+    if subprocess.run(["flock", "-n", "-E", str(LOCK_BUSY), lock, "true"]).returncode == LOCK_BUSY:
+        print(f"Waiting for the shared FreeCAD lock {lock} (another FreeCAD session holds it; up to 1800 s)...",
+              flush=True)
     command = [
-        *LOCK,
+        "flock", "-w", "1800", lock, "nice", "-n", "10",
         str(APPRUN),
         "--user-cfg",
         str(PROFILE / "config/user.cfg"),
@@ -64,7 +77,10 @@ def main():
         *args.files,
     ]
     with log.open("a") as output:
-        return subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT).returncode
+        code = subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT).returncode
+    if code:
+        print(f"FreeCAD exited with code {code}; see the log: {log}", file=sys.stderr, flush=True)
+    return code
 
 
 if __name__ == "__main__":

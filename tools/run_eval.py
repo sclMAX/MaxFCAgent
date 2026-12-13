@@ -18,7 +18,17 @@ import sys
 import time
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-LOCK = "/run/user/1000/freecad-agents.lock"
+
+
+def lock_path(environ):
+    """The shared FreeCAD lock (S10), as in tools/freecadcmd-locked."""
+    if environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
+    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()
+
+
+LOCK = lock_path(os.environ)
+LOCK_BUSY = 75  # flock -E: exit code when the lock is held by someone else
 LOCKED = os.path.join(REPO, "tools", "freecadcmd-locked")
 CLAUDE_TIMEOUT = 1500
 PARTS = ("P1", "P2", "P3")
@@ -43,11 +53,23 @@ def our_freecad_processes():
 
 def wait_for_lock():
     """Block until the shared FreeCAD lock is free (it is released at once: never held while idle)."""
-    if subprocess.run(["flock", "-n", LOCK, "true"]).returncode == 0:
+    try:
+        os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
+    except OSError as exc:
+        raise SystemExit("cannot open the shared FreeCAD lock %s: %s; not starting the run" % (LOCK, exc))
+
+    def flock(*args):
+        proc = subprocess.run(["flock", *args, "-E", str(LOCK_BUSY), LOCK, "true"], capture_output=True, text=True)
+        if proc.returncode not in (0, LOCK_BUSY):
+            raise SystemExit("cannot open the shared FreeCAD lock %s (flock exit %d: %s); not starting the run"
+                             % (LOCK, proc.returncode, proc.stderr.strip()))
+        return proc.returncode == 0
+
+    if flock("-n"):
         return 0.0
     print("lock busy, waiting (flock -w 1800)...", flush=True)
     start = time.time()
-    if subprocess.run(["flock", "-w", "1800", LOCK, "true"]).returncode != 0:
+    if not flock("-w", "1800"):
         raise SystemExit("FreeCAD lock still busy after 1800 s; not starting the run")
     return time.time() - start
 

@@ -3,6 +3,15 @@
 # session, held for the whole command, at lower CPU priority.
 #   tools/freecadcmd-locked tests/freecad/run_tests.py
 #   python3 mcp/maxfcagent_mcp.py --headless tools/freecadcmd-locked
+# The lock is $XDG_RUNTIME_DIR/freecad-agents.lock (/run/user/<uid>/freecad-agents.lock), else
+# /tmp/freecad-agents-<uid>/freecad-agents.lock. tools/freecad-dev.py and tools/run_eval.py use the same path.
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-exec flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 \
+if [ -n "$XDG_RUNTIME_DIR" ]; then
+    LOCK="$XDG_RUNTIME_DIR/freecad-agents.lock"
+else
+    LOCK_DIR="/tmp/freecad-agents-$(id -u)"
+    mkdir -p -m 0700 "$LOCK_DIR" || exit 1
+    LOCK="$LOCK_DIR/freecad-agents.lock"
+fi
+exec flock -w 1800 "$LOCK" nice -n 10 \
     "$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd" "$@"
