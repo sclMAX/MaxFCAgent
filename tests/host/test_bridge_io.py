@@ -1,8 +1,10 @@
 """S8 bridge I/O: bridge file (lookup, permissions, atomic write, removal) and the loopback JSON-lines
 server, driven from host python with fake methods (no FreeCAD)."""
 
+import io
 import json
 import os
+import select
 import shutil
 import socket
 import stat
@@ -61,6 +63,20 @@ class BridgeFileTest(unittest.TestCase):
         bridge.remove_bridge_file(path, "other")  # missing file: no error
 
 
+class LogTest(unittest.TestCase):
+    def test_log_goes_to_the_freecad_console_inside_freecad_and_to_stderr_elsewhere(self):
+        console = mock.Mock()
+        with mock.patch.dict(sys.modules, {"FreeCAD": mock.Mock(Console=console)}), \
+                mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            bridge.log("inside")
+        console.PrintWarning.assert_called_once_with("inside\n")
+        self.assertEqual(err.getvalue(), "")
+        with mock.patch.dict(sys.modules), mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            sys.modules.pop("FreeCAD", None)
+            bridge.log("outside")
+        self.assertEqual(err.getvalue(), "outside\n")
+
+
 class ServerTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="maxfcagent-test-")
@@ -95,6 +111,12 @@ class ServerTest(unittest.TestCase):
     def tearDown(self):
         self.bridge.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_client_logged(self, client, timeout=10):
+        """``run_client``, and the lines the bridge logged meanwhile (stderr, as outside FreeCAD)."""
+        with mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            result = self.run_client(client, timeout)
+        return result, err.getvalue().splitlines()
 
     def run_client(self, client, timeout=10):
         """Run ``client`` in a thread while this (main) thread serves, like FreeCAD does."""
@@ -248,6 +270,7 @@ class ServerTest(unittest.TestCase):
         def client():
             sock, reader = self.connect(rcvbuf=4096)
             with sock, reader:
+                port = sock.getsockname()[1]
                 sock.sendall(self.line("big"))
                 time.sleep(1.5)  # no write progress for longer than the stall timeout: dropped meanwhile
                 sock.settimeout(10)
@@ -255,13 +278,15 @@ class ServerTest(unittest.TestCase):
             sock, reader = self.connect()
             with sock, reader:  # the bridge keeps serving others
                 sock.sendall(self.line("ping", rid=2))
-                return received, json.loads(reader.readline())
+                return received, json.loads(reader.readline()), port
 
         with mock.patch.object(bridge, "OUTPUT_STALL_TIMEOUT", 0.5, create=True):
-            received, ping = self.run_client(client, timeout=60)
+            (received, ping, port), logged = self.run_client_logged(client, timeout=60)
         self.assertLess(len(received), BIG, "the response was cut off when the connection was dropped")
         self.assertFalse(received.endswith(b"\n"))
         self.assertEqual(ping, {"id": 2, "ok": True, "result": {"version": "test"}})
+        self.assertEqual(logged, ["MaxFCAgent bridge: closing the connection from 127.0.0.1:%d: "
+                                  "no response byte could be written for 0.5 s" % port])
         self.assertLess(max(self.poll_times), 1.0, "a poll() blocked on a client that was not reading")
 
     def test_concurrent_connections_are_capped(self):
@@ -324,6 +349,7 @@ class ServerTest(unittest.TestCase):
             idle, ri = self.connect()
             wrong, rw = self.connect()
             with idle, ri, wrong, rw:
+                ports.extend((idle.getsockname()[1], wrong.getsockname()[1]))
                 idle.sendall(b'{"id": 1')  # an unfinished line
                 wrong.sendall(self.line("ping", token="0" * 64))  # a complete line, but not authenticated
                 unauthorized = json.loads(rw.readline())
@@ -338,12 +364,20 @@ class ServerTest(unittest.TestCase):
                     sock.sendall(self.line("ping", rid=3))
                     return unauthorized, closed, first, json.loads(reader.readline())
 
+        ports = []
         with mock.patch.multiple(bridge, MAX_CONNECTIONS=2, AUTH_DEADLINE=0.5, create=True):
-            unauthorized, closed, first, second = self.run_client(client)
+            (unauthorized, closed, first, second), logged = self.run_client_logged(client)
         self.assertEqual(unauthorized["error"]["code"], "unauthorized")
         idle_rest, wrong_rest, elapsed = closed
-        self.assertEqual((idle_rest, wrong_rest), (b"", b""), "closed without an answer")
+        reason = "no line with a valid token within 0.5 s of connecting"
+        expected = {"id": None, "ok": False,
+                    "error": {"code": "unauthorized", "message": reason + "; closing the connection"}}
+        for rest in (idle_rest, wrong_rest):  # both still read: each gets one error line, then EOF
+            self.assertTrue(rest.endswith(b"\n"))
+            self.assertEqual([json.loads(line) for line in rest.splitlines()], [expected])
         self.assertLess(elapsed, 3.0)
+        self.assertEqual(sorted(logged), sorted("MaxFCAgent bridge: closing the connection from 127.0.0.1:%d: %s"
+                                                % (port, reason) for port in ports))
         self.assertEqual(first, {"id": 2, "ok": True, "result": {"version": "test"}})
         self.assertEqual(second, {"id": 3, "ok": True, "result": {"version": "test"}})
         self.assertEqual(self.calls, [("ping", {}), ("ping", {})])
@@ -364,6 +398,109 @@ class ServerTest(unittest.TestCase):
             slow, ping = self.run_client(client)
         self.assertEqual(slow, {"id": 1, "ok": True, "result": {}})
         self.assertEqual(ping, {"id": 2, "ok": True, "result": {"version": "test"}})
+
+    def test_a_slow_request_does_not_expire_a_long_first_line_waiting_behind_it(self):
+        # The waiting line is longer than one read, so it is still incomplete when first served.
+        padding = {"pad": "y" * (256 * 1024)}
+
+        def client():
+            waiting, rw = self.connect()
+            busy, rb = self.connect()
+            with waiting, rw, busy, rb:
+                time.sleep(0.1)  # both accepted
+                busy.sendall(self.line("slow", {"seconds": 1.0}))
+                time.sleep(0.2)  # the slow request is running
+                waiting.sendall(self.line("call", padding, rid=2))
+                return json.loads(rb.readline()), json.loads(rw.readline())
+
+        with mock.patch.object(bridge, "AUTH_DEADLINE", 0.3, create=True):
+            slow, call = self.run_client(client)
+        self.assertEqual(slow, {"id": 1, "ok": True, "result": {}})
+        self.assertEqual(call, {"id": 2, "ok": True, "result": {"echo": padding}})
+
+    # ------------------------------------------------------------------ S15 follow-ups
+
+    def assert_slot_freed(self):
+        """With MAX_CONNECTIONS=1, a new connection is served: the bridge freed the only slot."""
+        sock, reader = self.connect()
+        with sock, reader:
+            sock.sendall(self.line("ping", rid=9))
+            return json.loads(reader.readline())
+
+    def test_a_peer_streaming_blank_lines_is_closed_after_the_auth_deadline(self):
+        def client():
+            sock, reader = self.connect()
+            with sock, reader:
+                started = time.monotonic()
+                try:
+                    while time.monotonic() - started < 3.0:
+                        sock.sendall(b"\n")
+                        if select.select([sock], [], [], 0.002)[0]:  # the error line or EOF: closed
+                            break
+                except OSError:  # reset: closed with blank lines still unread
+                    pass
+                elapsed = time.monotonic() - started
+            return elapsed, self.assert_slot_freed()
+
+        with mock.patch.multiple(bridge, MAX_CONNECTIONS=1, AUTH_DEADLINE=0.3, create=True):
+            elapsed, ping = self.run_client(client)
+        self.assertLess(elapsed, 2.0, "blank lines kept an unauthenticated connection open")
+        self.assertEqual(ping, {"id": 9, "ok": True, "result": {"version": "test"}})
+        self.assertEqual(self.calls, [("ping", {})])
+
+    def test_a_peer_resending_lines_without_the_token_is_closed_after_the_auth_deadline(self):
+        def client():
+            sock, reader = self.connect()
+            with sock, reader:
+                started = time.monotonic()
+                answers = []
+                try:
+                    while time.monotonic() - started < 3.0:
+                        sock.sendall(self.line("call", token="0" * 64))
+                        answer = reader.readline()
+                        if not answer:
+                            break
+                        answers.append(json.loads(answer))
+                        if answers[-1]["id"] is None:  # the deadline line
+                            break
+                except OSError:  # reset: closed with a line still unread
+                    pass
+                elapsed = time.monotonic() - started
+            return elapsed, answers, self.assert_slot_freed()
+
+        with mock.patch.multiple(bridge, MAX_CONNECTIONS=1, AUTH_DEADLINE=0.3, create=True):
+            (elapsed, answers, ping), logged = self.run_client_logged(client)
+        self.assertLess(elapsed, 2.0, "lines without the token kept an unauthenticated connection open")
+        self.assertEqual({a["error"]["code"] for a in answers}, {"unauthorized"})
+        self.assertEqual(ping, {"id": 9, "ok": True, "result": {"version": "test"}})
+        self.assertEqual(self.calls, [("ping", {})], "no line without the token ran")
+        self.assertEqual(len(logged), 1)
+        self.assertRegex(logged[0], r"^MaxFCAgent bridge: closing the connection from 127\.0\.0\.1:\d+: "
+                                    r"no line with a valid token within 0\.3 s of connecting$")
+
+    def test_a_refused_peer_that_keeps_sending_is_closed_after_the_linger(self):
+        def client():
+            a, ra = self.connect()
+            with a, ra:
+                a.sendall(self.line("ping"))
+                ra.readline()
+                c, rc = self.connect()
+                with c, rc:
+                    refused = json.loads(rc.readline())
+                    started = time.monotonic()
+                    try:
+                        while time.monotonic() - started < 3.0:
+                            c.sendall(b"x" * 100)
+                            time.sleep(0.002)
+                    except OSError:  # the bridge closed it: the data sent after that was reset
+                        pass
+                    return refused, time.monotonic() - started
+
+        with mock.patch.multiple(bridge, MAX_CONNECTIONS=1, REFUSAL_LINGER=0.3, create=True):
+            refused, elapsed = self.run_client(client)
+        self.assertEqual(refused["error"]["code"], "bad_request")
+        self.assertLess(elapsed, 2.0, "sending kept a refused connection open past the linger")
+        self.assertEqual(self.calls, [("ping", {})])
 
     def test_reading_stops_while_output_is_unread(self):
         def client():

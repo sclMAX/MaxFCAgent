@@ -16,12 +16,20 @@ Limits on one connection (S3, S14):
   the client drains it. The connection is dropped when none of its pending output could be written for
   ``OUTPUT_STALL_TIMEOUT`` seconds. Memory stays bounded by backpressure: at most ``READ_PAUSE_OUTPUT``
   plus one response.
-- A deadline only expires in a ``poll()`` in which the connection had no ready event, so time the
-  serving thread spent in another request is not held against a peer that was ready meanwhile.
+- Deadlines (S15) are checked in every ``poll()``. A connection with a ready event is checked when it is
+  served, after its waiting input has been processed: a line delayed by the serving thread's own work
+  (another request, or time outside ``poll()``) still authenticates it in time, but a peer cannot dodge a
+  deadline by sending (blank lines, lines without the token). Served past its deadline, it is kept only
+  while the line it is still sending carries the token near its start.
+- A connection dropped by the auth deadline gets an ``unauthorized`` error line, and one dropped by the
+  output stall a ``timeout`` error line, written only if that does not block. Every such drop is logged
+  with the peer and the reason by ``log()``.
 
 A connection refused by ``MAX_CONNECTIONS`` gets an explanatory line, then the bridge shuts down its
 sending side and discards the peer's input for ``REFUSAL_LINGER`` seconds before closing, so the close
-does not reset the line away.
+does not reset the line away. A peer that keeps sending is closed once the linger is over.
+
+Error codes are the S8 set, plus ``timeout`` for the output-stall drop.
 """
 
 import collections
@@ -30,11 +38,12 @@ import os
 import secrets
 import selectors
 import socket
+import sys
 import tempfile
 import time
 
 from . import __version__
-from .bridge_core import BAD_REQUEST, BridgeProtocol, error_line, make_methods
+from .bridge_core import BAD_REQUEST, TIMEOUT, UNAUTHORIZED, BridgeProtocol, error_line, make_methods
 
 HOST = "127.0.0.1"
 MAX_LINE = 16 * 1024 * 1024  # bytes of one request line with a valid token; more closes the connection
@@ -87,6 +96,18 @@ def remove_bridge_file(path, token):
         pass
 
 
+def log(message):
+    """Report ``message``: on FreeCAD's console when FreeCAD is loaded (never imported here), else on stderr."""
+    try:
+        freecad = sys.modules.get("FreeCAD")
+        if freecad is not None:
+            freecad.Console.PrintWarning(message + "\n")
+        else:
+            sys.stderr.write(message + "\n")
+    except Exception:  # a peer can trigger a log line; reporting it must never break serving
+        pass
+
+
 def registry_methods(version=__version__):
     """The S8 methods backed by the FreeCAD tool registry."""
     from .tools import build_registry
@@ -97,9 +118,11 @@ def registry_methods(version=__version__):
 class _Connection:
     """Per-connection state: the unfinished input line, the output not yet written and its deadlines."""
 
-    __slots__ = ("inbuf", "scanned", "out", "out_offset", "pending", "closing", "auth_deadline", "progress")
+    __slots__ = ("inbuf", "scanned", "out", "out_offset", "pending", "closing", "auth_deadline", "progress",
+                 "peer")
 
-    def __init__(self, now):
+    def __init__(self, now, peer):
+        self.peer = peer  # "host:port", for the log
         self.inbuf = bytearray()
         self.scanned = 0  # inbuf[:scanned] has no newline
         self.out = collections.deque()  # response lines; out[0][out_offset:] is still to write
@@ -187,7 +210,7 @@ class Bridge:
         self._listener = None
 
     def _expire(self, ready):
-        """Close what is past a deadline, except the sockets in ``ready`` (served in this poll)."""
+        """Close what is past a deadline, except the sockets in ``ready``: they are checked when served."""
         now = time.monotonic()
         for sock, deadline in list(self._refused.items()):
             if now >= deadline and sock not in ready:
@@ -196,20 +219,29 @@ class Bridge:
             if conn in ready:
                 continue
             if state.auth_deadline is not None and now >= state.auth_deadline:
-                self._drop(conn)  # no authenticated line in time
+                self._expel_unauthenticated(conn)
             elif state.pending and now - state.progress >= OUTPUT_STALL_TIMEOUT:
-                self._drop(conn)  # the client stopped reading its responses
+                self._expel(conn, TIMEOUT, "no response byte could be written for %g s" % OUTPUT_STALL_TIMEOUT)
+
+    def _expel_unauthenticated(self, conn):
+        self._expel(conn, UNAUTHORIZED, "no line with a valid token within %g s of connecting" % AUTH_DEADLINE)
+
+    def _expel(self, conn, code, reason):
+        """Log ``reason``, send it as an error line after the output (only if that does not block), drop ``conn``."""
+        log("MaxFCAgent bridge: closing the connection from %s: %s" % (self._conns[conn].peer, reason))
+        self._queue(conn, error_line(code, reason + "; closing the connection"))
+        self._drop(conn)
 
     def _accept(self, key, events):
         try:
-            conn, _addr = self._listener.accept()
+            conn, addr = self._listener.accept()
         except OSError:  # nothing to accept after all, or out of descriptors: try again on the next poll
             return
         conn.setblocking(False)
         if len(self._conns) >= MAX_CONNECTIONS:
             self._refuse(conn)
             return
-        self._conns[conn] = _Connection(time.monotonic())
+        self._conns[conn] = _Connection(time.monotonic(), "%s:%d" % addr[:2])
         self._selector.register(conn, selectors.EVENT_READ, self._serve)
 
     def _refuse(self, conn):
@@ -231,7 +263,7 @@ class Bridge:
         if sock not in self._refused:
             return
         try:
-            if sock.recv(65536):
+            if sock.recv(65536) and time.monotonic() < self._refused[sock]:
                 return  # discarded; keep draining until EOF or the linger ends
         except BlockingIOError:
             return
@@ -254,6 +286,14 @@ class Bridge:
                 self._process(conn)  # answer the lines held back while the output was above the pause
         if events & selectors.EVENT_READ and conn in self._conns:
             self._read(conn)
+        if conn in self._conns and self._auth_overdue(self._conns[conn]):
+            self._expel_unauthenticated(conn)
+
+    def _auth_overdue(self, state):
+        """True if ``state`` is past its auth deadline and the line it is still sending has no token."""
+        if state.auth_deadline is None or time.monotonic() < state.auth_deadline:
+            return False
+        return not self._protocol.has_token(bytes(state.inbuf[:min(MAX_UNAUTH_LINE, MAX_LINE)]))
 
     def _read(self, conn):
         state = self._conns[conn]

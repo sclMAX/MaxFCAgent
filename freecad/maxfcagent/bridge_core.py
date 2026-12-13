@@ -13,6 +13,7 @@ from .errors import EXECUTION_ERROR, ToolError
 UNAUTHORIZED = "unauthorized"
 BAD_REQUEST = "bad_request"
 UNKNOWN_METHOD = "unknown_method"
+TIMEOUT = "timeout"  # the bridge closed a connection whose output went unread too long
 DEFAULT_FIND_LIMIT = 10
 _TOKEN_FIELD = re.compile(rb'"token"\s*:\s*"([^"\\]{1,256})"')
 
