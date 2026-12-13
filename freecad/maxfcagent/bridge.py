@@ -4,21 +4,56 @@
 The server never runs a thread of its own: whoever owns it calls ``poll()`` from the thread that may
 touch FreeCAD (the headless main loop, or a Qt timer on the GUI main thread). Requests are handled one
 at a time, in arrival order. FreeCAD is imported only by ``registry_methods()``.
+
+Limits on one connection (S3, S14):
+
+- It must complete a line carrying the token within ``AUTH_DEADLINE`` seconds of being accepted, or it
+  is closed; idle or stalled peers cannot keep the ``MAX_CONNECTIONS`` slots.
+- While more than ``READ_PAUSE_OUTPUT`` bytes of its responses are unwritten, its input is neither read
+  nor answered (backpressure); both resume once the output drains below that.
+- Before it is authenticated, more than ``MAX_UNAUTH_PENDING_OUTPUT`` unwritten bytes drop it at once.
+- After that there is no size bound on the unwritten output, so one large response is never cut while
+  the client drains it. The connection is dropped when none of its pending output could be written for
+  ``OUTPUT_STALL_TIMEOUT`` seconds. Memory stays bounded by backpressure: at most ``READ_PAUSE_OUTPUT``
+  plus one response.
+- Deadlines (S15) are checked in every ``poll()``. A connection with a ready event is checked when it is
+  served, after its waiting input has been processed: a line delayed by the serving thread's own work
+  (another request, or time outside ``poll()``) still authenticates it in time, but a peer cannot dodge a
+  deadline by sending (blank lines, lines without the token). Served past its deadline, it is kept only
+  while the line it is still sending carries the token near its start.
+- A connection dropped by the auth deadline gets an ``unauthorized`` error line, and one dropped by the
+  output stall a ``timeout`` error line, written only if that does not block. Every such drop is logged
+  with the peer and the reason by ``log()``.
+
+A connection refused by ``MAX_CONNECTIONS`` gets an explanatory line, then the bridge shuts down its
+sending side and discards the peer's input for ``REFUSAL_LINGER`` seconds before closing, so the close
+does not reset the line away. A peer that keeps sending is closed once the linger is over.
+
+Error codes are the S8 set, plus ``timeout`` for the output-stall drop.
 """
 
+import collections
 import json
 import os
 import secrets
 import selectors
 import socket
+import sys
 import tempfile
+import time
 
 from . import __version__
-from .bridge_core import BAD_REQUEST, BridgeProtocol, error_line, make_methods
+from .bridge_core import BAD_REQUEST, TIMEOUT, UNAUTHORIZED, BridgeProtocol, error_line, make_methods
 
 HOST = "127.0.0.1"
-MAX_LINE = 16 * 1024 * 1024  # bytes of one request line; more closes the connection
-SEND_TIMEOUT = 30.0
+MAX_LINE = 16 * 1024 * 1024  # bytes of one request line with a valid token; more closes the connection
+MAX_UNAUTH_LINE = 64 * 1024  # bytes of a request line before a valid token is seen in it
+MAX_CONNECTIONS = 16
+AUTH_DEADLINE = 5.0  # seconds from accept to the first complete line with a valid token
+READ_PAUSE_OUTPUT = 1024 * 1024  # unwritten response bytes above which a connection is not read
+MAX_UNAUTH_PENDING_OUTPUT = 64 * 1024  # unwritten bytes that drop a connection not yet authenticated
+OUTPUT_STALL_TIMEOUT = 30.0  # seconds pending output may go without any byte written before a drop
+REFUSAL_LINGER = 1.0  # seconds a refused connection is drained before it is closed
 
 
 def bridge_file_path(environ=None):
@@ -61,6 +96,18 @@ def remove_bridge_file(path, token):
         pass
 
 
+def log(message):
+    """Report ``message``: on FreeCAD's console when FreeCAD is loaded (never imported here), else on stderr."""
+    try:
+        freecad = sys.modules.get("FreeCAD")
+        if freecad is not None:
+            freecad.Console.PrintWarning(message + "\n")
+        else:
+            sys.stderr.write(message + "\n")
+    except Exception:  # a peer can trigger a log line; reporting it must never break serving
+        pass
+
+
 def registry_methods(version=__version__):
     """The S8 methods backed by the FreeCAD tool registry."""
     from .tools import build_registry
@@ -68,8 +115,29 @@ def registry_methods(version=__version__):
     return make_methods(build_registry(), version)
 
 
+class _Connection:
+    """Per-connection state: the unfinished input line, the output not yet written and its deadlines."""
+
+    __slots__ = ("inbuf", "scanned", "out", "out_offset", "pending", "closing", "auth_deadline", "progress",
+                 "peer")
+
+    def __init__(self, now, peer):
+        self.peer = peer  # "host:port", for the log
+        self.inbuf = bytearray()
+        self.scanned = 0  # inbuf[:scanned] has no newline
+        self.out = collections.deque()  # response lines; out[0][out_offset:] is still to write
+        self.out_offset = 0
+        self.pending = 0  # bytes still to write
+        self.closing = False  # the peer sent EOF: close once the output is written
+        self.auth_deadline = now + AUTH_DEADLINE  # None once a complete line carried the token
+        self.progress = now  # when pending output last moved, or started waiting
+
+
 class Bridge:
-    """Listener + bridge file. ``start()``, then ``poll()`` repeatedly from the FreeCAD thread, then ``stop()``."""
+    """Listener + bridge file. ``start()``, then ``poll()`` repeatedly from the FreeCAD thread, then ``stop()``.
+
+    Sockets are non-blocking: a slow or silent client never blocks the thread that polls.
+    """
 
     def __init__(self, methods=None, bridge_file=None, version=__version__):
         self.methods = methods
@@ -78,7 +146,8 @@ class Bridge:
         self.token = None
         self._listener = None
         self._selector = None
-        self._buffers = {}
+        self._conns = {}
+        self._refused = {}  # refused socket -> when to close it
 
     @property
     def running(self):
@@ -113,15 +182,17 @@ class Bridge:
 
     def add_reader(self, fileobj, callback):
         """Also watch ``fileobj``; ``callback()`` runs from ``poll()`` when it is readable."""
-        self._selector.register(fileobj, selectors.EVENT_READ, lambda _key: callback())
+        self._selector.register(fileobj, selectors.EVENT_READ, lambda _key, _events: callback())
 
     def poll(self, timeout=0):
-        """Wait up to ``timeout`` seconds, then accept, read and answer whatever is ready."""
+        """Wait up to ``timeout`` seconds, then accept, read, answer and write whatever is ready."""
         if not self.running:
             return
-        for key, _events in self._selector.select(timeout):
+        ready = self._selector.select(timeout)
+        self._expire({key.fileobj for key, _events in ready})
+        for key, events in ready:
             if self.running:
-                key.data(key)
+                key.data(key, events)
 
     def stop(self):
         if not self.running:
@@ -130,50 +201,213 @@ class Bridge:
         remove_bridge_file(self.bridge_file, self.token)
 
     def _close_sockets(self):
-        for conn in list(self._buffers):
+        for conn in list(self._conns):
             self._drop(conn)
+        for sock in list(self._refused):
+            self._close_refused(sock)
         self._selector.close()
         self._listener.close()
         self._listener = None
 
-    def _accept(self, key):
+    def _expire(self, ready):
+        """Close what is past a deadline, except the sockets in ``ready``: they are checked when served."""
+        now = time.monotonic()
+        for sock, deadline in list(self._refused.items()):
+            if now >= deadline and sock not in ready:
+                self._close_refused(sock)
+        for conn, state in list(self._conns.items()):
+            if conn in ready:
+                continue
+            if state.auth_deadline is not None and now >= state.auth_deadline:
+                self._expel_unauthenticated(conn)
+            elif state.pending and now - state.progress >= OUTPUT_STALL_TIMEOUT:
+                self._expel(conn, TIMEOUT, "no response byte could be written for %g s" % OUTPUT_STALL_TIMEOUT)
+
+    def _expel_unauthenticated(self, conn):
+        self._expel(conn, UNAUTHORIZED, "no line with a valid token within %g s of connecting" % AUTH_DEADLINE)
+
+    def _expel(self, conn, code, reason):
+        """Log ``reason``, send it as an error line after the output (only if that does not block), drop ``conn``."""
+        log("MaxFCAgent bridge: closing the connection from %s: %s" % (self._conns[conn].peer, reason))
+        self._queue(conn, error_line(code, reason + "; closing the connection"))
+        self._drop(conn)
+
+    def _accept(self, key, events):
         try:
-            conn, _addr = self._listener.accept()
+            conn, addr = self._listener.accept()
+        except OSError:  # nothing to accept after all, or out of descriptors: try again on the next poll
+            return
+        conn.setblocking(False)
+        if len(self._conns) >= MAX_CONNECTIONS:
+            self._refuse(conn)
+            return
+        self._conns[conn] = _Connection(time.monotonic(), "%s:%d" % addr[:2])
+        self._selector.register(conn, selectors.EVENT_READ, self._serve)
+
+    def _refuse(self, conn):
+        """Send the refusal line, end our side, and drain the peer briefly so the close does not reset it."""
+        try:
+            conn.send(error_line(BAD_REQUEST, "too many connections (at most %d); retry later" % MAX_CONNECTIONS))
+            conn.shutdown(socket.SHUT_WR)
+        except OSError:
+            conn.close()
+            return
+        if len(self._refused) >= MAX_CONNECTIONS:  # bound the descriptors that refused peers hold
+            conn.close()
+            return
+        self._refused[conn] = time.monotonic() + REFUSAL_LINGER
+        self._selector.register(conn, selectors.EVENT_READ, self._drain_refused)
+
+    def _drain_refused(self, key, events):
+        sock = key.fileobj
+        if sock not in self._refused:
+            return
+        try:
+            if sock.recv(65536) and time.monotonic() < self._refused[sock]:
+                return  # discarded; keep draining until EOF or the linger ends
         except BlockingIOError:
             return
-        conn.settimeout(SEND_TIMEOUT)  # reads only happen when ready; this bounds sendall
-        self._buffers[conn] = b""
-        self._selector.register(conn, selectors.EVENT_READ, self._read)
+        except OSError:
+            pass
+        self._close_refused(sock)
 
-    def _read(self, key):
+    def _close_refused(self, sock):
+        del self._refused[sock]
+        self._selector.unregister(sock)
+        sock.close()
+
+    def _serve(self, key, events):
         conn = key.fileobj
+        if conn not in self._conns:
+            return
+        if events & selectors.EVENT_WRITE:
+            self._flush(conn)
+            if conn in self._conns:
+                self._process(conn)  # answer the lines held back while the output was above the pause
+        if events & selectors.EVENT_READ and conn in self._conns:
+            self._read(conn)
+        if conn in self._conns and self._auth_overdue(self._conns[conn]):
+            self._expel_unauthenticated(conn)
+
+    def _auth_overdue(self, state):
+        """True if ``state`` is past its auth deadline and the line it is still sending has no token."""
+        if state.auth_deadline is None or time.monotonic() < state.auth_deadline:
+            return False
+        return not self._protocol.has_token(bytes(state.inbuf[:min(MAX_UNAUTH_LINE, MAX_LINE)]))
+
+    def _read(self, conn):
+        state = self._conns[conn]
         try:
             chunk = conn.recv(65536)
+        except BlockingIOError:
+            return
         except OSError:
             chunk = b""
-        if not chunk:
-            self._drop(conn)
+        if not chunk:  # answer what was asked before the peer stopped sending, then close
+            state.closing = True
+            self._update(conn)
             return
-        buffer = self._buffers[conn] + chunk
-        while b"\n" in buffer:
-            line, buffer = buffer.split(b"\n", 1)
-            if line.strip() and not self._send(conn, self._protocol.handle_line(line)):
-                return
-        if len(buffer) > MAX_LINE:
-            self._send(conn, error_line(BAD_REQUEST, "request line longer than %d bytes" % MAX_LINE))
-            self._drop(conn)
-            return
-        self._buffers[conn] = buffer
+        state.inbuf += chunk
+        self._process(conn)
 
-    def _send(self, conn, data):
+    def _process(self, conn):
+        """Answer the complete lines in the input buffer, in order, while the output is below the pause."""
+        state = self._conns[conn]
+        if state.closing:
+            return
+        buf = state.inbuf
+        small = min(MAX_UNAUTH_LINE, MAX_LINE)
+        start = 0
+        paused = True
+        while state.pending <= READ_PAUSE_OUTPUT:
+            end = buf.find(b"\n", max(start, state.scanned))
+            if end < 0:
+                paused = False
+                break
+            if end == start:  # blank line
+                start += 1
+                continue
+            line = bytes(buf[start:end])
+            start = end + 1
+            if len(line) > small and self._reject_oversized(conn, line):
+                return
+            if state.auth_deadline is not None and self._protocol.has_token(line[:small]):
+                state.auth_deadline = None
+            if line.strip():
+                self._queue(conn, self._protocol.handle_line(line))
+                if conn not in self._conns:
+                    return
+        if start:
+            del buf[:start]  # only the lines not answered yet are kept
+        state.scanned = 0 if paused else len(buf)
+        if not paused and len(buf) > small and self._reject_oversized(conn, buf):
+            return
+        self._update(conn)
+
+    def _reject_oversized(self, conn, data):
+        """Answer bad_request and drop ``conn`` if the request line ``data`` passes its cap; True if so."""
+        small = min(MAX_UNAUTH_LINE, MAX_LINE)
+        if len(data) > MAX_LINE:
+            message = "request line longer than %d bytes" % MAX_LINE
+        elif len(data) > small and not self._protocol.has_token(bytes(data[:small])):
+            message = "request line longer than %d bytes without a valid token near its start" % small
+        else:
+            return False
+        self._queue(conn, error_line(BAD_REQUEST, message))
+        if conn in self._conns:
+            state = self._conns[conn]
+            state.inbuf.clear()
+            state.closing = True
+            self._update(conn)
+        return True
+
+    def _queue(self, conn, data):
+        """Write ``data`` after the output already waiting."""
+        state = self._conns[conn]
+        if not state.pending:
+            state.progress = time.monotonic()
+        state.out.append(data)
+        state.pending += len(data)
+        self._flush(conn)
+
+    def _flush(self, conn):
+        state = self._conns[conn]
+        before = state.pending
         try:
-            conn.sendall(data)
-            return True
+            while state.out:
+                head = state.out[0]
+                sent = conn.send(memoryview(head)[state.out_offset:])
+                state.pending -= sent
+                state.out_offset += sent
+                if state.out_offset < len(head):
+                    break
+                state.out.popleft()
+                state.out_offset = 0
+        except BlockingIOError:
+            pass
         except OSError:
             self._drop(conn)
-            return False
+            return
+        if state.pending < before:
+            state.progress = time.monotonic()
+        if state.auth_deadline is not None and state.pending > MAX_UNAUTH_PENDING_OUTPUT:
+            self._drop(conn)  # not authenticated and not reading its answers
+            return
+        self._update(conn)
+
+    def _update(self, conn):
+        """Close a finished connection, or watch it for reading (unless paused or closing) and pending output."""
+        state = self._conns[conn]
+        if state.closing and not state.pending:
+            self._drop(conn)
+            return
+        events = 0 if state.closing or state.pending > READ_PAUSE_OUTPUT else selectors.EVENT_READ
+        if state.pending:
+            events |= selectors.EVENT_WRITE
+        if self._selector.get_key(conn).events != events:
+            self._selector.modify(conn, events, self._serve)
 
     def _drop(self, conn):
-        if self._buffers.pop(conn, None) is not None:
+        if self._conns.pop(conn, None) is not None:
             self._selector.unregister(conn)
         conn.close()

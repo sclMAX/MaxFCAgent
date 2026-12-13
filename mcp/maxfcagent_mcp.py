@@ -19,11 +19,14 @@ import argparse
 import itertools
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
+import stat
 import subprocess
 import tempfile
+import threading
 import time
 
 SERVER_NAME = "maxfcagent"
@@ -50,6 +53,11 @@ def bridge_file_path():
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     if runtime:
         return os.path.join(runtime, "maxfcagent", "bridge.json")
+    return fallback_bridge_file()
+
+
+def fallback_bridge_file():
+    """The per-user temp dir bridge file; it sits in a directory other users can also create."""
     return os.path.join(tempfile.gettempdir(), "maxfcagent-%d" % os.getuid(), "bridge.json")
 
 
@@ -68,24 +76,58 @@ class BridgeClient:
         self._ids = itertools.count(1)
 
     def unavailable(self, reason):
+        if self.child is not None:
+            return BridgeUnavailable(
+                "The headless FreeCAD bridge is not reachable: %s. Restart this MCP server; its stderr has the "
+                "FreeCAD output." % reason
+            )
         return BridgeUnavailable(
             "FreeCAD bridge is not reachable: %s. Bridge file: %s. "
             "Start FreeCAD and start the MaxFCAgent bridge in it, or restart this MCP server "
             "with --headless <path to FreeCADCmd> to run its own headless FreeCAD." % (reason, self.bridge_file)
         )
 
+    def _check_child(self):
+        code = self.child.poll()
+        if code is not None:
+            raise self.unavailable("the headless FreeCAD exited with code %s" % code)
+
     def _wait_for_child_file(self):
         while not os.path.exists(self.bridge_file):
             code = self.child.poll()
             if code is not None:
-                raise self.unavailable("the headless FreeCAD exited with code %s before writing the bridge file "
-                                       "(see the MCP server stderr)" % code)
+                raise self.unavailable("the headless FreeCAD exited with code %s before writing the bridge file"
+                                       % code)
             if time.monotonic() > self.child_deadline:
                 raise self.unavailable("the headless FreeCAD did not write the bridge file within %d s"
                                        % HEADLESS_START_TIMEOUT)
             time.sleep(0.1)
 
+    def _check_private(self):
+        """Trust the fallback bridge file only if it and its directory are this user's, the directory 0700."""
+        directory = os.path.dirname(self.bridge_file)
+        uid = os.getuid()
+        try:
+            dir_st, file_st = os.lstat(directory), os.lstat(self.bridge_file)
+        except FileNotFoundError:
+            raise self.unavailable("no bridge file") from None
+        except OSError as exc:
+            raise self.unavailable("unreadable bridge file (%s)" % exc) from None
+        if not stat.S_ISDIR(dir_st.st_mode):
+            problem = "its directory %s is not a directory" % directory
+        elif dir_st.st_uid != uid:
+            problem = "its directory %s belongs to uid %d, not %d" % (directory, dir_st.st_uid, uid)
+        elif stat.S_IMODE(dir_st.st_mode) != 0o700:
+            problem = "its directory %s has mode %04o, not 0700" % (directory, stat.S_IMODE(dir_st.st_mode))
+        elif file_st.st_uid != uid:
+            problem = "it belongs to uid %d, not %d" % (file_st.st_uid, uid)
+        else:
+            return
+        raise self.unavailable("refusing to trust bridge file %s: %s" % (self.bridge_file, problem))
+
     def _read_file(self):
+        if self.bridge_file == fallback_bridge_file():
+            self._check_private()
         try:
             with open(self.bridge_file, encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -119,8 +161,14 @@ class BridgeClient:
     def request(self, method, params):
         """Send one request. Returns (ok, result_or_error). Raises BridgeUnavailable."""
         if self.child is not None:
+            self._check_child()
             self._wait_for_child_file()
-        sock, token = self._connect()
+        try:
+            sock, token = self._connect()
+        except BridgeUnavailable:
+            if self.child is not None:
+                self._check_child()
+            raise
         rid = next(self._ids)
         line = json.dumps({"id": rid, "token": token, "method": method, "params": params}) + "\n"
         try:
@@ -130,11 +178,17 @@ class BridgeClient:
                 with sock.makefile("rb") as reader:
                     raw = reader.readline()
         except socket.timeout:
-            raise BridgeUnavailable("FreeCAD bridge did not answer within %d s (FreeCAD may be busy or "
-                                    "blocked by a modal dialog)." % CALL_TIMEOUT) from None
+            raise BridgeUnavailable(
+                "FreeCAD bridge did not answer within %g s (FreeCAD may be busy or blocked by a modal dialog). "
+                "The outcome of the command is unknown: it may still be running, or it may have finished. "
+                "Run inspect_document before retrying it." % CALL_TIMEOUT) from None
         except OSError as exc:
+            if self.child is not None:
+                self._check_child()
             raise self.unavailable("connection failed (%s)" % exc) from None
         if not raw:
+            if self.child is not None:
+                self._check_child()
             raise self.unavailable("the bridge closed the connection without answering")
         try:
             resp = json.loads(raw.decode("utf-8"))
@@ -348,24 +402,60 @@ def handle_message(bridge, msg):
     return {"jsonrpc": "2.0", "id": rid, "result": result}
 
 
+def _respond(bridge, msg):
+    try:
+        return handle_message(bridge, msg)
+    except Exception as exc:  # never die on one bad request
+        log("internal error: %r" % exc)
+        rid = msg.get("id") if isinstance(msg, dict) else None
+        return _error(rid, -32603, "Internal error: %s" % exc)
+
+
 def serve(bridge, stdin, stdout):
-    for raw in stdin:
-        if not raw.strip():
-            continue
+    """Read messages on this thread; tool calls run one at a time, in order, on a worker thread.
+
+    Everything else (ping, initialize, tools/list) is answered at once, also while a tool call runs.
+    """
+    write_lock = threading.Lock()
+
+    def reply(resp):
+        if resp is None:
+            return
         try:
-            msg = json.loads(raw.decode("utf-8"))
-        except ValueError:
-            resp = _error(None, -32700, "Parse error")
-        else:
-            try:
-                resp = handle_message(bridge, msg)
-            except Exception as exc:  # never die on one bad request
-                log("internal error: %r" % exc)
-                rid = msg.get("id") if isinstance(msg, dict) else None
-                resp = _error(rid, -32603, "Internal error: %s" % exc)
-        if resp is not None:
-            stdout.write(json.dumps(resp, ensure_ascii=False).encode("utf-8") + b"\n")
+            data = json.dumps(resp, ensure_ascii=False).encode("utf-8") + b"\n"
+        except UnicodeEncodeError:  # a lone surrogate (JSON allows "\ud800"): send it escaped
+            data = json.dumps(resp).encode("ascii") + b"\n"
+        with write_lock:
+            stdout.write(data)
             stdout.flush()
+
+    calls = queue.Queue()
+
+    def run_calls():
+        while True:
+            msg = calls.get()
+            if msg is None:
+                return
+            reply(_respond(bridge, msg))
+
+    worker = threading.Thread(target=run_calls, name="tool-calls", daemon=True)
+    worker.start()
+    try:
+        for raw in stdin:
+            if not raw.strip():
+                continue
+            try:
+                msg = json.loads(raw.decode("utf-8"))
+            except ValueError:
+                reply(_error(None, -32700, "Parse error"))
+                continue
+            if isinstance(msg, dict) and msg.get("method") == "tools/call" and "id" in msg:
+                calls.put(msg)
+            else:
+                reply(_respond(bridge, msg))
+    finally:
+        calls.put(None)
+    worker.join()  # stdin EOF: answer the calls already received
 
 
 # --------------------------------------------------------------------------- headless child
@@ -376,12 +466,16 @@ def start_headless(freecadcmd):
     bridge_file = os.path.join(tmpdir, "bridge.json")
     env = dict(os.environ, MAXFCAGENT_BRIDGE_FILE=bridge_file)
     log("starting headless FreeCAD: %s %s" % (freecadcmd, HEADLESS_SCRIPT))
-    child = subprocess.Popen(
-        [freecadcmd, HEADLESS_SCRIPT],
-        stdin=subprocess.DEVNULL,
-        stdout=sys.stderr.fileno(),  # FreeCAD console output must never reach the MCP stdout
-        env=env,
-    )
+    try:
+        child = subprocess.Popen(
+            [freecadcmd, HEADLESS_SCRIPT],
+            stdin=subprocess.DEVNULL,
+            stdout=sys.stderr.fileno(),  # FreeCAD console output must never reach the MCP stdout
+            env=env,
+        )
+    except BaseException:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
     return child, tmpdir, bridge_file
 
 

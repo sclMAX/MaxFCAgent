@@ -5,6 +5,8 @@ Used in two ways:
 - run as a script: ``python3 fake_bridge.py <headless_serve.py path>`` acts as a
   fake ``FreeCADCmd`` for the ``--headless`` mode. It writes its argv and every
   request to ``$MAXFCAGENT_FAKE_LOG`` (JSON lines) and serves until SIGTERM.
+  With ``$MAXFCAGENT_FAKE_CRASH_AFTER=<n>`` it exits with code 7 after answering
+  n requests, leaving its bridge file behind, like a crashed FreeCAD.
 """
 
 import hmac
@@ -15,6 +17,7 @@ import signal
 import socketserver
 import sys
 import threading
+import time
 
 PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 
@@ -41,6 +44,7 @@ class _Handler(socketserver.StreamRequestHandler):
                 continue
             bridge.record(req)
             self._send(bridge.respond(req))
+            bridge.answered()
 
     def _send(self, obj):
         self.wfile.write(json.dumps(obj).encode("utf-8") + b"\n")
@@ -60,6 +64,8 @@ class FakeBridge:
         self.requests = []
         self.errors = {}  # method -> error object
         self.results = dict(DEFAULT_RESULTS)
+        self.delays = {}  # method -> seconds to wait before answering
+        self.crash_after = None  # exit the process with code 7 after this many answers
         self._lock = threading.Lock()
         self._server = None
 
@@ -94,7 +100,13 @@ class FakeBridge:
                 with open(self.log_path, "a", encoding="utf-8") as fh:
                     fh.write(json.dumps({"request": req}) + "\n")
 
+    def answered(self):
+        with self._lock:
+            if self.crash_after is not None and len(self.requests) >= self.crash_after:
+                os._exit(7)
+
     def respond(self, req):
+        time.sleep(self.delays.get(req.get("method"), 0))
         rid = req.get("id")
         token = req.get("token")
         if not isinstance(token, str) or not hmac.compare_digest(token, self.token):
@@ -116,7 +128,10 @@ def main(argv):
     print("FreeCAD fake console noise", flush=True)
     done = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: done.set())
-    bridge = FakeBridge(bridge_file, log_path=log_path).start()
+    bridge = FakeBridge(bridge_file, log_path=log_path)
+    if os.environ.get("MAXFCAGENT_FAKE_CRASH_AFTER"):
+        bridge.crash_after = int(os.environ["MAXFCAGENT_FAKE_CRASH_AFTER"])
+    bridge.start()
     done.wait()
     bridge.stop()
 

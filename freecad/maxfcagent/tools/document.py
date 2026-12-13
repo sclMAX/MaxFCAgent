@@ -5,7 +5,7 @@ import os
 
 import FreeCAD as App
 
-from .. import executor, fmt, refs
+from .. import context, executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 
 DOCUMENT_PARAM = {"type": "string", "description": "Document name or label; default: the active document."}
@@ -27,15 +27,22 @@ def inspect(params):
         "label": doc.Label,
         "file": doc.FileName,
         "objects": [_node(o) for o in roots],
+        **context.report(doc),
     }
 
 
-def _node(obj):
+def validity(obj):
+    """``{valid, state}``, plus ``status`` when the object is invalid or in error."""
     state = list(obj.State)
     valid = obj.isValid() and "Invalid" not in state and "Error" not in state
-    node = {"name": obj.Name, "label": obj.Label, "type": obj.TypeId, "valid": valid, "state": state}
+    info = {"valid": valid, "state": state}
     if not valid:
-        node["status"] = obj.getStatusString()
+        info["status"] = obj.getStatusString()
+    return info
+
+
+def _node(obj):
+    node = {"name": obj.Name, "label": obj.Label, "type": obj.TypeId, **validity(obj)}
     if hasattr(obj, "Placement"):
         node["placement"] = fmt.placement(obj.Placement)
     shape = getattr(obj, "Shape", None)
@@ -58,7 +65,20 @@ def save(params):
     doc = refs.find_document(params.get("document"))
     path = params.get("path")
     if path:
-        doc.saveAs(os.path.abspath(os.path.expanduser(path)))
+        target = os.path.abspath(os.path.expanduser(path))
+        if not target.lower().endswith(".fcstd"):
+            raise ToolError(
+                INVALID_PARAMS,
+                "params.path: must be a .FCStd file, got %r; document.save writes FreeCAD documents only" % path,
+                {"path": "params.path"},
+            )
+        if os.path.exists(target) and not params.get("overwrite", False):
+            raise ToolError(
+                INVALID_PARAMS,
+                "params.path: %s already exists; pass overwrite: true to replace it, or choose another path" % target,
+                {"path": "params.path"},
+            )
+        doc.saveAs(target)
     elif doc.FileName:
         doc.save()
     else:
@@ -79,6 +99,7 @@ def undo(params):
         "undo_count": doc.UndoCount,
         "redo_count": doc.RedoCount,
         "verification": executor.verify(doc),
+        **context.report(doc),
     }
 
 
@@ -103,11 +124,16 @@ def register(registry):
     )
     registry.register(
         "document.save",
-        "Save the document to its file, or to a new .FCStd path.",
+        "Save the document to its file, or to a new .FCStd path. An existing file at path is replaced only "
+        "with overwrite: true.",
         {
             "type": "object",
             "additionalProperties": False,
-            "properties": {"document": DOCUMENT_PARAM, "path": {"type": "string", "description": "Target .FCStd file."}},
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "path": {"type": "string", "description": "Target file; must end in .FCStd."},
+                "overwrite": {"type": "boolean", "description": "Replace an existing file at path (default false)."},
+            },
         },
         save,
     )

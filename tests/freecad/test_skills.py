@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""S11 core skills: skill_reference lists and returns them, and every worked example runs.
+
+Each fenced ```json block of a core skill is a ``batch`` call; it runs in a fresh document and must give a valid,
+fully constrained model. This keeps the skills from going stale.
+"""
+
+import glob
+import json
+import os
+import re
+import unittest
+
+import FreeCAD as App
+
+import freecad.maxfcagent
+from freecad.maxfcagent.registry import ToolError
+from freecad.maxfcagent.tools import build_registry
+
+SKILLS_DIR = os.path.join(os.path.dirname(freecad.maxfcagent.__file__), "skills")
+JSON_BLOCK = re.compile(r"^```json\n(.*?)^```", re.S | re.M)
+
+
+def examples(path):
+    with open(path, encoding="utf-8") as handle:
+        return [json.loads(block) for block in JSON_BLOCK.findall(handle.read())]
+
+
+class SkillReferenceTest(unittest.TestCase):
+    def setUp(self):
+        self.reg = build_registry()
+
+    def test_lists_core_skills_with_one_line_summaries(self):
+        skills = {s["name"]: s for s in self.reg.call("skill_reference", {})["skills"]}
+        self.assertEqual(skills["partdesign"]["source"], "core")
+        summary = skills["partdesign"]["summary"]
+        self.assertTrue(summary and "\n" not in summary and not summary.startswith("#"), summary)
+
+    def test_returns_the_markdown(self):
+        with open(os.path.join(SKILLS_DIR, "partdesign.md"), encoding="utf-8") as handle:
+            expected = handle.read()
+        got = self.reg.call("skill_reference", {"name": "partdesign"})
+        self.assertEqual(got, {"name": "partdesign", "source": "core", "markdown": expected})
+
+    def test_unknown_skill_names_the_closest(self):
+        with self.assertRaises(ToolError) as cm:
+            self.reg.call("skill_reference", {"name": "partdesing"})
+        self.assertEqual(cm.exception.code, "bad_reference")
+        self.assertIn("partdesign", cm.exception.details["closest"])
+        self.assertIn("partdesign", cm.exception.details["options"])
+
+
+class SkillExamplesTest(unittest.TestCase):
+    def test_core_skills_exist_with_worked_examples(self):
+        paths = glob.glob(os.path.join(SKILLS_DIR, "*.md"))
+        self.assertIn(os.path.join(SKILLS_DIR, "partdesign.md"), paths)
+        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "partdesign.md"))), 2)
+
+    def test_every_example_runs_and_gives_a_valid_model(self):
+        reg = build_registry()
+        for path in sorted(glob.glob(os.path.join(SKILLS_DIR, "*.md"))):
+            for index, call in enumerate(examples(path)):
+                with self.subTest(skill=os.path.basename(path), example=index):
+                    self.assertEqual(call["command"], "batch")
+                    doc_name = reg.call("document.create", {"name": "SkillExample"})["document"]
+                    try:
+                        result = reg.call(call["command"], call["params"])
+                        json.dumps(result)
+                        verification = result["verification"]
+                        self.assertEqual(verification["recompute"], "ok", verification)
+                        self.assertTrue(verification["sketches"])
+                        for sketch in verification["sketches"]:
+                            self.assertEqual(sketch["dof"], 0, sketch)
+                            self.assertEqual(sketch["conflicting"] + sketch["redundant"] + sketch["malformed"], [], sketch)
+                        bodies = [o for o in App.getDocument(doc_name).Objects if o.TypeId == "PartDesign::Body"]
+                        self.assertTrue(bodies)
+                        for body in bodies:
+                            self.assertTrue(body.Shape.isValid())
+                            self.assertEqual(len(body.Shape.Solids), 1)
+                    finally:
+                        App.closeDocument(doc_name)

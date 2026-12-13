@@ -57,7 +57,7 @@ S8. Bridge and MCP.
     - `inspect {}` returns the same as `call document.inspect`.
     - `screenshot {"view"?: str, "width"?: int, "height"?: int}` returns `{"mime": "image/png", "data": <base64>, "width": int, "height": int}`.
   - Response: `{"id": <same>, "ok": true, "result": {...}}`, or `{"id": <same>, "ok": false, "error": {"code": str, "message": str, "details"?: any}}`.
-  - Error codes: `unauthorized`, `bad_request`, `unknown_method`, `unknown_tool`, `invalid_params`, `bad_reference`, `gui_required`, `execution_error`.
+  - Error codes: `unauthorized`, `bad_request`, `unknown_method`, `unknown_tool`, `invalid_params`, `bad_reference`, `gui_required`, `execution_error`, `timeout` (added in Phase 1 S15: a connection dropped after an output stall).
 - Bridge file lookup, used by both sides: env `MAXFCAGENT_BRIDGE_FILE` if set; else `$XDG_RUNTIME_DIR/maxfcagent/bridge.json`; else `<tempdir>/maxfcagent-<uid>/bridge.json`.
 - Headless entry point: `freecad/maxfcagent/headless_serve.py`, run as `<FreeCADCmd> <repo>/freecad/maxfcagent/headless_serve.py`. It honours `MAXFCAGENT_BRIDGE_FILE` and adds the repo root to `sys.path` itself.
 - MCP tool mapping:

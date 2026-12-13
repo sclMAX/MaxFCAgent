@@ -41,6 +41,7 @@ CONSTRAINT_FORMS = {
     "parallel": ("Parallel", [("geo1", "geo2")]),
     "perpendicular": ("Perpendicular", [("geo1", "geo2")]),
     "tangent": ("Tangent", [("geo1", "geo2"), ("geo1", "pos1", "geo2", "pos2")]),
+    "point_on_object": ("PointOnObject", [("geo1", "pos1", "geo2")]),
     "symmetric": ("Symmetric", [("geo1", "pos1", "geo2", "pos2", "geo3"), ("geo1", "pos1", "geo2", "pos2", "geo3", "pos3")]),
     "fix": ("Block", [("geo1",)]),
     "lock": (None, [("geo1", "pos1")]),
@@ -87,6 +88,10 @@ def build_geometry(items):
             geometry_map.append(source)
         elif kind == "arc":
             start, end = item["start_angle"], item["end_angle"]
+            if start == end:
+                raise _invalid("%s.end_angle" % path, "equals start_angle, so the arc is empty; for a full turn use a circle")
+            if abs(end - start) >= 360:
+                raise _invalid("%s.end_angle" % path, "the arc spans 360 degrees or more; for a full turn use a circle")
             if end <= start:
                 end += 360
             circle = Part.Circle(points["center"], App.Vector(0, 0, 1), item["radius"])
@@ -129,7 +134,7 @@ def build_constraints(items, geometry):
         given = {f for f in item if f != "type" and item[f] != "edge"}
         form = next((f for f in forms if set(f) == given), None)
         if form is None:
-            raise _form_error(path, kind, forms, given)
+            raise _form_error(path, kind, forms, item, given)
         args = []
         for field in _ARG_ORDER:
             if field not in form:
@@ -156,12 +161,32 @@ def build_constraints(items, geometry):
     return built
 
 
-def _form_error(path, kind, forms, given):
+def _form_error(path, kind, forms, item, given):
+    """The most specific reason why ``given`` ("edge" positions left out) matches no form."""
     described = " | ".join("+".join(f) for f in forms)
+    form_sets = [set(f) for f in forms]
+    positions = [f for f in _ARG_ORDER if f.startswith("pos") and f in item]
+    for field in positions:
+        # "edge" where the form needs a point.
+        if item[field] == "edge" and given | {field} in form_sets:
+            hint = ". To put a point on an edge, curve or axis, use point_on_object" if kind == "coincident" else ""
+            return _invalid(
+                "%s.%s" % (path, field),
+                '"edge" is not a valid position for %s here; valid positions: start, end, center (forms: %s)%s'
+                % (kind, described, hint),
+            )
     supersets = sorted((f for f in forms if given <= set(f)), key=len)
     if supersets:
         missing = [f for f in supersets[0] if f not in given][0]
         return _invalid("%s.%s" % (path, missing), "is required for %s (forms: %s)" % (kind, described))
+    for field in positions:
+        # A point where the form takes the whole curve.
+        if item[field] != "edge" and given - {field} in form_sets:
+            return _invalid(
+                "%s.%s" % (path, field),
+                '"%s" is not a valid position for %s here; this geometry is used as a whole curve: give "edge" '
+                "or leave %s out (forms: %s)" % (item[field], kind, field, described),
+            )
     return _invalid(path, "fields %s do not match %s (forms: %s)" % (", ".join(sorted(given)), kind, described))
 
 
@@ -175,6 +200,14 @@ def _support(doc, params):
     if has_face:
         face = params["face"]
         base = refs.feature(refs.find_object(doc, face["object"], "params.face.object"))
+        parent = base.getParentGeoFeatureGroup()
+        if owner is not None and parent is not None and parent.isDerivedFrom(refs.BODY) and parent != owner:
+            raise ToolError(
+                BAD_REFERENCE,
+                "params.face.object: %s is in body %s, not in params.body %s; use a face of %s, or leave body out "
+                "to sketch in %s" % (base.Name, parent.Name, owner.Name, owner.Name, parent.Name),
+                {"path": "params.face.object", "options": [parent.Name]},
+            )
         sub = refs.subelement(base, face["sub"], "params.face.sub", ("Face",))
         return owner or refs.body_of(base, "params.face.object"), base, sub
     if owner is None:
@@ -299,9 +332,11 @@ DOC = (
     "count those lines in order; -1 is the X axis, -2 the Y axis, and geo -1 pos start is the origin. "
     "Constraints use geo1/pos1, geo2/pos2, geo3/pos3 (pos: start, end, center, edge) and value in mm: coincident, "
     "horizontal, vertical, distance, distance_x, distance_y, radius, diameter, equal, parallel, perpendicular, "
-    "tangent, symmetric (about line geo3 or point geo3/pos3), fix (block a whole geometry) and lock (hold a point "
-    "where it is). The result maps sketch geometry and constraint indices to the request and gives the sketch "
-    "axes in body coordinates."
+    "tangent, symmetric (about line geo3 or point geo3/pos3), point_on_object (point geo1/pos1 on the line, curve "
+    "or axis geo2; pos2 is edge or left out, e.g. a circle center on the X axis: geo1 0, pos1 center, geo2 -1), "
+    "fix (block a whole geometry) and lock (hold a point where it is). An arc needs different start and end "
+    "angles less than 360 degrees apart. The result maps sketch geometry and constraint indices to the request "
+    "and gives the sketch axes in body coordinates."
 )
 
 

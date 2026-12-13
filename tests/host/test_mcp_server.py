@@ -1,5 +1,6 @@
 """Tests for mcp/maxfcagent_mcp.py, run against a fake bridge (no FreeCAD)."""
 
+import importlib.util
 import json
 import os
 import queue
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -21,6 +23,14 @@ sys.path.insert(0, HERE)
 from fake_bridge import PNG_B64, FakeBridge  # noqa: E402
 
 TOOL_NAMES = {"find_commands", "call_command", "inspect_document", "screenshot"}
+
+
+def load_server_module():
+    """The MCP server as a module, to drive its bridge client in this process."""
+    spec = importlib.util.spec_from_file_location("maxfcagent_mcp", SERVER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 class McpProcess:
@@ -311,15 +321,138 @@ class BridgeDownTests(Base):
         self.assertFalse(resp["result"].get("isError", False))
 
 
+class FallbackBridgeFileTests(Base):
+    """S4: the fallback bridge file (no env, no XDG_RUNTIME_DIR) lives in a shared temp dir: trust it only
+    when it and its directory belong to this user and the directory is 0700."""
+
+    def setUp(self):
+        super().setUp()
+        self.env = {k: v for k, v in os.environ.items() if k not in ("MAXFCAGENT_BRIDGE_FILE", "XDG_RUNTIME_DIR")}
+        self.env["TMPDIR"] = self.tmp
+        self.dir = os.path.join(self.tmp, "maxfcagent-%d" % os.getuid())
+        self.bridge_file = os.path.join(self.dir, "bridge.json")
+
+    def make_dir(self, mode):
+        os.mkdir(self.dir)
+        os.chmod(self.dir, mode)
+
+    def test_directory_open_to_others_is_refused(self):
+        self.make_dir(0o755)
+        mcp = self.start()
+        resp = mcp.call_tool("call_command", {"command": "partdesign.pad", "params": {}})
+        self.assertIs(resp["result"]["isError"], True)
+        self.assertIn("refusing to trust bridge file %s: its directory %s has mode 0755, not 0700"
+                      % (self.bridge_file, self.dir), self.result_text(resp))
+        self.assertEqual(self.bridge.requests, [], "nothing was sent to the untrusted bridge")
+
+    def test_private_directory_is_used(self):
+        self.make_dir(0o700)
+        mcp = self.start()
+        resp = mcp.call_tool("inspect_document", {})
+        self.assertFalse(resp["result"].get("isError", False), resp)
+        self.assertEqual(self.bridge.requests[-1]["method"], "inspect")
+
+    def test_bridge_file_or_directory_of_another_user_is_refused(self):
+        self.make_dir(0o700)
+        self.bridge = FakeBridge(self.bridge_file).start()
+        server = load_server_module()
+        other = os.getuid() + 4242
+        with mock.patch.object(tempfile, "tempdir", self.tmp), mock.patch.object(os, "getuid", return_value=other):
+            # This user is now ``other``: the fallback dir of ``other`` belongs to the real user.
+            other_dir = os.path.join(self.tmp, "maxfcagent-%d" % other)
+            os.rename(self.dir, other_dir)
+            client = server.BridgeClient(os.path.join(other_dir, "bridge.json"))
+            result = server.run_tool(client, "inspect_document", {})
+        self.assertIs(result["isError"], True)
+        self.assertIn("its directory %s belongs to uid %d, not %d" % (other_dir, os.getuid(), other),
+                      result["content"][0]["text"])
+        self.assertEqual(self.bridge.requests, [])
+
+
+class CallTimeoutTests(Base):
+    def test_timeout_says_the_outcome_is_unknown_and_to_inspect_first(self):
+        self.bridge = FakeBridge(self.bridge_file).start()
+        self.bridge.delays["call"] = 2
+        server = load_server_module()
+        with mock.patch.object(server, "CALL_TIMEOUT", 0.5):
+            result = server.run_tool(server.BridgeClient(self.bridge_file), "call_command",
+                                     {"command": "partdesign.pad", "params": {}})
+        self.assertIs(result["isError"], True)
+        text = result["content"][0]["text"]
+        self.assertIn("did not answer within 0.5 s", text)
+        self.assertIn("The outcome of the command is unknown", text)
+        self.assertIn("Run inspect_document before retrying", text)
+        self.assertEqual(len(self.bridge.requests), 1, "sent once, never retried")
+
+
+class ConcurrencyTests(Base):
+    def test_ping_is_answered_while_a_tool_call_is_in_flight(self):
+        mcp = self.start()
+        self.bridge.delays["call"] = 3
+        mcp.send({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                  "params": {"name": "call_command", "arguments": {"command": "partdesign.pad", "params": {}}}})
+        time.sleep(0.3)  # the call is in flight
+        mcp.send({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        self.assertEqual(mcp.recv(timeout=1.5), {"jsonrpc": "2.0", "id": 2, "result": {}})
+        call = mcp.recv(timeout=20)
+        self.assertEqual(call["id"], 1)
+        self.assertFalse(call["result"].get("isError", False), call)
+        self.assertEqual(json.loads(self.result_text(call)), self.bridge.results["call"])
+
+    def test_calls_still_run_one_at_a_time_in_order(self):
+        mcp = self.start()
+        self.bridge.delays["call"] = 0.5
+        for rid in (1, 2):
+            mcp.send({"jsonrpc": "2.0", "id": rid, "method": "tools/call", "params": {
+                "name": "call_command", "arguments": {"command": "c%d" % rid, "params": {}}}})
+        self.assertEqual([mcp.recv()["id"], mcp.recv()["id"]], [1, 2])
+        self.assertEqual([r["params"]["tool"] for r in self.bridge.requests], ["c1", "c2"])
+
+
 class HeadlessTests(Base):
-    def test_headless_spawns_child_with_private_bridge_file_and_terminates_it(self):
+    def fake_freecadcmd(self, **env):
         log = os.path.join(self.tmp, "fake.log")
         fake_cmd = os.path.join(self.tmp, "FreeCADCmd")
         with open(fake_cmd, "w") as fh:
             fh.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, os.path.join(HERE, "fake_bridge.py")))
         os.chmod(fake_cmd, 0o700)
-        env = dict(os.environ, MAXFCAGENT_FAKE_LOG=log)
+        env = dict(os.environ, MAXFCAGENT_FAKE_LOG=log, **env)
         env.pop("MAXFCAGENT_BRIDGE_FILE", None)
+        return fake_cmd, env, log
+
+    def test_dead_child_is_reported_with_its_exit_code_on_every_call(self):
+        fake_cmd, env, log = self.fake_freecadcmd(MAXFCAGENT_FAKE_CRASH_AFTER="1")
+        self.mcp = mcp = McpProcess(env, ["--headless", fake_cmd])
+        self.assertFalse(mcp.call_tool("inspect_document", {}, timeout=60)["result"].get("isError", False))
+        with open(log) as fh:
+            pid = json.loads(fh.readline())["pid"]
+        deadline = time.time() + 10
+        while time.time() < deadline and not _exited(pid):
+            time.sleep(0.05)
+        for _ in range(2):
+            resp = mcp.call_tool("call_command", {"command": "partdesign.pad", "params": {}})
+            self.assertIs(resp["result"]["isError"], True)
+            text = self.result_text(resp)
+            self.assertIn("the headless FreeCAD exited with code 7", text)
+            self.assertNotIn("--headless", text)
+        with open(log) as fh:
+            requests = [json.loads(line) for line in fh if '"request"' in line]
+        self.assertEqual(len(requests), 1, "nothing was sent after the child died")
+
+    def test_child_that_cannot_start_leaves_no_private_dir(self):
+        tmpdir = os.path.join(self.tmp, "t")
+        os.mkdir(tmpdir)
+        env = dict(os.environ, TMPDIR=tmpdir)
+        env.pop("MAXFCAGENT_BRIDGE_FILE", None)
+        proc = subprocess.run([sys.executable, SERVER, "--headless", os.path.join(self.tmp, "missing-FreeCADCmd")],
+                              stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=30)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stdout, b"")
+        self.assertIn(b"cannot start headless FreeCAD", proc.stderr)
+        self.assertEqual(os.listdir(tmpdir), [], "the private bridge dir was removed")
+
+    def test_headless_spawns_child_with_private_bridge_file_and_terminates_it(self):
+        fake_cmd, env, log = self.fake_freecadcmd()
         self.mcp = mcp = McpProcess(env, ["--headless", fake_cmd])
         mcp.request("initialize", {"protocolVersion": "2025-06-18"})
         resp = mcp.call_tool("find_commands", {"query": "pad"}, timeout=60)
@@ -348,6 +481,15 @@ def _alive(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+def _exited(pid):
+    """True once ``pid`` is a zombie (its parent has not reaped it yet) or gone."""
+    try:
+        with open("/proc/%d/stat" % pid) as fh:
+            return fh.read().rsplit(")", 1)[1].split()[0] in ("Z", "X")
+    except FileNotFoundError:
+        return True
 
 
 if __name__ == "__main__":

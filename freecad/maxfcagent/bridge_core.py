@@ -6,13 +6,16 @@ Pure Python and FreeCAD-free, so host python can test it. The socket server live
 
 import hmac
 import json
+import re
 
 from .errors import EXECUTION_ERROR, ToolError
 
 UNAUTHORIZED = "unauthorized"
 BAD_REQUEST = "bad_request"
 UNKNOWN_METHOD = "unknown_method"
+TIMEOUT = "timeout"  # the bridge closed a connection whose output went unread too long
 DEFAULT_FIND_LIMIT = 10
+_TOKEN_FIELD = re.compile(rb'"token"\s*:\s*"([^"\\]{1,256})"')
 
 
 class BridgeProtocol:
@@ -22,8 +25,15 @@ class BridgeProtocol:
         self._token = token.encode("ascii")
         self.methods = methods
 
+    def has_token(self, data):
+        """True if ``data`` (the start of a request line, bytes) carries the right token as a string field."""
+        return any(hmac.compare_digest(m.group(1), self._token) for m in _TOKEN_FIELD.finditer(data))
+
     def handle_line(self, line):
-        """One request line (bytes or str) in, one response line (bytes, ending in newline) out."""
+        """One request line (bytes or str) in, one response line (bytes, ending in newline) out.
+
+        Nothing a request triggers escapes: failures become an error response line.
+        """
         rid, response = None, None
         try:
             req = json.loads(line.decode("utf-8") if isinstance(line, bytes) else line)
@@ -32,8 +42,14 @@ class BridgeProtocol:
         else:
             if isinstance(req, dict) and _valid_id(req.get("id")):
                 rid = req["id"]
-            response = self._handle(req)
-        return _line(dict({"id": rid}, **response))
+            try:
+                response = self._handle(req)
+            except (Exception, SystemExit) as exc:
+                response = _error(EXECUTION_ERROR, "the request failed: %s" % _describe(exc))
+        try:
+            return _line(dict({"id": rid}, **response))
+        except (ValueError, TypeError, RecursionError) as exc:  # not JSON: a set, a cycle, too deep, ...
+            return error_line(EXECUTION_ERROR, "the result cannot be encoded as JSON: %s" % _describe(exc), rid)
 
     def _handle(self, req):
         if not isinstance(req, dict):
@@ -56,8 +72,8 @@ class BridgeProtocol:
             return {"ok": True, "result": func(params)}
         except ToolError as exc:
             return {"ok": False, "error": exc.to_dict()}
-        except Exception as exc:
-            return _error(EXECUTION_ERROR, "%s failed: %s: %s" % (method, type(exc).__name__, exc))
+        except (Exception, SystemExit) as exc:
+            return _error(EXECUTION_ERROR, "%s failed: %s" % (method, _describe(exc)))
 
 
 def make_methods(registry, version):
@@ -98,7 +114,17 @@ def error_line(code, message, rid=None):
 
 
 def _line(response):
-    return (json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8")
+    try:
+        return (json.dumps(response, ensure_ascii=False) + "\n").encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate (JSON allows "\ud800"): send it escaped
+        return (json.dumps(response) + "\n").encode("ascii")
+
+
+def _describe(exc):
+    try:
+        return "%s: %s" % (type(exc).__name__, exc)
+    except Exception:  # its __str__ failed
+        return type(exc).__name__
 
 
 def _valid_id(rid):
