@@ -87,7 +87,7 @@ S10. Resources: "coordinen el uso de recursos para no matar la pc si lanzan vari
 | T2 Registry + executor + core tools, headless tests under FreeCADCmd | S3, S4, S7, S10 | worker | 8056536 |
 | T3 MCP stdio server (host python) + tests against a fake bridge | S3, S8 | worker | 083315e |
 | T4 Bridge (token file, Qt dispatch, headless mode) + GUI command + dev launcher + e2e MCP to headless FreeCAD test | S8, S10 | worker | ce6d837, 2886877, 73f57c2, d9e85d9 |
-| T5 Evaluation: reference-part checker, Claude Code runs for P1-P3, results report | S2, S9, S10 | inline/worker | |
+| T5 Evaluation: reference-part checker, Claude Code runs for P1-P3, results report | S2, S9, S10 | worker | e627ac3, a367aba, a7a878f |
 
 ## Log
 
@@ -124,5 +124,10 @@ L10: T4 done (ce6d837, 2886877, 73f57c2, d9e85d9). Parent re-ran the suites: hos
   - flock does not forward SIGTERM, so headless_serve uses PR_SET_PDEATHSIG (Linux-only).
   - The 90 s headless start timeout includes the time spent waiting for the lock.
   - A GUI or headless session holds the lock for its whole life.
+
+L11: T5 done (e627ac3, a367aba, a7a878f). Claude Code (claude-opus-5-5), with only our 4 MCP tools and built-in tools disabled, built P1, P2 and P3 on the first try: 11-14 calls, about 30-36 s and about USD 0.5 per part, with 1 recoverable invalid_params error.
+- The parent re-ran the FreeCAD suite (`ran=67 ... OK`) and the checker on the three saved parts: all pass.
+- The deterministic half of S2 is met. The human visual review of `.eval/P*/part.FCStd` is still pending.
+- Fixes suggested for Phase 1, in docs/phase0-eval.md: point-on-object constraint; a clearer error for pos "edge"; polar and linear patterns; a screenshot path for eval; hole-position checks.
 
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
