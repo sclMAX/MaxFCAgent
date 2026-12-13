@@ -108,3 +108,5 @@ L5: T3b landed as 206e45c and hardens the P4 checker:
 
 Accepted the new `describe` check in the P4 verdict. Worker RED: 4F+18E. GREEN: FreeCAD ran=183 OK. Host 127: the one failure is now identified as test_e2e_headless.test_pad_a_sketch_over_mcp, whose bridge file did not appear within 90 s while it waited for the shared lock; it passed on rerun. Review assess: not due.
 Follow-up: make the e2e bridge wait tolerate lock contention.
+
+L6: T4 eval: P4 passed 3/3 (runs P4-20261213-094437, -105605 and -105644). Each run made 12 tool calls with 1 harmless error: bad_reference from inspect_document before document.create. Wall time was 31-62 s and each run cost about USD 0.57. Every run used the T2 standalone sketch and batched the four miters. Two earlier attempts hit the Claude 5-hour quota before reaching the model and were moved to .eval/invalid/. The report is docs/phase2-eval.md. The exit criterion is met by the checker; the user's visual acceptance is pending.
