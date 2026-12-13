@@ -91,6 +91,8 @@ jobs:
       # tools/freecadcmd-locked and the extracted freecadcmd. They skip only when the binary is missing,
       # so any skip fails the job.
       - name: Run the host suite against FreeCAD
+        # Explicit bash adds -o pipefail, so a failing unittest is not masked by tee.
+        shell: bash
         run: |
           python3 -m unittest discover -s tests/host -v 2>&1 | tee "$RUNNER_TEMP/host.log"
           if grep -q "skipped" "$RUNNER_TEMP/host.log"; then
