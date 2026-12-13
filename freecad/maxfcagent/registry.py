@@ -8,7 +8,7 @@ JSON-ready dict or raises ``ToolError`` with an S8 error code.
 
 import re
 
-from . import schema
+from . import context, schema
 from .errors import EXECUTION_ERROR, INVALID_PARAMS, UNKNOWN_TOOL, ToolError, closest
 
 __all__ = ["Registry", "Tool", "ToolError"]
@@ -79,7 +79,25 @@ class Registry:
         return [item[3].describe() for item in ranked[: max(limit, 0)]]
 
     def call(self, tool_id, params=None):
-        """Validate ``params`` against the tool schema, then run the tool."""
+        """Validate ``params`` against the tool schema, then run the tool.
+
+        Document changes made during the call are the registry's, never user changes (S10).
+        """
+        tool, params = self.resolve(tool_id, params)
+        with context.registry_call():
+            try:
+                if tool.mutating:
+                    from . import executor
+
+                    return executor.run_mutating(tool.id, tool.func, params)
+                return tool.func(params)
+            except ToolError:
+                raise
+            except Exception as exc:
+                raise failure(tool.id, exc) from exc
+
+    def resolve(self, tool_id, params=None):
+        """``(tool, params)`` once ``tool_id`` exists and ``params`` match its schema; runs nothing."""
         tool = self._tools.get(tool_id)
         if tool is None:
             near = closest(tool_id, self._tools)
@@ -93,16 +111,12 @@ class Registry:
         errors = schema.validate(tool.input, params)
         if errors:
             raise ToolError(INVALID_PARAMS, "; ".join(e["message"] for e in errors), {"errors": errors})
-        try:
-            if tool.mutating:
-                from . import executor
+        return tool, params
 
-                return executor.run_mutating(tool.id, tool.func, params)
-            return tool.func(params)
-        except ToolError:
-            raise
-        except Exception as exc:
-            raise ToolError(EXECUTION_ERROR, "%s failed: %s: %s" % (tool.id, type(exc).__name__, exc)) from exc
+
+def failure(tool_id, exc):
+    """The ``execution_error`` for an unexpected exception raised by a tool."""
+    return ToolError(EXECUTION_ERROR, "%s failed: %s: %s" % (tool_id, type(exc).__name__, exc))
 
 
 def _stem(token):

@@ -5,7 +5,7 @@ import os
 
 import FreeCAD as App
 
-from .. import executor, fmt, refs
+from .. import context, executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 
 DOCUMENT_PARAM = {"type": "string", "description": "Document name or label; default: the active document."}
@@ -27,6 +27,7 @@ def inspect(params):
         "label": doc.Label,
         "file": doc.FileName,
         "objects": [_node(o) for o in roots],
+        **context.report(doc),
     }
 
 
@@ -92,6 +93,7 @@ def undo(params):
         "undo_count": doc.UndoCount,
         "redo_count": doc.RedoCount,
         "verification": executor.verify(doc),
+        **context.report(doc),
     }
 
 
