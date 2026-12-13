@@ -167,3 +167,5 @@ Worker RED per item. GREEN: FreeCAD 184 OK, host 147 OK, e2e OK. Review (resilie
 - a failed "locked" write is reported as an exit "while waiting" (R3-002);
 - the "waiting" write is unchecked (R3-003);
 - LOCK_WAIT_TIMEOUT is kept equal to the wrapper's 1800 only by a comment (R3-004).
+
+L12: The user opened P4-20261213-105644 with `freecad-dev.py --mod ../MaxProFrame` and accepted it: "El marco esta ok". The S1 exit criterion is met: the strict checker passed 3/3 and the user accepted the part visually. MaxProFrame's view-provider fix for headless-made files (its T7) remains its own follow-up.
