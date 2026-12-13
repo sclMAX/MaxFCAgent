@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""Run the FreeCAD-side test suite headless.
+
+Usage (S10 resource rule):
+    flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 \
+        .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py
+"""
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+
+
+def _expose_package():
+    if ROOT not in sys.path:
+        sys.path.insert(0, ROOT)
+    # FreeCAD imports its ``freecad`` namespace package at startup, so its
+    # __path__ was computed before the repo root was on sys.path.
+    import freecad
+
+    pkg_dir = os.path.join(ROOT, "freecad")
+    if pkg_dir not in freecad.__path__:
+        freecad.__path__.insert(0, pkg_dir)
+
+
+def main():
+    _expose_package()
+    suite = unittest.defaultTestLoader.discover(HERE, pattern="test_*.py", top_level_dir=HERE)
+    result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
+    print(
+        "MAXFCAGENT TESTS: ran=%d failures=%d errors=%d skipped=%d -> %s"
+        % (
+            result.testsRun,
+            len(result.failures),
+            len(result.errors),
+            len(result.skipped),
+            "OK" if result.wasSuccessful() else "FAILED",
+        )
+    )
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # FreeCADCmd drops buffered output on sys.exit; flush, then leave hard.
+    os._exit(0 if result.wasSuccessful() and result.testsRun else 1)
+
+
+main()

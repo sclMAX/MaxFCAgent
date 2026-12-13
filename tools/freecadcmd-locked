@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run the extracted FreeCADCmd 26.3 under the shared FreeCAD lock (S10): one lock for every agent
+# session, held for the whole command, at lower CPU priority.
+#   tools/freecadcmd-locked tests/freecad/run_tests.py
+#   python3 mcp/maxfcagent_mcp.py --headless tools/freecadcmd-locked
+REPO="$(cd "$(dirname "$0")/.." && pwd)"
+exec flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 \
+    "$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd" "$@"

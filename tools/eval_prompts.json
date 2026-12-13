@@ -1,0 +1,8 @@
+{
+  "template": "{description} Dimensions in mm.\n\nBuild it in FreeCAD using the maxfcagent tools. Verify your result with inspect_document. When done, save the document to {path}.",
+  "parts": {
+    "P1": "Mounting plate: 100x60x8; four Ø6 through holes centred 10 from both edges at each corner; vertical corner edges filleted R5.",
+    "P2": "L-bracket: L profile with legs 50 (vertical) and 40 (horizontal), thickness 5, extruded 80; one Ø8 through hole centred on each leg face (at mid-length, centred on the leg); inner bend edge filleted R3.",
+    "P3": "Flanged bushing: flange Ø60x8; hub Ø30, 25 tall on top of the flange; Ø16 bore through everything; four Ø6 holes on a Ø45 bolt circle through the flange."
+  }
+}
