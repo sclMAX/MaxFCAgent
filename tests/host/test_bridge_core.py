@@ -3,12 +3,15 @@
 import json
 import os
 import sys
+import types
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
+from freecad.maxfcagent import bridge_core  # noqa: E402
 from freecad.maxfcagent.bridge_core import BridgeProtocol, make_methods  # noqa: E402
 from freecad.maxfcagent.errors import ToolError  # noqa: E402
 
@@ -175,10 +178,10 @@ class NothingEscapesTest(unittest.TestCase):
     def setUp(self):
         circular = {}
         circular["self"] = circular
-        nested = []
-        for _ in range(100000):
-            nested = [nested]
-        results = {"set": {"value": {1, 2}}, "circular": circular, "deep": {"value": nested}}
+        # Whether a given nesting depth overflows the encoder depends on the interpreter and its C stack
+        # (it encodes fine on some CI runners), so "deep" forces the RecursionError the encoder raises.
+        self.too_deep = object()
+        results = {"set": {"value": {1, 2}}, "circular": circular, "deep": {"value": self.too_deep}}
         self.calls = []
 
         def method(name):
@@ -198,7 +201,16 @@ class NothingEscapesTest(unittest.TestCase):
         self.proto = BridgeProtocol(TOKEN, dict({n: method(n) for n in names}, ping=lambda p: {"version": "9"}))
 
     def send(self, method, rid=5):
-        out = self.proto.handle_line(json.dumps({"id": rid, "token": TOKEN, "method": method, "params": {}}))
+        line = json.dumps({"id": rid, "token": TOKEN, "method": method, "params": {}})
+        too_deep = self.too_deep
+
+        def dumps(obj, *args, **kwargs):
+            if isinstance(obj, dict) and obj.get("result") == {"value": too_deep}:
+                raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
+            return json.dumps(obj, *args, **kwargs)
+
+        with mock.patch.object(bridge_core, "json", types.SimpleNamespace(dumps=dumps, loads=json.loads)):
+            out = self.proto.handle_line(line)
         self.assertTrue(out.endswith(b"\n"))
         self.assertEqual(out.count(b"\n"), 1)
         return json.loads(out.decode("utf-8"))
