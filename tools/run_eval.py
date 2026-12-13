@@ -31,7 +31,7 @@ LOCK = lock_path(os.environ)
 LOCK_BUSY = 75  # flock -E: exit code when the lock is held by someone else
 LOCKED = os.path.join(REPO, "tools", "freecadcmd-locked")
 CLAUDE_TIMEOUT = 1500
-PARTS = ("P1", "P2", "P3")
+PARTS = ("P1", "P2", "P3", "P4")
 
 
 def our_freecad_processes():

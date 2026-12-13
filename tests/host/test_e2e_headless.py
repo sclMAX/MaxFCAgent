@@ -20,8 +20,9 @@ sys.path.insert(0, HERE)
 
 from test_mcp_server import McpProcess  # noqa: E402
 
-# The first tool call waits for the headless FreeCAD (and for the shared lock, S10).
-FIRST_CALL_TIMEOUT = 300
+# The first tool call waits for the shared lock (S10; up to freecadcmd-locked's flock -w 1800), then for the
+# headless FreeCAD. The server reports a dead launcher or a FreeCAD that never writes its bridge file at once (S9).
+FIRST_CALL_TIMEOUT = 1800 + 120
 CALL_TIMEOUT = 120
 WIDTH, HEIGHT, LENGTH = 30.0, 20.0, 7.0
 

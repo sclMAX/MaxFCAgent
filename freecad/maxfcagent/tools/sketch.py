@@ -12,6 +12,12 @@ from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
 
 PLANES = {"XY": "XY_Plane", "XZ": "XZ_Plane", "YZ": "YZ_Plane"}
+# Rotations of the body origin planes on FreeCAD 26.3, so a standalone sketch has the same axes (XZ normal: -Y).
+PLANE_ROTATIONS = {
+    "XY": App.Rotation(),
+    "XZ": App.Rotation(App.Vector(1, 0, 0), 90),
+    "YZ": App.Rotation(App.Vector(1, 1, 1), 120),
+}
 POSITIONS = {"edge": 0, "start": 1, "end": 2, "center": 3}
 
 GEOMETRY_FIELDS = {
@@ -230,17 +236,38 @@ def _support(doc, params):
     return owner, plane, ""
 
 
+def _check_standalone(params):
+    if "body" in params:
+        raise _invalid("params.body", "a standalone sketch is not in a body; leave body out, or standalone")
+    if "face" in params:
+        raise _invalid(
+            "params.face", "a standalone sketch goes on an origin plane, not a face; leave face out, or standalone"
+        )
+    if "plane" not in params:
+        raise _invalid("params.plane", "is required with standalone: XY, XZ or YZ")
+
+
 def create(params):
     doc = refs.find_document(params.get("document"))
-    owner, support, sub = _support(doc, params)
+    standalone = params.get("standalone", False)
+    if standalone:
+        _check_standalone(params)
+        owner = None
+    else:
+        owner, support, sub = _support(doc, params)
     geometry, geometry_map, constraints = build_geometry(params["geometry"])
     constraints += build_constraints(params.get("constraints", []), geometry)
 
-    sketch = owner.newObject("Sketcher::SketchObject", "Sketch")
-    sketch.AttachmentSupport = (support, [sub])
-    sketch.MapMode = "FlatFace"
-    if "offset" in params:
-        sketch.AttachmentOffset = App.Placement(App.Vector(0, 0, params["offset"]), App.Rotation())
+    if standalone:
+        sketch = doc.addObject("Sketcher::SketchObject", "Sketch")
+        rotation = PLANE_ROTATIONS[params["plane"]]
+        sketch.Placement = App.Placement(rotation.multVec(App.Vector(0, 0, params.get("offset", 0))), rotation)
+    else:
+        sketch = owner.newObject("Sketcher::SketchObject", "Sketch")
+        sketch.AttachmentSupport = (support, [sub])
+        sketch.MapMode = "FlatFace"
+        if "offset" in params:
+            sketch.AttachmentOffset = App.Placement(App.Vector(0, 0, params["offset"]), App.Rotation())
     if geometry:
         sketch.addGeometry(geometry, False)
     if constraints:
@@ -249,7 +276,7 @@ def create(params):
     return {
         "name": sketch.Name,
         "label": sketch.Label,
-        "body": owner.Name,
+        "body": None if owner is None else owner.Name,
         "geometry_map": geometry_map,
         "constraint_map": [source for _, source in constraints],
         "axes": {
@@ -272,7 +299,16 @@ INPUT = {
     "properties": {
         "document": DOCUMENT_PARAM,
         "body": {"type": "string", "description": "Body name or label; default: the only body, or the face's body."},
-        "plane": {"type": "string", "enum": list(PLANES), "description": "Body origin plane."},
+        "plane": {
+            "type": "string",
+            "enum": list(PLANES),
+            "description": "Body origin plane; with standalone, the document origin plane.",
+        },
+        "standalone": {
+            "type": "boolean",
+            "description": "Create the sketch at document level, outside any body, on plane (e.g. a frame path); "
+            "not with body or face.",
+        },
         "face": {
             "type": "object",
             "additionalProperties": False,
@@ -336,7 +372,9 @@ DOC = (
     "or axis geo2; pos2 is edge or left out, e.g. a circle center on the X axis: geo1 0, pos1 center, geo2 -1), "
     "fix (block a whole geometry) and lock (hold a point where it is). An arc needs different start and end "
     "angles less than 360 degrees apart. The result maps sketch geometry and constraint indices to the request "
-    "and gives the sketch axes in body coordinates."
+    "and gives the sketch axes in body coordinates. With standalone: true the sketch is at document level, outside "
+    "any body (e.g. a path for frame profiles), on the XY/XZ/YZ origin plane with the same axes as a body plane; "
+    "it needs plane and takes no body or face; its axes are global and its body is null."
 )
 
 

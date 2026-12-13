@@ -119,6 +119,25 @@ class CheckerTest(unittest.TestCase):
         self.assertIs(verdict["pass"], False)
 
 
+class PromptTest(unittest.TestCase):
+    def test_every_part_has_a_prompt_and_p4_is_one(self):
+        with open(os.path.join(REPO, "tools", "eval_prompts.json"), encoding="utf-8") as fh:
+            prompts = json.load(fh)
+        self.assertEqual(sorted(prompts["parts"]), list(load().PARTS))
+        self.assertIn("P4", prompts["parts"])
+
+    def test_p4_prompt_is_the_frame_in_plain_language_with_the_shared_template(self):
+        prompt = load().prompt_for("P4", "/runs/P4-x")
+        with open(os.path.join(REPO, "tools", "eval_prompts.json"), encoding="utf-8") as fh:
+            description = json.load(fh)["parts"]["P4"]
+        self.assertTrue(prompt.startswith(description + " Dimensions in mm."), prompt)
+        self.assertIn("save the document to /runs/P4-x/part.FCStd.", prompt)
+        for words in ("600", "400", "40x40x3", "45°", "mitered", "bill of materials", "cut list"):
+            self.assertIn(words, description)
+        for tool_name in ("maxproframe", "make_", "end_miter", "bom", "sketch"):
+            self.assertNotIn(tool_name, description.lower())
+
+
 class RunWritesSummaryTest(unittest.TestCase):
     """run() writes summary.json whatever the checker does; Claude, the lock and FreeCAD are faked."""
 
@@ -173,6 +192,14 @@ class RunWritesSummaryTest(unittest.TestCase):
     def test_summary_on_malformed_verdict(self):
         summary, _, _ = self.run_eval(lambda: self.eval.run("P1"), return_value=completed('{"part": "P1", "pass"\n', 1))
         self.assertRecorded(summary, "malformed verdict", 1)
+
+    def test_main_accepts_p4_and_checks_it_as_p4(self):
+        with mock.patch("sys.argv", ["run_eval.py", "P4"]):
+            summary, code, _ = self.run_eval(self.eval.main, return_value=completed(
+                json.dumps(dict(GOOD_VERDICT, part="P4")) + "\n"))
+        self.assertEqual(code, 0)
+        self.assertEqual(summary["part"], "P4")
+        self.assertIs(summary["verdict"]["pass"], True)
 
     def test_main_reports_the_checker_failure_and_exits_1(self):
         with mock.patch("sys.argv", ["run_eval.py", "P1"]):

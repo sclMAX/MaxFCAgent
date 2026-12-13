@@ -15,17 +15,20 @@ import os
 import shutil
 import sys
 import tempfile
+import types
+import unittest
 from unittest import mock
 
 import FreeCAD as App
 
+import _frame_support as frame
 from _support import DocTestCase
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECKER = os.path.join(ROOT, "tools", "check_part.py")
 
 
-USAGE = "usage: freecadcmd tools/check_part.py <P1|P2|P3> <file.FCStd>\n"
+USAGE = "usage: freecadcmd tools/check_part.py <P1|P2|P3|P4> <file.FCStd>\n"
 P1_HOLES = ((10, 10), (90, 10), (10, 50), (90, 50))
 # Ø8 holes centred on each leg's full outside length (phase 0 L13): 20 of 40 on the horizontal leg,
 # 25 of 50 on the vertical one, both at mid-length (40 of 80). The pad runs along -Y, so y=-40.
@@ -64,7 +67,9 @@ def polygon(points):
     ]
 
 
-class CheckPartTest(DocTestCase):
+class CheckerCase(DocTestCase):
+    """Build through the registry, save to a temp .FCStd, close, and check the file."""
+
     def setUp(self):
         super().setUp()
         self.checker = load_checker()
@@ -91,6 +96,11 @@ class CheckPartTest(DocTestCase):
     def failing(self, verdict):
         return sorted(c["name"] for c in verdict["checks"] if not c["pass"])
 
+    def by_name(self, verdict, name):
+        return [c for c in verdict["checks"] if c["name"] == name][0]
+
+
+class CheckPartTest(CheckerCase):
     def edges_of_tip(self, body, keep):
         topo = self.call("shape.topology", {"object": body})
         return [e["name"] for e in topo["edges"] if e["curve"] == "Line" and keep(e["start"], e["end"])]
@@ -302,3 +312,300 @@ class CheckPartTest(DocTestCase):
         self.assertEqual(code, 0)
         verdict = json.loads(out)
         self.assertEqual((verdict["part"], verdict["pass"]), ("P1", True))
+
+
+FRAME_CHECKS = ["file", "maxproframe", "describe", "pieces", "miters", "lengths", "bom", "cut_list"]
+FRAME_LENGTHS = [440.0, 440.0, 640.0, 640.0]
+# The column titles create_bom writes (MaxProFrame freecad/maxproframe/create_bom.py, make_bom and make_cut_list).
+BOM_TITLES = ["Parent", "ID", "Family", "SizeName", "Length", "CutAngle1", "CutAngle2", "Ends", "Drill/Cutout",
+              "Quantity", "Material", "ApproxWeight", "Price/U", "Name"]
+CUT_LIST_TITLES = ["Material", "Stock", "CutPart ID", "Length", "CutAngle1", "CutAngle2", "Ends", "Quantity"]
+MITER = [{"type": "miter", "angle": 45.0}]
+
+
+def add_sheet(doc, name, rows):
+    """A Spreadsheet::Sheet ``name`` holding ``rows`` (rows[0] is row 1, rows[r][0] column A; "" leaves a cell empty)."""
+    sheet = doc.addObject("Spreadsheet::Sheet", name)
+    for r, row in enumerate(rows):
+        for c, text in enumerate(row):
+            if text != "":
+                sheet.set("%s%d" % (chr(ord("A") + c), r + 1), text)
+    return sheet
+
+
+def add_bom(doc, pieces, name="BOM"):
+    """A BOM laid out as create_bom writes it: one row per (length, quantity) of ``pieces``, then a legend row."""
+    rows = [["Profiles"], BOM_TITLES]
+    for index, (length, quantity) in enumerate(pieces):
+        rows.append(["Frame", "", "Square Hollow", "40x3.0", length, "'45,0", "'45,0", "'/\\", "", quantity, "",
+                     "", "", "Piece%d" % index])
+    rows += [[], ["Legend"], ["'+", "Compound cut"]]
+    return add_sheet(doc, name, rows)
+
+
+def add_cut_list(doc, pieces, name="CutList"):
+    """A cut list laid out as create_bom writes it: a bar title on the first piece row, then stock statistics."""
+    rows = [CUT_LIST_TITLES]
+    for index, (length, quantity) in enumerate(pieces):
+        rows.append(["Steel / used = 2160,0, left = 3840,0" if index == 0 else "", "0", "", length, "'45,0", "'45,0",
+                     "'/\\", quantity])
+    rows += [[], ["Stock statistics", "Length Used", "Stock Used", "Stock Count"], ["Steel", "2160", "6000", "1"]]
+    return add_sheet(doc, name, rows)
+
+
+def piece(name, length=640.0, ends=None, unresolved=()):
+    """A describe dict of a frame piece: a miter of 45° at both ends unless ``ends`` says otherwise."""
+    return {"name": name, "label": name, "length": length, "derived": [],
+            "ends": ends if ends is not None else {"A": MITER, "B": MITER},
+            "unresolved_treatments": list(unresolved)}
+
+
+class FrameWithoutMaxProFrameTest(CheckerCase):
+    """P4 needs MaxProFrame's describe hook: without it the verdict fails and says so (CI has no MaxProFrame)."""
+
+    def test_the_checker_and_the_fixtures_name_the_same_adapter(self):
+        self.assertEqual(self.checker.FRAME_ADAPTER, frame.ADAPTER)
+
+    def test_p4_without_maxproframe_fails_and_says_so(self):
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        path = self.save_and_close()
+        with mock.patch.dict(sys.modules, {self.checker.FRAME_ADAPTER: None}):
+            verdict = self.check("P4", path)
+        self.assertFalse(verdict["pass"])
+        self.assertEqual([c["name"] for c in verdict["checks"]], ["file", "maxproframe"])
+        self.assertEqual(self.failing(verdict), ["maxproframe"])
+        actual = self.by_name(verdict, "maxproframe")["actual"]
+        self.assertTrue(actual.startswith("MaxProFrame cannot be imported: ModuleNotFoundError: "), actual)
+
+
+class FrameHelpersTest(CheckerCase):
+    """The P4 helpers on describe dicts and real sheets: no MaxProFrame needed, so they run in CI."""
+
+    def miters(self, ends=None, unresolved=()):
+        return self.checker._miter_problems(piece("P", ends=ends, unresolved=unresolved), 45.0)
+
+    def test_miter_problems_of_a_good_piece_is_empty(self):
+        self.assertEqual(self.miters(), [])
+
+    def test_miter_problems_name_a_butt_end(self):
+        self.assertEqual(self.miters({"A": [], "B": MITER}), ["P: end A has no treatment; expected one miter of 45.0°"])
+
+    def test_miter_problems_name_a_wrong_angle(self):
+        self.assertEqual(self.miters({"A": MITER, "B": [{"type": "miter", "angle": 30.0}]}),
+                         ["P: end B has miter 30°; expected one miter of 45.0°"])
+
+    def test_miter_problems_name_a_missing_angle(self):
+        for treatment in ({"type": "miter", "angle": None}, {"type": "miter"}):
+            with self.subTest(treatment=treatment):
+                self.assertEqual(self.miters({"A": [treatment], "B": MITER}),
+                                 ["P: end A has miter without angle; expected one miter of 45.0°"])
+
+    def test_miter_problems_name_an_unresolved_treatment(self):
+        unresolved = [{"type": "notch", "reason": "the tool is gone"}]
+        self.assertEqual(self.miters(unresolved=unresolved), ["P: unresolved notch: the tool is gone"])
+
+    def test_miter_problems_name_missing_ends_and_unresolved_lists(self):
+        junk = {"name": "P", "length": 640.0, "derived": []}
+        self.assertEqual(self.checker._miter_problems(junk, 45.0), [
+            "P: describe gave no list of treatments for end A",
+            "P: describe gave no list of treatments for end B",
+            "P: describe gave no list of unresolved_treatments",
+        ])
+
+    def test_number_reads_a_decimal_comma_and_a_leading_quote(self):
+        for text, number in (("640,5", 640.5), ("'45,0", 45.0), ("440", 440.0), ("abc", None), ("", None),
+                             ("nan", None), ("inf", None)):
+            with self.subTest(text=text):
+                self.assertEqual(self.checker._number(text), number)
+
+    def test_sheet_lengths_count_each_row_quantity_times(self):
+        bom = add_bom(self.doc, [("640", "2"), ("440,0", "1"), ("440", "1")])
+        cut_list = add_cut_list(self.doc, [("640", "2"), ("440", "2")])
+        self.doc.recompute()
+        self.assertEqual(self.checker._sheet_lengths(bom, self.checker.BOM_LAYOUT), (FRAME_LENGTHS, []))
+        self.assertEqual(self.checker._sheet_lengths(cut_list, self.checker.CUT_LIST_LAYOUT), (FRAME_LENGTHS, []))
+
+    def test_sheet_lengths_report_a_bad_quantity(self):
+        # The bad row is the second piece row: row 4 of the BOM (two title rows), row 3 of the cut list (one).
+        for add, layout, row in ((add_bom, self.checker.BOM_LAYOUT, 4),
+                                 (add_cut_list, self.checker.CUT_LIST_LAYOUT, 3)):
+            for quantity in ("", "0", "-1", "two", "1.5"):
+                with self.subTest(sheet=add.__name__, quantity=quantity):
+                    sheet = add(self.doc, [("640", "3"), ("440", quantity)], name="Sheet")
+                    self.doc.recompute()
+                    self.assertEqual(self.checker._sheet_lengths(sheet, layout), (
+                        [640.0, 640.0, 640.0],
+                        ["%s row %d: Quantity %r is not a whole number of at least 1" % (sheet.Label, row, quantity)],
+                    ))
+                    self.doc.removeObject(sheet.Name)
+
+    def test_cut_list_lengths_ignore_rows_left_of_the_angles(self):
+        # Stock statistics fill A:D (a count under Length), the legend A:B, separators nothing: not piece rows.
+        rows = [CUT_LIST_TITLES, ["Steel / used = 640,0, left = 5360,0", "0", "", "640", "'45,0", "'45,0", "", "1"],
+                [], ["Stock statistics", "Length Used", "Stock Used", "Stock Count"], ["Steel", "640", "6000", "1"],
+                [], ["Legend"], ["'+", "Compound cut"]]
+        sheet = add_sheet(self.doc, "CutList", rows)
+        self.doc.recompute()
+        self.assertEqual(self.checker._sheet_lengths(sheet, self.checker.CUT_LIST_LAYOUT), ([640.0], []))
+
+    def test_sheet_lengths_report_a_bad_length(self):
+        cut_list = add_cut_list(self.doc, [("640", "2"), ("x440", "2")])
+        self.doc.recompute()
+        self.assertEqual(self.checker._sheet_lengths(cut_list, self.checker.CUT_LIST_LAYOUT), (
+            [640.0, 640.0], ["CutList row 3: Length 'x440' is not a number"]))
+
+    def test_sheet_lengths_ignore_an_unrelated_sheet(self):
+        titles = ["Part", "Stock", "Width", "Size", "Weight", "Angle", "Note", "Count", "Owner", "Price", "Grade",
+                  "Finish", "Supplier", "Code"]
+        rows = [titles[:8], titles, ["a", "b", "c", "640", "640", "f", "g", "1", "i", "1", "k", "l", "m", "n"]]
+        sheet = add_sheet(self.doc, "Notes", rows)
+        self.doc.recompute()
+        for layout in (self.checker.BOM_LAYOUT, self.checker.CUT_LIST_LAYOUT):
+            with self.subTest(layout=layout):
+                self.assertIsNone(self.checker._sheet_lengths(sheet, layout))
+
+
+class FrameWithFakeDescribeTest(CheckerCase):
+    """P4 end to end on a saved file, with a fake MaxProFrame adapter: four pieces, their sheets, odd objects."""
+
+    def frame(self, bom=True, cut_list=True, lengths=(640.0, 440.0, 640.0, 440.0), sheet_lengths=None, odd=None):
+        """The saved file and the fake describe: Piece0..3 of ``lengths``, "Odd" described by ``odd`` if given."""
+        described = {"Piece%d" % i: piece("Piece%d" % i, length) for i, length in enumerate(lengths)}
+        for name in described:
+            self.doc.addObject("Part::Box", name)
+        rows = [("%g" % length, "1") for length in (sheet_lengths or lengths)]
+        if bom:
+            add_bom(self.doc, rows)
+        if cut_list:
+            add_cut_list(self.doc, rows)
+        if odd is not None:
+            self.doc.addObject("Part::Box", "Odd")
+        self.doc.recompute()
+        path = self.save_and_close()
+
+        def describe(obj, sub=None, *, doc=None):
+            if obj.Name == "Odd":
+                return odd(obj)
+            return described.get(obj.Name, {"name": obj.Name, "label": obj.Label})
+
+        return path, types.SimpleNamespace(describe=describe)
+
+    def check_with(self, path, adapter):
+        with mock.patch.dict(sys.modules, {self.checker.FRAME_ADAPTER: adapter}):
+            return self.check("P4", path)
+
+    def test_a_good_frame_passes(self):
+        verdict = self.check_with(*self.frame())
+        self.assertEqual(self.failing(verdict), [])
+        self.assertEqual([c["name"] for c in verdict["checks"]], FRAME_CHECKS)
+        self.assertEqual(self.by_name(verdict, "bom")["actual"], {"BOM": FRAME_LENGTHS})
+        self.assertEqual(self.by_name(verdict, "cut_list")["actual"], {"CutList": FRAME_LENGTHS})
+
+    def test_without_a_bom_sheet_the_bom_check_fails_and_says_so(self):
+        verdict = self.check_with(*self.frame(bom=False))
+        self.assertEqual(self.failing(verdict), ["bom"])
+        self.assertEqual(self.by_name(verdict, "bom")["actual"], "no bom sheet")
+
+    def test_without_a_cut_list_sheet_the_cut_list_check_fails_and_says_so(self):
+        verdict = self.check_with(*self.frame(cut_list=False))
+        self.assertEqual(self.failing(verdict), ["cut_list"])
+        self.assertEqual(self.by_name(verdict, "cut_list")["actual"], "no cut-list sheet")
+
+    def test_sheets_whose_lengths_differ_from_the_pieces_fail(self):
+        verdict = self.check_with(*self.frame(sheet_lengths=(640.0, 440.0, 650.0, 440.0)))
+        self.assertEqual(self.failing(verdict), ["bom", "cut_list"])
+        bom = self.by_name(verdict, "bom")
+        self.assertEqual((bom["expected"], bom["actual"]), (FRAME_LENGTHS, {"BOM": [440.0, 440.0, 640.0, 650.0]}))
+
+    def test_a_describe_that_raises_is_a_failing_check(self):
+        def odd(obj):
+            raise RuntimeError("boom")
+
+        verdict = self.check_with(*self.frame(odd=odd))
+        self.assertEqual(self.failing(verdict), ["describe"])
+        self.assertEqual(self.by_name(verdict, "describe")["actual"], ["Odd: describe raised RuntimeError: boom"])
+        self.assertEqual(self.by_name(verdict, "pieces")["actual"], 4)
+
+    def test_a_describe_that_returns_a_non_dict_is_a_failing_check(self):
+        verdict = self.check_with(*self.frame(odd=lambda obj: 42))
+        self.assertEqual(self.failing(verdict), ["describe"])
+        self.assertEqual(self.by_name(verdict, "describe")["actual"], ["Odd: describe returned int, not a dict"])
+
+    def test_a_describe_with_a_length_but_no_derived_is_a_failing_check(self):
+        verdict = self.check_with(*self.frame(odd=lambda obj: {"name": "Odd", "length": 640.0}))
+        self.assertEqual(self.failing(verdict), ["describe"])
+        self.assertEqual(self.by_name(verdict, "describe")["actual"],
+                         ["Odd: describe gave a length but no list of derived"])
+
+    def test_a_piece_whose_length_is_not_a_number_fails_and_says_so(self):
+        verdict = self.check_with(*self.frame(lengths=(640.0, 440.0, 640.0), sheet_lengths=FRAME_LENGTHS,
+                                              odd=lambda obj: piece("Odd", "long")))
+        self.assertEqual(self.failing(verdict), ["bom", "cut_list", "describe", "lengths"])
+        self.assertEqual(self.by_name(verdict, "describe")["actual"],
+                         ["Odd: describe gave the length 'long', not a number"])
+        self.assertEqual(self.by_name(verdict, "lengths")["actual"], [440.0, 640.0, 640.0, None])
+
+    def test_a_piece_without_ends_fails_the_miter_check(self):
+        verdict = self.check_with(*self.frame(lengths=(640.0, 440.0, 640.0), sheet_lengths=FRAME_LENGTHS,
+                                              odd=lambda obj: {"name": "Odd", "length": 440.0, "derived": []}))
+        self.assertEqual(self.failing(verdict), ["miters"])
+        self.assertEqual(self.by_name(verdict, "miters")["actual"], [
+            "Odd: describe gave no list of treatments for end A",
+            "Odd: describe gave no list of treatments for end B",
+            "Odd: describe gave no list of unresolved_treatments",
+        ])
+
+    def test_an_unexpected_error_is_a_failing_check_naming_the_object(self):
+        class Ends(dict):
+            def get(self, *args):
+                raise RuntimeError("broken ends")
+
+        def odd(obj):
+            return dict(piece("Odd", 440.0), ends=Ends())
+
+        verdict = self.check_with(*self.frame(lengths=(640.0, 440.0, 640.0), sheet_lengths=FRAME_LENGTHS, odd=odd))
+        self.assertFalse(verdict["pass"])
+        self.assertIn("frame", self.failing(verdict))
+        self.assertEqual(self.by_name(verdict, "frame")["actual"], "Odd: RuntimeError: broken ends")
+
+
+@unittest.skipIf(frame.MISSING, frame.MISSING)
+class FrameCheckTest(CheckerCase):
+    """P4: the worked example's frame, built through the registry as the agent builds it."""
+
+    def build_frame(self, height=400, square=()):
+        """The frame on a 600 x ``height`` path; the profiles in ``square`` keep square ends; BOM and cut list."""
+        self.call("batch", frame.path_block(height=height))
+        corners = [corner for corner in frame.CORNERS if corner[0] not in square]
+        pieces = [name if name in square else name + "_Mt" for name, _before, _after in frame.CORNERS]
+        bom = {"command": "maxproframe.make_bom", "params": {"objects": pieces, "cut_list": True}}
+        self.call("batch", {"steps": [frame.PROFILE_STEP] + [frame.miter_step(*c) for c in corners] + [bom]})
+        return self.save_and_close()
+
+    def test_good_frame_passes(self):
+        verdict = self.check("P4", self.build_frame())
+        self.assertEqual(self.failing(verdict), [])
+        self.assertTrue(verdict["pass"])
+        self.assertEqual(verdict["part"], "P4")
+        self.assertEqual([c["name"] for c in verdict["checks"]], FRAME_CHECKS)
+        self.assertEqual(self.by_name(verdict, "pieces")["actual"], 4)
+        self.assertEqual(self.by_name(verdict, "miters")["actual"], [])
+        self.assertEqual(self.by_name(verdict, "lengths")["actual"], [440.0, 440.0, 640.0, 640.0])
+
+    def test_frame_with_a_butt_corner_fails_the_miter_check(self):
+        verdict = self.check("P4", self.build_frame(square=("Profile_002",)))
+        self.assertFalse(verdict["pass"])
+        # The square piece also keeps its path length, so the lengths fail too; the sheets still match the pieces.
+        self.assertEqual(self.failing(verdict), ["lengths", "miters"])
+        self.assertEqual(self.by_name(verdict, "miters")["actual"], [
+            "Profile_002: end A has no treatment; expected one miter of 45.0°",
+            "Profile_002: end B has no treatment; expected one miter of 45.0°",
+        ])
+
+    def test_frame_of_the_wrong_size_fails_the_lengths_check(self):
+        verdict = self.check("P4", self.build_frame(height=410))
+        self.assertEqual(self.failing(verdict), ["lengths"])
+        lengths = self.by_name(verdict, "lengths")
+        self.assertEqual(lengths["expected"], [440.0, 440.0, 640.0, 640.0])
+        self.assertEqual(lengths["actual"], [450.0, 450.0, 640.0, 640.0])

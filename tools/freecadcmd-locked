@@ -5,6 +5,9 @@
 #   python3 mcp/maxfcagent_mcp.py --headless tools/freecadcmd-locked
 # The lock is $XDG_RUNTIME_DIR/freecad-agents.lock (/run/user/<uid>/freecad-agents.lock), else
 # /tmp/freecad-agents-<uid>/freecad-agents.lock. tools/freecad-dev.py and tools/run_eval.py use the same path.
+# With MAXFCAGENT_LOCK_STATE_FILE set (the MCP server's --headless mode does), that file says "waiting" while
+# queued on the lock and "locked" once FreeCAD starts, so its start-up timeout does not count the lock wait.
+# A failed "locked" write stops the launch, and FreeCAD does not inherit the variable.
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -n "$XDG_RUNTIME_DIR" ]; then
     LOCK="$XDG_RUNTIME_DIR/freecad-agents.lock"
@@ -13,5 +16,10 @@ else
     mkdir -p -m 0700 "$LOCK_DIR" || exit 1
     LOCK="$LOCK_DIR/freecad-agents.lock"
 fi
-exec flock -w 1800 "$LOCK" nice -n 10 \
-    "$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd" "$@"
+FREECADCMD="$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd"
+if [ -n "$MAXFCAGENT_LOCK_STATE_FILE" ]; then
+    echo waiting > "$MAXFCAGENT_LOCK_STATE_FILE"
+    exec flock -w 1800 "$LOCK" sh -c 'echo locked > "$MAXFCAGENT_LOCK_STATE_FILE" && unset MAXFCAGENT_LOCK_STATE_FILE && exec "$@"' sh \
+        nice -n 10 "$FREECADCMD" "$@"
+fi
+exec flock -w 1800 "$LOCK" nice -n 10 "$FREECADCMD" "$@"

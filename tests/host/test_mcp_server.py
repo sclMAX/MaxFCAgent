@@ -36,9 +36,9 @@ def load_server_module():
 class McpProcess:
     """The real MCP server as a subprocess, spoken to over stdio."""
 
-    def __init__(self, env, args=()):
+    def __init__(self, env, args=(), server=SERVER):
         self.proc = subprocess.Popen(
-            [sys.executable, SERVER, *args],
+            [sys.executable, server, *args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -473,6 +473,134 @@ class HeadlessTests(Base):
         while time.time() < deadline and _alive(start["pid"]):
             time.sleep(0.1)
         self.assertFalse(_alive(start["pid"]), "headless child still running")
+
+
+# The real server with a short start-up budget: argv is <budget seconds> <server args...>.
+SHORT_BUDGET_SERVER = """import importlib.util, sys
+spec = importlib.util.spec_from_file_location("maxfcagent_mcp", %r)
+server = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(server)
+server.HEADLESS_START_TIMEOUT = float(sys.argv[1])
+server.LOCK_WAIT_TIMEOUT = float(sys.argv[2])
+sys.exit(server.main(sys.argv[3:]))
+""" % SERVER
+
+# Stands in for tools/freecadcmd-locked: queued on the shared lock for $FAKE_LOCK_WAIT s, then either gives up
+# like flock -w (exit $FAKE_LOCK_EXIT) or starts "FreeCAD": the fake bridge, or one that never writes its file.
+FAKE_LOCKED = """#!/bin/sh
+echo waiting > "$MAXFCAGENT_LOCK_STATE_FILE"
+sleep "$FAKE_LOCK_WAIT"
+[ -n "$FAKE_LOCK_EXIT" ] && exit "$FAKE_LOCK_EXIT"
+echo locked > "$MAXFCAGENT_LOCK_STATE_FILE"
+[ -n "$FAKE_NO_BRIDGE" ] && exec sleep 60
+exec "%s" "%s" "$@"
+""" % (sys.executable, os.path.join(HERE, "fake_bridge.py"))
+
+
+class HeadlessLockWaitTests(Base):
+    """S9: time queued on the shared FreeCAD lock does not count against the start-up budget."""
+
+    BUDGET = 2.0
+    LOCK_WAIT = 60.0  # the server's ceiling on the launcher's lock wait, far above every fake wait but one
+
+    def start_server(self, lock_wait=LOCK_WAIT, **env):
+        runner = os.path.join(self.tmp, "server.py")
+        launcher = os.path.join(self.tmp, "freecadcmd-locked")
+        with open(runner, "w") as fh:
+            fh.write(SHORT_BUDGET_SERVER)
+        with open(launcher, "w") as fh:
+            fh.write(FAKE_LOCKED)
+        os.chmod(launcher, 0o700)
+        env = dict(os.environ, MAXFCAGENT_FAKE_LOG=os.path.join(self.tmp, "fake.log"), **env)
+        env.pop("MAXFCAGENT_BRIDGE_FILE", None)
+        self.started = time.monotonic()
+        self.mcp = McpProcess(env, [str(self.BUDGET), str(lock_wait), "--headless", launcher], server=runner)
+        return self.mcp
+
+    def first_call(self):
+        resp = self.mcp.call_tool("find_commands", {"query": "pad"}, timeout=30)
+        return resp, time.monotonic() - self.started
+
+    def stderr(self):
+        return "".join(self.mcp.stderr)
+
+    def test_lock_wait_longer_than_the_budget_succeeds(self):
+        self.start_server(FAKE_LOCK_WAIT="4")
+        resp, elapsed = self.first_call()
+        self.assertFalse(resp["result"].get("isError", False), resp)
+        self.assertGreaterEqual(elapsed, 4)
+        self.assertIn("waiting for the shared FreeCAD lock", self.stderr())
+
+    def test_start_that_never_writes_the_bridge_file_fails_within_the_budget_after_start(self):
+        self.start_server(FAKE_LOCK_WAIT="3", FAKE_NO_BRIDGE="1")
+        resp, elapsed = self.first_call()
+        self.assertIs(resp["result"]["isError"], True)
+        self.assertIn("the headless FreeCAD did not write the bridge file within 2 s of starting",
+                      self.result_text(resp))
+        self.assertGreaterEqual(elapsed, 3 + self.BUDGET - 0.5)  # the budget may start one 0.1 s poll early
+        self.assertLess(elapsed, 3 + self.BUDGET + 5)
+
+    def test_child_that_dies_while_waiting_for_the_lock_fails_at_once(self):
+        self.start_server(FAKE_LOCK_WAIT="3", FAKE_LOCK_EXIT="1")
+        resp, elapsed = self.first_call()
+        self.assertIs(resp["result"]["isError"], True)
+        self.assertIn("the headless FreeCAD launcher exited with code 1 while waiting for the shared FreeCAD lock",
+                      self.result_text(resp))
+        self.assertGreaterEqual(elapsed, 3)
+        self.assertLess(elapsed, 3 + 5)
+
+    def test_lock_wait_that_never_ends_fails_after_the_lock_wait_plus_the_budget(self):
+        # S10: a launcher that stays "waiting" (it hangs, or its own -w is longer) does not hang the server.
+        self.start_server(lock_wait=1, FAKE_LOCK_WAIT="20")
+        resp, elapsed = self.first_call()
+        self.assertIs(resp["result"].get("isError"), True, resp)
+        self.assertIn("the headless FreeCAD launcher still waits for the shared FreeCAD lock after 3 s",
+                      self.result_text(resp))
+        self.assertGreaterEqual(elapsed, 1 + self.BUDGET - 0.5)
+        self.assertLess(elapsed, 1 + self.BUDGET + 5)
+
+
+class FakeChild:
+    """A headless child for BridgeClient: alive until ``exit_code`` is set; ``on_poll`` runs at each poll."""
+
+    def __init__(self, exit_code=None, on_poll=None):
+        self.exit_code, self.on_poll = exit_code, on_poll
+
+    def poll(self):
+        if self.on_poll is not None:
+            self.on_poll()
+        return self.exit_code
+
+
+class BridgeClientLockStateTests(unittest.TestCase):
+    """S10: the start-up wait of BridgeClient, in this process."""
+
+    def setUp(self):
+        self.server = load_server_module()
+        self.tmp = tempfile.mkdtemp(prefix="maxfcagent-test-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bridge_file = os.path.join(self.tmp, "bridge.json")
+        self.state = os.path.join(self.tmp, "lock-state")
+
+    def write_state(self, text):
+        with open(self.state, "w") as fh:
+            fh.write(text + "\n")
+
+    def test_lock_state_is_read_after_poll_reports_the_exit(self):
+        # The launcher got the lock and FreeCAD died between two reads: the exit is not blamed on the lock wait.
+        self.write_state("waiting")
+        child = FakeChild(exit_code=1, on_poll=lambda: self.write_state("locked"))
+        client = self.server.BridgeClient(self.bridge_file, child, time.monotonic() + 30, self.state)
+        with self.assertRaises(self.server.BridgeUnavailable) as caught:
+            client._wait_for_child_file()
+        self.assertIn("the headless FreeCAD exited with code 1 before writing the bridge file", str(caught.exception))
+
+    def test_without_a_lock_state_file_the_start_up_budget_still_applies(self):
+        client = self.server.BridgeClient(self.bridge_file, FakeChild(), time.monotonic() - 1)
+        with self.assertRaises(self.server.BridgeUnavailable) as caught:
+            client._wait_for_child_file()
+        self.assertIn("the headless FreeCAD did not write the bridge file within 90 s of starting",
+                      str(caught.exception))
 
 
 def _alive(pid):

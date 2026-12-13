@@ -35,6 +35,7 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 CALL_TIMEOUT = 120.0
 CONNECT_TIMEOUT = 5.0
 HEADLESS_START_TIMEOUT = 90.0
+LOCK_WAIT_TIMEOUT = 1800.0  # tools/freecadcmd-locked's flock -w: the longest a launcher may say "waiting"
 CHILD_GRACE = 5.0
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")
@@ -69,10 +70,12 @@ class BridgeUnavailable(Exception):
 
 
 class BridgeClient:
-    def __init__(self, bridge_file, child=None, child_deadline=None):
+    def __init__(self, bridge_file, child=None, child_deadline=None, lock_state_file=None):
         self.bridge_file = bridge_file
         self.child = child
         self.child_deadline = child_deadline
+        self.lock_state_file = lock_state_file
+        self._waiting_since = None
         self._ids = itertools.count(1)
 
     def unavailable(self, reason):
@@ -92,14 +95,39 @@ class BridgeClient:
         if code is not None:
             raise self.unavailable("the headless FreeCAD exited with code %s" % code)
 
+    def _waiting_for_lock(self):
+        """True while a launcher such as tools/freecadcmd-locked says it is queued on the shared FreeCAD lock."""
+        if self.lock_state_file is None:
+            return False
+        try:
+            with open(self.lock_state_file, encoding="utf-8") as fh:
+                return fh.read().strip() == "waiting"
+        except (OSError, ValueError):
+            return False
+
     def _wait_for_child_file(self):
         while not os.path.exists(self.bridge_file):
             code = self.child.poll()
+            waiting = self._waiting_for_lock()  # after poll: an exit is blamed on the lock wait only if it was one
             if code is not None:
+                if waiting:
+                    raise self.unavailable("the headless FreeCAD launcher exited with code %s while waiting for "
+                                           "the shared FreeCAD lock" % code)
                 raise self.unavailable("the headless FreeCAD exited with code %s before writing the bridge file"
                                        % code)
-            if time.monotonic() > self.child_deadline:
-                raise self.unavailable("the headless FreeCAD did not write the bridge file within %d s"
+            if waiting:  # the start-up budget starts only once FreeCAD has started
+                now = time.monotonic()
+                if self._waiting_since is None:
+                    log("waiting for the shared FreeCAD lock; the %g s start-up timeout starts once FreeCAD "
+                        "has started" % HEADLESS_START_TIMEOUT)
+                    self._waiting_since = now
+                ceiling = LOCK_WAIT_TIMEOUT + HEADLESS_START_TIMEOUT  # the launcher's -w should end it first
+                if now - self._waiting_since > ceiling:
+                    raise self.unavailable("the headless FreeCAD launcher still waits for the shared FreeCAD lock "
+                                           "after %g s" % ceiling)
+                self.child_deadline = now + HEADLESS_START_TIMEOUT
+            elif time.monotonic() > self.child_deadline:
+                raise self.unavailable("the headless FreeCAD did not write the bridge file within %g s of starting"
                                        % HEADLESS_START_TIMEOUT)
             time.sleep(0.1)
 
@@ -464,7 +492,8 @@ def serve(bridge, stdin, stdout):
 def start_headless(freecadcmd):
     tmpdir = tempfile.mkdtemp(prefix="maxfcagent-")  # created 0700
     bridge_file = os.path.join(tmpdir, "bridge.json")
-    env = dict(os.environ, MAXFCAGENT_BRIDGE_FILE=bridge_file)
+    lock_state_file = os.path.join(tmpdir, "lock-state")  # written by tools/freecadcmd-locked
+    env = dict(os.environ, MAXFCAGENT_BRIDGE_FILE=bridge_file, MAXFCAGENT_LOCK_STATE_FILE=lock_state_file)
     log("starting headless FreeCAD: %s %s" % (freecadcmd, HEADLESS_SCRIPT))
     try:
         child = subprocess.Popen(
@@ -476,7 +505,7 @@ def start_headless(freecadcmd):
     except BaseException:
         shutil.rmtree(tmpdir, ignore_errors=True)
         raise
-    return child, tmpdir, bridge_file
+    return child, tmpdir, bridge_file, lock_state_file
 
 
 def stop_child(child):
@@ -500,11 +529,11 @@ def main(argv=None):
     try:
         if opts.headless:
             try:
-                child, tmpdir, bridge_file = start_headless(opts.headless)
+                child, tmpdir, bridge_file, lock_state_file = start_headless(opts.headless)
             except OSError as exc:
                 log("cannot start headless FreeCAD %r: %s" % (opts.headless, exc))
                 return 2
-            bridge = BridgeClient(bridge_file, child, time.monotonic() + HEADLESS_START_TIMEOUT)
+            bridge = BridgeClient(bridge_file, child, time.monotonic() + HEADLESS_START_TIMEOUT, lock_state_file)
         else:
             bridge = BridgeClient(bridge_file_path())
         serve(bridge, sys.stdin.buffer, sys.stdout.buffer)
