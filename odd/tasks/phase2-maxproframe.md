@@ -87,6 +87,15 @@ S9. **The e2e test tolerates lock contention.**
 - A child that dies, or a FreeCAD that starts but never writes the bridge file, still fails fast, with a clear message.
 - No production behaviour changes unless needed. If the MCP server's `--headless` start-up timeout has the same flaw, fix it the same way and test it.
 
+S10. **Polish from the review advisories (L9, L10).**
+- The headless start-up wait has a server-side ceiling. Total time in the "waiting" state is capped at the launcher's lock wait (1800 s) plus HEADLESS_START_TIMEOUT. It does not hang if the state file never turns "locked".
+- The wrapper writes "locked" with `&&`, so a failed write stops the launch, and it unsets MAXFCAGENT_LOCK_STATE_FILE before exec'ing FreeCAD.
+- The state is read after `poll()` reports an exit.
+- `lock_state_file=None` is safe.
+- The timing tests have wider margins.
+- freecad-dev `--mod`: links are named by the given path's basename, falling back to the resolved name for `.` or `/`. A clash between two --mod args has its own message naming both. The alias test no longer depends on the checkout's directory name.
+- check_part: a cut-list row with a Length but an empty Quantity is reported. Problems and lengths use distinct names in _frame_checks.
+
 ## Tasks
 
 | Task | Specs | Edit surfaces | Order |
@@ -96,6 +105,7 @@ S9. **The e2e test tolerates lock contention.**
 | T3 | S6 | `tools/check_part.py`, `tools/run_eval.py`, `tools/eval_prompts.json`, `tests/freecad/test_check_part.py`, `tests/host/test_run_eval.py` | After T1, because the gate shows what 26.3 needs |
 | T4 | S7 | `docs/` | Parent, after T1-T3 |
 | T6 | S9 | `tests/host/test_e2e_headless.py`, and `mcp/maxfcagent_mcp.py` + `tests/host/test_mcp_server.py` only if the server has the same flaw | Any time |
+| T7 | S10 | `mcp/maxfcagent_mcp.py`, `tools/freecadcmd-locked`, `tools/freecad-dev.py`, `tools/check_part.py` and their tests | After T6 |
 | T5 | S8 | `tools/freecad-dev.py`, `tests/host/test_lock_path.py` | After T4, from the user's visual check |
 
 ## Log
@@ -141,3 +151,5 @@ L9: Review of 241287a..8372381 (T3b, eval report, T5, tracker) was approved. Adv
 - freecad-dev: name links by the given path's basename, falling back to the resolved name for `.` or `/`, so the docs say true (R2-001, R3-003). Give the clash between two --mod args its own message (R2-002). Fix the misleading comment and the worktree dependence in the alias test (R2-003, R3-004).
 - check_part: a cut-list row with a Length but an empty Quantity is skipped silently (R3-001). Use distinct names for problems and lengths in _frame_checks (R2-004).
 - Translated-title detection depends on the checker's language. Accepted: eval runs share the profile (R3-002).
+
+L10: T6 landed as 6a15238. freecadcmd-locked writes waiting/locked to $MAXFCAGENT_LOCK_STATE_FILE only when that variable is set, so the argv is unchanged otherwise. The server pauses its 90 s start-up deadline while the state is "waiting". The e2e FIRST_CALL_TIMEOUT is 1800+120. Worker RED: 3F+1E. GREEN: 25 OK twice; host 138 OK; real e2e OK in 1.1 s, with the lock free. Review (risk, resilience, reliability) approved. Advisories: no server-side ceiling if the state stays "waiting" (R3-002, R4-001); `;` instead of `&&` before exec (R4-001); the variable leaks into FreeCAD (R3-005); state read before poll (R3-003); None guard (R3-001); tight timing margins (R3-004). All of them go to T7 (S10), together with the L9 advisories.
