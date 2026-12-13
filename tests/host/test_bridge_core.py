@@ -116,6 +116,12 @@ class ProtocolTest(unittest.TestCase):
                 self.assertError(self.send(raw), "bad_request", rid=None)
         self.assertEqual(self.rec.calls, [])
 
+    def test_deeply_nested_json_is_bad_request_and_protocol_keeps_serving(self):
+        # The decoder raises RecursionError (not ValueError) here; it must not escape handle_line.
+        self.assertError(self.send(b"[" * 200000 + b"\n"), "bad_request", rid=None)
+        self.assertEqual(self.rec.calls, [])
+        self.assertEqual(self.send(self.req())["result"], {"version": "9"})
+
     def test_missing_or_bad_id_is_bad_request(self):
         req = self.req()
         del req["id"]

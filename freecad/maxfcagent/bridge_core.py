@@ -27,7 +27,7 @@ class BridgeProtocol:
         rid, response = None, None
         try:
             req = json.loads(line.decode("utf-8") if isinstance(line, bytes) else line)
-        except ValueError:
+        except (ValueError, RecursionError):  # deep nesting raises RecursionError, before any token check
             response = _error(BAD_REQUEST, "the request is not a UTF-8 JSON object")
         else:
             if isinstance(req, dict) and _valid_id(req.get("id")):
