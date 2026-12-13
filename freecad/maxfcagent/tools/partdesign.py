@@ -21,6 +21,14 @@ def _extrude(kind, params):
         raise ToolError(
             INVALID_PARAMS, "params.length: is required unless through_all is true", {"path": "params.length"}
         )
+    if through_all and "length" in params:
+        raise ToolError(
+            INVALID_PARAMS, "params.length: give either length or through_all, not both", {"path": "params.length"}
+        )
+    if params.get("midplane", False) and params.get("reversed", False):
+        raise ToolError(
+            INVALID_PARAMS, "params.reversed: has no effect with midplane; give one of them", {"path": "params.reversed"}
+        )
     feature = owner.newObject("PartDesign::" + kind, kind)
     feature.Profile = sketch
     if through_all:
@@ -81,9 +89,9 @@ def _extrude_schema():
         "properties": {
             "document": DOCUMENT_PARAM,
             "sketch": {"type": "string", "description": "Sketch name or label (inside a body)."},
-            "length": {"type": "number", "minimum": 0, "description": "mm; required unless through_all."},
+            "length": {"type": "number", "minimum": 0, "description": "mm; required unless through_all, and not allowed with it."},
             "through_all": {"type": "boolean", "description": "Go through the whole solid (pad: up to its last face)."},
-            "reversed": {"type": "boolean", "description": "Go against the sketch normal."},
+            "reversed": {"type": "boolean", "description": "Go against the sketch normal. Not allowed with midplane."},
             "midplane": {"type": "boolean", "description": "Symmetric to the sketch plane."},
         },
     }

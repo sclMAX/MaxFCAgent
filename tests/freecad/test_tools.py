@@ -207,6 +207,23 @@ class FeatureToolsTest(DocTestCase):
         self.assertIn("params.length", err.message)
         self.assertEqual(self.snapshot(), before)
 
+    def test_length_with_through_all_is_rejected(self):
+        sketch = self.circle_on_top(3)
+        before = self.snapshot()
+        for tool in ("partdesign.pocket", "partdesign.pad"):
+            err = self.call_error(tool, {"sketch": sketch, "through_all": True, "length": 5})
+            self.assertEqual(err.code, "invalid_params")
+            self.assertIn("params.length", err.message)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_reversed_with_midplane_is_rejected(self):
+        sketch = self.circle_on_top(3)
+        before = self.snapshot()
+        err = self.call_error("partdesign.pocket", {"sketch": sketch, "length": 3, "midplane": True, "reversed": True})
+        self.assertEqual(err.code, "invalid_params")
+        self.assertIn("params.reversed", err.message)
+        self.assertEqual(self.snapshot(), before)
+
     def test_pad_reversed_and_midplane(self):
         body = self.call("partdesign.body", {})["name"]
         circle = [{"type": "circle", "center": [0, 0], "radius": 2}]
