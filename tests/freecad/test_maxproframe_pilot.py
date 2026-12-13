@@ -29,46 +29,55 @@ def _missing_reason():
 
 MISSING = _missing_reason()
 
-# The two JSON batch blocks of the "Worked example" in MaxProFrame's agent/skill.md, unchanged.
-PATH_BLOCK = {
-    "steps": [
-        {"command": "partdesign.body", "params": {}},
-        {
-            "command": "sketch.create",
-            "params": {
-                "body": "Body",
-                "plane": "XY",
-                "geometry": [{"type": "rectangle", "corner": [0, 0], "width": 600, "height": 400}],
-                "constraints": [
-                    {"type": "lock", "geo1": 0, "pos1": "start"},
-                    {"type": "distance", "geo1": 0, "value": 600},
-                    {"type": "distance", "geo1": 1, "value": 400},
-                ],
+def path_block(width=600, height=400):
+    """The first batch block: a Body and the frame path, a fully constrained width x height rectangle sketch."""
+    return {
+        "steps": [
+            {"command": "partdesign.body", "params": {}},
+            {
+                "command": "sketch.create",
+                "params": {
+                    "body": "Body",
+                    "plane": "XY",
+                    "geometry": [{"type": "rectangle", "corner": [0, 0], "width": width, "height": height}],
+                    "constraints": [
+                        {"type": "lock", "geo1": 0, "pos1": "start"},
+                        {"type": "distance", "geo1": 0, "value": width},
+                        {"type": "distance", "geo1": 1, "value": height},
+                    ],
+                },
             },
-        },
-    ]
-}
+        ]
+    }
 
 
-def _miter(piece, before, after):
+def miter_step(piece, before, after):
     return {
         "command": "maxproframe.end_miter",
         "params": {"trimmed_body": piece, "trimming_boundary": [{"name": before}, {"name": after}]},
     }
 
 
+PROFILE_STEP = {
+    "command": "maxproframe.make_profile",
+    "params": {"edges": [{"name": "Sketch"}], "family": "Square Hollow", "size": "40x3.0"},
+}
+# Each profile of the path is mitered against its two neighbours around the rectangle.
+CORNERS = [
+    ("Profile_000", "Profile_003", "Profile_001"),
+    ("Profile_001", "Profile_000", "Profile_002"),
+    ("Profile_002", "Profile_001", "Profile_003"),
+    ("Profile_003", "Profile_002", "Profile_000"),
+]
+
+# The two JSON batch blocks of the "Worked example" in MaxProFrame's agent/skill.md, unchanged.
+PATH_BLOCK = path_block()
 FRAME_BLOCK = {
     "steps": [
         {"command": "maxproframe.find_profiles", "params": {"family": "Square Hollow", "query": "40x3"}},
-        {
-            "command": "maxproframe.make_profile",
-            "params": {"edges": [{"name": "Sketch"}], "family": "Square Hollow", "size": "40x3.0"},
-        },
-        _miter("Profile_000", "Profile_003", "Profile_001"),
-        _miter("Profile_001", "Profile_000", "Profile_002"),
-        _miter("Profile_002", "Profile_001", "Profile_003"),
-        _miter("Profile_003", "Profile_002", "Profile_000"),
+        PROFILE_STEP,
     ]
+    + [miter_step(*corner) for corner in CORNERS]
     + [{"command": "describe", "params": {"object": piece}} for piece in PIECES]
     + [{"command": "maxproframe.make_bom", "params": {"objects": PIECES, "cut_list": True}}]
 }

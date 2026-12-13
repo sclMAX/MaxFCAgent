@@ -15,17 +15,19 @@ import os
 import shutil
 import sys
 import tempfile
+import unittest
 from unittest import mock
 
 import FreeCAD as App
 
+import test_maxproframe_pilot as pilot
 from _support import DocTestCase
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 CHECKER = os.path.join(ROOT, "tools", "check_part.py")
 
 
-USAGE = "usage: freecadcmd tools/check_part.py <P1|P2|P3> <file.FCStd>\n"
+USAGE = "usage: freecadcmd tools/check_part.py <P1|P2|P3|P4> <file.FCStd>\n"
 P1_HOLES = ((10, 10), (90, 10), (10, 50), (90, 50))
 # Ø8 holes centred on each leg's full outside length (phase 0 L13): 20 of 40 on the horizontal leg,
 # 25 of 50 on the vertical one, both at mid-length (40 of 80). The pad runs along -Y, so y=-40.
@@ -64,7 +66,9 @@ def polygon(points):
     ]
 
 
-class CheckPartTest(DocTestCase):
+class CheckerCase(DocTestCase):
+    """Build through the registry, save to a temp .FCStd, close, and check the file."""
+
     def setUp(self):
         super().setUp()
         self.checker = load_checker()
@@ -91,6 +95,11 @@ class CheckPartTest(DocTestCase):
     def failing(self, verdict):
         return sorted(c["name"] for c in verdict["checks"] if not c["pass"])
 
+    def by_name(self, verdict, name):
+        return [c for c in verdict["checks"] if c["name"] == name][0]
+
+
+class CheckPartTest(CheckerCase):
     def edges_of_tip(self, body, keep):
         topo = self.call("shape.topology", {"object": body})
         return [e["name"] for e in topo["edges"] if e["curve"] == "Line" and keep(e["start"], e["end"])]
@@ -302,3 +311,63 @@ class CheckPartTest(DocTestCase):
         self.assertEqual(code, 0)
         verdict = json.loads(out)
         self.assertEqual((verdict["part"], verdict["pass"]), ("P1", True))
+
+
+FRAME_CHECKS = ["file", "maxproframe", "pieces", "miters", "lengths", "bom", "cut_list"]
+
+
+class FrameWithoutMaxProFrameTest(CheckerCase):
+    """P4 needs MaxProFrame's describe hook: without it the verdict fails and says so (CI has no MaxProFrame)."""
+
+    def test_p4_without_maxproframe_fails_and_says_so(self):
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        path = self.save_and_close()
+        with mock.patch.dict(sys.modules, {pilot.ADAPTER: None}):
+            verdict = self.check("P4", path)
+        self.assertFalse(verdict["pass"])
+        self.assertEqual([c["name"] for c in verdict["checks"]], ["file", "maxproframe"])
+        self.assertEqual(self.failing(verdict), ["maxproframe"])
+        actual = self.by_name(verdict, "maxproframe")["actual"]
+        self.assertTrue(actual.startswith("MaxProFrame cannot be imported: ModuleNotFoundError: "), actual)
+
+
+@unittest.skipIf(pilot.MISSING, pilot.MISSING)
+class FrameCheckTest(CheckerCase):
+    """P4: the worked example's frame, built through the registry as the agent builds it."""
+
+    def build_frame(self, height=400, square=()):
+        """The frame on a 600 x ``height`` path; the profiles in ``square`` keep square ends; BOM and cut list."""
+        self.call("batch", pilot.path_block(height=height))
+        corners = [corner for corner in pilot.CORNERS if corner[0] not in square]
+        pieces = [name if name in square else name + "_Mt" for name, _before, _after in pilot.CORNERS]
+        bom = {"command": "maxproframe.make_bom", "params": {"objects": pieces, "cut_list": True}}
+        self.call("batch", {"steps": [pilot.PROFILE_STEP] + [pilot.miter_step(*c) for c in corners] + [bom]})
+        return self.save_and_close()
+
+    def test_good_frame_passes(self):
+        verdict = self.check("P4", self.build_frame())
+        self.assertEqual(self.failing(verdict), [])
+        self.assertTrue(verdict["pass"])
+        self.assertEqual(verdict["part"], "P4")
+        self.assertEqual([c["name"] for c in verdict["checks"]], FRAME_CHECKS)
+        self.assertEqual(self.by_name(verdict, "pieces")["actual"], 4)
+        self.assertEqual(self.by_name(verdict, "miters")["actual"], [])
+        self.assertEqual(self.by_name(verdict, "lengths")["actual"], [440.0, 440.0, 640.0, 640.0])
+
+    def test_frame_with_a_butt_corner_fails_the_miter_check(self):
+        verdict = self.check("P4", self.build_frame(square=("Profile_002",)))
+        self.assertFalse(verdict["pass"])
+        # The square piece also keeps its path length, so the lengths fail too; the sheets still match the pieces.
+        self.assertEqual(self.failing(verdict), ["lengths", "miters"])
+        self.assertEqual(self.by_name(verdict, "miters")["actual"], [
+            "Profile_002: end A has no treatment; expected one miter of 45.0°",
+            "Profile_002: end B has no treatment; expected one miter of 45.0°",
+        ])
+
+    def test_frame_of_the_wrong_size_fails_the_lengths_check(self):
+        verdict = self.check("P4", self.build_frame(height=410))
+        self.assertEqual(self.failing(verdict), ["lengths"])
+        lengths = self.by_name(verdict, "lengths")
+        self.assertEqual(lengths["expected"], [440.0, 440.0, 640.0, 640.0])
+        self.assertEqual(lengths["actual"], [450.0, 450.0, 640.0, 640.0])
