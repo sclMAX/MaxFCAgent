@@ -57,13 +57,14 @@ FRAME_ADAPTER = "freecad.maxproframe.agent_tools"
 # A sheet as MaxProFrame's create_bom writes it (make_bom, make_cut_list), rows and columns 0-based. The sheet has
 # this layout when its ``titles`` row fills its first ``columns`` cells and the ``length`` and ``quantity`` cells of
 # that row hold the titles "Length" and "Quantity" (as create_bom writes them, maybe translated). Its piece rows are
-# the rows below that fill the ``sentinel`` cell; the other rows of the sheet (bar titles, a Parts table, stock
-# statistics, the legend) leave it empty.
+# the rows below that fill any of the ``sentinel`` cells; the other rows of the sheet (a Parts table, stock
+# statistics, the legend, blank separators) leave them all empty.
 Layout = collections.namedtuple("Layout", "titles columns length quantity sentinel")
 # BOM: "Profiles" in A1, 14 titles in A2:N2, piece rows from row 3 recognised by their Name in N.
-BOM_LAYOUT = Layout(titles=1, columns=14, length=4, quantity=9, sentinel=13)
-# Cut list: 8 titles in A1:H1, piece rows below recognised by their Quantity in H.
-CUT_LIST_LAYOUT = Layout(titles=0, columns=8, length=3, quantity=7, sentinel=7)
+BOM_LAYOUT = Layout(titles=1, columns=14, length=4, quantity=9, sentinel=(13,))
+# Cut list: 8 titles in A1:H1, piece rows below recognised by a cell right of Length (E:H: both cut angles, Ends,
+# Quantity), so a row with an empty Quantity is still one; stock statistics and the legend fill only A:D.
+CUT_LIST_LAYOUT = Layout(titles=0, columns=8, length=3, quantity=7, sentinel=(4, 5, 6, 7))
 LENGTH_TITLE = "Length"
 QUANTITY_TITLE = "Quantity"
 
@@ -289,25 +290,26 @@ def _frame_checks(spec, doc):
     checks = [_check("maxproframe", "%s importable" % FRAME_ADAPTER, FRAME_ADAPTER, True)]
     where = doc.Name
     try:
-        pieces, problems = [], []
+        pieces, describe_problems = [], []
         for obj in doc.Objects:
             where = obj.Name
-            piece = _described_piece(adapter, obj, doc, problems)
+            piece = _described_piece(adapter, obj, doc, describe_problems)
             if piece is not None:
                 pieces.append(piece)
         pieces.sort(key=lambda piece: str(piece["name"]))
         expected = "a dict for every object; a list of derived and a numeric length for every piece"
-        checks.append(_check("describe", expected, problems, not problems))
+        checks.append(_check("describe", expected, describe_problems, not describe_problems))
         checks.append(_check("pieces", spec["pieces"], len(pieces), len(pieces) == spec["pieces"]))
-        problems = []
+        miter_problems = []
         for piece in pieces:
             where = piece["name"]
-            problems += _miter_problems(piece, spec["miter_angle"])
+            miter_problems += _miter_problems(piece, spec["miter_angle"])
         expected = "one miter of %s° ±%s at end A and at end B, no unresolved treatment" % (
             spec["miter_angle"], ANGLE_TOLERANCE)
-        checks.append(_check("miters", expected, problems, not problems))
-        lengths = _sorted_lengths(piece["length"] for piece in pieces)
-        checks.append(_check("lengths", spec["lengths"], lengths, _same_lengths(lengths, spec["lengths"])))
+        checks.append(_check("miters", expected, miter_problems, not miter_problems))
+        piece_lengths = _sorted_lengths(piece["length"] for piece in pieces)
+        checks.append(_check("lengths", spec["lengths"], piece_lengths,
+                             _same_lengths(piece_lengths, spec["lengths"])))
         sheets = [o for o in doc.Objects if o.TypeId == "Spreadsheet::Sheet"]
         for name, layout in (("bom", BOM_LAYOUT), ("cut_list", CUT_LIST_LAYOUT)):
             found, passed = {}, True
@@ -315,11 +317,11 @@ def _frame_checks(spec, doc):
                 where = sheet.Label
                 result = _sheet_lengths(sheet, layout)
                 if result is not None:
-                    rows, problems = result
-                    found[sheet.Label] = problems or rows
-                    passed = passed and not problems and _same_lengths(rows, lengths)
+                    listed_lengths, row_problems = result
+                    found[sheet.Label] = row_problems or listed_lengths
+                    passed = passed and not row_problems and _same_lengths(listed_lengths, piece_lengths)
             actual = found or "no %s sheet" % name.replace("_", "-")
-            checks.append(_check(name, lengths, actual, bool(found) and passed))
+            checks.append(_check(name, piece_lengths, actual, bool(found) and passed))
     except Exception as exc:  # whatever the agent left in the document, the verdict names it instead of crashing
         checks.append(_check("frame", "no error while checking the frame", "%s: %s: %s" % (
             where, type(exc).__name__, exc), False))
@@ -455,7 +457,7 @@ def _sheet_lengths(sheet, layout):
     lengths, problems = [], []
     for index in range(layout.titles + 1, len(rows)):
         row = rows[index] + [""] * (layout.columns - len(rows[index]))
-        if not row[layout.sentinel]:
+        if not any(row[column] for column in layout.sentinel):
             continue
         count, length = _number(row[layout.quantity]), _number(row[layout.length])
         if count is None or count < 1 or count != int(count):

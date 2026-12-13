@@ -427,15 +427,27 @@ class FrameHelpersTest(CheckerCase):
         self.assertEqual(self.checker._sheet_lengths(cut_list, self.checker.CUT_LIST_LAYOUT), (FRAME_LENGTHS, []))
 
     def test_sheet_lengths_report_a_bad_quantity(self):
-        for quantity in ("", "0", "-1", "two", "1.5"):
-            with self.subTest(quantity=quantity):
-                bom = add_bom(self.doc, [("640", "3"), ("440", quantity)], name="Bom")
-                self.doc.recompute()
-                self.assertEqual(self.checker._sheet_lengths(bom, self.checker.BOM_LAYOUT), (
-                    [640.0, 640.0, 640.0],
-                    ["%s row 4: Quantity %r is not a whole number of at least 1" % (bom.Label, quantity)],
-                ))
-                self.doc.removeObject(bom.Name)
+        # The bad row is the second piece row: row 4 of the BOM (two title rows), row 3 of the cut list (one).
+        for add, layout, row in ((add_bom, self.checker.BOM_LAYOUT, 4),
+                                 (add_cut_list, self.checker.CUT_LIST_LAYOUT, 3)):
+            for quantity in ("", "0", "-1", "two", "1.5"):
+                with self.subTest(sheet=add.__name__, quantity=quantity):
+                    sheet = add(self.doc, [("640", "3"), ("440", quantity)], name="Sheet")
+                    self.doc.recompute()
+                    self.assertEqual(self.checker._sheet_lengths(sheet, layout), (
+                        [640.0, 640.0, 640.0],
+                        ["%s row %d: Quantity %r is not a whole number of at least 1" % (sheet.Label, row, quantity)],
+                    ))
+                    self.doc.removeObject(sheet.Name)
+
+    def test_cut_list_lengths_ignore_rows_left_of_the_angles(self):
+        # Stock statistics fill A:D (a count under Length), the legend A:B, separators nothing: not piece rows.
+        rows = [CUT_LIST_TITLES, ["Steel / used = 640,0, left = 5360,0", "0", "", "640", "'45,0", "'45,0", "", "1"],
+                [], ["Stock statistics", "Length Used", "Stock Used", "Stock Count"], ["Steel", "640", "6000", "1"],
+                [], ["Legend"], ["'+", "Compound cut"]]
+        sheet = add_sheet(self.doc, "CutList", rows)
+        self.doc.recompute()
+        self.assertEqual(self.checker._sheet_lengths(sheet, self.checker.CUT_LIST_LAYOUT), ([640.0], []))
 
     def test_sheet_lengths_report_a_bad_length(self):
         cut_list = add_cut_list(self.doc, [("640", "2"), ("x440", "2")])

@@ -6,8 +6,9 @@
 
 The profile is .freecad-test/26.3-profile/ (gitignored): its own config, data, cache and temp dirs, and
 data/FreeCAD/Mod/MaxFCAgent is a symlink to this checkout. Each --mod directory (e.g. a workbench such as
-MaxProFrame) is symlinked into that Mod dir under its basename; an existing entry with that name that is not
-a link to the same directory is refused, and nothing is linked or launched. FreeCAD runs under the shared
+MaxProFrame) is symlinked into that Mod dir under the basename of the path as given (for "/", of the path it
+resolves to); an existing entry with that name that is not a link to the same directory, or two --mod
+directories with the same name, is refused, and nothing is linked or launched. FreeCAD runs under the shared
 lock (S10): flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of tools/freecadcmd-locked.
 Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
 """
@@ -57,12 +58,22 @@ def main():
     # Validate every link before touching the profile, so a refusal leaves it unchanged.
     modules = PROFILE / "data/FreeCAD/Mod"
     targets = {"MaxFCAgent": ROOT}
+    sources = {}  # name -> the --mod path that claimed it
     for path in args.mod:
         if not os.path.isdir(path):
             parser.error(f"--mod {path} is not an existing directory")
         target = Path(path).resolve()
-        if targets.setdefault(target.name, target) != target:
-            parser.error(f"Refusing to replace existing module path: {modules / target.name}")
+        name = os.path.basename(os.path.normpath(os.path.abspath(path)))
+        if name in ("", ".", ".."):
+            name = target.name
+        if not name:
+            parser.error(f"--mod {path} has no name to link it under")
+        if targets.setdefault(name, target) != target:
+            if name in sources:
+                parser.error(f"--mod {sources[name]} and --mod {path} are different directories with the same "
+                             f"name {name}")
+            parser.error(f"Refusing to replace existing module path: {modules / name}")
+        sources.setdefault(name, path)
     missing = [name for name, target in targets.items() if check_link(parser, modules / name, target)]
 
     env = os.environ.copy()

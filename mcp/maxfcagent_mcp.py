@@ -35,6 +35,7 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 CALL_TIMEOUT = 120.0
 CONNECT_TIMEOUT = 5.0
 HEADLESS_START_TIMEOUT = 90.0
+LOCK_WAIT_TIMEOUT = 1800.0  # tools/freecadcmd-locked's flock -w: the longest a launcher may say "waiting"
 CHILD_GRACE = 5.0
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")
@@ -74,7 +75,7 @@ class BridgeClient:
         self.child = child
         self.child_deadline = child_deadline
         self.lock_state_file = lock_state_file
-        self._lock_wait_logged = False
+        self._waiting_since = None
         self._ids = itertools.count(1)
 
     def unavailable(self, reason):
@@ -96,6 +97,8 @@ class BridgeClient:
 
     def _waiting_for_lock(self):
         """True while a launcher such as tools/freecadcmd-locked says it is queued on the shared FreeCAD lock."""
+        if self.lock_state_file is None:
+            return False
         try:
             with open(self.lock_state_file, encoding="utf-8") as fh:
                 return fh.read().strip() == "waiting"
@@ -104,20 +107,25 @@ class BridgeClient:
 
     def _wait_for_child_file(self):
         while not os.path.exists(self.bridge_file):
-            waiting = self._waiting_for_lock()
             code = self.child.poll()
+            waiting = self._waiting_for_lock()  # after poll: an exit is blamed on the lock wait only if it was one
             if code is not None:
                 if waiting:
                     raise self.unavailable("the headless FreeCAD launcher exited with code %s while waiting for "
                                            "the shared FreeCAD lock" % code)
                 raise self.unavailable("the headless FreeCAD exited with code %s before writing the bridge file"
                                        % code)
-            if waiting:  # the start-up budget starts only once FreeCAD has started (the launcher's -w bounds this)
-                if not self._lock_wait_logged:
+            if waiting:  # the start-up budget starts only once FreeCAD has started
+                now = time.monotonic()
+                if self._waiting_since is None:
                     log("waiting for the shared FreeCAD lock; the %g s start-up timeout starts once FreeCAD "
                         "has started" % HEADLESS_START_TIMEOUT)
-                    self._lock_wait_logged = True
-                self.child_deadline = time.monotonic() + HEADLESS_START_TIMEOUT
+                    self._waiting_since = now
+                ceiling = LOCK_WAIT_TIMEOUT + HEADLESS_START_TIMEOUT  # the launcher's -w should end it first
+                if now - self._waiting_since > ceiling:
+                    raise self.unavailable("the headless FreeCAD launcher still waits for the shared FreeCAD lock "
+                                           "after %g s" % ceiling)
+                self.child_deadline = now + HEADLESS_START_TIMEOUT
             elif time.monotonic() > self.child_deadline:
                 raise self.unavailable("the headless FreeCAD did not write the bridge file within %g s of starting"
                                        % HEADLESS_START_TIMEOUT)
