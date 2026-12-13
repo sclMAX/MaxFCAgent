@@ -81,6 +81,12 @@ S8. **Viewing workbench parts.** `tools/freecad-dev.py` gains a repeatable `--mo
 
 This lets the user open eval parts made with a workbench (for example MaxProFrame) with that workbench loaded. Tests are in `tests/host/test_lock_path.py`, next to the existing launcher tests.
 
+S9. **The e2e test tolerates lock contention.**
+- Today `tests/host/test_e2e_headless.py` (`test_pad_a_sketch_over_mcp` and its siblings) fails with "did not write the bridge file within 90 s" whenever another session holds the shared FreeCAD lock. This happens often while MaxProFrame runs its suites.
+- The startup wait must not count time spent queued on the lock. Bounded by the launcher's own lock timeout, the test waits for as long as the child is alive and still waiting for the lock. The 90 s budget starts only once FreeCAD has actually started.
+- A child that dies, or a FreeCAD that starts but never writes the bridge file, still fails fast, with a clear message.
+- No production behaviour changes unless needed. If the MCP server's `--headless` start-up timeout has the same flaw, fix it the same way and test it.
+
 ## Tasks
 
 | Task | Specs | Edit surfaces | Order |
@@ -89,6 +95,7 @@ This lets the user open eval parts made with a workbench (for example MaxProFram
 | T2 | S5 | `freecad/maxfcagent/tools/sketch.py`, `tests/freecad/test_tools.py` (or a new `tests/freecad/test_sketch_standalone.py`), `freecad/maxfcagent/skills/partdesign.md` | Starts now, in parallel with T1 |
 | T3 | S6 | `tools/check_part.py`, `tools/run_eval.py`, `tools/eval_prompts.json`, `tests/freecad/test_check_part.py`, `tests/host/test_run_eval.py` | After T1, because the gate shows what 26.3 needs |
 | T4 | S7 | `docs/` | Parent, after T1-T3 |
+| T6 | S9 | `tests/host/test_e2e_headless.py`, and `mcp/maxfcagent_mcp.py` + `tests/host/test_mcp_server.py` only if the server has the same flaw | Any time |
 | T5 | S8 | `tools/freecad-dev.py`, `tests/host/test_lock_path.py` | After T4, from the user's visual check |
 
 ## Log
