@@ -153,3 +153,17 @@ L9: Review of 241287a..8372381 (T3b, eval report, T5, tracker) was approved. Adv
 - Translated-title detection depends on the checker's language. Accepted: eval runs share the profile (R3-002).
 
 L10: T6 landed as 6a15238. freecadcmd-locked writes waiting/locked to $MAXFCAGENT_LOCK_STATE_FILE only when that variable is set, so the argv is unchanged otherwise. The server pauses its 90 s start-up deadline while the state is "waiting". The e2e FIRST_CALL_TIMEOUT is 1800+120. Worker RED: 3F+1E. GREEN: 25 OK twice; host 138 OK; real e2e OK in 1.1 s, with the lock free. Review (risk, resilience, reliability) approved. Advisories: no server-side ceiling if the state stays "waiting" (R3-002, R4-001); `;` instead of `&&` before exec (R4-001); the variable leaks into FreeCAD (R3-005); state read before poll (R3-003); None guard (R3-001); tight timing margins (R3-004). All of them go to T7 (S10), together with the L9 advisories.
+
+L11: T7 (S10) landed as 41f8527. It adds:
+- the server ceiling LOCK_WAIT_TIMEOUT 1800 + 90;
+- the state read after poll, and a None guard on lock_state_file;
+- in the wrapper, `&& unset ... && exec`;
+- --mod links named by the given basename, plus the clash messages;
+- a cut-list sentinel on columns E:H, so an empty Quantity is reported;
+- clearer names in _frame_checks.
+
+Worker RED per item. GREEN: FreeCAD 184 OK, host 147 OK, e2e OK. Review (resilience, reliability) approved. Remaining advisories, accepted for a dev tool and a rare failure path:
+- the same directory linked twice under two names (alias plus real name) is not detected (R3-001, R4-001); the dev profile only holds the MaxFCAgent link today;
+- a failed "locked" write is reported as an exit "while waiting" (R3-002);
+- the "waiting" write is unchecked (R3-003);
+- LOCK_WAIT_TIMEOUT is kept equal to the wrapper's 1800 only by a comment (R3-004).
