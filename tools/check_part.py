@@ -26,13 +26,15 @@ P4 is a welded frame (phase 2 S6), read through MaxProFrame's describe hook, so 
 without it the verdict fails and says so. Its pieces are the MaxProFrame pieces (describe gives them a length)
 that no other piece is made from (an empty "derived"): the End Miter, not the profile under it. Each must have
 exactly one miter at end A and one at end B at the expected angle and no unresolved treatment, and their lengths
-must match the expected multiset. The BOM and cut-list sheets are found by their layout, as MaxProFrame's
-create_bom writes them (their names depend on the agent's choices): a BOM has its 14 column titles A2:N2 and its
-piece rows from row 3 (Length in E, Quantity in J, Name in N); a cut list has its 8 column titles A1:H1 and its
-piece rows below (Length in D, Quantity in H). Every such sheet must list the pieces' lengths, each row counted
-Quantity times. Cells may use a decimal comma.
+must match the expected multiset. The agent may leave any object in the document: a describe that raises or
+gives no dict, a piece without its lists, or any other error is a failing check naming the object, never a crash.
+The BOM and cut-list sheets are found by their layout, as MaxProFrame's create_bom writes them (their names depend
+on the agent's choices); see BOM_LAYOUT and CUT_LIST_LAYOUT. Every such sheet must list the pieces' lengths, each
+row counted Quantity times; a Quantity that is not a whole number of at least 1, or a Length that is not a number,
+is a failing check naming the sheet and the row. Cells may use a decimal comma.
 """
 
+import collections
 import importlib
 import itertools
 import json
@@ -52,9 +54,18 @@ BOLT_CIRCLE_TOLERANCE = 0.05  # mm
 ANGLE_TOLERANCE = 0.1  # degrees
 LENGTH_TOLERANCE = 0.05  # mm
 FRAME_ADAPTER = "freecad.maxproframe.agent_tools"
-# (row of the column titles, columns, Length column, Quantity column) of the sheets create_bom writes, 0-based.
-BOM_LAYOUT = (1, 14, 4, 9)
-CUT_LIST_LAYOUT = (0, 8, 3, 7)
+# A sheet as MaxProFrame's create_bom writes it (make_bom, make_cut_list), rows and columns 0-based. The sheet has
+# this layout when its ``titles`` row fills its first ``columns`` cells and the ``length`` and ``quantity`` cells of
+# that row hold the titles "Length" and "Quantity" (as create_bom writes them, maybe translated). Its piece rows are
+# the rows below that fill the ``sentinel`` cell; the other rows of the sheet (bar titles, a Parts table, stock
+# statistics, the legend) leave it empty.
+Layout = collections.namedtuple("Layout", "titles columns length quantity sentinel")
+# BOM: "Profiles" in A1, 14 titles in A2:N2, piece rows from row 3 recognised by their Name in N.
+BOM_LAYOUT = Layout(titles=1, columns=14, length=4, quantity=9, sentinel=13)
+# Cut list: 8 titles in A1:H1, piece rows below recognised by their Quantity in H.
+CUT_LIST_LAYOUT = Layout(titles=0, columns=8, length=3, quantity=7, sentinel=7)
+LENGTH_TITLE = "Length"
+QUANTITY_TITLE = "Quantity"
 
 PI = math.pi
 EXPECTED = {
@@ -83,7 +94,8 @@ EXPECTED = {
         "radii": {8: 1, 3: 4, 30: 1, 15: 1},
         "bolt_circle": {"bore": 8, "hole": 3, "count": 4, "radius": 22.5},
     },
-    # Welded frame: a 600x400 centreline path of 40x40x3 square tube, the four corners mitered at 45 degrees.
+    # Welded frame: a 600x400 centreline path of 40x40x3 square tube, the four corners mitered at 45 degrees. Each
+    # mitered piece runs out to the outer corners, so its length is its path length plus the 40 mm tube width.
     "P4": {"frame": {"pieces": 4, "miter_angle": 45.0, "lengths": [440.0, 440.0, 640.0, 640.0]}},
 }
 
@@ -265,50 +277,118 @@ def _shape_checks(spec, shape):
 
 
 def _frame_checks(spec, doc):
-    """The P4 checks after ``file``: MaxProFrame, piece count, end miters, lengths, BOM and cut list."""
+    """The P4 checks after ``file``: MaxProFrame, describe, piece count, end miters, lengths, BOM and cut list.
+
+    An unexpected error ends the checks with a failing ``frame`` check naming the object it was checking.
+    """
     try:
         adapter = importlib.import_module(FRAME_ADAPTER)
     except Exception as exc:  # any failure to load the optional workbench is a failing check, not a crash
         actual = "MaxProFrame cannot be imported: %s: %s" % (type(exc).__name__, exc)
         return [_check("maxproframe", "%s importable" % FRAME_ADAPTER, actual, False)]
     checks = [_check("maxproframe", "%s importable" % FRAME_ADAPTER, FRAME_ADAPTER, True)]
-    described = [adapter.describe(obj, doc=doc) for obj in doc.Objects]
-    pieces = sorted((d for d in described if "length" in d and not d["derived"]), key=lambda d: d["name"])
-    checks.append(_check("pieces", spec["pieces"], len(pieces), len(pieces) == spec["pieces"]))
-    problems = [problem for piece in pieces for problem in _miter_problems(piece, spec["miter_angle"])]
-    expected = "one miter of %s° ±%s at end A and at end B, no unresolved treatment" % (
-        spec["miter_angle"], ANGLE_TOLERANCE)
-    checks.append(_check("miters", expected, problems, not problems))
-    lengths = _sorted_lengths(piece["length"] for piece in pieces)
-    checks.append(_check("lengths", spec["lengths"], lengths, _same_lengths(lengths, spec["lengths"])))
-    sheets = [o for o in doc.Objects if o.TypeId == "Spreadsheet::Sheet"]
-    for name, layout in (("bom", BOM_LAYOUT), ("cut_list", CUT_LIST_LAYOUT)):
-        found = {}
-        for sheet in sheets:
-            rows = _sheet_lengths(_sheet_rows(sheet), *layout)
-            if rows is not None:
-                found[sheet.Label] = rows
-        actual = found or "no %s sheet" % name.replace("_", "-")
-        passed = bool(found) and all(_same_lengths(rows, lengths) for rows in found.values())
-        checks.append(_check(name, lengths, actual, passed))
+    where = doc.Name
+    try:
+        pieces, problems = [], []
+        for obj in doc.Objects:
+            where = obj.Name
+            piece = _described_piece(adapter, obj, doc, problems)
+            if piece is not None:
+                pieces.append(piece)
+        pieces.sort(key=lambda piece: str(piece["name"]))
+        expected = "a dict for every object; a list of derived and a numeric length for every piece"
+        checks.append(_check("describe", expected, problems, not problems))
+        checks.append(_check("pieces", spec["pieces"], len(pieces), len(pieces) == spec["pieces"]))
+        problems = []
+        for piece in pieces:
+            where = piece["name"]
+            problems += _miter_problems(piece, spec["miter_angle"])
+        expected = "one miter of %s° ±%s at end A and at end B, no unresolved treatment" % (
+            spec["miter_angle"], ANGLE_TOLERANCE)
+        checks.append(_check("miters", expected, problems, not problems))
+        lengths = _sorted_lengths(piece["length"] for piece in pieces)
+        checks.append(_check("lengths", spec["lengths"], lengths, _same_lengths(lengths, spec["lengths"])))
+        sheets = [o for o in doc.Objects if o.TypeId == "Spreadsheet::Sheet"]
+        for name, layout in (("bom", BOM_LAYOUT), ("cut_list", CUT_LIST_LAYOUT)):
+            found, passed = {}, True
+            for sheet in sheets:
+                where = sheet.Label
+                result = _sheet_lengths(sheet, layout)
+                if result is not None:
+                    rows, problems = result
+                    found[sheet.Label] = problems or rows
+                    passed = passed and not problems and _same_lengths(rows, lengths)
+            actual = found or "no %s sheet" % name.replace("_", "-")
+            checks.append(_check(name, lengths, actual, bool(found) and passed))
+    except Exception as exc:  # whatever the agent left in the document, the verdict names it instead of crashing
+        checks.append(_check("frame", "no error while checking the frame", "%s: %s: %s" % (
+            where, type(exc).__name__, exc), False))
     return checks
+
+
+def _described_piece(adapter, obj, doc, problems):
+    """describe's dict of ``obj`` if it is a frame piece (a length, no derived), else None; adds to ``problems``."""
+    try:
+        described = adapter.describe(obj, doc=doc)
+    except Exception as exc:
+        problems.append("%s: describe raised %s: %s" % (obj.Name, type(exc).__name__, exc))
+        return None
+    if not isinstance(described, dict):
+        problems.append("%s: describe returned %s, not a dict" % (obj.Name, type(described).__name__))
+        return None
+    if "length" not in described:
+        return None  # not a frame piece
+    if not isinstance(described.get("derived"), list):
+        problems.append("%s: describe gave a length but no list of derived" % obj.Name)
+        return None
+    if described["derived"]:
+        return None  # another piece is made from it: the profile under an End Miter
+    piece = dict(described, name=described.get("name", obj.Name))
+    if not _is_number(piece["length"]):
+        problems.append("%s: describe gave the length %r, not a number" % (obj.Name, piece["length"]))
+        piece["length"] = None
+    return piece
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def _miter_problems(piece, angle):
     """What keeps ``piece`` (describe's dict) from one ``angle`` miter at each end and nothing unresolved."""
+    name = piece.get("name")
     problems = []
+    ends = piece.get("ends")
     for end in "AB":
-        treatments = piece["ends"][end]
-        if [t["type"] for t in treatments] == ["miter"] and abs(treatments[0]["angle"] - angle) <= ANGLE_TOLERANCE:
+        treatments = ends.get(end) if isinstance(ends, dict) else None
+        if not isinstance(treatments, list) or not all(isinstance(t, dict) for t in treatments):
+            problems.append("%s: describe gave no list of treatments for end %s" % (name, end))
             continue
-        has = ", ".join(
-            t["type"] if t.get("angle") is None else "%s %g°" % (t["type"], t["angle"]) for t in treatments
-        )
-        problems.append("%s: end %s has %s; expected one miter of %s°" % (
-            piece["name"], end, has or "no treatment", angle))
-    for treatment in piece["unresolved_treatments"]:
-        problems.append("%s: unresolved %s: %s" % (piece["name"], treatment["type"], treatment["reason"]))
+        found = treatments[0].get("angle") if [t.get("type") for t in treatments] == ["miter"] else None
+        if _is_number(found) and abs(found - angle) <= ANGLE_TOLERANCE:
+            continue
+        has = ", ".join(_treatment_text(t) for t in treatments)
+        problems.append("%s: end %s has %s; expected one miter of %s°" % (name, end, has or "no treatment", angle))
+    unresolved = piece.get("unresolved_treatments")
+    if not isinstance(unresolved, list):
+        problems.append("%s: describe gave no list of unresolved_treatments" % name)
+        unresolved = []
+    for treatment in unresolved:
+        if isinstance(treatment, dict):
+            problems.append("%s: unresolved %s: %s" % (name, treatment.get("type"), treatment.get("reason")))
+        else:
+            problems.append("%s: unresolved %r" % (name, treatment))
     return problems
+
+
+def _treatment_text(treatment):
+    """"miter 45°", "miter without angle" or the type alone, for a problem message."""
+    kind, angle = treatment.get("type"), treatment.get("angle")
+    if _is_number(angle):
+        return "%s %g°" % (kind, angle)
+    if kind == "miter":
+        return "miter without angle" if angle is None else "miter with angle %r" % (angle,)
+    return str(kind)
 
 
 def _sorted_lengths(lengths):
@@ -318,14 +398,18 @@ def _sorted_lengths(lengths):
 
 
 def _same_lengths(actual, expected):
-    """Both sorted multisets of lengths match one to one within LENGTH_TOLERANCE."""
+    """Both sorted multisets of lengths match one to one within LENGTH_TOLERANCE; a missing one (None) never does."""
     return len(actual) == len(expected) and all(
-        a is not None and abs(a - e) <= LENGTH_TOLERANCE for a, e in zip(actual, sorted(expected))
+        a is not None and e is not None and abs(a - e) <= LENGTH_TOLERANCE
+        for a, e in zip(actual, _sorted_lengths(expected))
     )
 
 
 def _sheet_rows(sheet):
-    """The text of each non-empty cell of ``sheet``: rows[r][c], 0-based, "" for an empty cell."""
+    """The text of each non-empty cell of ``sheet``: rows[r][c], 0-based, "" for an empty cell.
+
+    getContents gives a text cell with a leading quote ("'Length"); it is dropped, as MaxProFrame's make_bom does.
+    """
     rows = []
     for address in sheet.getNonEmptyCells():
         letters = address.rstrip("0123456789")
@@ -335,28 +419,53 @@ def _sheet_rows(sheet):
             column = column * 26 + ord(letter) - ord("A") + 1
         rows.extend([] for _ in range(row + 1 - len(rows)))
         rows[row].extend("" for _ in range(column - len(rows[row])))
-        rows[row][column - 1] = sheet.getContents(address)
+        rows[row][column - 1] = sheet.getContents(address).removeprefix("'")
     return rows
 
 
 def _number(text):
-    """The number a cell holds as text (a leading quote and a decimal comma allowed), else None."""
+    """The finite number a cell holds as text (a leading quote and a decimal comma allowed), else None."""
     try:
-        return float(text.lstrip("'").replace(",", "."))
+        number = float(text.lstrip("'").replace(",", "."))
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
-def _sheet_lengths(rows, titles, columns, length, quantity):
-    """The sorted piece lengths of a sheet with this layout, each row ``quantity`` times; None for another layout."""
-    if len(rows) <= titles or len(rows[titles]) < columns or not all(rows[titles][:columns]):
+def _title(text):
+    """The column titles create_bom may write for ``text``: as is, or as FreeCAD translates it for MaxProFrame."""
+    return {text, App.Qt.translate("MaxProFrame", text)}
+
+
+def _sheet_lengths(sheet, layout):
+    """(sorted piece lengths, problems) of ``sheet`` if it has ``layout``, each row Quantity times; else None.
+
+    A row whose Quantity is not a whole number of at least 1 or whose Length is not a number adds a problem naming
+    the sheet and the row instead of lengths.
+    """
+    rows = _sheet_rows(sheet)
+    titles = rows[layout.titles] if len(rows) > layout.titles else []
+    if (
+        len(titles) < layout.columns
+        or not all(titles[: layout.columns])
+        or titles[layout.length] not in _title(LENGTH_TITLE)
+        or titles[layout.quantity] not in _title(QUANTITY_TITLE)
+    ):
         return None
-    lengths = []
-    for row in rows[titles + 1 :]:
-        if len(row) >= columns and row[columns - 1]:
-            count = _number(row[quantity])
-            lengths += [_number(row[length])] * (int(count) if count else 1)
-    return _sorted_lengths(lengths)
+    lengths, problems = [], []
+    for index in range(layout.titles + 1, len(rows)):
+        row = rows[index] + [""] * (layout.columns - len(rows[index]))
+        if not row[layout.sentinel]:
+            continue
+        count, length = _number(row[layout.quantity]), _number(row[layout.length])
+        if count is None or count < 1 or count != int(count):
+            problems.append("%s row %d: Quantity %r is not a whole number of at least 1" % (
+                sheet.Label, index + 1, row[layout.quantity]))
+        elif length is None:
+            problems.append("%s row %d: Length %r is not a number" % (sheet.Label, index + 1, row[layout.length]))
+        else:
+            lengths += [length] * int(count)
+    return _sorted_lengths(lengths), problems
 
 
 def check(part, path):
