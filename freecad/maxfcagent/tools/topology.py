@@ -6,7 +6,7 @@ from ..errors import BAD_REFERENCE, ToolError
 from .document import DOCUMENT_PARAM
 
 
-def _face(index, face):
+def face_info(index, face):
     surface = face.Surface
     info = {
         "name": "Face%d" % index,
@@ -24,7 +24,7 @@ def _face(index, face):
     return info
 
 
-def _edge(index, edge):
+def edge_info(index, edge):
     curve = edge.Curve
     info = {
         "name": "Edge%d" % index,
@@ -50,8 +50,8 @@ def topology(params):
         "object": obj.Name,
         "volume": fmt.num(shape.Volume),
         "bbox": fmt.bbox(shape),
-        "faces": [_face(i + 1, f) for i, f in enumerate(shape.Faces)],
-        "edges": [_edge(i + 1, e) for i, e in enumerate(shape.Edges)],
+        "faces": [face_info(i + 1, f) for i, f in enumerate(shape.Faces)],
+        "edges": [edge_info(i + 1, e) for i, e in enumerate(shape.Edges)],
     }
 
 

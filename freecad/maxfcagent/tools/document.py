@@ -31,12 +31,18 @@ def inspect(params):
     }
 
 
-def _node(obj):
+def validity(obj):
+    """``{valid, state}``, plus ``status`` when the object is invalid or in error."""
     state = list(obj.State)
     valid = obj.isValid() and "Invalid" not in state and "Error" not in state
-    node = {"name": obj.Name, "label": obj.Label, "type": obj.TypeId, "valid": valid, "state": state}
+    info = {"valid": valid, "state": state}
     if not valid:
-        node["status"] = obj.getStatusString()
+        info["status"] = obj.getStatusString()
+    return info
+
+
+def _node(obj):
+    node = {"name": obj.Name, "label": obj.Label, "type": obj.TypeId, **validity(obj)}
     if hasattr(obj, "Placement"):
         node["placement"] = fmt.placement(obj.Placement)
     shape = getattr(obj, "Shape", None)
