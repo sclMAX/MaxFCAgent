@@ -130,4 +130,14 @@ L11: T5 done (e627ac3, a367aba, a7a878f). Claude Code (claude-opus-5-5), with on
 - The deterministic half of S2 is met. The human visual review of `.eval/P*/part.FCStd` is still pending.
 - Fixes suggested for Phase 1, in docs/phase0-eval.md: point-on-object constraint; a clearer error for pos "edge"; polar and linear patterns; a screenshot path for eval; hole-position checks.
 
+L12: The whole-branch review was rejected (lens_context_budget_exceeded, about 5100 lines). The user chose "Revisar por partes, empezando por el puente".
+- The bridge commit ce6d837 was reviewed alone (risk + resilience, escalated as item 2 security), in a detached worktree with base 5b6cb9a.
+- CRITICAL R1-001: deeply nested JSON raised RecursionError before the token check and killed the headless bridge. Fixed test-first (26a8510 in the review worktree, cherry-picked here as d5024c3). The review was approved, and its receipt was burned (lineage review-bfea7df62cee1429).
+- Advisory follow-ups for Phase 1, not blocking:
+  - sendall blocks the main thread when a client does not read (R1-002, R4-blocking-sendall);
+  - the pre-auth connection count and buffers are unbounded (R1-003, R4-unbounded-preauth-buffers);
+  - json.dumps errors are not guarded (part of R4-unauth-recursion-crash);
+  - the uid 1000 lock path is hardcoded in tools/freecadcmd-locked (R4-hardcoded-lock-uid).
+- Slices still pending review: registry 8056536, MCP server 083315e, GUI 2886877, eval e627ac3/a367aba.
+
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
