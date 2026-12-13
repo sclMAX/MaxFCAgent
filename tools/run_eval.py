@@ -117,24 +117,71 @@ def run_checker(part, run_dir):
         verdict = {"part": part, "pass": False, "checks": [
             {"name": "file", "expected": "part.FCStd saved", "actual": "no file", "pass": False}]}
         return None, verdict
-    proc = subprocess.run([LOCKED, os.path.join(REPO, "tools", "check_part.py"), part, path],
-                          capture_output=True, text=True, timeout=1900)
+    try:
+        proc = subprocess.run([LOCKED, os.path.join(REPO, "tools", "check_part.py"), part, path],
+                              capture_output=True, text=True, errors="replace", timeout=1900)
+    except subprocess.TimeoutExpired as exc:
+        output = _text(exc.stdout) + _text(exc.stderr)
+        return None, _checker_failure(part, "timeout after %g s" % exc.timeout, output)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, _checker_failure(part, "could not run: %s: %s" % (type(exc).__name__, exc), "")
+    output = proc.stdout + proc.stderr
     lines = [l for l in proc.stdout.splitlines() if l.startswith('{"part"')]
-    verdict = json.loads(lines[-1]) if lines else {
-        "part": part, "pass": False, "checks": [], "checker_output": (proc.stdout + proc.stderr)[-2000:]}
+    if not lines:
+        return proc.returncode, _checker_failure(part, "no verdict line", output)
+    try:
+        verdict = json.loads(lines[-1])
+    except ValueError:
+        verdict = None
+    if not _well_formed(verdict):
+        return proc.returncode, _checker_failure(part, "malformed verdict", output)
     return proc.returncode, verdict
+
+
+def _text(output):
+    if isinstance(output, bytes):
+        return output.decode("utf-8", "replace")
+    return output or ""
+
+
+def _checker_failure(part, actual, output):
+    """A failing verdict that records why the checker gave no usable verdict."""
+    return {"part": part, "pass": False, "checks": [
+        {"name": "checker", "expected": "one JSON verdict line", "actual": actual, "pass": False}],
+        "checker_output": output[-2000:]}
+
+
+def _well_formed(verdict):
+    return (isinstance(verdict, dict) and isinstance(verdict.get("pass"), bool)
+            and isinstance(verdict.get("checks"), list)
+            and all(isinstance(c, dict) and "name" in c and isinstance(c.get("pass"), bool)
+                    for c in verdict["checks"]))
 
 
 def _result_text(content):
     if isinstance(content, str):
         return content
-    return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
+    return "\n".join(c["text"] for c in _list(content)
+                     if isinstance(c, dict) and c.get("type") == "text" and isinstance(c.get("text"), str))
+
+
+def _dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _name(value):
+    """A transcript field used as a key: a string, else None."""
+    return value if isinstance(value, str) else None
 
 
 def _error_code(text):
     try:
         payload = json.loads(text)
-        if isinstance(payload, dict) and "code" in payload:
+        if isinstance(payload, dict) and isinstance(payload.get("code"), str):
             return payload["code"]
     except ValueError:
         pass
@@ -144,7 +191,9 @@ def _error_code(text):
 
 
 def collect(run_dir):
-    """Metrics from transcript.jsonl: model, tool calls, errors by code, cost, final message."""
+    """Metrics from transcript.jsonl: model, tool calls, errors by code, cost, final message.
+
+    Lines that are not JSON objects, and fields with unexpected types, are skipped."""
     summary = {"model": None, "tools_available": None, "tool_calls": 0, "calls_by_tool": {},
                "commands": {}, "errors": 0, "errors_by_code": {}, "error_samples": [],
                "result": None, "final_message": None}
@@ -155,38 +204,42 @@ def collect(run_dir):
                 event = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(event, dict):
+                continue
             kind = event.get("type")
+            content = _dict(event.get("message")).get("content")
             if kind == "system" and event.get("subtype") == "init":
                 summary["model"] = event.get("model")
                 summary["tools_available"] = event.get("tools")
                 summary["mcp_servers"] = event.get("mcp_servers")
             elif kind == "assistant":
-                for block in event.get("message", {}).get("content", []):
+                for block in filter(lambda b: isinstance(b, dict), _list(content)):
+                    text = block.get("text")
                     if block.get("type") == "tool_use":
                         summary["tool_calls"] += 1
-                        name = block.get("name")
+                        name = _name(block.get("name"))
                         summary["calls_by_tool"][name] = summary["calls_by_tool"].get(name, 0) + 1
-                        command = (block.get("input") or {}).get("command")
+                        command = _name(_dict(block.get("input")).get("command"))
                         if command:
                             summary["commands"][command] = summary["commands"].get(command, 0) + 1
-                        calls[block.get("id")] = (name, command)
-                    elif block.get("type") == "text" and block.get("text", "").strip():
-                        summary["final_message"] = block["text"]
+                        if _name(block.get("id")):
+                            calls[block["id"]] = (name, command)
+                    elif block.get("type") == "text" and isinstance(text, str) and text.strip():
+                        summary["final_message"] = text
             elif kind == "user":
-                content = event.get("message", {}).get("content", [])
-                for block in content if isinstance(content, list) else []:
+                for block in filter(lambda b: isinstance(b, dict), _list(content)):
                     if block.get("type") == "tool_result" and block.get("is_error"):
                         text = _result_text(block.get("content"))
                         code = _error_code(text)
                         summary["errors"] += 1
                         summary["errors_by_code"][code] = summary["errors_by_code"].get(code, 0) + 1
-                        name, command = calls.get(block.get("tool_use_id"), (None, None))
+                        name, command = calls.get(_name(block.get("tool_use_id")), (None, None))
                         summary["error_samples"].append({"tool": name, "command": command, "error": text[:400]})
             elif kind == "result":
                 summary["result"] = {k: event.get(k) for k in (
                     "subtype", "is_error", "duration_ms", "duration_api_ms", "num_turns",
                     "total_cost_usd", "usage", "modelUsage")}
-                if event.get("result"):
+                if isinstance(event.get("result"), str) and event["result"]:
                     summary["final_message"] = event["result"]
     return summary
 
