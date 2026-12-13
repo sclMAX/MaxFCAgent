@@ -1,0 +1,99 @@
+# S13: host suite and headless FreeCAD 26.3 suite. No Claude, no eval, no secrets.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    name: Host suite
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      # No FreeCAD here: the tests that need it (end to end, headless serve) skip; the freecad job runs them.
+      - name: Run the host suite
+        run: python3 -m unittest discover -s tests/host -v
+
+  freecad:
+    name: FreeCAD 26.3 suite
+    runs-on: ubuntu-latest
+    # run_tests.py has no timeout of its own: stop a hung FreeCAD well before the 6 h default.
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ci/targets.json pins the AppImage URL, its sha256 and the expected FreeCAD and Python versions.
+      - name: Read the pinned FreeCAD target
+        id: target
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+
+          with open("ci/targets.json", encoding="utf-8") as fh:
+              target = json.load(fh)
+          print("url=" + target["url"])
+          print("sha256=" + target["sha256"])
+          PY
+
+      - name: Restore the cached AppImage
+        id: appimage-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/FreeCAD.AppImage
+          key: freecad-appimage-${{ steps.target.outputs.sha256 }}
+
+      - name: Download the AppImage
+        if: steps.appimage-cache.outputs.cache-hit != 'true'
+        env:
+          URL: ${{ steps.target.outputs.url }}
+        run: curl -fL -o "$RUNNER_TEMP/FreeCAD.AppImage" "$URL"
+
+      # Runs on cache hits too; a mismatch fails the job, so the file is never cached.
+      - name: Verify the AppImage sha256
+        env:
+          SHA256: ${{ steps.target.outputs.sha256 }}
+        run: echo "$SHA256  $RUNNER_TEMP/FreeCAD.AppImage" | sha256sum -c -
+
+      # --appimage-extract needs no FUSE. tools/freecadcmd-locked and tests/host/test_e2e_headless.py
+      # use .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd, so extract it there.
+      - name: Extract the AppImage
+        run: |
+          chmod +x "$RUNNER_TEMP/FreeCAD.AppImage"
+          mkdir -p .freecad-test/26.3
+          cd .freecad-test/26.3
+          "$RUNNER_TEMP/FreeCAD.AppImage" --appimage-extract > /dev/null
+
+      - name: Check the FreeCAD and Python versions
+        run: |
+          .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd --version
+          .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd ci/check_runtime.py
+
+      - name: Run the FreeCAD suite
+        run: .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py
+
+      # With FreeCAD present, the host tests that need it (end to end over MCP, headless serve) run through
+      # tools/freecadcmd-locked and the extracted freecadcmd. They skip only when the binary is missing,
+      # so any skip fails the job.
+      - name: Run the host suite against FreeCAD
+        run: |
+          python3 -m unittest discover -s tests/host -v 2>&1 | tee "$RUNNER_TEMP/host.log"
+          if grep -q "skipped" "$RUNNER_TEMP/host.log"; then
+            echo "::error::host tests were skipped although FreeCAD is extracted"
+            exit 1
+          fi

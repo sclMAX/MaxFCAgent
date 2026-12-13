@@ -1,5 +1,7 @@
 # MaxFCAgent
 
+[![CI](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml)
+
 AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD through one typed tool registry, exposed over MCP.
 
 Status: Phase 0 spike, which checks whether an external agent can model acceptable parts through the registry. See `odd/tasks/phase0-spike.md`.
@@ -30,3 +32,12 @@ claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <re
 
 Tests: `python3 -m unittest discover -s tests/host` (host side, including an end-to-end MCP run against headless FreeCAD 26.3) and `tools/freecadcmd-locked tests/freecad/run_tests.py` (inside FreeCAD).
 - License: LGPL-3.0-only (see `LICENSE`).
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets; it never runs Claude or the eval.
+
+- **host**: `python3 -m unittest discover -s tests/host` on Python 3.11. The tests that need FreeCAD skip there.
+- **freecad**: downloads the official FreeCAD 26.3 Linux x86_64 AppImage pinned in `ci/targets.json` (cached by its sha256), checks the sha256 and extracts it to `.freecad-test/26.3/` with `--appimage-extract` (no FUSE). It then checks the FreeCAD and Python versions (`ci/check_runtime.py`), runs `tests/freecad/run_tests.py` with the extracted `freecadcmd`, and runs the host suite again with no skips allowed (end-to-end over MCP included).
+
+The pinned sha256 is the digest GitHub publishes for the release asset. To move to another FreeCAD, update all four fields of `ci/targets.json`.

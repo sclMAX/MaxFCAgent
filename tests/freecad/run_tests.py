@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """Run the FreeCAD-side test suite headless.
 
-Usage (S10 resource rule):
-    flock -w 1800 /run/user/1000/freecad-agents.lock nice -n 10 \
-        .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py
+Usage (S10 resource rule: under the shared FreeCAD lock):
+    tools/freecadcmd-locked tests/freecad/run_tests.py
+
+tools/freecadcmd-locked runs .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd under
+``flock -w 1800 $XDG_RUNTIME_DIR/freecad-agents.lock nice -n 10`` (without XDG_RUNTIME_DIR the lock is
+/tmp/freecad-agents-<uid>/freecad-agents.lock). CI runs that freecadcmd directly. The exit code is 0 only
+when at least one test ran and all passed.
 """
 
 import os
