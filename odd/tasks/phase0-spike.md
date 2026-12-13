@@ -140,4 +140,6 @@ L12: The whole-branch review was rejected (lens_context_budget_exceeded, about 5
   - the uid 1000 lock path is hardcoded in tools/freecadcmd-locked (R4-hardcoded-lock-uid).
 - Slices still pending review: registry 8056536, MCP server 083315e, GUI 2886877, eval e627ac3/a367aba.
 
+L13 (user): "las piezas estan ok". The human visual review of P1-P3 (.eval/P*/part.FCStd) passed. S2 is fully met, and the Phase 0 exit criterion is reached. The P2 reading of "centred on the leg" (middle of each leg's full outside length) is accepted.
+
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
