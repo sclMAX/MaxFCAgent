@@ -108,3 +108,11 @@ T1 and T2 have disjoint surfaces and run in parallel. T3 and T4 come after T2, b
 L1 (user): "primero push y luego seguimos con la fase 1". Phase 0 was pushed to the public repo https://github.com/sclMAX/MaxFCAgent (main + feat/phase0-spike), created at the user's choice "Público en sclMAX/MaxFCAgent". The root commit keeps the author email maxi.indumatics@gmail.com (user: "Dejarlo así y pushear").
 
 L2: Phase 1 scope comes from the agreed plan (Engram #9077), the Phase 0 report (docs/phase0-eval.md) and the review advisories (phase0 tracker L12 and L14).
+
+L3 (MaxProFrame session):
+- describe() landed as 297c8f6 on feat/headless-factories (not pushed). Known limits are being fixed in their T3b; don't rely on these yet:
+  - mid-profile cutout faces can be reported as end faces;
+  - faces given as link paths are bare names;
+  - with several trim boundaries, only the first is reported;
+  - rotated containers are untested.
+- Headless caveat relevant to T3/S10: in freecadcmd 1.1.4, Python document observers never receive slotBeforeRecomputeDocument. T3 must check which observer slots fire under 26.3 headless, rely only on the ones that do, and report the result to MaxProFrame.
