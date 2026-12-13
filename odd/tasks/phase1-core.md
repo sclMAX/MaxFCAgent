@@ -133,3 +133,5 @@ L6: The parent re-ran the suites: T1 host 102 OK; with T3, FreeCAD ran=107 OK an
 - T2 was assessed as medium and not due, so no review was run.
 - Observer probe on 26.3 headless: slotBeforeRecomputeDocument DOES fire. Not firing: slotRelabelObject, slotActivateDocument. Sent to MaxProFrame.
 L7 (user): "Abre un issue en MaxProFrame sobre ..." (the CuttingAngleA/B order). Opened https://github.com/sclMAX/MaxProFrame/issues/221 (type:bug) and read it back.
+
+L8 (MaxProFrame): T3b landed as df07e88. describe now classifies slot and cutout walls as role "cut"; link-path faces keep their path; every trim boundary is reported (unmatched ones go to unresolved_treatments); the end-A rule is pinned against the cut list in a rotated Part. Still open by choice: stepped Notch faces and the second face of a double miter are role "cut" with end null. Phase 2 does not need them as end faces (decision sent). In progress there: remaining factories headless (T4), and the Folded Bar follower on 1.1.4 (FA).
