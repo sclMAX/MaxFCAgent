@@ -23,10 +23,21 @@ UID = os.getuid()
 FALLBACK_DIR = "/tmp/freecad-agents-%d" % UID
 FALLBACK = FALLBACK_DIR + "/freecad-agents.lock"
 # Records its arguments; a leading ``-n`` (a probe) exits $FAKE_PROBE_CODE, anything else $FAKE_CODE.
+# With $FAKE_FLOCK_RUN it records the lock state file instead and runs the command after ``-w <s> <lock>``.
 FAKE_FLOCK = """#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_FLOCK_LOG"
 [ "$1" = -n ] && exit "${FAKE_PROBE_CODE:-0}"
+if [ -n "$FAKE_FLOCK_RUN" ]; then
+    cat "$MAXFCAGENT_LOCK_STATE_FILE" >> "$FAKE_FLOCK_LOG"
+    shift 3
+    exec "$@"
+fi
 exit "${FAKE_CODE:-0}"
+"""
+# Stands in for nice once the lock is held: records the lock state file and its arguments.
+FAKE_NICE = """#!/bin/sh
+cat "$MAXFCAGENT_LOCK_STATE_FILE" >> "$FAKE_FLOCK_LOG"
+printf 'nice %s\\n' "$*" >> "$FAKE_FLOCK_LOG"
 """
 
 
@@ -84,6 +95,22 @@ class FreecadcmdLockedTest(FakeFlockTest):
     def test_exit_code_is_passed_through(self):
         proc = subprocess.run([LOCKED, "x.py"], env=dict(self.env, FAKE_CODE="5"), timeout=30)
         self.assertEqual(proc.returncode, 5)
+
+    def test_lock_state_file_says_waiting_until_the_lock_is_held(self):
+        # S9: the MCP server's --headless start-up budget must not count the time queued on the lock.
+        nice = os.path.join(self.tmp, "bin", "nice")
+        with open(nice, "w") as fh:
+            fh.write(FAKE_NICE)
+        os.chmod(nice, 0o700)
+        state = os.path.join(self.tmp, "lock-state")
+        proc = subprocess.run([LOCKED, "script.py", "--flag"], capture_output=True, text=True, timeout=30,
+                              env=dict(self.env, XDG_RUNTIME_DIR="/run/user/4242", FAKE_FLOCK_RUN="1",
+                                       MAXFCAGENT_LOCK_STATE_FILE=state))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        flock, at_flock, at_nice, nice_call = self.flock_calls()
+        self.assertEqual(flock[:3], ["-w", "1800", "/run/user/4242/freecad-agents.lock"])
+        self.assertEqual((at_flock, at_nice), (["waiting"], ["locked"]))
+        self.assertEqual(nice_call, ["nice", "-n", "10", FREECADCMD, "script.py", "--flag"])
 
 
 class PythonLaunchersLockPathTest(unittest.TestCase):
