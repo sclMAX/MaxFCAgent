@@ -151,3 +151,5 @@ Exit check against S1: "Los tests pasan sin interfaz y el undo por turno funcion
 - Headless suites: FreeCAD 145 OK, host OK.
 - Undo per turn: batch is one transaction and one undo step, covered by test_batch_is_one_undo_step_and_undo_reverts_it_all.
 - PHASE 1 EXIT REACHED locally. CI on GitHub is still to be confirmed with the first push.
+
+L11 (user): "si" (push). feat/phase1-core was pushed. First CI run 49091133091: the FreeCAD 26.3 job passed on the runner; the host job failed in 3 launcher lock tests that hard-coded XDG_RUNTIME_DIR=/run/user/1000 (the runner uid is not 1000). This was a test-only fix, 36f703b. CI run 49092316091 on 36f703b: both jobs succeeded. One local host run had 1 intermittent failure during heavy lock contention with MaxProFrame; the verbose re-run passed 119/119. The failing test was not identified; it is a timing-sensitive risk.
