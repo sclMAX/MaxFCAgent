@@ -130,3 +130,19 @@ So the riskiest assumption holds for these parts. An agent with no knowledge of 
 
 - **Screenshot for the human.** S2 also asks for a screenshot for the human, and the headless runs could not produce one. A person still needs to open the three `part.FCStd` files, or render them in the GUI, before S2 counts as fully accepted.
 - **Limits of the evidence.** The sample is one run per part on one model, so it says nothing about run-to-run variance or other MCP clients (S3).
+
+## Phase 1 re-run (2026-12-13)
+
+These are the same three prompts, run with the same driver, after the Phase 1 changes. The registry now has `batch`, the polar and linear patterns, `point_on_object` and the skill. The checker is stricter: it checks exact counts and the P1/P2 hole positions in the part's own frame. Each part got one run, all with claude-opus-5-5.
+
+| Part | Verdict | Checks | Tool calls (Phase 0) | Errors | Wall time | Cost (USD) | Commands used |
+|---|---|---|---|---|---|---|---|
+| P1 | **pass** | 8/8 | 8 (11) | 0 | 50.8 s | 0.50 | document.create, batch, shape.topology, partdesign.fillet, document.save |
+| P2 | **pass** | 8/8 | 8 (14) | 0 | 45.6 s | 0.53 | document.create, batch ×2, shape.topology ×2, document.save |
+| P3 | **pass** | 10/10 | 5 (12) | 0 | 71.1 s | 0.42 | document.create, one batch (with point_on_object and partdesign.polar_pattern), document.save |
+
+Compared with Phase 0:
+- No regressions. All three parts pass the stricter checker, and no call returned an error.
+- Fewer tool calls: the agent grouped each part's work into `batch` calls, so each part is a few undo steps.
+- P3 now uses a parametric bolt circle (`point_on_object` + `partdesign.polar_pattern`) instead of four hand-placed holes, which was the trade-off the Phase 0 agent reported.
+- Wall time rose (46-71 s vs 30-36 s), because batches do more work per call. Cost stayed about the same.

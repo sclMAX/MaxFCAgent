@@ -104,10 +104,10 @@ S14. Bridge follow-ups from the T1 review (lineage review-061a4afefc8fcfd6, advi
 | T1 Bridge, MCP, GUI hardening + lock path | S3-S6 | worker | 087dfe1, 812a17a, 4eca70b, 36941d1 |
 | T2 Registry fixes + point-on-object + patterns | S7, S8 | worker | 6b4db5a |
 | T3 Batch tool + shared-editing context | S9, S10 | worker | 1c8b06a |
-| T4 AGENT_API v1: ADR, adapter discovery, describe, skill_reference, core skill | S11 | worker | |
-| T5 Eval upgrades + P1-P3 re-run | S12 | worker | |
-| T6 Headless CI on GitHub Actions | S13 | worker | |
-| T7 Bridge review follow-ups: idle/auth deadline, backpressure, large responses, refusal message | S14 | worker | |
+| T4 AGENT_API v1: ADR, adapter discovery, describe, skill_reference, core skill | S11 | worker | 9343c81, 620e3da |
+| T5 Eval upgrades + P1-P3 re-run | S12 | worker + parent re-run | db933ec, 20c1fa7 |
+| T6 Headless CI on GitHub Actions | S13 | worker | 762680b |
+| T7 Bridge review follow-ups: idle/auth deadline, backpressure, large responses, refusal message | S14 | worker | 87bfa33 |
 
 T1 and T2 have disjoint surfaces and run in parallel. T3 and T4 come after T2, because they touch the registry and the executor. T5 comes after T1 (run_eval lock path). T6 is last.
 
@@ -135,3 +135,19 @@ L6: The parent re-ran the suites: T1 host 102 OK; with T3, FreeCAD ran=107 OK an
 L7 (user): "Abre un issue en MaxProFrame sobre ..." (the CuttingAngleA/B order). Opened https://github.com/sclMAX/MaxProFrame/issues/221 (type:bug) and read it back.
 
 L8 (MaxProFrame): T3b landed as df07e88. describe now classifies slot and cutout walls as role "cut"; link-path faces keep their path; every trim boundary is reported (unmatched ones go to unresolved_treatments); the end-A rule is pinned against the cut list in a rotated Part. Still open by choice: stepped Notch faces and the second face of a double miter are role "cut" with end null. Phase 2 does not need them as end faces (decision sent). In progress there: remaining factories headless (T4), and the Folded Bar follower on 1.1.4 (FA).
+
+L9: Workers T4-T7 stopped when the Claude quota ran out. The user said "continua", and all four were resumed and finished.
+- The parent verified the final state: FreeCAD suite ran=145 OK, host suite OK, no FreeCAD process left.
+- T7 (87bfa33) review: approved, escalated as item 2 (lineage review-e248d786d9530283). Advisory follow-ups, not blocking:
+  - R1-001/R4-001: the ready-event exemption lets a peer that keeps sending blank lines, or keeps writing to a refused socket, evade AUTH_DEADLINE and REFUSAL_LINGER;
+  - R4-002: deadline and stall drops are silent (no error line, no log).
+- T4 and T5: risk medium, review not due.
+- The ADR was sent to MaxProFrame.
+- The T6 workflow has not run on GitHub yet.
+
+L10: P1-P3 re-run with the stricter checker: 3/3 pass with 0 errors. 8, 8 and 5 tool calls, against 11, 14 and 12 in Phase 0. P3 used point_on_object + polar_pattern in one batch. Details are in docs/phase0-eval.md, "Phase 1 re-run".
+
+Exit check against S1: "Los tests pasan sin interfaz y el undo por turno funciona".
+- Headless suites: FreeCAD 145 OK, host OK.
+- Undo per turn: batch is one transaction and one undo step, covered by test_batch_is_one_undo_step_and_undo_reverts_it_all.
+- PHASE 1 EXIT REACHED locally. CI on GitHub is still to be confirmed with the first push.
