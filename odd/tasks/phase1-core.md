@@ -91,16 +91,23 @@ S13. Headless CI:
 - The AppImage URL is pinned with its sha256 in `ci/targets.json`, extracted on the runner, and the headless suite runs with `freecadcmd`.
 - No Claude or eval runs in CI.
 
+S14. Bridge follow-ups from the T1 review (lineage review-061a4afefc8fcfd6, advisories R1-001/R4-001, R1-002/R4-004, R4-002, R4-003):
+- A connection that has not completed an authenticated line within a few seconds is closed, so 16 idle connections cannot lock out the real client.
+- While a connection's pending output is above a small threshold, the bridge stops reading from it (backpressure). An unauthenticated connection gets a much smaller pending-output cap.
+- A single large response is not dropped while the client is draining it; only output that stays unread over time triggers the drop.
+- A connection refused by the cap still receives its explanatory line: drain briefly or shutdown(SHUT_WR) before closing.
+
 ## Tasks
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 Bridge, MCP, GUI hardening + lock path | S3-S6 | worker | |
-| T2 Registry fixes + point-on-object + patterns | S7, S8 | worker | |
-| T3 Batch tool + shared-editing context | S9, S10 | worker | |
+| T1 Bridge, MCP, GUI hardening + lock path | S3-S6 | worker | 087dfe1, 812a17a, 4eca70b, 36941d1 |
+| T2 Registry fixes + point-on-object + patterns | S7, S8 | worker | 6b4db5a |
+| T3 Batch tool + shared-editing context | S9, S10 | worker | 1c8b06a |
 | T4 AGENT_API v1: ADR, adapter discovery, describe, skill_reference, core skill | S11 | worker | |
 | T5 Eval upgrades + P1-P3 re-run | S12 | worker | |
 | T6 Headless CI on GitHub Actions | S13 | worker | |
+| T7 Bridge review follow-ups: idle/auth deadline, backpressure, large responses, refusal message | S14 | worker | |
 
 T1 and T2 have disjoint surfaces and run in parallel. T3 and T4 come after T2, because they touch the registry and the executor. T5 comes after T1 (run_eval lock path). T6 is last.
 
@@ -120,3 +127,9 @@ L3 (MaxProFrame session):
 
 L4: The T3 worker asked how to handle the batch recompute. With a single recompute at the end, a step cannot use geometry made by an earlier step. Decision: recompute inside the transaction between mutating steps (option A); S9 was updated.
 L5 (MaxProFrame): on a rotated mitered frame, describe's A/B angles equal the cut list. The CuttingAngleA/B properties of End Miter pieces follow trim-boundary order, not end order (pre-existing, trimmed_profile.py:781-790). The Phase 2 adapter takes end angles only from describe or the cut list.
+
+L6: The parent re-ran the suites: T1 host 102 OK; with T3, FreeCAD ran=107 OK and host OK. Commits: T1 087dfe1/812a17a/4eca70b/36941d1, T2 6b4db5a, T3 1c8b06a.
+- Native review of T1 bridge+MCP (37794f6..812a17a, risk+resilience, escalated item 2): approved, with advisories that became S14/T7.
+- T2 was assessed as medium and not due, so no review was run.
+- Observer probe on 26.3 headless: slotBeforeRecomputeDocument DOES fire. Not firing: slotRelabelObject, slotActivateDocument. Sent to MaxProFrame.
+L7 (user): "Abre un issue en MaxProFrame sobre ..." (the CuttingAngleA/B order). Opened https://github.com/sclMAX/MaxProFrame/issues/221 (type:bug) and read it back.
