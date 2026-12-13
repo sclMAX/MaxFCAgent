@@ -113,16 +113,108 @@ class FreecadDevTest(FakeFlockTest):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def run_dev(self, **env):
+    def run_dev(self, *argv, **env):
         out, err = io.StringIO(), io.StringIO()
         # A runtime dir this user owns: CI runners are not uid 1000, so /run/user/1000 is not writable there.
         self.runtime = os.path.join(self.tmp, "runtime")
         os.makedirs(self.runtime, mode=0o700, exist_ok=True)
         environ = dict(self.env, XDG_RUNTIME_DIR=self.runtime, **env)
-        with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(sys, "argv", ["freecad-dev.py"]), \
+        with mock.patch.dict(os.environ, environ, clear=True), \
+                mock.patch.object(sys, "argv", ["freecad-dev.py", *argv]), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = self.dev.main()
+            try:
+                code = self.dev.main()
+            except SystemExit as exc:  # parser.error
+                code = exc.code
         return code, out.getvalue(), err.getvalue()
+
+    def mod_dir(self):
+        return os.path.join(self.profile, "data", "FreeCAD", "Mod")
+
+    def workbench(self, name, parent="src"):
+        path = os.path.join(self.tmp, parent, name)
+        os.makedirs(path)
+        return os.path.realpath(path)
+
+    def snapshot(self):
+        entries = {}
+        for dirpath, dirnames, filenames in os.walk(self.profile):
+            for name in dirnames + filenames:
+                path = os.path.join(dirpath, name)
+                entries[path] = os.readlink(path) if os.path.islink(path) else None
+        return entries
+
+    def assert_not_launched(self):
+        self.assertFalse(os.path.exists(self.flock_log), "FreeCAD must not be launched")
+
+    def test_without_mod_only_maxfcagent_is_linked(self):
+        code, out, err = self.run_dev("doc.FCStd")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.listdir(self.mod_dir()), ["MaxFCAgent"])
+        self.assertEqual(os.readlink(os.path.join(self.mod_dir(), "MaxFCAgent")), os.path.realpath(REPO))
+        probe, launch = self.flock_calls()
+        self.assertEqual(launch[-1], "doc.FCStd")
+
+    def test_mod_is_linked_under_its_basename(self):
+        frame = self.workbench("MaxProFrame")
+        code, out, err = self.run_dev("--mod", frame, "part.FCStd")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(self.mod_dir())), ["MaxFCAgent", "MaxProFrame"])
+        self.assertEqual(os.readlink(os.path.join(self.mod_dir(), "MaxProFrame")), frame)
+        probe, launch = self.flock_calls()
+        self.assertEqual(launch[-1], "part.FCStd")
+
+    def test_mod_is_repeatable(self):
+        frame, other = self.workbench("MaxProFrame"), self.workbench("Other")
+        code, out, err = self.run_dev("--mod", frame, "--mod", other)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.readlink(os.path.join(self.mod_dir(), "MaxProFrame")), frame)
+        self.assertEqual(os.readlink(os.path.join(self.mod_dir(), "Other")), other)
+
+    def test_rerun_leaves_existing_links_alone(self):
+        frame = self.workbench("MaxProFrame")
+        self.assertEqual(self.run_dev("--mod", frame)[0], 0)
+        before = self.snapshot()
+        code, out, err = self.run_dev("--mod", frame)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(self.flock_calls()), 4)  # two probes, two launches
+
+    def test_missing_mod_path_is_refused(self):
+        missing = os.path.join(self.tmp, "nope", "MaxProFrame")
+        code, out, err = self.run_dev("--mod", missing)
+        self.assertEqual(code, 2)
+        self.assertIn("--mod %s is not an existing directory" % missing, err)
+        self.assertFalse(os.path.exists(self.profile), "the profile must be left unchanged")
+        self.assert_not_launched()
+
+    def test_clash_with_a_different_target_is_refused_and_nothing_changes(self):
+        frame, elsewhere = self.workbench("MaxProFrame"), self.workbench("MaxProFrame", parent="old")
+        other = self.workbench("Other")
+        self.assertEqual(self.run_dev("--mod", elsewhere)[0], 0)
+        os.remove(self.flock_log)
+        before = self.snapshot()
+        code, out, err = self.run_dev("--mod", other, "--mod", frame)
+        self.assertEqual(code, 2)
+        self.assertIn("Refusing to replace existing module path: %s" % os.path.join(self.mod_dir(), "MaxProFrame"),
+                      err)
+        self.assertEqual(self.snapshot(), before)  # Other was not linked either
+        self.assert_not_launched()
+
+    def test_mod_named_maxfcagent_is_refused_unless_it_is_this_checkout(self):
+        impostor = self.workbench("MaxFCAgent")
+        code, out, err = self.run_dev("--mod", impostor)
+        self.assertEqual(code, 2)
+        self.assertIn("Refusing to replace existing module path: %s" % os.path.join(self.mod_dir(), "MaxFCAgent"),
+                      err)
+        self.assertFalse(os.path.exists(self.profile))
+        self.assert_not_launched()
+        checkout = os.path.join(self.tmp, "alias", "MaxFCAgent")  # this checkout, whatever its directory name
+        os.makedirs(os.path.dirname(checkout))
+        os.symlink(REPO, checkout)
+        code, out, err = self.run_dev("--mod", checkout)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(os.listdir(self.mod_dir()), ["MaxFCAgent"])
 
     def test_says_it_waits_when_the_lock_is_held(self):
         code, out, err = self.run_dev(FAKE_PROBE_CODE="75")

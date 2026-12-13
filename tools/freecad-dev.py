@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Launch the extracted FreeCAD 26.3 GUI with MaxFCAgent in an isolated, checkout-local profile.
 
-    python3 tools/freecad-dev.py [file.FCStd | macro.FCMacro ...]
+    python3 tools/freecad-dev.py [--mod PATH ...] [file.FCStd | macro.FCMacro ...]
+    python3 tools/freecad-dev.py --mod ../MaxProFrame .eval/P4-.../part.FCStd
 
 The profile is .freecad-test/26.3-profile/ (gitignored): its own config, data, cache and temp dirs, and
-data/FreeCAD/Mod/MaxFCAgent is a symlink to this checkout. FreeCAD runs under the shared lock (S10):
-flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of tools/freecadcmd-locked. Output goes
-to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
+data/FreeCAD/Mod/MaxFCAgent is a symlink to this checkout. Each --mod directory (e.g. a workbench such as
+MaxProFrame) is symlinked into that Mod dir under its basename; an existing entry with that name that is not
+a link to the same directory is refused, and nothing is linked or launched. FreeCAD runs under the shared
+lock (S10): flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of tools/freecadcmd-locked.
+Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
 """
 
 import argparse
@@ -28,12 +31,39 @@ def lock_path(environ):
     return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()
 
 
+def check_link(parser, link, target):
+    """Refuse an existing Mod entry that is not a symlink to target; True if the link must be created."""
+    if not link.exists() and not link.is_symlink():
+        return True
+    if not link.is_symlink() or link.resolve() != target:
+        parser.error(f"Refusing to replace existing module path: {link}")
+    return False
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Run FreeCAD 26.3 with MaxFCAgent in an isolated test profile.")
+    parser = argparse.ArgumentParser(
+        description="Run FreeCAD 26.3 with MaxFCAgent in an isolated test profile.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="example: python3 tools/freecad-dev.py --mod ../MaxProFrame .eval/P4-.../part.FCStd",
+    )
     parser.add_argument("files", nargs="*", help="Optional FCStd documents or FCMacro files to open")
+    parser.add_argument("--mod", metavar="PATH", action="append", default=[],
+                        help="Directory (e.g. a workbench) to symlink into the profile's Mod dir under its "
+                             "basename; repeatable")
     args = parser.parse_args()
     if not os.access(APPRUN, os.X_OK):
         parser.error(f"FreeCAD 26.3 not extracted: {APPRUN} (see S4 in odd/tasks/phase0-spike.md)")
+
+    # Validate every link before touching the profile, so a refusal leaves it unchanged.
+    modules = PROFILE / "data/FreeCAD/Mod"
+    targets = {"MaxFCAgent": ROOT}
+    for path in args.mod:
+        if not os.path.isdir(path):
+            parser.error(f"--mod {path} is not an existing directory")
+        target = Path(path).resolve()
+        if targets.setdefault(target.name, target) != target:
+            parser.error(f"Refusing to replace existing module path: {modules / target.name}")
+    missing = [name for name, target in targets.items() if check_link(parser, modules / name, target)]
 
     env = os.environ.copy()
     for key, relative in {
@@ -52,13 +82,9 @@ def main():
     # Do not inject the host interpreter's packages into the bundled Python.
     env.pop("PYTHONHOME", None)
     env.pop("PYTHONPATH", None)
-    modules = PROFILE / "data/FreeCAD/Mod"
     modules.mkdir(parents=True, exist_ok=True)
-    link = modules / "MaxFCAgent"
-    if not link.exists() and not link.is_symlink():
-        link.symlink_to(ROOT, target_is_directory=True)
-    elif not link.is_symlink() or link.resolve() != ROOT:
-        parser.error(f"Refusing to replace existing module path: {link}")
+    for name in missing:
+        (modules / name).symlink_to(targets[name], target_is_directory=True)
 
     log = PROFILE / "FreeCAD.log"
     print(f"FreeCAD 26.3: {log}", flush=True)
