@@ -58,6 +58,7 @@ S9. Atomic batch, the "undo por turno" of S1:
 - A `batch` tool runs a list of `{command, params}` in order as ONE transaction and ONE undo step.
 - If any step fails, the whole batch is rolled back and the error names the failing step index.
 - The result lists each step's result plus one verification.
+- Inside the transaction, the document is recomputed before any step that follows a mutating step, so later steps can reference geometry that earlier steps made (for example: pad, then fillet that pad's edges). It stays one transaction and one undo step.
 - MCP exposes `batch`. The in-FreeCAD chat (Phase 3) will use the same mechanism to make one agent turn one undo step.
 
 S10. Shared-editing context:
@@ -116,3 +117,6 @@ L3 (MaxProFrame session):
   - with several trim boundaries, only the first is reported;
   - rotated containers are untested.
 - Headless caveat relevant to T3/S10: in freecadcmd 1.1.4, Python document observers never receive slotBeforeRecomputeDocument. T3 must check which observer slots fire under 26.3 headless, rely only on the ones that do, and report the result to MaxProFrame.
+
+L4: The T3 worker asked how to handle the batch recompute. With a single recompute at the end, a step cannot use geometry made by an earlier step. Decision: recompute inside the transaction between mutating steps (option A); S9 was updated.
+L5 (MaxProFrame): on a rotated mitered frame, describe's A/B angles equal the cut list. The CuttingAngleA/B properties of End Miter pieces follow trim-boundary order, not end order (pre-existing, trimmed_profile.py:781-790). The Phase 2 adapter takes end angles only from describe or the cut list.
