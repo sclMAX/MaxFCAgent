@@ -19,6 +19,8 @@ if REPO not in sys.path:
 
 from freecad.maxfcagent import bridge  # noqa: E402
 
+BIG = 8 * 1024 * 1024  # bytes of payload in the "big" response
+
 
 class BridgeFileTest(unittest.TestCase):
     def setUp(self):
@@ -73,8 +75,17 @@ class ServerTest(unittest.TestCase):
             self.calls.append(("call", params))
             return {"echo": params}
 
-        self.bridge = bridge.Bridge(methods={"ping": ping, "call": call}, bridge_file=self.bridge_file,
-                                    version="test").start()
+        def big(params):
+            self.calls.append(("big", params))
+            return {"data": "x" * BIG}
+
+        def unserializable(params):
+            self.calls.append(("unserializable", params))
+            return {"value": {1, 2}}
+
+        methods = {"ping": ping, "call": call, "big": big, "unserializable": unserializable}
+        self.bridge = bridge.Bridge(methods=methods, bridge_file=self.bridge_file, version="test").start()
+        self.poll_times = []
 
     def tearDown(self):
         self.bridge.stop()
@@ -94,16 +105,28 @@ class ServerTest(unittest.TestCase):
         thread.start()
         deadline = time.monotonic() + timeout
         while thread.is_alive() and time.monotonic() < deadline:
+            started = time.monotonic()
             self.bridge.poll(0.02)
+            self.poll_times.append(time.monotonic() - started)
         thread.join(0.1)
         self.assertFalse(thread.is_alive(), "client did not finish")
         if "error" in box:
             raise box["error"]
         return box["result"]
 
-    def connect(self):
-        sock = socket.create_connection(("127.0.0.1", self.bridge.port), timeout=5)
+    def connect(self, rcvbuf=None):
+        if rcvbuf is None:
+            sock = socket.create_connection(("127.0.0.1", self.bridge.port), timeout=5)
+        else:  # a small receive window, so the bridge cannot hand a big response to the kernel at once
+            sock = socket.socket()
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+            sock.settimeout(5)
+            sock.connect(("127.0.0.1", self.bridge.port))
         return sock, sock.makefile("rb")
+
+    def line(self, method, params=None, token=None, rid=1):
+        return json.dumps({"id": rid, "token": token or self.bridge.token, "method": method,
+                           "params": params or {}}).encode() + b"\n"
 
     def exchange(self, requests, token=None):
         def client():
@@ -200,6 +223,120 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(resp["error"]["code"], "bad_request")
         self.assertEqual(rest, b"", "connection closed after an oversized line")
         self.assertEqual(self.calls, [])
+
+    # ------------------------------------------------------------------ S3 hardening
+
+    def test_slow_reader_never_blocks_the_serving_thread_and_gets_the_whole_response(self):
+        def client():
+            sock, reader = self.connect(rcvbuf=4096)
+            with sock, reader:
+                sock.sendall(self.line("big"))
+                time.sleep(2)  # not reading: the response cannot all be written now
+                sock.settimeout(30)
+                return json.loads(reader.readline())
+
+        resp = self.run_client(client, timeout=60)
+        self.assertEqual(resp, {"id": 1, "ok": True, "result": {"data": "x" * BIG}})
+        self.assertLess(max(self.poll_times), 1.0, "a poll() blocked on a client that was not reading")
+
+    def test_client_whose_pending_output_passes_the_bound_is_dropped(self):
+        def client():
+            sock, reader = self.connect(rcvbuf=4096)
+            with sock, reader:
+                sock.sendall(self.line("big"))
+                time.sleep(1.5)  # the bridge drops the connection meanwhile
+                sock.settimeout(10)
+                received = reader.read()  # what was already in flight, then EOF
+            sock, reader = self.connect()
+            with sock, reader:  # the bridge keeps serving others
+                sock.sendall(self.line("ping", rid=2))
+                return received, json.loads(reader.readline())
+
+        with mock.patch.object(bridge, "MAX_PENDING_OUTPUT", 1024 * 1024, create=True):
+            received, ping = self.run_client(client, timeout=60)
+        self.assertLess(len(received), BIG, "the response was cut off when the connection was dropped")
+        self.assertFalse(received.endswith(b"\n"))
+        self.assertEqual(ping, {"id": 2, "ok": True, "result": {"version": "test"}})
+        self.assertLess(max(self.poll_times), 1.0, "a poll() blocked on a client that was not reading")
+
+    def test_concurrent_connections_are_capped(self):
+        def client():
+            a, ra = self.connect()
+            b, rb = self.connect()
+            with a, ra, b, rb:
+                c, rc = self.connect()
+                with c, rc:
+                    refused = json.loads(rc.readline())
+                    rest = rc.read()
+                for i, (sock, reader) in enumerate(((a, ra), (b, rb))):
+                    sock.sendall(self.line("ping", rid=i))
+                    self.assertTrue(json.loads(reader.readline())["ok"])
+            d, rd = self.connect()  # a and b are closed: room again
+            with d, rd:
+                d.sendall(self.line("ping", rid=3))
+                return refused, rest, json.loads(rd.readline())
+
+        with mock.patch.object(bridge, "MAX_CONNECTIONS", 2, create=True):
+            refused, rest, later = self.run_client(client)
+        self.assertEqual((refused["id"], refused["ok"], refused["error"]["code"]), (None, False, "bad_request"))
+        self.assertIn("too many connections", refused["error"]["message"])
+        self.assertEqual(rest, b"", "the refused connection is closed")
+        self.assertEqual(later, {"id": 3, "ok": True, "result": {"version": "test"}})
+        self.assertEqual([c[0] for c in self.calls], ["ping", "ping", "ping"])
+
+    def test_unauthenticated_lines_have_a_small_cap(self):
+        padding = {"pad": "y" * 2000}
+
+        def rejected(data):
+            sock, reader = self.connect()
+            with sock, reader:
+                sock.sendall(data)
+                return json.loads(reader.readline()), reader.read()
+
+        def client():
+            no_token = rejected(b"x" * 2000)  # no newline yet: rejected while still arriving
+            wrong = rejected(self.line("call", padding, token="0" * 64))
+            sock, reader = self.connect()
+            with sock, reader:
+                sock.sendall(self.line("call", padding))
+                valid = json.loads(reader.readline())
+            return no_token, wrong, valid
+
+        with mock.patch.object(bridge, "MAX_UNAUTH_LINE", 1024, create=True):
+            no_token, wrong, valid = self.run_client(client)
+        for resp, rest in (no_token, wrong):
+            self.assertEqual((resp["id"], resp["error"]["code"]), (None, "bad_request"))
+            self.assertEqual(resp["error"]["message"],
+                             "request line longer than 1024 bytes without a valid token near its start")
+            self.assertEqual(rest, b"", "connection closed")
+        self.assertEqual(valid, {"id": 1, "ok": True, "result": {"echo": padding}})
+        self.assertEqual(self.calls, [("call", padding)], "only the authenticated line ran")
+
+    def test_many_lines_in_one_read_are_split_in_linear_time(self):
+        def client():
+            sock, reader = self.connect()
+            with sock, reader:
+                started = time.monotonic()
+                sock.sendall(b"\n" * (4 * 1024 * 1024) + self.line("ping"))
+                resp = json.loads(reader.readline())
+                return resp, time.monotonic() - started
+
+        resp, elapsed = self.run_client(client, timeout=120)
+        self.assertEqual(resp, {"id": 1, "ok": True, "result": {"version": "test"}})
+        self.assertLess(elapsed, 3.0, "blank lines took %.1f s" % elapsed)
+
+    def test_unserializable_result_is_execution_error_and_serving_continues(self):
+        def client():
+            sock, reader = self.connect()
+            with sock, reader:
+                sock.sendall(self.line("unserializable"))
+                bad = json.loads(reader.readline())
+                sock.sendall(self.line("ping", rid=2))
+                return bad, json.loads(reader.readline())
+
+        bad, ping = self.run_client(client)
+        self.assertEqual((bad["id"], bad["ok"], bad["error"]["code"]), (1, False, "execution_error"))
+        self.assertEqual(ping["result"], {"version": "test"})
 
     def test_stop_removes_file_and_closes_listener(self):
         port = self.bridge.port

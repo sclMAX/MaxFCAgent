@@ -164,6 +164,77 @@ class ProtocolTest(unittest.TestCase):
         self.assertIn("ZeroDivisionError", resp["error"]["message"])
 
 
+class _Unprintable(Exception):
+    def __str__(self):
+        raise RuntimeError("no str")
+
+
+class NothingEscapesTest(unittest.TestCase):
+    """S3: whatever a request triggers, handle_line answers one execution_error line and keeps serving."""
+
+    def setUp(self):
+        circular = {}
+        circular["self"] = circular
+        nested = []
+        for _ in range(100000):
+            nested = [nested]
+        results = {"set": {"value": {1, 2}}, "circular": circular, "deep": {"value": nested}}
+        self.calls = []
+
+        def method(name):
+            def run(params):
+                self.calls.append(name)
+                if name == "unprintable":
+                    raise _Unprintable()
+                if name == "exit":
+                    raise SystemExit(3)
+                if name == "bad_details":
+                    raise ToolError("invalid_params", "bad", {"value": object()})
+                return results[name]
+
+            return run
+
+        names = ["set", "circular", "deep", "unprintable", "exit", "bad_details"]
+        self.proto = BridgeProtocol(TOKEN, dict({n: method(n) for n in names}, ping=lambda p: {"version": "9"}))
+
+    def send(self, method, rid=5):
+        out = self.proto.handle_line(json.dumps({"id": rid, "token": TOKEN, "method": method, "params": {}}))
+        self.assertTrue(out.endswith(b"\n"))
+        self.assertEqual(out.count(b"\n"), 1)
+        return json.loads(out.decode("utf-8"))
+
+    def test_unserializable_results_are_execution_errors(self):
+        for method in ("set", "circular", "deep", "bad_details"):
+            with self.subTest(method=method):
+                resp = self.send(method)
+                self.assertEqual((resp["id"], resp["ok"], resp["error"]["code"]), (5, False, "execution_error"))
+                self.assertIn("cannot be encoded as JSON", resp["error"]["message"])
+        self.assertEqual(self.send("ping")["result"], {"version": "9"})
+
+    def test_exception_without_str_is_execution_error(self):
+        resp = self.send("unprintable")
+        self.assertEqual((resp["id"], resp["error"]["code"]), (5, "execution_error"))
+        self.assertIn("_Unprintable", resp["error"]["message"])
+
+    def test_system_exit_from_a_method_is_execution_error(self):
+        resp = self.send("exit")
+        self.assertEqual((resp["id"], resp["error"]["code"]), (5, "execution_error"))
+        self.assertIn("SystemExit", resp["error"]["message"])
+        self.assertEqual(self.calls, ["exit"])
+
+    def test_lone_surrogate_id_is_echoed_without_token(self):
+        # JSON allows "\ud800"; it cannot be encoded as UTF-8, which must not escape handle_line.
+        out = self.proto.handle_line(b'{"id": "\\ud800", "token": "x", "method": "set", "params": {}}')
+        resp = json.loads(out.decode("utf-8"))
+        self.assertEqual((resp["id"], resp["error"]["code"]), ("\ud800", "unauthorized"))
+        self.assertEqual(self.calls, [])
+
+    def test_lone_surrogate_in_a_result_is_sent(self):
+        proto = BridgeProtocol(TOKEN, {"label": lambda p: {"label": "a\udcff"}})
+        out = proto.handle_line(json.dumps({"id": 1, "token": TOKEN, "method": "label", "params": {}}))
+        self.assertEqual(json.loads(out.decode("utf-8")), {"id": 1, "ok": True, "result": {"label": "a\udcff"}})
+
+
 class MethodsTest(unittest.TestCase):
     def setUp(self):
         self.reg = FakeRegistry()

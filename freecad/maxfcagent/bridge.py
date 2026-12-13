@@ -6,6 +6,7 @@ touch FreeCAD (the headless main loop, or a Qt timer on the GUI main thread). Re
 at a time, in arrival order. FreeCAD is imported only by ``registry_methods()``.
 """
 
+import collections
 import json
 import os
 import secrets
@@ -17,8 +18,10 @@ from . import __version__
 from .bridge_core import BAD_REQUEST, BridgeProtocol, error_line, make_methods
 
 HOST = "127.0.0.1"
-MAX_LINE = 16 * 1024 * 1024  # bytes of one request line; more closes the connection
-SEND_TIMEOUT = 30.0
+MAX_LINE = 16 * 1024 * 1024  # bytes of one request line with a valid token; more closes the connection
+MAX_UNAUTH_LINE = 64 * 1024  # bytes of a request line before a valid token is seen in it
+MAX_PENDING_OUTPUT = 64 * 1024 * 1024  # unwritten response bytes of one connection; more drops it
+MAX_CONNECTIONS = 16
 
 
 def bridge_file_path(environ=None):
@@ -68,8 +71,25 @@ def registry_methods(version=__version__):
     return make_methods(build_registry(), version)
 
 
+class _Connection:
+    """Per-connection state: the unfinished input line and the output not yet written."""
+
+    __slots__ = ("inbuf", "scanned", "out", "out_offset", "pending", "closing")
+
+    def __init__(self):
+        self.inbuf = bytearray()
+        self.scanned = 0  # inbuf[:scanned] has no newline
+        self.out = collections.deque()  # response lines; out[0][out_offset:] is still to write
+        self.out_offset = 0
+        self.pending = 0  # bytes still to write
+        self.closing = False  # the peer sent EOF: close once the output is written
+
+
 class Bridge:
-    """Listener + bridge file. ``start()``, then ``poll()`` repeatedly from the FreeCAD thread, then ``stop()``."""
+    """Listener + bridge file. ``start()``, then ``poll()`` repeatedly from the FreeCAD thread, then ``stop()``.
+
+    Sockets are non-blocking: a slow or silent client never blocks the thread that polls.
+    """
 
     def __init__(self, methods=None, bridge_file=None, version=__version__):
         self.methods = methods
@@ -78,7 +98,7 @@ class Bridge:
         self.token = None
         self._listener = None
         self._selector = None
-        self._buffers = {}
+        self._conns = {}
 
     @property
     def running(self):
@@ -113,15 +133,15 @@ class Bridge:
 
     def add_reader(self, fileobj, callback):
         """Also watch ``fileobj``; ``callback()`` runs from ``poll()`` when it is readable."""
-        self._selector.register(fileobj, selectors.EVENT_READ, lambda _key: callback())
+        self._selector.register(fileobj, selectors.EVENT_READ, lambda _key, _events: callback())
 
     def poll(self, timeout=0):
-        """Wait up to ``timeout`` seconds, then accept, read and answer whatever is ready."""
+        """Wait up to ``timeout`` seconds, then accept, read, answer and write whatever is ready."""
         if not self.running:
             return
-        for key, _events in self._selector.select(timeout):
+        for key, events in self._selector.select(timeout):
             if self.running:
-                key.data(key)
+                key.data(key, events)
 
     def stop(self):
         if not self.running:
@@ -130,50 +150,129 @@ class Bridge:
         remove_bridge_file(self.bridge_file, self.token)
 
     def _close_sockets(self):
-        for conn in list(self._buffers):
+        for conn in list(self._conns):
             self._drop(conn)
         self._selector.close()
         self._listener.close()
         self._listener = None
 
-    def _accept(self, key):
+    def _accept(self, key, events):
         try:
             conn, _addr = self._listener.accept()
-        except BlockingIOError:
+        except OSError:  # nothing to accept after all, or out of descriptors: try again on the next poll
             return
-        conn.settimeout(SEND_TIMEOUT)  # reads only happen when ready; this bounds sendall
-        self._buffers[conn] = b""
-        self._selector.register(conn, selectors.EVENT_READ, self._read)
+        conn.setblocking(False)
+        if len(self._conns) >= MAX_CONNECTIONS:
+            try:
+                conn.send(error_line(BAD_REQUEST, "too many connections (at most %d); retry later" % MAX_CONNECTIONS))
+            except OSError:
+                pass
+            conn.close()
+            return
+        self._conns[conn] = _Connection()
+        self._selector.register(conn, selectors.EVENT_READ, self._serve)
 
-    def _read(self, key):
+    def _serve(self, key, events):
         conn = key.fileobj
+        if events & selectors.EVENT_WRITE:
+            self._flush(conn)
+        if events & selectors.EVENT_READ and conn in self._conns:
+            self._read(conn)
+
+    def _read(self, conn):
+        state = self._conns[conn]
         try:
             chunk = conn.recv(65536)
+        except BlockingIOError:
+            return
         except OSError:
             chunk = b""
         if not chunk:
-            self._drop(conn)
+            if state.pending:  # answer what was asked before the peer stopped sending
+                state.closing = True
+                self._selector.modify(conn, selectors.EVENT_WRITE, self._serve)
+            else:
+                self._drop(conn)
             return
-        buffer = self._buffers[conn] + chunk
-        while b"\n" in buffer:
-            line, buffer = buffer.split(b"\n", 1)
-            if line.strip() and not self._send(conn, self._protocol.handle_line(line)):
+        buf = state.inbuf
+        buf += chunk
+        small = min(MAX_UNAUTH_LINE, MAX_LINE)
+        start = 0
+        while True:
+            end = buf.find(b"\n", max(start, state.scanned))
+            if end < 0:
+                break
+            if end == start:  # blank line
+                start += 1
+                continue
+            line = bytes(buf[start:end])
+            start = end + 1
+            if len(line) > small and self._reject_oversized(conn, line):
                 return
-        if len(buffer) > MAX_LINE:
-            self._send(conn, error_line(BAD_REQUEST, "request line longer than %d bytes" % MAX_LINE))
-            self._drop(conn)
-            return
-        self._buffers[conn] = buffer
+            if line.strip():
+                self._queue(conn, self._protocol.handle_line(line))
+                if conn not in self._conns:
+                    return
+        if start:
+            del buf[:start]  # only the unfinished line is kept
+        state.scanned = len(buf)
+        if len(buf) > small:
+            self._reject_oversized(conn, buf)
 
-    def _send(self, conn, data):
+    def _reject_oversized(self, conn, data):
+        """Answer bad_request and drop ``conn`` if the request line ``data`` passes its cap; True if so."""
+        small = min(MAX_UNAUTH_LINE, MAX_LINE)
+        if len(data) > MAX_LINE:
+            message = "request line longer than %d bytes" % MAX_LINE
+        elif len(data) > small and not self._protocol.has_token(bytes(data[:small])):
+            message = "request line longer than %d bytes without a valid token near its start" % small
+        else:
+            return False
+        self._queue(conn, error_line(BAD_REQUEST, message))
+        if conn in self._conns:
+            state = self._conns[conn]
+            state.inbuf.clear()
+            if state.pending:
+                state.closing = True
+                self._selector.modify(conn, selectors.EVENT_WRITE, self._serve)
+            else:
+                self._drop(conn)
+        return True
+
+    def _queue(self, conn, data):
+        """Write ``data`` after the output already waiting; drop ``conn`` if too much stays unwritten."""
+        state = self._conns[conn]
+        state.out.append(data)
+        state.pending += len(data)
+        self._flush(conn)
+
+    def _flush(self, conn):
+        state = self._conns[conn]
         try:
-            conn.sendall(data)
-            return True
+            while state.out:
+                head = state.out[0]
+                sent = conn.send(memoryview(head)[state.out_offset:])
+                state.pending -= sent
+                state.out_offset += sent
+                if state.out_offset < len(head):
+                    break
+                state.out.popleft()
+                state.out_offset = 0
+        except BlockingIOError:
+            pass
         except OSError:
             self._drop(conn)
-            return False
+            return
+        if state.pending > MAX_PENDING_OUTPUT:
+            self._drop(conn)  # the client does not read its responses
+        elif not state.pending and state.closing:
+            self._drop(conn)
+        elif not state.closing:
+            events = selectors.EVENT_READ | (selectors.EVENT_WRITE if state.pending else 0)
+            if self._selector.get_key(conn).events != events:
+                self._selector.modify(conn, events, self._serve)
 
     def _drop(self, conn):
-        if self._buffers.pop(conn, None) is not None:
+        if self._conns.pop(conn, None) is not None:
             self._selector.unregister(conn)
         conn.close()
