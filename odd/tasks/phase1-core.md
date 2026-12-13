@@ -167,3 +167,8 @@ L13: T8 is done in cb76477. Parent re-ran the host suite: 124 OK. The worker als
   - R4-002: drop warnings are not rate-limited.
 - New S8 error code `timeout` added to the phase0 S8 list.
 - Delivery: the user chose stacked PRs to main ("Cadena sobre main, por fases"). PR 1 is feat/phase0-spike -> main; PR 2 is feat/phase1-core -> feat/phase0-spike, retargeted to main after PR 1 merges.
+
+L14: The whole-branch review (main..HEAD, about 10k lines) failed again with lens_context_budget_exceeded, as expected; slice reviews stand.
+- The CI commit 762680b (item 5) had not been reviewed, so it was reviewed alone.
+- CRITICAL R3-001: the "Run the host suite against FreeCAD" step piped unittest into tee without pipefail, so failing host tests passed the job. Fix: `shell: bash` on that step. RED shown: `bash -e` masks `false | tee`; with pipefail the exit code is 1. Fixed in 748052e (review worktree), cherry-picked here. Approved (lineage review-82651ff18c1660c2).
+- Advisories, not blocking: check_runtime.py exceptions bypass os._exit; the skip gate is a substring grep; the freecad job uses system python; curl has no retry.
