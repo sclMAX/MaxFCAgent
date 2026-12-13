@@ -10,8 +10,20 @@ pass}]} and exits 0 on pass, 1 on fail, 2 on bad usage.
 
 The checked solid is the shape of the single PartDesign Body (its Tip, with the body placement). Without
 exactly one Body it is the union of the visible solids that are not inside a Body.
+
+Holes are counted per radius as distinct axis lines (a hole can be one or two cylindrical faces), and the
+count must be exact. P1 and P2 hole positions are measured in the part's own frame, so they do not depend
+on how the agent placed or rotated the part:
+- the frame axes are the normals of the planar faces, grouped by direction and weighted by area: the
+  heaviest direction, the heaviest one orthogonal to it, and their cross product;
+- the axes are ordered by the part's extent along them, smallest first (P1: 8, 60, 100; P2: 40, 50, 80);
+- a hole's position is its axis line's coordinates along the two frame axes it is not parallel to,
+  measured from the part's bounding box in that frame. The sign of each frame axis is arbitrary, so the
+  positions may be measured from either end of each axis (the same end for every hole).
+The bbox check alone still uses the world axes (sorted world extents).
 """
 
+import itertools
 import json
 import math
 import os
@@ -21,7 +33,10 @@ import FreeCAD as App
 
 VOLUME_TOLERANCE = 0.005  # relative
 BBOX_TOLERANCE = 0.1  # mm
-AXIS_DIGITS = 2  # cylinders are grouped by radius and axis line rounded to 0.01
+AXIS_DIGITS = 2  # cylinders are grouped by radius rounded to 0.01
+AXIS_TOLERANCE = 0.01  # mm: cylinder faces whose axis lines are this close are one hole
+PARALLEL_TOLERANCE = 1e-6  # on the dot product of unit vectors
+POSITION_TOLERANCE = 0.1  # mm
 BOLT_CIRCLE_TOLERANCE = 0.05  # mm
 
 PI = math.pi
@@ -31,12 +46,18 @@ EXPECTED = {
         "volume": 100 * 60 * 8 - 4 * PI * 9 * 8 - 4 * (25 - 25 * PI / 4) * 8,
         "bbox": [8, 60, 100],
         "radii": {3: 4, 5: 4},
+        # Frame axes 0, 1, 2 = thickness (8), width (60), length (100). None marks the hole's own axis.
+        "holes": {"radius": 3, "positions": [[None, 10, 10], [None, 10, 90], [None, 50, 90], [None, 50, 10]]},
     },
     # L section (40x5 + 5x45) x 80, minus two R4 holes through 5, plus the R3 inner fillet.
     "P2": {
         "volume": (40 * 5 + 5 * 45) * 80 - 2 * PI * 16 * 5 + (9 - 9 * PI / 4) * 80,
         "bbox": [40, 50, 80],
         "radii": {4: 2, 3: 1},
+        # Frame axes 0, 1, 2 = horizontal leg (40), vertical leg (50), extrusion (80). Each hole is centred on
+        # its leg's full outside length and at mid-length (phase 0 L13): through the horizontal leg along
+        # axis 1 at 20 of 40, through the vertical leg along axis 0 at 25 of 50.
+        "holes": {"radius": 4, "positions": [[20, None, 40], [None, 25, 40]]},
     },
     # Flange R30x8 + hub R15x25, minus the R8 bore through 33 and four R3 holes through 8.
     "P3": {
@@ -82,22 +103,99 @@ def _in_body(obj):
     return parent is not None and parent.isDerivedFrom("PartDesign::Body")
 
 
+def _canonical(direction):
+    """The unit vector along ``direction`` whose first non-zero component is positive."""
+    direction = App.Vector(direction).normalize()
+    lead = next(c for c in (direction.x, direction.y, direction.z) if abs(c) > 1e-9)
+    return direction * -1 if lead < 0 else direction
+
+
+def _parallel(a, b):
+    return abs(a.dot(b)) > 1 - PARALLEL_TOLERANCE
+
+
 def _axes(shape):
-    """{radius: {axis_key: (point_on_axis, direction)}} of the cylindrical faces, one entry per axis line."""
+    """{radius: [(point_on_axis, direction)]} of the cylindrical faces, one entry per distinct axis line."""
     found = {}
     for face in shape.Faces:
         surface = face.Surface
         if type(surface).__name__ != "Cylinder":
             continue
-        direction = App.Vector(surface.Axis).normalize()
-        lead = next(c for c in (direction.x, direction.y, direction.z) if abs(c) > 1e-9)
-        if lead < 0:
-            direction = direction * -1
+        direction = _canonical(surface.Axis)
         center = App.Vector(surface.Center)
         foot = center - direction * center.dot(direction)  # the axis point closest to the origin
-        key = tuple(round(c, AXIS_DIGITS) + 0.0 for c in (direction.x, direction.y, direction.z, foot.x, foot.y, foot.z))
-        found.setdefault(round(surface.Radius, AXIS_DIGITS), {})[key] = (foot, direction)
+        lines = found.setdefault(round(surface.Radius, AXIS_DIGITS), [])
+        if not any(_parallel(d, direction) and (f - foot).Length <= AXIS_TOLERANCE for f, d in lines):
+            lines.append((foot, direction))
     return found
+
+
+def _part_frame(shape):
+    """(axes, mins, extents) of the part's own frame, axes ordered by extent; None without two plane directions."""
+    groups = []  # [direction, area]
+    for face in shape.Faces:
+        if type(face.Surface).__name__ != "Plane":
+            continue
+        normal = _canonical(face.Surface.Axis)
+        group = next((g for g in groups if _parallel(g[0], normal)), None)
+        if group is None:
+            groups.append([normal, face.Area])
+        else:
+            group[1] += face.Area
+    groups.sort(key=lambda g: -g[1])
+    if not groups:
+        return None
+    first = groups[0][0]
+    second = next((g[0] for g in groups[1:] if abs(g[0].dot(first)) < PARALLEL_TOLERANCE), None)
+    if second is None:
+        return None
+    axes = [first, second, first.cross(second).normalize()]
+    rows = [[a.x, a.y, a.z, 0] for a in axes] + [[0, 0, 0, 1]]
+    aligned = shape.copy()
+    aligned.transformShape(App.Matrix(*[c for row in rows for c in row]))
+    box = aligned.optimalBoundingBox(False, False)
+    mins = [box.XMin, box.YMin, box.ZMin]
+    extents = [box.XLength, box.YLength, box.ZLength]
+    order = sorted(range(3), key=lambda i: extents[i])
+    return [axes[i] for i in order], [mins[i] for i in order], [extents[i] for i in order]
+
+
+def _hole_positions(spec, shape, axes):
+    """The ``hole_positions`` check: the holes of spec radius match the spec positions one to one."""
+    expected = spec["positions"]
+    frame = _part_frame(shape)
+    if frame is None:
+        return _check("hole_positions", expected, "no part frame: fewer than two plane directions", False)
+    frame_axes, mins, extents = frame
+    measured = []
+    for foot, direction in axes.get(round(spec["radius"], AXIS_DIGITS), []):
+        along = next((i for i, a in enumerate(frame_axes) if _parallel(a, direction)), None)
+        measured.append([None if i == along else a.dot(foot) - m for i, (a, m) in enumerate(zip(frame_axes, mins))])
+    passed = False
+    for flips in itertools.product((False, True), repeat=3):
+        holes = [[c if c is None or not f else e - c for c, f, e in zip(h, flips, extents)] for h in measured]
+        if _matches(holes, expected):
+            passed = True
+            break
+    actual = [[None if c is None else round(c, 3) for c in h] for h in measured]
+    return _check("hole_positions", expected, actual, passed)
+
+
+def _matches(holes, expected):
+    """Each hole matches a different expected position within POSITION_TOLERANCE, and none is left over."""
+    left = list(expected)
+    for hole in holes:
+        hit = next((e for e in left if _same_position(hole, e)), None)
+        if hit is None:
+            return False
+        left.remove(hit)
+    return not left
+
+
+def _same_position(hole, expected):
+    return all(
+        (h is None) == (e is None) and (h is None or abs(h - e) <= POSITION_TOLERANCE) for h, e in zip(hole, expected)
+    )
 
 
 def _distance_to_line(point, line_point, direction):
@@ -129,12 +227,14 @@ def _shape_checks(spec, shape):
     )
     axes = _axes(shape)
     for radius, count in spec["radii"].items():
-        actual = len(axes.get(round(radius, AXIS_DIGITS), {}))
-        checks.append(_check("radius_%g" % radius, ">= %d" % count, actual, actual >= count))
+        actual = len(axes.get(round(radius, AXIS_DIGITS), []))
+        checks.append(_check("radius_%g" % radius, count, actual, actual == count))
+    if "holes" in spec:
+        checks.append(_hole_positions(spec["holes"], shape, axes))
     bolt = spec.get("bolt_circle")
     if bolt:
-        bores = list(axes.get(round(bolt["bore"], AXIS_DIGITS), {}).values())
-        holes = list(axes.get(round(bolt["hole"], AXIS_DIGITS), {}).values())
+        bores = axes.get(round(bolt["bore"], AXIS_DIGITS), [])
+        holes = axes.get(round(bolt["hole"], AXIS_DIGITS), [])
         distances = sorted(round(_distance_to_line(p, *bores[0]), 3) for p, _d in holes) if bores else []
         passed = (
             bool(bores)
@@ -191,9 +291,20 @@ def main():
     return run(args[0], args[1])
 
 
-# FreeCADCmd runs a script file with __name__ set to the file's base name, not "__main__". The test suite
-# loads this file under another module name, so main() does not run there.
-if __name__ in ("__main__", "check_part"):
+def _invoked_as_script():
+    """True when this file is the script being run, not a module being imported.
+
+    FreeCADCmd runs a script with __name__ set to the file's base name ("check_part"), not "__main__", and
+    with sys.argv = [freecadcmd, <script path>, <args>...]. ``import check_part`` gets the same __name__,
+    but then this file is not in sys.argv, so the CLI does not run and the process does not exit.
+    """
+    if __name__ == "__main__":
+        return True
+    here = os.path.abspath(__file__)
+    return __name__ == "check_part" and any(os.path.abspath(arg) == here for arg in sys.argv)
+
+
+if _invoked_as_script():
     try:
         code = main()
     except BaseException:
