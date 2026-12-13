@@ -172,3 +172,5 @@ L14: The whole-branch review (main..HEAD, about 10k lines) failed again with len
 - The CI commit 762680b (item 5) had not been reviewed, so it was reviewed alone.
 - CRITICAL R3-001: the "Run the host suite against FreeCAD" step piped unittest into tee without pipefail, so failing host tests passed the job. Fix: `shell: bash` on that step. RED shown: `bash -e` masks `false | tee`; with pipefail the exit code is 1. Fixed in 748052e (review worktree), cherry-picked here. Approved (lineage review-82651ff18c1660c2).
 - Advisories, not blocking: check_runtime.py exceptions bypass os._exit; the skip gate is a substring grep; the freecad job uses system python; curl has no retry.
+
+L15: With pipefail in place, CI exposed a masked failure: test_bridge_core NothingEscapesTest "deep" assumed that a list nested 100k deep overflows json.dumps. The ubuntu-26.04 system Python encodes it, so the test got a result instead of execution_error. This was a test fault; the code was correct. Fixed in ae9ca42: the deep case now forces the encoder RecursionError. CI run 49095366760: both jobs green. This also confirms advisory R3-004 (the freecad job uses the runner system Python).
