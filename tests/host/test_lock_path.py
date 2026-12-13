@@ -115,7 +115,10 @@ class FreecadDevTest(FakeFlockTest):
 
     def run_dev(self, **env):
         out, err = io.StringIO(), io.StringIO()
-        environ = dict(self.env, XDG_RUNTIME_DIR="/run/user/1000", **env)
+        # A runtime dir this user owns: CI runners are not uid 1000, so /run/user/1000 is not writable there.
+        self.runtime = os.path.join(self.tmp, "runtime")
+        os.makedirs(self.runtime, mode=0o700, exist_ok=True)
+        environ = dict(self.env, XDG_RUNTIME_DIR=self.runtime, **env)
         with mock.patch.dict(os.environ, environ, clear=True), mock.patch.object(sys, "argv", ["freecad-dev.py"]), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = self.dev.main()
@@ -124,10 +127,11 @@ class FreecadDevTest(FakeFlockTest):
     def test_says_it_waits_when_the_lock_is_held(self):
         code, out, err = self.run_dev(FAKE_PROBE_CODE="75")
         self.assertEqual(code, 0, err)
-        self.assertIn("Waiting for the shared FreeCAD lock /run/user/1000/freecad-agents.lock", out)
+        lock = os.path.join(self.runtime, "freecad-agents.lock")
+        self.assertIn("Waiting for the shared FreeCAD lock %s" % lock, out)
         probe, launch = self.flock_calls()
-        self.assertEqual(probe[:4], ["-n", "-E", "75", "/run/user/1000/freecad-agents.lock"])
-        self.assertEqual(launch[:3], ["-w", "1800", "/run/user/1000/freecad-agents.lock"])
+        self.assertEqual(probe[:4], ["-n", "-E", "75", lock])
+        self.assertEqual(launch[:3], ["-w", "1800", lock])
 
     def test_no_wait_message_when_the_lock_is_free(self):
         code, out, err = self.run_dev()
