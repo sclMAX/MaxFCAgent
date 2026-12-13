@@ -122,3 +122,10 @@ L6: T4 eval: P4 passed 3/3 (runs P4-20261213-094437, -105605 and -105644). Each 
 L7: The user's visual check of P4-20261213-105644: "El bastidor lo armó pero no con MaxProFrame". The tree is flat, the icons are generic and the base profiles are still visible under the miters. Diagnosis:
 - The file does hold MaxProFrame objects (Profile and TrimmedProfile proxies), but it was opened through tools/freecad-dev.py, whose isolated profile only links MaxFCAgent. That is fixed by T5 (S8).
 - MaxProFrame objects made headless have no view providers. The factories attach them only when GuiUp, and onDocumentRestored does not attach them. Base profiles also keep Visibility=true, because hiding them is done by the GUI view provider. Opened in a GUI, a headless-made frame therefore looks generic and overlapped. This was reported to the MaxProFrame session.
+
+L8: T5 landed as 3d1729e. freecad-dev.py has a repeatable --mod PATH: every path is validated before any write, links are named by the basename of the resolved path, and the clash rules are shared with the MaxFCAgent link in check_link. Worker RED: 6 failures (unrecognized --mod). GREEN: host 134 OK, twice. The parent re-ran test_lock_path: 18 OK. Review approved (risk and reliability). Non-blocking advisories:
+- R3-001: the MaxFCAgent-alias test assumes the checkout dir is named MaxFCAgent. It fails in a worktree; CI is fine.
+- R3-002: link names come from the resolved target, not the given basename.
+- R3-003: a path that resolves to `/` gives an empty name.
+- R3-004: the clash message does not name both sources.
+MaxProFrame is fixing the view-provider part as its T7 (attach VPs on GUI restore, apply App-level Visibility headless). After its SHA: re-run P4, then the user's visual check with `--mod ../MaxProFrame`.
