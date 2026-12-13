@@ -1,0 +1,110 @@
+# Phase 1: core hardening, AGENT_API v1 and headless CI
+
+Phase 1 turns the Phase 0 spike into a solid core, built on branch `feat/phase1-core` (from `feat/phase0-spike`).
+It fixes everything the evaluation and the five slice reviews found, adds the shared-editing context and the workbench adapter contract, and runs the suites in CI.
+
+## Specs
+
+S1. Scope and exit criterion. Phase 1 as agreed with the user: "Ejecutor, transacciones, revisión, registro de cambios, selección, contrato v1 y tests sin interfaz en CI". It is done when "Los tests pasan sin interfaz y el undo por turno funciona". Started by the user: "primero push y luego seguimos con la fase 1".
+
+S2. Constraints carried over from Phase 0 (odd/tasks/phase0-spike.md):
+- S3: agnostic, no pip dependencies.
+- S4: FreeCAD 26.3+.
+- S5: LGPL-3.0-only.
+- S6: SolidCraft as inspiration only.
+- S10: the shared FreeCAD lock and the tmpfs rule.
+
+S3. Bridge hardening, from the review advisories in the phase 0 tracker (L12, L14):
+- The bridge never blocks the FreeCAD main thread on a slow or non-reading client. It uses non-blocking writes with per-connection output buffers flushed on EVENT_WRITE, and drops a connection whose pending output passes a bound.
+- Concurrent connections are capped.
+- Unauthenticated input has a small per-line cap; the large cap applies only after a valid token.
+- Buffers do not grow quadratically.
+- A response that cannot be serialized becomes an `execution_error`. Nothing that a request can trigger escapes `handle_line` or `poll`.
+
+S4. MCP server hardening:
+- The fallback bridge file is trusted only if it and its directory belong to the current user and the directory is 0700.
+- A call timeout reports that the command's outcome is unknown, and says to run `inspect_document` before retrying.
+- In `--headless` mode, a dead child is detected on every call and reported with its exit code. The message does not tell the user to use `--headless`.
+- When the child cannot be started, the private temp dir is removed.
+- `ping` is answered while a tool call is in flight, or the documentation states that the server is sequential. Prefer answering.
+
+S5. GUI bridge hardening:
+- `stop()` is exception-safe: state is cleared in `finally` and failures are logged.
+- A stop requested while a request is in flight is deferred until that request ends.
+- Repeated identical poll errors are rate-limited, and the bridge stops after N consecutive failures, logging that it stopped.
+- Lifecycle tests with stubbed FreeCAD/PySide cover: start is idempotent, stop when not running is a no-op, the busy guard, serving continues after an exception, and the deferred stop.
+
+S6. Lock path and launcher feedback:
+- The lock path is derived from `XDG_RUNTIME_DIR` (fallback: a per-uid temp dir) instead of `/run/user/1000`, in `tools/freecadcmd-locked`, `tools/freecad-dev.py` and `tools/run_eval.py`.
+- For this user the path stays `/run/user/1000/freecad-agents.lock`, so the convention shared with MaxProFrame does not change.
+- `freecad-dev.py` prints that it is waiting for the shared lock, and on failure prints the exit code and the log path.
+- `run_eval.py` reports a lock it cannot open as an error, not as "busy".
+
+S7. Registry fixes:
+- `document.save`: only `.FCStd` targets. Refuse to overwrite an existing file unless `overwrite: true`.
+- The executor guarantees rollback and one undo step per call on any document: it enables `UndoMode` when it is 0 before opening the transaction.
+- `sketch.create` with both `body` and `face` rejects a face whose feature is in another body, as `bad_reference`.
+- `object.set` returns the value that actually took effect.
+- Degenerate arcs (equal angles, or a span of 360° or more) are `invalid_params`.
+- Tests prove that deleting a mid-body feature relinks the next one and moves the Tip, and that deleting a body is undone in one step.
+- The test coupled to FreeCAD's message text asserts state only.
+
+S8. New modelling capabilities, from the Phase 0 evaluation:
+- `sketch.create` supports a point-on-object constraint (point on an edge, an axis or another curve).
+- A position the constraint form does not accept gets a message naming the valid positions; the message no longer says the field is missing.
+- `partdesign.polar_pattern` and `partdesign.linear_pattern` exist, each with its occurrence count and angle or spacing.
+
+S9. Atomic batch, the "undo por turno" of S1:
+- A `batch` tool runs a list of `{command, params}` in order as ONE transaction and ONE undo step.
+- If any step fails, the whole batch is rolled back and the error names the failing step index.
+- The result lists each step's result plus one verification.
+- MCP exposes `batch`. The in-FreeCAD chat (Phase 3) will use the same mechanism to make one agent turn one undo step.
+
+S10. Shared-editing context:
+- The document has a revision counter that increases on every change, made by the agent or by the user.
+- A document observer records the changes not made by the registry (user edits): objects created, deleted or with changed properties since the agent's last call.
+- Every mutating result and `document.inspect` carries `revision` and `user_changes_since_last_call`.
+- `selection.get` stays as it is; the selection is part of `inspect` in the GUI.
+
+S11. AGENT_API v1, the workbench adapter contract:
+- Written as an ADR in `docs/adr/0001-agent-api-v1.md`.
+- A workbench opts in with a module `freecad/<wb>/agent_tools.py`. It does not import MaxFCAgent and exposes:
+  - `AGENT_API = 1`;
+  - `TOOLS = [{id, doc, input (JSON schema subset), fn: "module:function", example?}]`;
+  - optional `describe(obj, sub=None) -> dict`;
+  - optional `SKILL` (a path to markdown).
+- The registry discovers installed `freecad.*` packages that have `agent_tools`, validates them and registers their tools under the workbench prefix. A broken adapter is reported, never fatal.
+- Adapter tools run through the same executor: transaction, recompute and verification.
+- Core tools added: `describe` (it dispatches to the owning workbench's describe, with a generic fallback) and `skill_reference` (lists and returns skills, core and adapters).
+- The core ships its own skill, `freecad/maxfcagent/skills/partdesign.md`, with worked examples that the tests run.
+
+S12. Eval upgrades:
+- The checker verifies hole positions for P1 and P2, and exact (not minimum) counts of holes per radius.
+- A checker timeout or a malformed verdict still writes `summary.json` with the failure.
+- Importing `check_part` does not exit the process.
+- There are tests for the checker CLI and for transcript parsing.
+- Phase 0's P1-P3 eval is re-run once at the end of Phase 1, to show no regression (3 Claude runs at most).
+
+S13. Headless CI:
+- A GitHub Actions workflow on push and pull_request runs the host suite and the FreeCAD suite on FreeCAD 26.3.
+- The AppImage URL is pinned with its sha256 in `ci/targets.json`, extracted on the runner, and the headless suite runs with `freecadcmd`.
+- No Claude or eval runs in CI.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T1 Bridge, MCP, GUI hardening + lock path | S3-S6 | worker | |
+| T2 Registry fixes + point-on-object + patterns | S7, S8 | worker | |
+| T3 Batch tool + shared-editing context | S9, S10 | worker | |
+| T4 AGENT_API v1: ADR, adapter discovery, describe, skill_reference, core skill | S11 | worker | |
+| T5 Eval upgrades + P1-P3 re-run | S12 | worker | |
+| T6 Headless CI on GitHub Actions | S13 | worker | |
+
+T1 and T2 have disjoint surfaces and run in parallel. T3 and T4 come after T2, because they touch the registry and the executor. T5 comes after T1 (run_eval lock path). T6 is last.
+
+## Log
+
+L1 (user): "primero push y luego seguimos con la fase 1". Phase 0 was pushed to the public repo https://github.com/sclMAX/MaxFCAgent (main + feat/phase0-spike), created at the user's choice "Público en sclMAX/MaxFCAgent". The root commit keeps the author email maxi.indumatics@gmail.com (user: "Dejarlo así y pushear").
+
+L2: Phase 1 scope comes from the agreed plan (Engram #9077), the Phase 0 report (docs/phase0-eval.md) and the review advisories (phase0 tracker L12 and L14).
