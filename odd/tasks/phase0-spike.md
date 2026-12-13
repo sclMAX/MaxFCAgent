@@ -142,4 +142,38 @@ L12: The whole-branch review was rejected (lens_context_budget_exceeded, about 5
 
 L13 (user): "las piezas estan ok". The human visual review of P1-P3 (.eval/P*/part.FCStd) passed. S2 is fully met, and the Phase 0 exit criterion is reached. The P2 reading of "centred on the leg" (middle of each leg's full outside length) is accepted.
 
+L14: Slice review finished. Each slice was reviewed in a detached worktree with base = its parent commit; all were approved and their receipts burned.
+- MCP server 083315e (risk + resilience, escalated as item 2): approved, no correction (lineage review-a4e47adf69169674).
+- GUI 2886877 (resilience + reliability): approved (review-0865460802524b67).
+- Registry 8056536 (reliability + risk; the user asked for it although it was not due): CRITICAL R3-pad-pocket-silently-drops-length. pad/pocket silently ignored `length` together with `through_all`, and `reversed` together with `midplane`. Fixed test-first, rejecting the conflicting parameters as invalid_params (RED: 2 failures; GREEN: 56 OK). The fix is 5ef9936, cherry-picked here as 37af6c3. Approved (review-fd7ecb0042348a00).
+- Eval e627ac3+a367aba (reliability): approved (review-e08b17da8ae34461).
+- Advisory follow-ups for Phase 1 (non-blocking):
+  - MCP server:
+    - check owner and mode of the fallback bridge file/dir;
+    - a timeout message that says the outcome is unknown and to inspect before retrying;
+    - a blocking stdio loop with no cancel;
+    - detect a dead headless child;
+    - remove the tmpdir when Popen fails.
+  - GUI:
+    - a stop() during a nested event loop;
+    - stop() not exception-safe;
+    - no lifecycle tests;
+    - the poll error log floods;
+    - the dev launcher waits silently for the lock.
+  - Registry:
+    - document.save writes to any path or extension (data loss);
+    - transactions need UndoMode for documents not created by document.create;
+    - sketch body/face cross-body attachment;
+    - object.set does not report the coerced value;
+    - degenerate arcs;
+    - delete relink/undo not tested;
+    - a test coupled to FreeCAD's message text.
+  - Eval:
+    - P1/P2 hole positions and exact counts are unchecked;
+    - checker timeout or bad JSON loses the summary;
+    - lock failure is misreported;
+    - os._exit on import as `check_part`;
+    - no CLI or transcript-parsing tests.
+  - Cross-cutting: the hardcoded /run/user/1000 lock path in three scripts.
+
 L6: License version chosen as LGPL-3.0-only to match MaxProFrame (`package.xml`, `LICENSE-Code`).
