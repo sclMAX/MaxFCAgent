@@ -11,6 +11,9 @@ def run_mutating(title, func, params):
     call leaves the document as it was. The result gets ``verification``.
     """
     doc = refs.find_document(params.get("document"))
+    if doc.UndoMode == 0:
+        # Without undo, abortTransaction cannot roll back and no undo step is recorded.
+        doc.UndoMode = 1
     doc.openTransaction(title)
     try:
         result = func(params)

@@ -131,5 +131,10 @@ class FindTest(unittest.TestCase):
         tools = self.reg.find("fillet edges radius", 1)
         self.assertEqual([t["id"] for t in tools], ["partdesign.fillet"])
 
+    def test_pattern_queries_rank_the_pattern_tools_first(self):
+        # The Phase 0 P3 run searched for "polar pattern" and found nothing.
+        self.assertEqual(self.reg.find("polar pattern", 1)[0]["id"], "partdesign.polar_pattern")
+        self.assertEqual(self.reg.find("linear pattern spacing", 1)[0]["id"], "partdesign.linear_pattern")
+
     def test_no_match_returns_empty(self):
         self.assertEqual(self.reg.find("zzzqqq", 10), [])

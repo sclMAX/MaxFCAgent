@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""partdesign.body, partdesign.pad, partdesign.pocket, partdesign.fillet, partdesign.chamfer."""
+"""partdesign.body, pad, pocket, fillet, chamfer, polar_pattern and linear_pattern."""
 
 from .. import refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
@@ -81,6 +81,98 @@ def chamfer(params):
     return _dress_up("Chamfer", "Size", params["size"], params)
 
 
+_ORIGIN_AXES = {"X": "X_Axis", "Y": "Y_Axis", "Z": "Z_Axis"}
+_ADD_SUB = "PartDesign::FeatureAddSub"  # pads, pockets and other features a pattern can repeat
+
+
+def _originals(doc, names):
+    """The features to repeat, all in one body; returns (body, features)."""
+    if not names:
+        raise ToolError(INVALID_PARAMS, "params.features: give at least one feature", {"path": "params.features"})
+    owner, features = None, []
+    for index, name in enumerate(names):
+        path = "params.features[%d]" % index
+        obj = refs.find_object(doc, name, path)
+        body = refs.body_of(obj, path)
+        if owner is None:
+            owner = body
+        if body != owner:
+            raise ToolError(
+                BAD_REFERENCE,
+                "%s: %s is in body %s, but %s is in body %s; a pattern repeats features of one body"
+                % (path, obj.Name, body.Name, features[0].Name, owner.Name),
+                {"path": path, "options": _add_sub_names(owner)},
+            )
+        if not obj.isDerivedFrom(_ADD_SUB):
+            options = _add_sub_names(owner)
+            raise ToolError(
+                BAD_REFERENCE,
+                "%s: %s is a %s; a pattern repeats pads, pockets and other additive or subtractive features: %s"
+                % (path, obj.Name, obj.TypeId, ", ".join(options) or "none yet"),
+                {"path": path, "options": options},
+            )
+        features.append(obj)
+    return owner, features
+
+
+def _add_sub_names(body):
+    return [o.Name for o in body.Group if o.isDerivedFrom(_ADD_SUB)]
+
+
+def _axis_link(doc, owner, ref, path):
+    """A body origin axis "X"/"Y"/"Z", or an edge {object, sub}, as a link-sub value."""
+    if isinstance(ref, str):
+        if ref not in _ORIGIN_AXES:
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: must be X, Y, Z (the body's origin axes) or an edge {object, sub}, got %r" % (path, ref),
+                {"path": path, "options": list(_ORIGIN_AXES)},
+            )
+        role = _ORIGIN_AXES[ref]
+        return ([f for f in owner.Origin.OriginFeatures if f.Role == role][0], [""])
+    base = refs.feature(refs.find_object(doc, ref["object"], path + ".object"))
+    return (base, [refs.subelement(base, ref["sub"], path + ".sub", ("Edge",))])
+
+
+def _pattern(kind, axis_property, axis_field, params, configure):
+    doc = refs.find_document(params.get("document"))
+    owner, features = _originals(doc, params["features"])
+    axis = _axis_link(doc, owner, params[axis_field], "params." + axis_field)
+    # Added with its Originals already set: a Transformed feature without Originals is not
+    # a solid feature of the body, so Body.newObject would neither link it nor move the Tip.
+    feature = doc.addObject("PartDesign::" + kind, kind)
+    feature.Originals = features
+    setattr(feature, axis_property, axis)
+    feature.Occurrences = params["occurrences"]
+    feature.Reversed = params.get("reversed", False)
+    configure(feature)
+    owner.addObject(feature)
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+def polar_pattern(params):
+    angle = params.get("angle", 360)
+    if not 0 < angle <= 360:
+        raise ToolError(INVALID_PARAMS, "params.angle: must be > 0 and <= 360, got %s" % angle, {"path": "params.angle"})
+
+    def configure(feature):
+        feature.Angle = angle  # the default "Extent" mode: angle is the total span
+
+    return _pattern("PolarPattern", "Axis", "axis", params, configure)
+
+
+def linear_pattern(params):
+    spacing = params["spacing"]
+    if spacing <= 0:
+        raise ToolError(INVALID_PARAMS, "params.spacing: must be > 0, got %s" % spacing, {"path": "params.spacing"})
+
+    def configure(feature):
+        feature.Mode = "Spacing"
+        feature.Offset = spacing
+
+    return _pattern("LinearPattern", "Direction", "direction", params, configure)
+
+
 def _extrude_schema():
     return {
         "type": "object",
@@ -107,6 +199,40 @@ def _dress_up_schema(size_name, size_doc):
             "object": {"type": "string", "description": "The body or its tip feature."},
             "edges": {"type": "array", "items": {"type": "string"}, "description": 'Edge names such as "Edge3".'},
             size_name: {"type": "number", "minimum": 0, "description": size_doc},
+        },
+    }
+
+
+def _axis_schema(description):
+    return {
+        "type": ["string", "object"],
+        "additionalProperties": False,
+        "required": ["object", "sub"],
+        "properties": {
+            "object": {"type": "string", "description": "Feature (or body) that owns the edge."},
+            "sub": {"type": "string", "description": 'Edge name such as "Edge3".'},
+        },
+        "description": description,
+    }
+
+
+def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": required,
+        "properties": {
+            "document": DOCUMENT_PARAM,
+            "features": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Pads, pockets or other additive/subtractive features of one body to repeat, "
+                'e.g. ["Pocket"] for a hole. Not sketches.',
+            },
+            axis_field: _axis_schema(axis_doc),
+            "occurrences": {"type": "integer", "minimum": 2, "description": "Total count, the original included."},
+            size_field: size_schema,
+            "reversed": {"type": "boolean", "description": "Go the other way (default false)."},
         },
     }
 
@@ -145,5 +271,37 @@ def register(registry):
         "Bevel edges of the body's tip feature with an equal-distance chamfer. Pick edges with shape.topology.",
         _dress_up_schema("size", "Chamfer size in mm."),
         chamfer,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.polar_pattern",
+        "Repeat features (e.g. a hole pocket) around an axis: polar or circular pattern, bolt circle. "
+        "With angle 360 the occurrences are spread evenly (4 gives 90 degrees apart); with a smaller angle the "
+        "first and last copies are angle apart. Counter-clockwise about the axis direction unless reversed. "
+        "Model one hole, then pattern its pocket around the bore axis.",
+        _pattern_schema(
+            "axis",
+            'Rotation axis: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge or '
+            "a circular edge, whose center axis is used.",
+            "angle",
+            {"type": "number", "minimum": 0, "maximum": 360, "description": "Total angle in degrees, > 0; default 360."},
+            ["features", "axis", "occurrences"],
+        ),
+        polar_pattern,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.linear_pattern",
+        "Repeat features (e.g. a hole pocket) in a row along a direction: linear or rectangular pattern, "
+        "with spacing between consecutive copies. The copies go along the direction from the original unless "
+        "reversed.",
+        _pattern_schema(
+            "direction",
+            'Direction: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge.',
+            "spacing",
+            {"type": "number", "minimum": 0, "description": "Distance between consecutive copies in mm, > 0."},
+            ["features", "direction", "occurrences", "spacing"],
+        ),
+        linear_pattern,
         mutating=True,
     )

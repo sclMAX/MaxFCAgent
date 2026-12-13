@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """object.set and object.delete."""
 
-from .. import refs
+from .. import fmt, refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
 
@@ -25,7 +25,18 @@ def set_property(params):
             "params.value: cannot set %s.%s (%s) to %r: %s" % (obj.Name, name, obj.getTypeIdOfProperty(name), params["value"], exc),
             {"path": "params.value"},
         ) from exc
-    return {"name": obj.Name, "property": name}
+    return {"name": obj.Name, "property": name, "value": _json_value(getattr(obj, name))}
+
+
+def _json_value(value):
+    """A property value as JSON: quantities in mm or degrees, other types as text."""
+    if hasattr(value, "Value") and hasattr(value, "Unit"):
+        return fmt.num(value.Value)
+    if isinstance(value, float):
+        return fmt.num(value)
+    if isinstance(value, (bool, int, str)):
+        return value
+    return str(value)
 
 
 def delete(params):
@@ -46,7 +57,8 @@ def delete(params):
 def register(registry):
     registry.register(
         "object.set",
-        "Set a numeric, boolean or string property of an object (e.g. Length, Reversed, Label).",
+        "Set a numeric, boolean or string property of an object (e.g. Length, Reversed, Label). The result's "
+        "value is what took effect, which can differ from the request (e.g. a unique Label, or an enum name).",
         {
             "type": "object",
             "additionalProperties": False,

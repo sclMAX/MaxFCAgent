@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """S7 core tools, driven through the public registry API."""
 
+import math
 import os
 import shutil
 import tempfile
@@ -40,6 +41,45 @@ class DocumentToolsTest(DocTestCase):
         result = self.call("document.save", {"path": path})
         self.assertEqual(result["file"], path)
         self.assertTrue(os.path.isfile(path))
+
+    def save_folder(self):
+        folder = tempfile.mkdtemp(prefix="maxfcagent-test-")
+        self.addCleanup(shutil.rmtree, folder)
+        return folder
+
+    def test_save_rejects_a_non_fcstd_target(self):
+        self.make_plate()
+        path = os.path.join(self.save_folder(), "plate.step")
+        before = self.snapshot()
+        err = self.call_error("document.save", {"path": path})
+        self.assertEqual(err.code, "invalid_params")
+        self.assertIn("params.path", err.message)
+        self.assertIn(".FCStd", err.message)
+        self.assertEqual(err.details["path"], "params.path")
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.doc.FileName, "")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_save_refuses_to_overwrite_unless_asked(self):
+        self.make_plate()
+        path = os.path.join(self.save_folder(), "plate.FCStd")
+        with open(path, "wb") as handle:
+            handle.write(b"someone else's file")
+        before = self.snapshot()
+        err = self.call_error("document.save", {"path": path})
+        self.assertEqual(err.code, "invalid_params")
+        self.assertIn("params.path", err.message)
+        self.assertIn("overwrite", err.message)
+        self.assertEqual(err.details["path"], "params.path")
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(), b"someone else's file")
+        self.assertEqual(self.doc.FileName, "")
+        self.assertEqual(self.snapshot(), before)
+
+        result = self.call("document.save", {"path": path, "overwrite": True})
+        self.assertEqual(result["file"], path)
+        with open(path, "rb") as handle:
+            self.assertEqual(handle.read(2), b"PK")  # an FCStd file is a zip archive
 
     def test_undo_with_nothing_to_undo(self):
         err = self.call_error("document.undo", {})
@@ -106,6 +146,113 @@ class SketchToolTest(DocTestCase):
             constraint = dict(refs, type=kind)
             with self.subTest(constraint=constraint):
                 self.assertEqual(self.sketch_dof(geometry, [constraint]), dof)
+
+    def test_point_on_object(self):
+        circle = {"type": "circle", "center": [20, 5], "radius": 3}
+        line0 = {"type": "line", "start": [0, 0], "end": [10, 1]}
+        line1 = {"type": "line", "start": [3, 4], "end": [8, 9]}
+        cases = [
+            # a circle centre on the X axis and on the Y axis, with or without pos2 "edge"
+            ([circle], {"geo1": 0, "pos1": "center", "geo2": -1, "pos2": "edge"}, 2),
+            ([circle], {"geo1": 0, "pos1": "center", "geo2": -2, "pos2": "edge"}, 2),
+            ([circle], {"geo1": 0, "pos1": "center", "geo2": -1}, 2),
+            # a point on a line, and a point on a circle
+            ([line0, line1], {"geo1": 1, "pos1": "start", "geo2": 0, "pos2": "edge"}, 7),
+            ([line0, circle], {"geo1": 0, "pos1": "end", "geo2": 1}, 6),
+        ]
+        for geometry, refs, dof in cases:
+            constraint = dict(refs, type="point_on_object")
+            with self.subTest(constraint=constraint):
+                self.assertEqual(self.sketch_dof(geometry, [constraint]), dof)
+
+    def test_point_on_object_puts_a_hole_centre_on_the_x_axis(self):
+        result = self.call(
+            "sketch.create",
+            {
+                "body": self.body,
+                "plane": "XY",
+                "geometry": [{"type": "circle", "center": [20, 5], "radius": 3}],
+                "constraints": [
+                    {"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "edge"},
+                    {"type": "distance_x", "geo1": -1, "pos1": "start", "geo2": 0, "pos2": "center", "value": 22.5},
+                    {"type": "diameter", "geo1": 0, "value": 6},
+                ],
+            },
+        )
+        info = result["verification"]["sketches"][0]
+        self.assertEqual(info["dof"], 0)
+        self.assertEqual(info["conflicting"] + info["redundant"], [])
+        circle = self.doc.getObject(result["name"]).Geometry[0]
+        self.assertVectorAlmostEqual([circle.Center.x, circle.Center.y, circle.Radius], [22.5, 0, 3])
+
+    def position_error(self, constraint, geometry=None):
+        before = self.snapshot()
+        err = self.call_error(
+            "sketch.create",
+            {
+                "body": self.body,
+                "plane": "XY",
+                "geometry": geometry or [{"type": "circle", "center": [22.5, 0], "radius": 3}],
+                "constraints": [constraint],
+            },
+        )
+        self.assertEqual(err.code, "invalid_params")
+        self.assertNotIn("required", err.message)
+        self.assertEqual(self.snapshot(), before)
+        return err
+
+    def test_edge_position_on_coincident_names_the_valid_positions(self):
+        # The Phase 0 P3 call: a circle centre made coincident with the X axis "edge".
+        err = self.position_error({"type": "coincident", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "edge"})
+        self.assertIn("params.constraints[0].pos2", err.message)
+        self.assertIn('"edge"', err.message)
+        self.assertIn("start, end, center", err.message)
+        self.assertIn("point_on_object", err.message)
+        self.assertEqual(err.details["path"], "params.constraints[0].pos2")
+
+    def test_edge_position_for_the_point_of_point_on_object(self):
+        err = self.position_error({"type": "point_on_object", "geo1": 0, "pos1": "edge", "geo2": -1})
+        self.assertIn("params.constraints[0].pos1", err.message)
+        self.assertIn("start, end, center", err.message)
+        self.assertEqual(err.details["path"], "params.constraints[0].pos1")
+
+    def test_point_position_for_the_curve_of_point_on_object(self):
+        err = self.position_error({"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "start"})
+        self.assertIn("params.constraints[0].pos2", err.message)
+        self.assertIn('"start"', err.message)
+        self.assertIn('"edge"', err.message)
+        self.assertEqual(err.details["path"], "params.constraints[0].pos2")
+
+    def test_degenerate_arcs_are_rejected(self):
+        cases = [(30, 30), (0, 360), (90, 450), (10, -350), (0, 720)]
+        for start, end in cases:
+            with self.subTest(start=start, end=end):
+                before = self.snapshot()
+                arc = {"type": "arc", "center": [0, 0], "radius": 3, "start_angle": start, "end_angle": end}
+                err = self.call_error("sketch.create", {"body": self.body, "plane": "XY", "geometry": [arc]})
+                self.assertEqual(err.code, "invalid_params")
+                self.assertIn("params.geometry[0]", err.message)
+                self.assertIn("circle", err.message)
+                self.assertEqual(self.snapshot(), before)
+
+    def test_arc_across_zero_degrees_is_valid(self):
+        arc = {"type": "arc", "center": [0, 0], "radius": 3, "start_angle": 350, "end_angle": 10}
+        result = self.call("sketch.create", {"body": self.body, "plane": "XY", "geometry": [arc]})
+        self.assertAlmostEqual(self.doc.getObject(result["name"]).Shape.Edges[0].Length, 3 * math.radians(20), places=6)
+
+    def test_face_of_another_body_is_rejected(self):
+        _, _, pad = self.make_plate()
+        top = self.find_face(pad, [0, 0, 1])
+        before = self.snapshot()
+        err = self.call_error(
+            "sketch.create",
+            {"body": self.body, "face": {"object": pad, "sub": top}, "geometry": [{"type": "circle", "center": [10, 10], "radius": 3}]},
+        )
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("params.face.object", err.message)
+        self.assertIn(self.body, err.message)
+        self.assertEqual(err.details["path"], "params.face.object")
+        self.assertEqual(self.snapshot(), before)
 
     def test_constraint_reference_out_of_range(self):
         before = self.snapshot()
@@ -324,6 +471,53 @@ class FeatureToolsTest(DocTestCase):
         self.call("object.set", {"object": "Base plate", "property": "Length", "value": 8})
         self.assertAlmostEqual(self.body_volume(), PLATE_VOLUME, places=3)
 
+    def test_object_set_returns_the_value_that_took_effect(self):
+        cases = [
+            ("Length", 10, 10.0),
+            ("Length", "12 mm", 12.0),
+            ("Type", 1, "UpToLast"),
+            ("Reversed", 1, True),
+        ]
+        for prop, value, effective in cases:
+            with self.subTest(prop=prop, value=value):
+                result = self.call("object.set", {"object": self.pad, "property": prop, "value": value})
+                self.assertEqual(result["value"], effective)
+                self.assertIs(type(result["value"]), type(effective))
+        # Labels are unique: asking for a taken label gives another one.
+        result = self.call("object.set", {"object": self.pad, "property": "Label", "value": self.sketch})
+        self.assertEqual(result["value"], self.doc.getObject(self.pad).Label)
+        self.assertNotEqual(result["value"], self.sketch)
+
+    def test_delete_mid_body_feature_relinks_the_next_and_tip_moves(self):
+        first = self.call("partdesign.pocket", {"sketch": self.circle_on_top(3, (10, 10)), "through_all": True})["name"]
+        second = self.call("partdesign.pocket", {"sketch": self.circle_on_top(3, (90, 50)), "through_all": True})["name"]
+        self.assertEqual(self.doc.getObject(second).BaseFeature.Name, first)
+
+        self.call("object.delete", {"object": first})
+        self.assertEqual(self.doc.getObject(second).BaseFeature.Name, self.pad)
+        self.assertEqual(self.tip(), second)
+        self.assertAlmostEqual(self.body_volume(), PLATE_VOLUME - circle_area(3) * 8, places=3)
+
+        self.call("object.delete", {"object": second})
+        self.assertEqual(self.tip(), self.pad)
+        self.assertAlmostEqual(self.body_volume(), PLATE_VOLUME, places=3)
+
+    def tip(self):
+        info = self.call("document.inspect", {})
+        return [n for n in info["objects"] if n["name"] == self.body][0]["tip"]
+
+    def test_delete_body_is_one_undo_step(self):
+        names = sorted(o.Name for o in self.doc.Objects)
+        before = self.doc.UndoCount
+        self.call("object.delete", {"object": self.body})
+        self.assertEqual(self.doc.UndoCount, before + 1)
+        self.assertEqual([o.Name for o in self.doc.Objects], [])
+        self.call("document.undo", {})
+        self.assertEqual(self.doc.UndoCount, before)
+        self.assertEqual(sorted(o.Name for o in self.doc.Objects), names)
+        self.assertEqual(self.tip(), self.pad)
+        self.assertAlmostEqual(self.body_volume(), PLATE_VOLUME, places=3)
+
     def test_object_set_unknown_property(self):
         before = self.snapshot()
         err = self.call_error("object.set", {"object": self.pad, "property": "Lenght", "value": 3})
@@ -338,6 +532,162 @@ class FeatureToolsTest(DocTestCase):
         self.call("object.delete", {"object": self.body})
         self.assertIsNone(self.doc.getObject(self.body))
         self.assertIsNone(self.doc.getObject(self.sketch))
+
+
+def hole_centres(test, obj, radius):
+    """Sorted (x, y) centres of the circular edges of ``radius`` in ``obj``, via shape.topology."""
+    topo = test.call("shape.topology", {"object": obj})
+    centres = {
+        (round(e["center"][0], 4) + 0.0, round(e["center"][1], 4) + 0.0)
+        for e in topo["edges"]
+        if e["curve"] == "Circle" and abs(e["radius"] - radius) < 1e-6
+    }
+    return sorted(centres)
+
+
+FLANGE_VOLUME = math.pi * (30**2 - 8**2) * 8  # P3-like flange: Ø60 x 8 with a Ø16 bore
+HOLE_VOLUME = circle_area(3) * 8  # one Ø6 hole through the flange or the plate
+
+
+class PatternToolsTest(DocTestCase):
+    def flange(self, holes=((22.5, 0),), body=None):
+        """Ø60 x 8 flange with a Ø16 bore and Ø6 holes; returns (body, pad, pocket)."""
+        body = body or self.call("partdesign.body", {})["name"]
+        rings = [{"type": "circle", "center": [0, 0], "radius": 30}, {"type": "circle", "center": [0, 0], "radius": 8}]
+        sketch = self.call("sketch.create", {"body": body, "plane": "XY", "geometry": rings})["name"]
+        pad = self.call("partdesign.pad", {"sketch": sketch, "length": 8})["name"]
+        circles = [{"type": "circle", "center": list(c), "radius": 3} for c in holes]
+        hole = self.call("sketch.create", {"body": body, "plane": "XY", "offset": 8, "geometry": circles})["name"]
+        pocket = self.call("partdesign.pocket", {"sketch": hole, "through_all": True})["name"]
+        self.assertAlmostEqual(self.shape(body).Volume, FLANGE_VOLUME - len(holes) * HOLE_VOLUME, places=3)
+        return body, pad, pocket
+
+    def test_polar_pattern_matches_four_separate_holes(self):
+        body, _, pocket = self.flange()
+        before = self.doc.UndoCount
+        result = self.call("partdesign.polar_pattern", {"features": [pocket], "axis": "Z", "occurrences": 4})
+        self.assertEqual(result["body"], body)
+        self.assertEqual(result["verification"]["recompute"], "ok")
+        self.assertEqual(self.doc.UndoCount, before + 1)
+        self.assertEqual(self.doc.getObject(body).Tip.Name, result["name"])
+        patterned = self.shape(body)
+        self.assertEqual(len(patterned.Solids), 1)
+        self.assertAlmostEqual(patterned.Volume, FLANGE_VOLUME - 4 * HOLE_VOLUME, places=3)
+        self.assertEqual(hole_centres(self, body, 3), [(-22.5, 0.0), (0.0, -22.5), (0.0, 22.5), (22.5, 0.0)])
+
+        four_holes = ((22.5, 0), (0, 22.5), (-22.5, 0), (0, -22.5))
+        other, _, _ = self.flange(holes=four_holes, body=self.call("partdesign.body", {})["name"])
+        self.assertAlmostEqual(patterned.Volume, self.shape(other).Volume, places=3)
+
+    def test_polar_pattern_is_one_undo_step(self):
+        body, _, pocket = self.flange()
+        name = self.call("partdesign.polar_pattern", {"features": [pocket], "axis": "Z", "occurrences": 4})["name"]
+        self.call("document.undo", {})
+        self.assertIsNone(self.doc.getObject(name))
+        self.assertEqual(self.doc.getObject(body).Tip.Name, pocket)
+        self.assertAlmostEqual(self.shape(body).Volume, FLANGE_VOLUME - HOLE_VOLUME, places=3)
+
+    def test_polar_pattern_partial_angle_and_reversed(self):
+        body, _, pocket = self.flange()
+        params = {"features": [pocket], "axis": "Z", "occurrences": 3, "angle": 90}
+        name = self.call("partdesign.polar_pattern", params)["name"]
+        self.assertAlmostEqual(self.shape(body).Volume, FLANGE_VOLUME - 3 * HOLE_VOLUME, places=3)
+        d = round(22.5 / math.sqrt(2), 4)
+        self.assertEqual(hole_centres(self, body, 3), [(0.0, 22.5), (d, d), (22.5, 0.0)])
+        self.call("document.undo", {})
+        self.assertIsNone(self.doc.getObject(name))
+        self.call("partdesign.polar_pattern", dict(params, reversed=True))
+        self.assertEqual(hole_centres(self, body, 3), [(0.0, -22.5), (d, -d), (22.5, 0.0)])
+
+    def test_polar_pattern_around_a_circular_edge(self):
+        body, pad, pocket = self.flange()
+        bore = [
+            e["name"]
+            for e in self.call("shape.topology", {"object": pad})["edges"]
+            if e["curve"] == "Circle" and abs(e["radius"] - 8) < 1e-6
+        ][0]
+        self.call("partdesign.polar_pattern", {"features": [pocket], "axis": {"object": pad, "sub": bore}, "occurrences": 4})
+        self.assertAlmostEqual(self.shape(body).Volume, FLANGE_VOLUME - 4 * HOLE_VOLUME, places=3)
+        self.assertEqual(hole_centres(self, body, 3), [(-22.5, 0.0), (0.0, -22.5), (0.0, 22.5), (22.5, 0.0)])
+
+    def plate_with_hole(self, centre):
+        body, _, pad = self.make_plate()
+        hole = self.call(
+            "sketch.create",
+            {"body": body, "plane": "XY", "offset": 8, "geometry": [{"type": "circle", "center": list(centre), "radius": 3}]},
+        )["name"]
+        pocket = self.call("partdesign.pocket", {"sketch": hole, "through_all": True})["name"]
+        return body, pad, pocket
+
+    def test_linear_pattern_spacing(self):
+        body, _, pocket = self.plate_with_hole((10, 10))
+        before = self.doc.UndoCount
+        result = self.call("partdesign.linear_pattern", {"features": [pocket], "direction": "X", "occurrences": 3, "spacing": 40})
+        self.assertEqual(result["body"], body)
+        self.assertEqual(result["verification"]["recompute"], "ok")
+        self.assertEqual(self.doc.UndoCount, before + 1)
+        self.assertEqual(self.doc.getObject(body).Tip.Name, result["name"])
+        self.assertEqual(len(self.shape(body).Solids), 1)
+        self.assertAlmostEqual(self.shape(body).Volume, PLATE_VOLUME - 3 * HOLE_VOLUME, places=3)
+        self.assertEqual(hole_centres(self, body, 3), [(10.0, 10.0), (50.0, 10.0), (90.0, 10.0)])
+
+    def test_linear_pattern_reversed_and_along_an_edge(self):
+        body, pad, pocket = self.plate_with_hole((90, 10))
+        name = self.call(
+            "partdesign.linear_pattern", {"features": [pocket], "direction": "X", "occurrences": 3, "spacing": 40, "reversed": True}
+        )["name"]
+        self.assertEqual(hole_centres(self, body, 3), [(10.0, 10.0), (50.0, 10.0), (90.0, 10.0)])
+        self.call("document.undo", {})
+        self.assertIsNone(self.doc.getObject(name))
+        along_y = [
+            e["name"]
+            for e in self.call("shape.topology", {"object": pad})["edges"]
+            if e["curve"] == "Line" and abs(e["start"][0] - e["end"][0]) < 1e-6 and abs(e["start"][2] - e["end"][2]) < 1e-6
+        ][0]
+        self.call(
+            "partdesign.linear_pattern",
+            {"features": [pocket], "direction": {"object": pad, "sub": along_y}, "occurrences": 3, "spacing": 20},
+        )
+        self.assertAlmostEqual(self.shape(body).Volume, PLATE_VOLUME - 3 * HOLE_VOLUME, places=3)
+        self.assertEqual(hole_centres(self, body, 3), [(90.0, 10.0), (90.0, 30.0), (90.0, 50.0)])
+
+    def assertPatternRejected(self, tool, params, code, path):
+        before = self.snapshot()
+        err = self.call_error(tool, params)
+        self.assertEqual(err.code, code)
+        self.assertIn(path, err.message)
+        self.assertEqual(self.snapshot(), before)
+        return err
+
+    def test_pattern_rejections_leave_the_document_unchanged(self):
+        body, pad, pocket = self.flange()
+        polar = {"features": [pocket], "axis": "Z", "occurrences": 4}
+        linear = {"features": [pocket], "direction": "X", "occurrences": 3, "spacing": 10}
+        sketch = self.doc.getObject(pocket).Profile[0].Name
+        err = self.assertPatternRejected(
+            "partdesign.polar_pattern", dict(polar, features=[sketch]), "bad_reference", "params.features[0]"
+        )
+        self.assertIn(pocket, err.details["options"])
+        self.assertIn(pad, err.message)
+        err = self.assertPatternRejected("partdesign.polar_pattern", dict(polar, features=["Pockt"]), "bad_reference", "Pockt")
+        self.assertEqual(err.details["path"], "params.features[0]")
+        self.assertIn(pocket, err.details["closest"])
+        self.assertPatternRejected("partdesign.polar_pattern", dict(polar, features=[]), "invalid_params", "params.features")
+        err = self.assertPatternRejected("partdesign.polar_pattern", dict(polar, axis="W"), "invalid_params", "params.axis")
+        self.assertIn("X, Y, Z", err.message)
+        self.assertPatternRejected(
+            "partdesign.polar_pattern", dict(polar, axis={"object": pad, "sub": "Edge99"}), "bad_reference", "params.axis.sub"
+        )
+        self.assertPatternRejected("partdesign.polar_pattern", dict(polar, occurrences=1), "invalid_params", "params.occurrences")
+        self.assertPatternRejected("partdesign.polar_pattern", dict(polar, angle=0), "invalid_params", "params.angle")
+        self.assertPatternRejected("partdesign.polar_pattern", dict(polar, angle=400), "invalid_params", "params.angle")
+        self.assertPatternRejected("partdesign.linear_pattern", dict(linear, spacing=0), "invalid_params", "params.spacing")
+        self.assertPatternRejected("partdesign.linear_pattern", dict(linear, direction="up"), "invalid_params", "params.direction")
+        other = self.call("partdesign.body", {})["name"]
+        _, _, other_pocket = self.flange(body=other)
+        self.assertPatternRejected(
+            "partdesign.linear_pattern", dict(linear, features=[pocket, other_pocket]), "bad_reference", "params.features[1]"
+        )
 
 
 class GuiToolsHeadlessTest(DocTestCase):
