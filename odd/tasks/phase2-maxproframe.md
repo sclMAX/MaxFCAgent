@@ -98,3 +98,13 @@ L3: T2 landed as 91f504e (developed in worktree .worktrees/phase2-t2, applied as
 
 L4: T3 landed as 241287a: the P4 frame checker (pieces found through MaxProFrame describe, sheets found by layout), the P4 prompt and run_eval PARTS. Worker RED: host 3 failures and FreeCAD 4F+4E. GREEN: FreeCAD 161 OK, host 127 OK. Slice review (base d1a7c58) approved; the whole-branch review against main (about 650 lines, fits the budget now) was also approved. Both reviews left non-blocking advisories on the checker: unguarded describe, a None angle, a zero or empty quantity counted as 1, a sheet-detection heuristic, and P4 logic untested in CI. They are being fixed in T3b before any eval run.
 Parent re-ran the suites on 241287a: FreeCAD ran=161 OK, skipped=0. The first host run had 1 failure under heavy lock contention (the MaxProFrame session was running long suites), but the summary did not capture the test's name. The rerun passed, 127 OK, in 1034 s. This is the known intermittent e2e lock-wait timeout risk.
+
+L5: T3b landed as 206e45c and hardens the P4 checker:
+- Describe problems (it raises, returns junk, or has no ends or angle) become a `describe` check; any unexpected error becomes a `frame` check.
+- Quantities and lengths are validated per row.
+- BOM and cut-list sheets are matched by their Length and Quantity title cells (English or translated, from MaxProFrame create_bom.py 272-285 and 415-422).
+- Shared fixtures moved to tests/freecad/_frame_support.py.
+- FrameHelpersTest and FrameWithFakeDescribeTest run without MaxProFrame, so CI covers the P4 logic.
+
+Accepted the new `describe` check in the P4 verdict. Worker RED: 4F+18E. GREEN: FreeCAD ran=183 OK. Host 127: the one failure is now identified as test_e2e_headless.test_pad_a_sketch_over_mcp, whose bridge file did not appear within 90 s while it waited for the shared lock; it passed on rerun. Review assess: not due.
+Follow-up: make the e2e bridge wait tolerate lock contention.
