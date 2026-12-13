@@ -136,3 +136,8 @@ L8: T5 landed as 3d1729e. freecad-dev.py has a repeatable --mod PATH: every path
 - R3-003: a path that resolves to `/` gives an empty name.
 - R3-004: the clash message does not name both sources.
 MaxProFrame is fixing the view-provider part as its T7 (attach VPs on GUI restore, apply App-level Visibility headless). After its SHA: re-run P4, then the user's visual check with `--mod ../MaxProFrame`.
+
+L9: Review of 241287a..8372381 (T3b, eval report, T5, tracker) was approved. Advisories to batch into a polish task after T6:
+- freecad-dev: name links by the given path's basename, falling back to the resolved name for `.` or `/`, so the docs say true (R2-001, R3-003). Give the clash between two --mod args its own message (R2-002). Fix the misleading comment and the worktree dependence in the alias test (R2-003, R3-004).
+- check_part: a cut-list row with a Length but an empty Quantity is skipped silently (R3-001). Use distinct names for problems and lengths in _frame_checks (R2-004).
+- Translated-title detection depends on the checker's language. Accepted: eval runs share the profile (R3-002).
