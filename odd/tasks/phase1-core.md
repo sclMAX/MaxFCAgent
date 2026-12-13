@@ -97,6 +97,10 @@ S14. Bridge follow-ups from the T1 review (lineage review-061a4afefc8fcfd6, advi
 - A single large response is not dropped while the client is draining it; only output that stays unread over time triggers the drop.
 - A connection refused by the cap still receives its explanatory line: drain briefly or shutdown(SHUT_WR) before closing.
 
+S15. Bridge follow-ups from the T7 review (lineage review-e248d786d9530283, R1-001/R4-001, R4-002):
+- AUTH_DEADLINE and REFUSAL_LINGER cannot be dodged by a peer that keeps sending. That includes blank lines, lines without a valid token, and writes to a refused socket. The deadline is also enforced when the connection is served (in `_read`/`_process`). The ready-event exemption covers only the delay caused by the bridge's own work.
+- A connection dropped by the auth deadline or by the output-stall timeout first gets a best-effort error line, when it can still be written without blocking. The drop is logged through the bridge's logger, which is `FreeCAD.Console` in FreeCAD and stderr headless, with the peer and the reason.
+
 ## Tasks
 
 | ID | Specs | Route | Commit |
@@ -108,6 +112,7 @@ S14. Bridge follow-ups from the T1 review (lineage review-061a4afefc8fcfd6, advi
 | T5 Eval upgrades + P1-P3 re-run | S12 | worker + parent re-run | db933ec, 20c1fa7 |
 | T6 Headless CI on GitHub Actions | S13 | worker | 762680b |
 | T7 Bridge review follow-ups: idle/auth deadline, backpressure, large responses, refusal message | S14 | worker | 87bfa33 |
+| T8 Deadline bypass + silent drops | S15 | worker | |
 
 T1 and T2 have disjoint surfaces and run in parallel. T3 and T4 come after T2, because they touch the registry and the executor. T5 comes after T1 (run_eval lock path). T6 is last.
 
@@ -153,3 +158,5 @@ Exit check against S1: "Los tests pasan sin interfaz y el undo por turno funcion
 - PHASE 1 EXIT REACHED locally. CI on GitHub is still to be confirmed with the first push.
 
 L11 (user): "si" (push). feat/phase1-core was pushed. First CI run 49091133091: the FreeCAD 26.3 job passed on the runner; the host job failed in 3 launcher lock tests that hard-coded XDG_RUNTIME_DIR=/run/user/1000 (the runner uid is not 1000). This was a test-only fix, 36f703b. CI run 49092316091 on 36f703b: both jobs succeeded. One local host run had 1 intermittent failure during heavy lock contention with MaxProFrame; the verbose re-run passed 119/119. The failing test was not identified; it is a timing-sensitive risk.
+
+L12 (user): "ok encara las mejora y luego pr". S15/T8 added for the two remaining bridge advisories; a PR to main follows.
