@@ -29,6 +29,13 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
    Then `document.inspect` (volume, bbox, solids) or `describe` confirms the shape. Undo a bad turn with
    `document.undo`.
 
+## Sketches outside a body
+
+For a non-solid use such as a path for frame profiles, `sketch.create` with `"standalone": true` and `plane`
+(`XY`, `XZ`, `YZ`, optionally with `offset`) makes a sketch at document level, outside any body, with the same axes
+as a body plane (an `XZ` sketch's normal is -Y). Geometry, constraints and `verification` work as in a body sketch.
+It takes no `body` or `face`.
+
 ## Pitfalls (FreeCAD 26.3)
 
 - Sketches on `XZ` have normal -Y: a pad from `XZ` grows towards -Y unless `reversed`.
