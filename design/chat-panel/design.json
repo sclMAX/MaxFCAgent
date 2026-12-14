@@ -1,0 +1,28 @@
+{
+  "title": "MaxFCAgent chat dock",
+  "brief": "Redesigned MaxFCAgent chat dock inside FreeCAD (narrow dark dock, ~530 px): provider/model/effort selectors, New chat and Deshacer turno on top, Markdown agent messages, grouped tool steps, working indicator, permission card, per-turn undo, icon command bar, selection chip, attachment thumbnails that open Mark up, PDF chip, single Send/Stop inside the input, Enter/Shift+Enter/Esc, paste and drag-and-drop.",
+  "feature": "odd/tasks/chat-panel-ux.md",
+  "artboards": [
+    {
+      "file": "01-compact-ide.html",
+      "title": "Compacto tipo IDE",
+      "tradeoff": "Most transcript space and the closest to today's widgets (one QTextBrowser with setMarkdown, a QToolBar of QToolButtons, the permission strip docked where permission_box is now), so it is the cheapest to build. In exchange the turns are less separated, and the four commands plus New chat and Deshacer turno are icon-only, so people learn them from tooltips. Qt: tool groups fold through anchor links that re-render the HTML; the Send/Stop button inside the input needs setViewportMargins plus a child QToolButton.",
+      "width": 530,
+      "height": 930
+    },
+    {
+      "file": "02-chat-bubbles.html",
+      "title": "Burbujas de chat",
+      "tradeoff": "The most familiar chat-app reading: who said what is obvious, and attachments sit inside a rounded composer card. Bubbles and pill margins take width from a 530 px dock, so tables get tight and less history fits. Hardest in Qt: QTextBrowser rich text has no border-radius or max-width bubbles, so each message needs its own widget in a QScrollArea, or a QListView with a custom delegate. Round buttons and pill combos need QSS.",
+      "width": 530,
+      "height": 930
+    },
+    {
+      "file": "03-turn-timeline.html",
+      "title": "Turnos en tarjetas con línea de tiempo",
+      "tradeoff": "Each message opens a turn card. The card shows its state and time in the header, its tool steps, permission request and answer on a timeline, and '↶ deshacer' in its footer, which matches how Deshacer turno works. Labelled selectors, labelled commands and a 'Va con el próximo mensaje' tray make it the clearest for new users. It uses the most height per turn, so less history fits. Qt: it needs one QFrame per turn in a QScrollArea, with a painted timeline, instead of one QTextBrowser; that is more code and more widgets in long chats.",
+      "width": 530,
+      "height": 930
+    }
+  ]
+}

@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=530">
+<title>MaxFCAgent chat — 02 Burbujas de chat</title>
+<style>
+:root{
+  --bg:#1c2030; --panel:#252a3a; --panel2:#2c3246; --line:#3a4157;
+  --btn:#3a4a66; --btn-h:#4a5d80; --text:#e6ebf5; --cyan:#57c7d9; --muted:#9aa3b8;
+  --ok:#6fd08c; --err:#ff8a80; --warn:#f2c46d; --focus:#ffd166;
+  --ui:system-ui,"Segoe UI",Ubuntu,Cantarell,"Noto Sans",sans-serif;
+  --mono:ui-monospace,"DejaVu Sans Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{width:530px;height:930px;background:var(--bg);color:var(--text);font:13px/1.45 var(--ui);display:flex;flex-direction:column;overflow:hidden;position:relative}
+button,select,textarea{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+.mock{display:flex;align-items:center;gap:8px;padding:3px 8px;font-size:11px;color:#c9cfdd;background:#13161f;border-bottom:1px dashed #5b6478}
+.mock fieldset{border:0;margin:0;padding:0;display:flex;gap:2px}
+.mock legend{float:left;margin-right:6px;color:var(--muted)}
+.mock label{padding:2px 6px;border-radius:3px;cursor:pointer}
+.mock input{accent-color:var(--cyan);margin:0 3px 0 0;vertical-align:-2px}
+.mock label:has(input:checked){background:#2a3040;color:#fff}
+.dock-title{display:flex;align-items:center;justify-content:space-between;height:24px;padding:0 8px;background:#151925;color:#c9cfdd;font-size:12px;border-bottom:1px solid #0f121a}
+.dock-title span.ctl{color:var(--muted);letter-spacing:6px}
+
+/* header: selectors row + actions row */
+.top{background:var(--panel);border-bottom:1px solid var(--line);padding:7px 10px 6px}
+.sel-row{display:flex;gap:6px;align-items:center}
+.combo{position:relative;display:flex;min-width:0}
+.combo select{appearance:none;background:#1f2533;border:1px solid #4b5a78;border-radius:15px;padding:4px 24px 4px 11px;height:30px;cursor:pointer;width:100%}
+.combo select:hover{border-color:var(--cyan)}
+.combo select:disabled{opacity:.55;cursor:not-allowed}
+.combo::before{content:"";position:absolute;right:10px;top:13px;border:4px solid transparent;border-top-color:var(--text);pointer-events:none}
+.c-prov{flex:0 0 112px}.c-prov select{font-weight:600;padding-left:28px}
+.c-prov .dot{position:absolute;left:10px;top:10px;width:10px;height:10px;border-radius:50%;background:var(--cyan);pointer-events:none}
+.c-model{flex:1 1 150px}.c-eff{flex:0 0 128px}
+.act-row{display:flex;align-items:center;gap:6px;margin-top:6px}
+.act-row .where{flex:1;min-width:0;font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pbtn{display:inline-flex;align-items:center;gap:5px;border:1px solid #4b5a78;background:var(--btn);border-radius:15px;padding:2px 11px 2px 8px;min-height:28px;cursor:pointer;position:relative;white-space:nowrap}
+.pbtn svg{width:16px;height:16px}
+.pbtn:hover{background:var(--btn-h)}
+.pbtn:disabled{opacity:.45;cursor:not-allowed}
+[data-tip]:hover::after,[data-tip]:focus-visible::after,.combo[data-tip]:focus-within::after{content:attr(data-tip);position:absolute;z-index:20;width:max-content;max-width:240px;white-space:normal;text-align:left;background:#0f121a;color:var(--text);border:1px solid var(--line);padding:5px 8px;border-radius:4px;font:12px/1.35 var(--ui);font-weight:400;pointer-events:none}
+.top [data-tip]:hover::after,.top [data-tip]:focus-visible::after,.top .combo[data-tip]:focus-within::after{top:34px;right:0}
+.top .combo[data-tip]:hover::after,.top .combo[data-tip]:focus-within::after{left:0;right:auto}
+.cmds [data-tip]:hover::after,.cmds [data-tip]:focus-visible::after{bottom:40px;left:0}
+.composer [data-tip]:hover::after,.composer [data-tip]:focus-visible::after{bottom:42px;right:0}
+
+.confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:#3a3322;color:#f6e3b4;border-bottom:1px solid #6b5a2e;font-size:12px}
+.confirm[hidden]{display:none}
+.confirm p{margin:0;flex:1 1 220px}
+.tbtn{border:1px solid #4b5a78;background:var(--btn);border-radius:15px;padding:3px 12px;cursor:pointer;min-height:28px}
+.tbtn:hover{background:var(--btn-h)}
+.tbtn.primary{background:#2f6f7c;border-color:#3f8fa0}
+.tbtn.deny{background:transparent;border-color:#8a5a55;color:#ffc0b8}
+
+/* transcript as bubbles */
+#transcript{flex:1;overflow-y:auto;padding:10px 10px 14px;display:flex;flex-direction:column;gap:8px;scrollbar-color:#3a4157 transparent}
+#transcript > div,#transcript > p{display:contents}
+.sys{align-self:center;max-width:92%;text-align:center;color:var(--muted);font-size:11.5px;margin:0}
+.err{align-self:flex-start;max-width:88%;display:flex;gap:6px;color:var(--err);font-size:12px;border:1px solid #6e3b38;background:#2a1f26;border-radius:10px;padding:5px 10px;margin:0}
+.err svg{width:14px;height:14px;margin-top:2px}
+.me{align-self:flex-end;max-width:82%;background:var(--btn);border-radius:14px 14px 4px 14px;padding:7px 11px}
+.me .who{display:block;color:var(--cyan);font-weight:700;font-size:11.5px}
+.me .meta{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin-top:6px}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;color:#d0d7e6;background:rgba(17,20,29,.45);border-radius:9px;padding:1px 7px}
+.tag svg{width:12px;height:12px}
+.mini{width:52px;height:34px;border-radius:5px;overflow:hidden;border:1px solid #5a6b8c;padding:0;background:#11141d;cursor:pointer}
+.mini svg{width:100%;height:100%;display:block}
+.bot{align-self:flex-start;max-width:94%}
+.bot .who{font-size:11.5px;color:var(--muted);margin:0 0 2px 4px}
+.bot .who b{color:var(--cyan)}
+.bubble{background:var(--panel);border:1px solid #30374b;border-radius:4px 14px 14px 14px;padding:8px 12px;color:var(--cyan)}
+.bubble p{margin:0 0 6px}.bubble p:last-child{margin:0}
+.bubble strong{color:#9fe6f2}
+.bubble code,.steps code{font-family:var(--mono);font-size:12px;background:#11141d;color:#d6dbe6;padding:0 4px;border-radius:3px}
+.bubble ul{margin:0 0 6px;padding-left:18px}
+.bubble table{border-collapse:collapse;margin:2px 0 8px;font-size:12px;color:var(--text);width:100%}
+.bubble th{text-align:left;font-weight:600;color:var(--muted);border-bottom:1px solid var(--line);padding:2px 6px 2px 0}
+.bubble td{border-bottom:1px solid #30374b;padding:2px 6px 2px 0;vertical-align:top}
+.st-open{color:var(--warn)} .st-ok{color:var(--ok)}
+.reacts{display:flex;gap:6px;align-items:center;margin:3px 0 0 6px;font-size:11.5px;color:var(--muted)}
+.linkbtn{background:#1f2533;border:1px solid #3a4157;color:var(--cyan);cursor:pointer;padding:1px 10px;border-radius:12px;min-height:24px}
+.linkbtn:hover{border-color:var(--cyan)}
+
+/* tool group pill */
+details.tools{align-self:flex-start;max-width:94%}
+details.tools summary{display:inline-flex;align-items:center;gap:6px;list-style:none;cursor:pointer;font-size:12px;color:#c9cfdd;background:#1f2533;border:1px solid var(--line);border-radius:12px;padding:2px 10px;min-height:26px}
+details.tools summary::-webkit-details-marker{display:none}
+details.tools summary:hover{border-color:#5b6b8a}
+details.tools summary .chev{transition:transform .15s}
+details.tools[open] summary .chev{transform:rotate(90deg)}
+@media (prefers-reduced-motion:reduce){details.tools summary .chev{transition:none}}
+.ok{color:var(--ok)} .run{color:var(--warn)}
+.steps{margin:5px 0 0;padding:6px 10px;list-style:none;background:#181c29;border:1px solid #30374b;border-radius:8px;font-size:12px}
+.steps li{display:grid;grid-template-columns:14px 1fr;gap:6px;padding:2px 0}
+.steps .cmd{font-family:var(--mono);color:var(--text)}
+.steps .arg{display:block;color:var(--muted)}
+
+/* typing / working bubble */
+.typing{display:inline-flex;align-items:center;gap:8px;color:var(--warn);font-size:12px}
+.dots{display:inline-flex;gap:3px}
+.dots i{width:6px;height:6px;border-radius:50%;background:var(--warn);animation:bl 1.2s infinite}
+.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
+@keyframes bl{0%,80%,100%{opacity:.3}40%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.dots i{animation:none;opacity:.8}}
+
+/* permission bubble */
+.perm{border-color:#7a6431;background:#2e2a1f;color:var(--text)}
+.perm .cmd{font-family:var(--mono)}
+.perm .row{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.perm small{display:block;color:var(--muted);margin-top:5px;font-size:11px}
+
+.empty{align-self:center;margin-top:40px;text-align:center;color:var(--muted);max-width:340px}
+.empty b{display:block;color:var(--text);font-size:14px;margin-bottom:4px}
+
+/* command row */
+.cmds{display:flex;align-items:center;gap:6px;padding:6px 10px;border-top:1px solid var(--line);background:var(--bg)}
+.rbtn{width:36px;height:36px;border-radius:50%;border:1px solid #4b5a78;background:var(--btn);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;position:relative}
+.rbtn:hover{background:var(--btn-h)}
+.selchip{margin-left:auto;display:inline-flex;align-items:center;gap:5px;max-width:210px;font-size:11.5px;color:#c9cfdd;background:#1f2533;border:1px solid var(--line);border-radius:14px;padding:3px 10px}
+.selchip svg{width:13px;height:13px;color:var(--cyan)}
+.selchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* composer card: attachments live inside it */
+.composer{padding:0 10px 8px;background:var(--bg)}
+.box{position:relative;border:1px solid #4b5a78;border-radius:14px;background:#161a26;padding:8px 8px 6px}
+.box:focus-within{border-color:var(--cyan)}
+.atts{display:flex;gap:8px;flex-wrap:wrap;padding:4px 2px 8px}
+.atts:empty{display:none}
+.att{position:relative;display:flex;flex-direction:column;align-items:center;gap:2px}
+.thumb{width:72px;height:48px;padding:0;border:1px solid #4b5a78;border-radius:8px;overflow:hidden;background:#11141d;cursor:pointer}
+.thumb svg{width:100%;height:100%;display:block}
+.thumb:hover{border-color:var(--cyan)}
+.att > .x{position:absolute;top:-7px;right:-7px}
+.x{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;border:1px solid #4b5a78;background:#2c3246;color:var(--text);cursor:pointer;padding:0}
+.x svg{width:11px;height:11px;stroke-width:2.4}
+.x:hover{background:#8a3b37;border-color:#b0504a}
+.att small{font-size:10.5px;color:var(--muted);max-width:72px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fchip{display:inline-flex;align-items:center;gap:6px;height:48px;padding:0 6px 0 9px;border:1px solid #4b5a78;border-radius:8px;background:#1f2533;font-size:12px}
+.fchip .pdf{font:700 9px var(--ui);color:#1c2030;background:#ff8a80;border-radius:2px;padding:1px 3px}
+.fchip small{display:block;color:var(--muted);font-size:11px}
+#prompt{display:block;width:100%;min-height:44px;max-height:120px;resize:none;border:0;background:transparent;padding:2px 50px 2px 4px;outline:none;line-height:1.4}
+#prompt::placeholder{color:#8891a6}
+#send{position:absolute;right:8px;bottom:8px;width:36px;height:36px;border-radius:50%;border:0;background:#2f8fa0;color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center}
+#send:hover{background:#38a6b9}
+body[data-state=working] #send{background:#b0504a}
+#send .stop,body[data-state=working] #send .go{display:none}
+body[data-state=working] #send .stop{display:block}
+.hint{margin:4px 4px 0;font-size:11px;color:var(--muted);text-align:center}
+kbd{font:11px var(--ui);color:#c9cfdd}
+
+.drop{position:absolute;left:0;right:0;top:53px;bottom:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(28,32,48,.9);border:2px dashed var(--cyan);margin:6px;border-radius:16px;text-align:center}
+body[data-drag=on] .drop{display:flex}
+.drop svg{width:40px;height:40px;color:var(--cyan)}
+.drop p{margin:6px 0 0;font-size:15px;font-weight:600}
+.drop small{color:var(--muted)}
+
+body:not([data-state=working]) .only-working{display:none!important}
+body:not([data-state=idle]) .only-idle{display:none!important}
+body[data-state=new] .not-new{display:none!important}
+body:not([data-state=new]) .only-new{display:none!important}
+body[data-undone] .reacts{display:none!important}
+
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:0;width:480px}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog header{padding:8px 12px;border-bottom:1px solid var(--line);font-weight:600}
+dialog .canvas{margin:10px 12px;height:250px;background:#11141d;border:1px solid var(--line)}
+dialog .canvas svg{width:100%;height:100%}
+dialog .tools{display:flex;gap:6px;padding:0 12px}
+dialog footer{display:flex;justify-content:flex-end;gap:6px;padding:10px 12px;border-top:1px solid var(--line);margin-top:10px}
+</style>
+</head>
+<body data-state="idle" data-drag="off">
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+  <symbol id="i-markup" viewBox="0 0 24 24"><path d="M15 5H4v12h7"/><path d="M13 20l8-8-2.5-2.5-8 8L10 21z"/></symbol>
+  <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7l9-9a3.5 3.5 0 0 1 5 5l-9 9a2 2 0 0 1-3-3l8-8"/></symbol>
+  <symbol id="i-note" viewBox="0 0 24 24"><path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5M8 9h8M8 12h5"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M12 8v5M9.5 10.5h5"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 5L4 10l5 5"/><path d="M4 10h10a6 6 0 0 1 0 12h-3"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-sel" viewBox="0 0 24 24"><path d="M5 4l6 15 2-6 6-2z"/></symbol>
+  <symbol id="i-err" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 19h16"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="cap-plate" viewBox="0 0 64 44" preserveAspectRatio="xMidYMid slice"><rect width="64" height="44" fill="#2a3346"/><path d="M8 30L30 38 56 26 34 18z" fill="#8f9bb0" stroke="#c9d1df" stroke-width=".6"/><path d="M8 30v3l22 8v-3zM30 38v3l26-12v-3z" fill="#5d6982"/><g fill="#2a3346"><ellipse cx="17" cy="29" rx="2" ry="1.1"/><ellipse cx="29" cy="34" rx="2" ry="1.1"/><ellipse cx="34" cy="22" rx="2" ry="1.1"/><ellipse cx="46" cy="26" rx="2" ry="1.1"/></g><path d="M12 25c4-6 34-9 40-2 3 5-30 16-38 9-3-2-4-4-2-7z" fill="none" stroke="#ff5a5a" stroke-width="1.3"/></symbol>
+  <symbol id="cap-edge" viewBox="0 0 64 44" preserveAspectRatio="xMidYMid slice"><rect width="64" height="44" fill="#2a3346"/><path d="M8 30L30 38 56 26 34 18z" fill="#8f9bb0" stroke="#c9d1df" stroke-width=".6"/><path d="M8 30v3l22 8v-3zM30 38v3l26-12v-3z" fill="#5d6982"/><path d="M8 30L30 38 56 26" fill="none" stroke="#ffd166" stroke-width="1.6"/><path d="M40 10l-6 8M40 10l-1 4M40 10l-4 1" fill="none" stroke="#ff5a5a" stroke-width="1.3"/></symbol>
+</svg>
+
+<form class="mock" aria-label="Estado de la maqueta (no forma parte del panel)">
+  <fieldset><legend>Maqueta:</legend>
+    <label><input type="radio" name="mock-state" value="idle" checked>Inactivo</label>
+    <label><input type="radio" name="mock-state" value="working">Trabajando</label>
+    <label><input type="radio" name="mock-state" value="new">Chat nuevo</label>
+  </fieldset>
+  <label><input type="checkbox" id="mock-drag">Arrastrando archivo</label>
+</form>
+<div class="dock-title" aria-hidden="true"><span>MaxFCAgent chat</span><span class="ctl">▫✕</span></div>
+
+<header class="top" aria-label="Agente y sesión">
+  <div class="sel-row">
+    <label class="sr" for="provider">Proveedor</label>
+    <span class="combo c-prov" data-tip="Proveedor del agente. Cambiarlo empieza un chat nuevo."><span class="dot" aria-hidden="true"></span><select id="provider"><option value="claude" selected>Claude</option><option value="codex">Codex</option><option value="gemini">Gemini</option></select></span>
+    <label class="sr" for="model">Modelo</label>
+    <span class="combo c-model" data-tip="Modelo que ofrece el agente"><select id="model"></select></span>
+    <label class="sr" for="effort">Esfuerzo</label>
+    <span class="combo c-eff"><select id="effort"></select></span>
+  </div>
+  <div class="act-row">
+    <span class="where" title="/home/max/Documentos/placas">Placa.FCStd · /home/max/Documentos/placas</span>
+    <button class="pbtn" id="new-chat" type="button" data-tip="Cierra esta sesión y empieza otra"><svg class="i"><use href="#i-new"/></svg>New chat</button>
+    <button class="pbtn" id="undo-top" type="button"><svg class="i"><use href="#i-undo"/></svg>Deshacer turno</button>
+  </div>
+</header>
+
+<div class="confirm" id="provider-confirm" role="alertdialog" aria-labelledby="pc-text" hidden>
+  <p id="pc-text"></p>
+  <button class="tbtn primary" id="pc-yes" type="button">Cambiar y empezar chat nuevo</button>
+  <button class="tbtn" id="pc-no" type="button">Cancelar</button>
+</div>
+
+<main id="transcript" aria-label="Conversación" aria-live="polite">
+  <div class="not-new">
+    <p class="sys">Starting the agent: claude-agent-acp (in /home/max/Documentos/placas) · Session ready.</p>
+
+    <section class="me" aria-label="Tú"><span class="who">Tú</span>Leé las notas que dejé en la placa y decime qué falta.
+      <span class="meta"><span class="tag"><svg class="i"><use href="#i-sel"/></svg>Pad001 · Face6</span></span></section>
+    <details class="tools" open>
+      <summary><svg class="i chev" style="width:13px;height:13px"><use href="#i-chev"/></svg>⚙ 5 pasos <span class="ok">✓</span></summary>
+      <ol class="steps">
+        <li><span class="ok">✓</span><span><span class="cmd">find_commands</span><span class="arg">"notas"</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">skill_reference</span><span class="arg">annotations</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">annotation.list</span><span class="arg">3 notas en Placa</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">document.inspect</span><span class="arg">Body · Pad001</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">shape.topology</span><span class="arg">Pad001 · 6 caras</span></span></li>
+      </ol>
+    </details>
+    <section class="bot" aria-label="Claude"><div class="who"><b>Claude</b> · Opus 5.5</div><div class="bubble">
+      <p>La placa (<code>Pad001</code>, 120 × 80 × 8 mm) tiene <strong>3 notas</strong>:</p>
+      <table><thead><tr><th>Nota</th><th>Pide</th><th>Estado</th></tr></thead><tbody>
+        <tr><td>Note001</td><td>4 agujeros Ø6 en Face6</td><td class="st-open">abierta</td></tr>
+        <tr><td>Note002</td><td>chaflán 1 mm, bordes de Face6</td><td class="st-open">abierta</td></tr>
+        <tr><td>Note003</td><td>espesor 8 mm</td><td class="st-ok">✓ resuelta</td></tr>
+      </tbody></table>
+      <p>¿Empiezo por los agujeros?</p>
+    </div></section>
+    <p class="err"><svg class="i"><use href="#i-err"/></svg><span>Cannot attach plano.dwg: only PDF, PNG and JPEG files can be attached.</span></p>
+
+    <section class="me" aria-label="Tú"><span class="who">Tú</span>Sí, hacé los agujeros. Te marqué dónde van.
+      <span class="meta"><button class="mini thumb" type="button" aria-label="markup-1.png — abrir en Mark up"><svg><use href="#cap-plate"/></svg></button><span class="tag"><svg class="i"><use href="#i-sel"/></svg>Pad001 · Face6</span></span></section>
+    <details class="tools">
+      <summary><svg class="i chev" style="width:13px;height:13px"><use href="#i-chev"/></svg>⚙ 5 pasos <span class="ok">✓</span></summary>
+      <ol class="steps">
+        <li><span class="ok">✓</span><span><span class="cmd">sketch.create</span><span class="arg">Sketch001 en Pad001 · Face6, 4 círculos Ø6</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">partdesign.pocket</span><span class="arg">Pocket001 · Through all</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">shape.topology</span><span class="arg">Pocket001 · 4 caras cilíndricas</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">annotation.resolve</span><span class="arg">Note001</span></span></li>
+        <li><span class="ok">✓</span><span><span class="cmd">view.screenshot</span><span class="arg">vista isométrica</span></span></li>
+      </ol>
+    </details>
+    <section class="bot" aria-label="Claude"><div class="who"><b>Claude</b> · Opus 5.5</div><div class="bubble">
+      <p>Listo: <strong>4 agujeros Ø6 mm</strong> pasantes (<code>Pocket001</code>).</p>
+      <ul><li>Marqué <strong>Note001</strong> como resuelta.</li><li>Queda <strong>Note002</strong>: chaflán de 1 mm.</li></ul>
+    </div>
+    <div class="reacts only-idle"><button class="linkbtn undo-foot" type="button" aria-label="Deshacer este turno: 5 pasos">↶ deshacer</button><span>5 pasos en Placa.FCStd</span></div></section>
+  </div>
+
+  <div class="only-working">
+    <section class="me" aria-label="Tú"><span class="who">Tú</span>Ahora el chaflán de 1 mm en los bordes de esta cara, como marca el plano.
+      <span class="meta"><button class="mini thumb" type="button" aria-label="markup-2.png — abrir en Mark up"><svg><use href="#cap-edge"/></svg></button><span class="tag">PDF plano-placa.pdf</span><span class="tag"><svg class="i"><use href="#i-sel"/></svg>Pad001 · Face6</span></span></section>
+    <details class="tools" open>
+      <summary><svg class="i chev" style="width:13px;height:13px"><use href="#i-chev"/></svg>⚙ 2 pasos <span class="run">· en curso</span></summary>
+      <ol class="steps">
+        <li><span class="ok">✓</span><span><span class="cmd">selection.get</span><span class="arg">Pad001 · Face6</span></span></li>
+        <li><span class="run">◌</span><span><span class="cmd">partdesign.chamfer</span><span class="arg">4 aristas · 1 mm — esperando permiso</span></span></li>
+      </ol>
+    </details>
+    <section class="bot" aria-label="Permiso pendiente"><div class="who"><b>Claude</b> pide permiso</div><div class="bubble perm" role="group" aria-label="Permiso pendiente">
+      <p>Aplicar <span class="cmd">partdesign.chamfer</span> en Pad001 · 4 aristas de Face6 · 1 mm</p>
+      <div class="row"><button class="tbtn primary" type="button">Allow</button><button class="tbtn" type="button">Always Allow</button><button class="tbtn deny" type="button">Reject</button></div>
+      <small>Las opciones las da el agente.</small>
+    </div></section>
+    <section class="bot" aria-label="Estado"><div class="bubble"><span class="typing" role="status"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>trabajando… <span class="elapsed">12</span> s · <kbd>Esc</kbd> detiene</span></span></div></section>
+  </div>
+
+  <div class="only-new">
+    <p class="sys" id="new-start">Starting the agent: claude-agent-acp (in /home/max/Documentos/placas) · Session ready.</p>
+    <div class="empty"><b>Chat nuevo con Claude</b>Pedile algo sobre el modelo abierto. Tu selección de FreeCAD y los adjuntos van con cada mensaje.</div>
+  </div>
+</main>
+
+<nav class="cmds" aria-label="Comandos">
+  <button class="rbtn" type="button" aria-label="Screenshot" data-tip="Screenshot: attach the 3D view as you see it to the next message"><svg class="i"><use href="#i-cam"/></svg></button>
+  <button class="rbtn" type="button" aria-label="Mark up…" data-tip="Mark up…: draw on a capture of the 3D view and attach it to the next message"><svg class="i"><use href="#i-markup"/></svg></button>
+  <button class="rbtn" type="button" aria-label="Attach file…" data-tip="Attach file…: attach a PDF, PNG or JPEG file to the next message. También podés pegar (Ctrl+V) o soltar archivos."><svg class="i"><use href="#i-clip"/></svg></button>
+  <button class="rbtn" type="button" aria-label="Add note" data-tip="Add note: add a note to the selected object or face, saved in the document. The agent reads notes with annotation.list."><svg class="i"><use href="#i-note"/></svg></button>
+  <span class="selchip" title="Se envía con el mensaje. Cambiala seleccionando en la vista 3D."><svg class="i"><use href="#i-sel"/></svg><span>Selección: Pad001 · Face6</span></span>
+</nav>
+
+<form class="composer" onsubmit="return false">
+  <div class="box">
+    <div class="atts only-idle" id="attachments" aria-label="Adjuntos del próximo mensaje">
+      <div class="att"><button class="thumb" type="button" aria-label="markup-2.png — abrir en Mark up"><svg><use href="#cap-edge"/></svg></button><button class="x" type="button" aria-label="Quitar markup-2.png"><svg class="i"><use href="#i-x"/></svg></button><small>markup-2.png</small></div>
+      <div class="att"><button class="thumb" type="button" aria-label="Screenshot — abrir en Mark up"><svg><use href="#cap-plate"/></svg></button><button class="x" type="button" aria-label="Quitar Screenshot"><svg class="i"><use href="#i-x"/></svg></button><small>Screenshot</small></div>
+      <div class="att"><span class="fchip"><span class="pdf">PDF</span><span>plano-placa.pdf<small>240 KB</small></span><button class="x" type="button" aria-label="Quitar plano-placa.pdf"><svg class="i"><use href="#i-x"/></svg></button></span></div>
+    </div>
+    <label class="sr" for="prompt">Mensaje para el agente</label>
+    <textarea id="prompt" rows="2" placeholder="Ask the agent… (Ctrl+V pega imágenes)" aria-describedby="hint">Ahora el chaflán de 1 mm en los bordes de esta cara, como marca el plano.</textarea>
+    <button id="send" type="button" aria-label="Send (Enter)" data-tip="Send (Enter)"><svg class="i go"><use href="#i-send"/></svg><svg class="i stop"><use href="#i-stop"/></svg></button>
+  </div>
+  <p class="hint" id="hint"><kbd>Enter</kbd> envía · <kbd>Shift+Enter</kbd> nueva línea · <kbd>Esc</kbd> detiene</p>
+</form>
+
+<div class="drop" aria-hidden="true"><div><svg class="i"><use href="#i-drop"/></svg><p>Soltá para adjuntar</p><small>PDF, PNG o JPEG · van con el próximo mensaje</small></div></div>
+
+<dialog id="markup-dialog" aria-labelledby="md-title">
+  <header id="md-title">Mark up — markup-2.png</header>
+  <div class="canvas"><svg><use href="#cap-edge"/></svg></div>
+  <div class="tools"><button class="tbtn" type="button">✎ Lápiz</button><button class="tbtn" type="button">↗ Flecha</button><button class="tbtn" type="button">T Texto</button><button class="tbtn" type="button">↶ Deshacer trazo</button></div>
+  <footer><button class="tbtn" type="button" data-close>Cancel</button><button class="tbtn primary" type="button" data-close>Attach</button></footer>
+</dialog>
+
+<script>
+(() => {
+  const b = document.body, tr = document.getElementById('transcript');
+  const send = document.getElementById('send'), prompt = document.getElementById('prompt');
+  const DRAFT = prompt.value;
+  const OPTS = { // illustrative: the real lists come from each ACP agent's session config options
+    claude: { name: 'Claude', cmd: 'claude-agent-acp', models: ['Opus 5.5', 'Sonnet 5.5', 'Haiku 5.5'], effort: ['Bajo', 'Medio', 'Alto'], e: 2 },
+    codex: { name: 'Codex', cmd: 'codex-acp', models: ['gpt-5.1-codex', 'gpt-5.1-codex-mini'], effort: ['low', 'medium', 'high'], e: 1 },
+    gemini: { name: 'Gemini', cmd: 'gemini --experimental-acp', models: ['gemini-2.5-pro', 'gemini-2.5-flash'], effort: [], e: 0 }
+  };
+  const prov = document.getElementById('provider'), model = document.getElementById('model'), effort = document.getElementById('effort');
+  let current = prov.value, timer = null, secs = 12;
+  function fill(p) {
+    const o = OPTS[p];
+    model.innerHTML = o.models.map((m, i) => `<option${i === 0 ? ' selected' : ''}>${m}</option>`).join('');
+    effort.innerHTML = o.effort.length ? o.effort.map((m, i) => `<option${i === o.e ? ' selected' : ''}>Esfuerzo: ${m}</option>`).join('') : '<option>Sin esfuerzo</option>';
+    effort.disabled = !o.effort.length;
+    effort.parentElement.dataset.tip = o.effort.length ? 'Esfuerzo de razonamiento que ofrece el agente' : 'Este agente no ofrece esfuerzo';
+  }
+  fill(current);
+  const undo = document.getElementById('undo-top');
+  function tick() { document.querySelectorAll('.elapsed').forEach(e => e.textContent = secs); }
+  function setState(s) {
+    b.dataset.state = s;
+    document.querySelectorAll('input[name="mock-state"]').forEach(r => { r.checked = r.value === s; });
+    const w = s === 'working';
+    send.setAttribute('aria-label', w ? 'Stop (Esc)' : 'Send (Enter)');
+    send.dataset.tip = w ? 'Stop: detiene el turno (Esc)' : 'Send (Enter)';
+    undo.disabled = s !== 'idle';
+    undo.dataset.tip = s === 'idle' ? 'Deshace todos los pasos del último turno del agente, juntos' : (w ? 'No disponible mientras el agente trabaja' : 'Todavía no hay un turno terminado');
+    delete b.dataset.undone; document.querySelectorAll('.mock-added').forEach(n => n.remove());
+    clearInterval(timer); secs = 12; tick();
+    if (w) { timer = setInterval(() => { secs++; tick(); }, 1000); prompt.value = ''; }
+    else prompt.value = s === 'idle' ? (prompt.value || DRAFT) : '';
+    requestAnimationFrame(() => { tr.scrollTop = tr.scrollHeight; });
+  }
+  function undoTurn() {
+    if (b.dataset.state !== 'idle' || b.dataset.undone) return;
+    const p = document.createElement('p'); p.className = 'sys mock-added'; p.textContent = 'Turn undone: Placa: 5 steps';
+    tr.appendChild(p); b.dataset.undone = '1';
+    undo.disabled = true; undo.dataset.tip = 'Ya se deshizo el último turno';
+    tr.scrollTop = tr.scrollHeight; prompt.focus();
+  }
+  undo.addEventListener('click', undoTurn);
+  tr.addEventListener('click', e => { if (e.target.closest('.undo-foot')) undoTurn(); });
+  document.querySelectorAll('input[name="mock-state"]').forEach(r => r.addEventListener('change', () => setState(r.value)));
+  document.getElementById('mock-drag').addEventListener('change', e => { b.dataset.drag = e.target.checked ? 'on' : 'off'; });
+  send.addEventListener('click', () => setState(b.dataset.state === 'working' ? 'idle' : 'working'));
+  document.getElementById('new-chat').addEventListener('click', () => setState('new'));
+  prompt.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (b.dataset.state !== 'working' && prompt.value.trim()) setState('working'); }
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && b.dataset.state === 'working' && !document.querySelector('dialog[open]')) { e.preventDefault(); setState('idle'); }
+  });
+  const pc = document.getElementById('provider-confirm');
+  prov.addEventListener('change', () => {
+    if (prov.value === current) return;
+    document.getElementById('pc-text').textContent = 'Cambiar a ' + prov.selectedOptions[0].text + ' empieza un chat nuevo; este chat se cierra.';
+    pc.hidden = false; document.getElementById('pc-yes').focus();
+  });
+  document.getElementById('pc-yes').addEventListener('click', () => {
+    current = prov.value; fill(current); pc.hidden = true;
+    document.getElementById('new-start').textContent = 'Starting the agent: ' + OPTS[current].cmd + ' (in /home/max/Documentos/placas) · Session ready.';
+    document.querySelector('.empty b').textContent = 'Chat nuevo con ' + OPTS[current].name;
+    setState('new'); prov.focus();
+  });
+  document.getElementById('pc-no').addEventListener('click', () => { prov.value = current; pc.hidden = true; prov.focus(); });
+  const dlg = document.getElementById('markup-dialog'), atts = document.getElementById('attachments');
+  document.addEventListener('click', e => {
+    const x = e.target.closest('.atts .x'), t = e.target.closest('.thumb');
+    if (x) { x.closest('.att').remove(); prompt.focus(); }
+    else if (t) { document.getElementById('md-title').textContent = 'Mark up — ' + t.getAttribute('aria-label').split(' — ')[0]; dlg.showModal(); }
+  });
+  dlg.addEventListener('click', e => { if (e.target.closest('[data-close]')) dlg.close(); });
+  let pasted = 0;
+  function addAtt(name, image) {
+    const d = document.createElement('div'); d.className = 'att';
+    d.innerHTML = image
+      ? `<button class="thumb" type="button" aria-label="${name} — abrir en Mark up"><svg class="i" style="color:#9aa3b8;margin:13px 25px;width:20px;height:20px"><use href="#i-img"/></svg></button><button class="x" type="button" aria-label="Quitar ${name}"><svg class="i"><use href="#i-x"/></svg></button><small>${name}</small>`
+      : `<span class="fchip"><span class="pdf">PDF</span><span>${name}<small>listo para enviar</small></span><button class="x" type="button" aria-label="Quitar ${name}"><svg class="i"><use href="#i-x"/></svg></button></span>`;
+    atts.appendChild(d);
+  }
+  function refuse(name) {
+    const p = document.createElement('p'); p.className = 'err';
+    p.innerHTML = '<svg class="i"><use href="#i-err"/></svg><span></span>';
+    p.lastChild.textContent = 'Cannot attach ' + name + ': only PDF, PNG and JPEG files can be attached.';
+    tr.appendChild(p); tr.scrollTop = tr.scrollHeight;
+  }
+  prompt.addEventListener('paste', e => {
+    const img = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith('image/'));
+    if (img) { e.preventDefault(); if (b.dataset.state !== 'idle') setState('idle'); addAtt('pegado-' + (++pasted) + '.png', true); }
+  });
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+  const dragOff = () => { b.dataset.drag = document.getElementById('mock-drag').checked ? 'on' : 'off'; };
+  document.addEventListener('dragenter', e => { if (hasFiles(e)) { depth++; b.dataset.drag = 'on'; } });
+  document.addEventListener('dragover', e => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; dragOff(); } });
+  document.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; dragOff();
+    if (b.dataset.state !== 'idle') setState('idle');
+    [...e.dataTransfer.files].forEach(f => {
+      if (/\.pdf$/i.test(f.name)) addAtt(f.name, false);
+      else if (/\.(png|jpe?g)$/i.test(f.name)) addAtt(f.name, true);
+      else refuse(f.name);
+    });
+  });
+  const h = location.hash.slice(1); // #working, #new or #drag open the artboard in that state
+  if (h === 'drag') { document.getElementById('mock-drag').checked = true; b.dataset.drag = 'on'; }
+  setState(['working', 'new'].includes(h) ? h : 'idle');
+})();
+</script>
+</body>
+</html>

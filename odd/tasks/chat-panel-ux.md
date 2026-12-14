@@ -37,3 +37,14 @@ S4. **Next step chosen by the user:** "Mockup primero (Recomendado)": "Una maque
 ## Log
 
 L1: The user asked for S1. Asked "Que opinas? tines ideas para aportar?", the parent proposed ideas. The user selected all four listed in S2 and "Mockup primero (Recomendado)".
+
+L2: T0 mockups are in `design/chat-panel/`, written by a worker that was cancelled at session shutdown after writing every file. The parent checked them:
+- `design.json` is valid;
+- the inline JS passes `node --check`;
+- they load no external URLs;
+- headless Chrome renders each at 530×930 in the idle and working states.
+Artboards:
+- `01-compact-ide.html` (Compacto tipo IDE);
+- `02-chat-bubbles.html` (Burbujas de chat);
+- `03-turn-timeline.html` (Turnos en tarjetas con línea de tiempo).
+The canvas is open; the next step is the user's pick.
