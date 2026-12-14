@@ -9,6 +9,7 @@ import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
 from .. import gui_bridge, turns
+from .markup_editor import MarkupEditor
 from .controller import ChatController, read_agent_preference, render_html, resolve_command, session_cwd
 
 TERMINATE_WAIT_MS = 3000
@@ -150,21 +151,25 @@ class ChatDock(QtWidgets.QDockWidget):
         attach_row = QtWidgets.QHBoxLayout()
         self.screenshot_button = QtWidgets.QPushButton("Screenshot")
         self.screenshot_button.setToolTip("Attach the 3D view as you see it to the next message")
+        self.markup_button = QtWidgets.QPushButton("Mark up…")
+        self.markup_button.setToolTip("Draw on a capture of the 3D view and attach it to the next message")
         self.attach_button = QtWidgets.QPushButton("Attach file…")
         self.attach_button.setToolTip("Attach a PDF, PNG or JPEG file to the next message")
-        for button in (self.screenshot_button, self.attach_button):
+        for button in (self.screenshot_button, self.markup_button, self.attach_button):
             attach_row.addWidget(button)
         layout.addLayout(attach_row)
         self.setWidget(body)
         self._permission_widgets = []
         self._attachment_widgets = []
         self._redraw_pending = False
+        self._markups = 0  # markups attached so far: names them markup-1.png, markup-2.png, ...
         self.controller = ChatController(
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=session_cwd,
             selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view())
         self.send_button.clicked.connect(self._send)
         self.screenshot_button.clicked.connect(self.controller.attach_screenshot)
+        self.markup_button.clicked.connect(self._mark_up)
         self.attach_button.clicked.connect(self._attach_files)
         self.stop_button.clicked.connect(self.controller.stop)
         self.new_button.clicked.connect(self.controller.start)
@@ -179,6 +184,16 @@ class ChatDock(QtWidgets.QDockWidget):
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Attach files", "", ATTACH_FILTER)
         for path in paths:
             self.controller.add_file(path)
+
+    def _mark_up(self):
+        """Open the markup editor on a fresh capture; a failed capture is shown and opens nothing."""
+        png = self.controller.capture_view()
+        if png is not None:
+            MarkupEditor(png, self._attach_markup, self).open()  # window-modal; the dock is its parent
+
+    def _attach_markup(self, png):
+        self._markups += 1
+        self.controller.add_image("markup-%d.png" % self._markups, png)
 
     # View interface (ChatController)
 
@@ -233,6 +248,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self.stop_button.setEnabled(controller.can_stop)
         self.undo_button.setEnabled(controller.can_undo)
         self.screenshot_button.setEnabled(controller.can_attach)
+        self.markup_button.setEnabled(controller.can_attach)
         self.attach_button.setEnabled(controller.can_attach)
 
     def closeEvent(self, event):
