@@ -47,12 +47,15 @@ def read_agent_preference():
 
 def _split(command):
     """``command`` as argv. On Windows backslashes are path separators, not escapes, so a path such as
-    ``"C:\\Program Files\\agent.exe"`` survives; quotes still group words, also inside an argument."""
+    ``"C:\\Program Files\\agent.exe"`` survives; as in Windows, only double quotes group words (also inside
+    an argument), and ``'`` and ``#`` are ordinary characters."""
     if os.name != "nt":
         return shlex.split(command)
     lexer = shlex.shlex(command, posix=True)
     lexer.whitespace_split = True
     lexer.escape = ""
+    lexer.quotes = '"'
+    lexer.commenters = ""
     return list(lexer)
 
 

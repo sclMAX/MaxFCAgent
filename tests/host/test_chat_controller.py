@@ -641,7 +641,10 @@ class CommandTests(unittest.TestCase):
     def test_windows_preference_keeps_backslash_paths_and_strips_surrounding_quotes(self):
         cases = {
             r'"C:\Program Files\Agent\agent.exe" --config C:\Users\u\cfg.json "a b" ' + "'x'":
-                (r"C:\Program Files\Agent\agent.exe", ["--config", r"C:\Users\u\cfg.json", "a b", "x"]),
+                (r"C:\Program Files\Agent\agent.exe", ["--config", r"C:\Users\u\cfg.json", "a b", "'x'"]),
+            # Windows: only double quotes group words; '#' and apostrophes are ordinary characters.
+            r"C:\Users\O'Brien\agent#2\agent.exe --tag=#1":
+                (r"C:\Users\O'Brien\agent#2\agent.exe", ["--tag=#1"]),
             r"C:\nodejs\npx.cmd -y @agentclientprotocol/claude-agent-acp":
                 (r"C:\nodejs\npx.cmd", ["-y", "@agentclientprotocol/claude-agent-acp"]),
         }
