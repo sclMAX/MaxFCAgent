@@ -63,7 +63,7 @@ S9. **Docs.**
 | Task | Specs | Route | Allowed edit surfaces | Commit |
 |---|---|---|---|---|
 | T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | `fd265ba` |
-| T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | |
+| T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | `f076d0e`, fix `0bb5f8e` |
 | T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | |
 | T4 | S9 | Parent | `README.md`, `docs/**` | |
 | T5 | S1 | Parent and user, on the GUI | `docs/phase3-eval.md`, this file | |
@@ -98,3 +98,27 @@ L3: T1 landed as `fd265ba`: `freecad/maxfcagent/acp/client.py` (`AcpClient`, `Ac
 - Follow-up for T3: v1 `$/cancel_request` (the agent withdrawing a permission request) is ignored, so a withdrawn request's buttons would stay visible.
 - Native assess: medium, review not due (under budget). Risk: none (new files; no existing behavior touched).
 - Slice boundary: the branch passed ~400 authored lines with T1 (1066 lines across 2 commits); delivery shape is chosen when publishing.
+
+L4: T2 landed as `f076d0e`: `freecad/maxfcagent/turns.py` (`begin`, `end`, `undo_turn`, `TurnError`) and a `context.user_edits` counter that `report()` never clears. `executor.py` is unchanged.
+- Worker RED: 29 errors against a stub. GREEN: FreeCAD 196 OK, host 182 OK.
+- FreeCAD 26.3 facts:
+  - a transaction opens at its first change;
+  - an aborted transaction fires no commit;
+  - undo and redo fire only `slotUndoDocument`/`slotRedoDocument`;
+  - only 20 undo steps are kept (`MaxUndoSize`), so a longer turn is refused;
+  - a second `openTransaction` commits the open one first.
+- Native review (risk, reliability) approved. Advisories:
+  - the agent's redo isn't tracked (R1-001, R3-001); unreachable, since no agent-facing redo tool exists; if one is added, turns.py must count it;
+  - a partial undo if `doc.undo()` raises midway (R1-002);
+  - the 20-step test hardcodes the default (R3-002);
+  - a hand edit to an untouched document is untested (R3-003).
+- Independent verify: S7 clauses 1, 2 and 4 PASS; clause 3 FAIL (P1). When the user had an uncommitted transaction at turn start and the agent called `document.undo`, FreeCAD committed the user's transaction, the turn counted it as its own step and popped it, and `undo_turn` succeeded. The user's object was lost. Also P3: a document closed during the turn was silently skipped.
+
+L5: Fix `0bb5f8e`:
+- only commits of transactions the registry opened count as turn steps;
+- a document closed during the turn makes `undo_turn` refuse.
+- Parent RED: 3 new tests failed (P1, a pending user transaction committed by the agent counted as the turn's, closed during the turn). GREEN: FreeCAD 199 OK, host 182 OK.
+- Native review (risk, reliability) approved. Advisories:
+  - the closed-document test doesn't assert `end()`'s return value or that the other documents are untouched (R3-001);
+  - a stale `opening` entry after an aborted agent transaction could count a later foreign commit (R3-002). This is unreachable without a hand edit during the turn, which already refuses.
+- Risk: item 1, handled by its own commits, the independent verify and native review.
