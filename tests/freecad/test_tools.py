@@ -120,6 +120,17 @@ class DocumentToolsTest(DocTestCase):
         self.assertIn("no document is active", err.message)
         self.assertIn(self.doc_name, err.details["options"])
 
+    def test_mutating_tool_with_documents_open_but_none_active_lists_them(self):
+        # refs.find_document is shared: every tool defaulting to the active document reports the same.
+        import FreeCAD as App
+
+        App.newDocument("MaxFCAgentSecond")
+        App.closeDocument("MaxFCAgentSecond")
+        err = self.call_error("partdesign.body", {})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertEqual(err.message, "no document is active; name one of: %s" % ", ".join(sorted(App.listDocuments())))
+        self.assertEqual(err.details, {"path": "params.document", "options": sorted(App.listDocuments())})
+
     def test_inspect_naming_a_document_with_none_open_is_still_an_error(self):
         self.close_every_document()
         err = self.call_error("document.inspect", {"document": "Absent"})
