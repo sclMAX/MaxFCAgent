@@ -163,3 +163,5 @@ L10: T3 is done (`a305d58`).
 - **Theme:** the QSS sits on the content widget, because a QSS on the QScrollArea reset the palette.
 - **Parent's check:** the dark and light screenshots match the artboard's transcript.
 - **For T5:** check the Markdown link colour (the palette's Link role) and the real fonts. Tool groups start collapsed.
+
+L11: The first T4 writer stopped on the provider's five-hour quota (reset at 20:30). It left only an untracked `tests/host/test_topbar.py`. After the user said "continua" past the reset, T4 was relaunched once, with that file as its starting evidence.
