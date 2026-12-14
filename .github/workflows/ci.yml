@@ -84,8 +84,33 @@ jobs:
           .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd --version
           .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd ci/check_runtime.py
 
+      # MaxProFrame (a public workbench, never copied here) at a pinned commit, installed as a FreeCAD user Mod,
+      # so the MaxProFrame pilot and P4 checker tests run instead of skipping.
+      - name: Checkout MaxProFrame
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: sclMAX/MaxProFrame
+          ref: d764e1c86a2b665468d8031faa08525281486544 # main, 2026-12-14
+          path: .maxproframe
+          persist-credentials: false
+
+      - name: Install MaxProFrame as a FreeCAD user Mod
+        run: |
+          DATA=$(.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd -c \
+            "import FreeCAD as App; print('USERDATA=' + App.getUserAppDataDir())" | sed -n 's/^USERDATA=//p')
+          test -n "$DATA"
+          mkdir -p "$DATA/Mod"
+          ln -s "$GITHUB_WORKSPACE/.maxproframe" "$DATA/Mod/MaxProFrame"
+
+      # With MaxProFrame installed nothing should skip, so any skip fails the job.
       - name: Run the FreeCAD suite
-        run: .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py
+        shell: bash
+        run: |
+          .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py 2>&1 | tee "$RUNNER_TEMP/freecad.log"
+          if ! grep -q "skipped=0 " "$RUNNER_TEMP/freecad.log"; then
+            echo "::error::FreeCAD tests were skipped although MaxProFrame is installed"
+            exit 1
+          fi
 
       # With FreeCAD present, the host tests that need it (end to end over MCP, headless serve) run through
       # tools/freecadcmd-locked and the extracted freecadcmd. They skip only when the binary is missing,
