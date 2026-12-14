@@ -19,6 +19,9 @@ def create(params):
 
 
 def inspect(params):
+    if params.get("document") is None and not App.listDocuments():
+        # An agent's first look at FreeCAD: not an error, and it says how to start.
+        return {"document": None, "objects": [], "message": "no document is open; create one with document.create"}
     doc = refs.find_document(params.get("document"))
     grouped = {child.Name for obj in doc.Objects for child in getattr(obj, "Group", [])}
     roots = [o for o in doc.Objects if o.Name not in grouped and not refs.is_origin_member(o)]
@@ -118,7 +121,8 @@ def register(registry):
     registry.register(
         "document.inspect",
         "Inspect the document tree: every object with type, label, placement, bounding box, volume and "
-        "validity; sketches with degrees of freedom (DoF) and problem constraints.",
+        "validity; sketches with degrees of freedom (DoF) and problem constraints. With no document open and "
+        "none named, it says so and how to create one.",
         doc_only,
         inspect,
     )

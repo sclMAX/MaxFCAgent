@@ -24,9 +24,9 @@ The bbox check alone still uses the world axes (sorted world extents).
 
 P4 is a welded frame (phase 2 S6), read through MaxProFrame's describe hook, so it needs MaxProFrame installed;
 without it the verdict fails and says so. Its pieces are the MaxProFrame pieces (describe gives them a length)
-that no other piece is made from (an empty "derived"): the End Miter, not the profile under it. Each must have
-exactly one miter at end A and one at end B at the expected angle and no unresolved treatment, and their lengths
-must match the expected multiset. The agent may leave any object in the document: a describe that raises or
+that no other piece is made from (an empty "derived"): the End Miter, not the profile under it. Each must be of the
+requested tube (describe's catalog "family" and "size"), have exactly one miter at end A and one at end B at the
+expected angle and no unresolved treatment, and their lengths must match the expected multiset. The agent may leave any object in the document: a describe that raises or
 gives no dict, a piece without its lists, or any other error is a failing check naming the object, never a crash.
 The BOM and cut-list sheets are found by their layout, as MaxProFrame's create_bom writes them (their names depend
 on the agent's choices); see BOM_LAYOUT and CUT_LIST_LAYOUT. Every such sheet must list the pieces' lengths, each
@@ -96,8 +96,10 @@ EXPECTED = {
         "bolt_circle": {"bore": 8, "hole": 3, "count": 4, "radius": 22.5},
     },
     # Welded frame: a 600x400 centreline path of 40x40x3 square tube, the four corners mitered at 45 degrees. Each
-    # mitered piece runs out to the outer corners, so its length is its path length plus the 40 mm tube width.
-    "P4": {"frame": {"pieces": 4, "miter_angle": 45.0, "lengths": [440.0, 440.0, 640.0, 640.0]}},
+    # mitered piece runs out to the outer corners, so its length is its path length plus the 40 mm tube width. The tube
+    # is named as MaxProFrame's catalog names 40x40x3 square hollow tube.
+    "P4": {"frame": {"pieces": 4, "tube": {"family": "Square Hollow", "size": "40x3.0"}, "miter_angle": 45.0,
+                     "lengths": [440.0, 440.0, 640.0, 640.0]}},
 }
 
 
@@ -278,7 +280,7 @@ def _shape_checks(spec, shape):
 
 
 def _frame_checks(spec, doc):
-    """The P4 checks after ``file``: MaxProFrame, describe, piece count, end miters, lengths, BOM and cut list.
+    """The P4 checks after ``file``: MaxProFrame, describe, piece count, tube, end miters, lengths, BOM and cut list.
 
     An unexpected error ends the checks with a failing ``frame`` check naming the object it was checking.
     """
@@ -300,6 +302,11 @@ def _frame_checks(spec, doc):
         expected = "a dict for every object; a list of derived and a numeric length for every piece"
         checks.append(_check("describe", expected, describe_problems, not describe_problems))
         checks.append(_check("pieces", spec["pieces"], len(pieces), len(pieces) == spec["pieces"]))
+        tube_problems = []
+        for piece in pieces:
+            where = piece["name"]
+            tube_problems += _tube_problems(piece, spec["tube"])
+        checks.append(_check("tube", _tube_text(spec["tube"]), tube_problems, not tube_problems))
         miter_problems = []
         for piece in pieces:
             where = piece["name"]
@@ -354,6 +361,18 @@ def _described_piece(adapter, obj, doc, problems):
 
 def _is_number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _tube_text(tube):
+    """"Square Hollow 40x3.0": the family and size of a tube spec or a describe dict, for a report."""
+    return "%s %s" % (tube.get("family"), tube.get("size"))
+
+
+def _tube_problems(piece, tube):
+    """["<piece>: <found tube>"] if ``piece`` (describe's dict) is not of family and size ``tube``, else []."""
+    if piece.get("family") == tube["family"] and piece.get("size") == tube["size"]:
+        return []
+    return ["%s: %s" % (piece.get("name"), _tube_text(piece))]
 
 
 def _miter_problems(piece, angle):

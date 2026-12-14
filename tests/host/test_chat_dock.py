@@ -10,11 +10,13 @@ import unittest
 import weakref
 from unittest import mock
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
-from test_chat_controller import FakeTurns  # noqa: E402
+from chat_test_support import FakeTurns  # noqa: E402
 
 
 class Signal:
@@ -253,6 +255,115 @@ class ChatDockTest(unittest.TestCase):
         self.assertIn("terminate", proc.calls)
         self.assertFalse(proc.running)
 
+    def test_terminate_outside_a_signal_waits_then_deletes_on_the_next_event_loop_pass(self):
+        def new_chat(dock):
+            dock.new_button.clicked.emit()
+
+        for name, action in (("new chat", new_chat), ("quit", lambda dock: self.about_to_quit.emit())):
+            with self.subTest(name):
+                self.setUp()
+                dock, proc = self.ready()
+                dock.input.toPlainText.return_value = "hola"
+                dock.send_button.clicked.emit()
+                proc.out({"id": 9, "method": "session/request_permission", "params": {
+                    "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "Pad"},
+                    "options": [{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"}]}})
+                closing = proc.closeWriteChannel
+                written_at_close = []
+
+                def close_write_channel(closing=closing, proc=proc, written_at_close=written_at_close):
+                    written_at_close.extend(proc.messages())
+                    closing()
+
+                proc.closeWriteChannel = close_write_channel
+                errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+                action(dock)
+                self.assertEqual(proc.calls, ["start", "closeWriteChannel", "terminate", "waitForFinished"],
+                                 "the blocking wait runs at once, outside any QProcess signal")
+                self.assertFalse(proc.running)
+                self.assertEqual(written_at_close[-1], {"jsonrpc": "2.0", "id": 9,
+                                                        "result": {"outcome": {"outcome": "cancelled"}}},
+                                 "the pending request is answered before the agent's stdin closes")
+                self.assertEqual(self.turns.calls, ["begin", "end"])
+                self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], errors,
+                                 "the exit seen during the wait is the dropped process's: ignored")
+                run_event_loop()
+                self.assertEqual(proc.calls, ["start", "closeWriteChannel", "terminate", "waitForFinished",
+                                              "deleteLater"])
+
+    def test_second_terminate_does_nothing(self):
+        transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
+        transport.start("/usr/bin/agent", [], "/tmp")
+        proc = QProcess.instances[-1]
+        transport.terminate()
+        transport.terminate()
+        self.assertEqual(proc.calls, ["start", "closeWriteChannel", "terminate", "waitForFinished"])
+        self.assertEqual(len(QTimer.pending), 1, "one release is scheduled")
+        run_event_loop()
+        transport.terminate()  # after the QProcess was handed to deleteLater
+        self.assertEqual(QTimer.pending, [])
+        self.assertEqual(proc.calls, ["start", "closeWriteChannel", "terminate", "waitForFinished",
+                                      "deleteLater"])
+
+    def test_failed_write_is_reported_and_ends_the_turn(self):
+        dock, proc = self.ready()
+        proc.write = lambda data: -1
+        dock.input.toPlainText.return_value = "hola"
+        dock.send_button.clicked.emit()
+        errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+        self.assertEqual(errors, ["cannot write to the agent: No such file or directory",
+                                  "session/prompt failed: cannot write to the agent: No such file or directory"])
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertFalse(dock.controller.can_send)
+        dock.send_button.setEnabled.assert_called_with(False)
+
+    def test_crash_exit_is_reported_and_ends_the_turn(self):
+        dock, proc = self.ready()
+        dock.input.toPlainText.return_value = "hola"
+        dock.send_button.clicked.emit()
+        proc.running = False
+        proc.finished.emit(11, QProcess.ExitStatus.CrashExit)
+        errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+        self.assertEqual(errors, ["the agent crashed", "session/prompt failed: the agent crashed"])
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertFalse(dock.controller.running)
+        self.assertFalse(dock.controller.can_send)
+
+    def test_stderr_tail_keeps_the_last_lines_and_characters(self):
+        controller = importlib.import_module("freecad.maxfcagent.chat.controller")
+        lines = "".join("line %02d\n" % n for n in range(controller.STDERR_TAIL_LINES + 10))
+        long_line = "x" * (controller.STDERR_TAIL_CHARS + 1000) + "\nlast\n"
+        cases = {
+            "lines": (lines, "\n".join("line %02d" % n for n in range(10, controller.STDERR_TAIL_LINES + 10))),
+            "characters": (long_line, "x" * (controller.STDERR_TAIL_CHARS - 6) + "\nlast"),
+        }
+        for name, (stderr, tail) in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                dock, proc = self.ready()
+                half = len(stderr) // 2
+                for chunk in (stderr[:half], stderr[half:]):  # the tail spans several reads
+                    proc.stderr = chunk.encode("utf-8")
+                    proc.readyReadStandardError.emit()
+                proc.running = False
+                proc.finished.emit(1, QProcess.ExitStatus.NormalExit)
+                errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+                self.assertEqual(errors, ["agent exited with code 1", "Agent stderr (last lines):\n" + tail])
+
+    def test_session_new_error_is_reported_and_nothing_can_be_sent(self):
+        dock, proc = self.open()
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        proc.out({"id": proc.messages()[-1]["id"],
+                  "error": {"code": -32000, "message": "Authentication required"}})
+        errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+        self.assertEqual(errors, ["session/new failed: Authentication required (-32000)"])
+        self.assertFalse(dock.controller.can_send)
+        dock.send_button.setEnabled.assert_called_with(False)
+        dock.input.toPlainText.return_value = "hola"
+        dock.send_button.clicked.emit()
+        self.assertEqual(self.turns.calls, [])
+        self.assertEqual(proc.messages()[-1]["method"], "session/new", "no prompt was sent")
+
     def test_stubborn_agent_is_killed(self):
         dock, proc = self.ready()
 
@@ -416,6 +527,86 @@ class ChatDockTest(unittest.TestCase):
         added["MaxFCAgent_OpenChat"].Activated()
         self.assertEqual(len(QProcess.instances), 1, "the chat opened and started one agent")
         self.assertEqual(self.bridge_starts, 1)
+
+
+class ParamGroup:
+    """A FreeCAD ParameterGrp: string and bool entries in insertion order, and subgroups."""
+
+    def __init__(self):
+        self.strings, self.bools, self.groups = {}, {}, {}
+
+    def GetGroups(self):
+        return list(self.groups)
+
+    def GetGroup(self, name):
+        return self.groups.setdefault(name, ParamGroup())
+
+    def GetStrings(self):
+        return list(self.strings)
+
+    def SetString(self, name, value):
+        self.strings[name] = value
+
+    def SetBool(self, name, value):
+        self.bools[name] = value
+
+
+class GlobalToolbarTest(unittest.TestCase):
+    """init_gui's MaxFCAgent toolbar in the user's global toolbars, with stubbed FreeCAD and FreeCADGui."""
+
+    def setUp(self):
+        self.params = {}
+        qtcore = types.SimpleNamespace(QTimer=QTimer)
+        modules = {
+            "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: self.params.setdefault(path, ParamGroup()),
+                                             Console=mock.MagicMock()),
+            "FreeCADGui": types.SimpleNamespace(addCommand=lambda name, command: None,
+                                                addWorkbench=lambda workbench: None, Workbench=object),
+            "PySide": types.SimpleNamespace(QtCore=qtcore),
+            "PySide.QtCore": qtcore,
+        }
+        patcher = mock.patch.dict(sys.modules, modules)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
+            sys.modules.pop(name, None)
+            self.addCleanup(sys.modules.pop, name, None)
+
+    def toolbars(self):
+        return self.params.setdefault("User parameter:BaseApp/Workbench/Global/Toolbar", ParamGroup())
+
+    def load(self):
+        importlib.import_module("freecad.maxfcagent.init_gui")
+        return self.toolbars().groups["MaxFCAgent"]
+
+    def test_new_profile_gets_the_toolbar_with_every_command(self):
+        group = self.load()
+        self.assertEqual(group.strings, {"Name": "MaxFCAgent", "MaxFCAgent_OpenChat": "FreeCAD",
+                                         "MaxFCAgent_StartBridge": "FreeCAD", "MaxFCAgent_StopBridge": "FreeCAD"})
+        self.assertEqual(group.bools, {"Active": True})
+
+    def test_existing_toolbar_gains_the_chat_command_and_nothing_else_changes(self):
+        old = self.toolbars().GetGroup("MaxFCAgent")  # an install from before the chat, then customized
+        old.strings = {"Name": "MaxFCAgent", "Std_New": "Std", "MaxFCAgent_StartBridge": "FreeCAD"}
+        old.bools = {"Active": False}
+        other = self.toolbars().GetGroup("Custom_1")
+        other.strings = {"Name": "Mine", "Std_Open": "Std"}
+        group = self.load()
+        self.assertEqual(list(group.strings.items()), [
+            ("Name", "MaxFCAgent"), ("Std_New", "Std"), ("MaxFCAgent_StartBridge", "FreeCAD"),
+            ("MaxFCAgent_OpenChat", "FreeCAD")])
+        self.assertEqual(group.bools, {"Active": False})
+        self.assertEqual((other.strings, other.bools), ({"Name": "Mine", "Std_Open": "Std"}, {}))
+        self.assertEqual(self.toolbars().GetGroups(), ["MaxFCAgent", "Custom_1"])
+
+    def test_toolbar_that_has_the_chat_command_is_left_alone(self):
+        old = self.toolbars().GetGroup("MaxFCAgent")
+        old.strings = {"Name": "MaxFCAgent", "MaxFCAgent_StopBridge": "FreeCAD", "MaxFCAgent_OpenChat": "Mine"}
+        old.bools = {"Active": True}
+        group = self.load()
+        self.assertEqual(list(group.strings.items()), [
+            ("Name", "MaxFCAgent"), ("MaxFCAgent_StopBridge", "FreeCAD"), ("MaxFCAgent_OpenChat", "Mine")])
+        self.assertEqual(group.bools, {"Active": True})
 
 
 if __name__ == "__main__":

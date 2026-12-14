@@ -91,6 +91,52 @@ class DocumentToolsTest(DocTestCase):
         self.assertIn(self.doc_name, err.details["options"])
         self.assertIn(self.doc_name, err.message)
 
+    def close_every_document(self):
+        import FreeCAD as App
+
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        self.assertIsNone(App.ActiveDocument)
+
+    def test_inspect_without_an_open_document_says_how_to_create_one(self):
+        self.close_every_document()
+        info = self.call("document.inspect", {})
+        self.assertEqual(info, {
+            "document": None,
+            "objects": [],
+            "message": "no document is open; create one with document.create",
+        })
+
+    def test_inspect_with_documents_open_but_none_active_lists_them(self):
+        import FreeCAD as App
+
+        # Headless, closing the active document leaves the others open with none active.
+        App.newDocument("MaxFCAgentSecond")
+        App.closeDocument("MaxFCAgentSecond")
+        self.assertIsNone(App.ActiveDocument)
+        self.assertIn(self.doc_name, App.listDocuments())
+        err = self.call_error("document.inspect", {})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("no document is active", err.message)
+        self.assertIn(self.doc_name, err.details["options"])
+
+    def test_mutating_tool_with_documents_open_but_none_active_lists_them(self):
+        # refs.find_document is shared: every tool defaulting to the active document reports the same.
+        import FreeCAD as App
+
+        App.newDocument("MaxFCAgentSecond")
+        App.closeDocument("MaxFCAgentSecond")
+        err = self.call_error("partdesign.body", {})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertEqual(err.message, "no document is active; name one of: %s" % ", ".join(sorted(App.listDocuments())))
+        self.assertEqual(err.details, {"path": "params.document", "options": sorted(App.listDocuments())})
+
+    def test_inspect_naming_a_document_with_none_open_is_still_an_error(self):
+        self.close_every_document()
+        err = self.call_error("document.inspect", {"document": "Absent"})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("'Absent' not found", err.message)
+
 
 class SketchToolTest(DocTestCase):
     def setUp(self):

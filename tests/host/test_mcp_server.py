@@ -595,6 +595,17 @@ class BridgeClientLockStateTests(unittest.TestCase):
             client._wait_for_child_file()
         self.assertIn("the headless FreeCAD exited with code 1 before writing the bridge file", str(caught.exception))
 
+    def test_failed_state_write_is_not_reported_as_an_exit_while_waiting(self):
+        # S5: the launcher could not write "locked" over "waiting"; it exits with LAUNCHER_STATE_WRITE_FAILED.
+        self.write_state("waiting")
+        child = FakeChild(exit_code=self.server.LAUNCHER_STATE_WRITE_FAILED)
+        client = self.server.BridgeClient(self.bridge_file, child, time.monotonic() + 30, self.state)
+        with self.assertRaises(self.server.BridgeUnavailable) as caught:
+            client._wait_for_child_file()
+        self.assertIn("the headless FreeCAD launcher could not write its lock state file %s (exit code 3)"
+                      % self.state, str(caught.exception))
+        self.assertNotIn("while waiting", str(caught.exception))
+
     def test_without_a_lock_state_file_the_start_up_budget_still_applies(self):
         client = self.server.BridgeClient(self.bridge_file, FakeChild(), time.monotonic() - 1)
         with self.assertRaises(self.server.BridgeUnavailable) as caught:

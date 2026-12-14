@@ -7,7 +7,10 @@
 # /tmp/freecad-agents-<uid>/freecad-agents.lock. tools/freecad-dev.py and tools/run_eval.py use the same path.
 # With MAXFCAGENT_LOCK_STATE_FILE set (the MCP server's --headless mode does), that file says "waiting" while
 # queued on the lock and "locked" once FreeCAD starts, so its start-up timeout does not count the lock wait.
-# A failed "locked" write stops the launch, and FreeCAD does not inherit the variable.
+# A failed "waiting" or "locked" write stops the launch with exit code 3, which the MCP server reports as a
+# failed state write (its LAUNCHER_STATE_WRITE_FAILED; tests/host/test_lock_path.py runs the two together).
+# FreeCAD does not inherit the variable. The server's LOCK_WAIT_TIMEOUT is this script's flock -w 1800 (a test
+# in tests/host/test_lock_path.py fails if they differ).
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 if [ -n "$XDG_RUNTIME_DIR" ]; then
     LOCK="$XDG_RUNTIME_DIR/freecad-agents.lock"
@@ -18,8 +21,11 @@ else
 fi
 FREECADCMD="$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd"
 if [ -n "$MAXFCAGENT_LOCK_STATE_FILE" ]; then
-    echo waiting > "$MAXFCAGENT_LOCK_STATE_FILE"
-    exec flock -w 1800 "$LOCK" sh -c 'echo locked > "$MAXFCAGENT_LOCK_STATE_FILE" && unset MAXFCAGENT_LOCK_STATE_FILE && exec "$@"' sh \
+    if ! echo waiting > "$MAXFCAGENT_LOCK_STATE_FILE"; then
+        echo "freecadcmd-locked: cannot write \"waiting\" to $MAXFCAGENT_LOCK_STATE_FILE; not starting FreeCAD" >&2
+        exit 3
+    fi
+    exec flock -w 1800 "$LOCK" sh -c 'echo locked > "$MAXFCAGENT_LOCK_STATE_FILE" || { echo "freecadcmd-locked: cannot write \"locked\" to $MAXFCAGENT_LOCK_STATE_FILE; not starting FreeCAD" >&2; exit 3; }; unset MAXFCAGENT_LOCK_STATE_FILE && exec "$@"' sh \
         nice -n 10 "$FREECADCMD" "$@"
 fi
 exec flock -w 1800 "$LOCK" nice -n 10 "$FREECADCMD" "$@"

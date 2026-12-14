@@ -2,6 +2,8 @@
 """S7 undo per turn: the turn's undo steps are counted per document and undone together, or refused."""
 
 import contextlib
+import itertools
+from unittest import mock
 
 import FreeCAD as App
 
@@ -149,25 +151,108 @@ class TurnTest(DocTestCase):
                 message = self.assertRefused("changed after the turn")
                 self.assertIn(self.doc_name, message)
 
+    # The closed documents' names sort after the test document's, so undo_turn() reaches the open document
+    # first: it must still refuse before undoing anything there.
+
     def test_refuses_when_a_document_of_the_turn_was_closed(self):
         turns.begin()
         self.body()
-        created = self.call("document.create", {"name": "Closed"})["document"]
+        created = self.call("document.create", {"name": "TurnClosed"})["document"]
         self.body(created)
-        turns.end()
+        self.assertEqual(turns.end(), {self.doc_name: 1, created: 1})
+        after = self.state()
         App.closeDocument(created)
         message = self.assertRefused("was closed")
         self.assertIn(created, message)
+        self.assertEqual((self.state(), self.doc.RedoCount), (after, 0), "the open document is untouched")
 
     def test_refuses_when_a_document_of_the_turn_was_closed_during_the_turn(self):
         turns.begin()
         self.body()
-        created = self.call("document.create", {"name": "ClosedDuring"})["document"]
+        created = self.call("document.create", {"name": "TurnClosedDuring"})["document"]
         self.body(created)
         App.closeDocument(created)
-        turns.end()
+        self.assertEqual(turns.end(), {self.doc_name: 1, created: 1})
+        after = self.state()
         message = self.assertRefused("was closed")
         self.assertIn(created, message)
+        self.assertEqual((self.state(), self.doc.RedoCount), (after, 0), "the open document is untouched")
+
+    def test_hand_edit_in_a_document_the_turn_never_touched_does_not_block_undo(self):
+        other = self.call("document.create", {"name": "Untouched"})["document"]
+        try:
+            other_doc = App.getDocument(other)
+            other_body = self.body(other)
+            before = self.state()
+            turns.begin()
+            self.body()
+            other_doc.getObject(other_body).Label = "Mine"  # by hand, during the turn
+            self.assertEqual(turns.end(), {self.doc_name: 1})
+            other_doc.openTransaction("Edit")  # by hand, after the turn
+            other_doc.addObject("Part::Box", "UserBox")
+            other_doc.commitTransaction()
+            hand_edited = state(other_doc)
+
+            self.assertEqual(turns.undo_turn(), {self.doc_name: 1})
+            self.assertEqual(self.state(), before)
+            self.assertEqual(state(other_doc), hand_edited)
+        finally:
+            if other in App.listDocuments():
+                App.closeDocument(other)
+
+    def test_failing_undo_names_the_documents_undone_and_the_one_that_failed(self):
+        other = self.call("document.create", {"name": "TurnOther"})["document"]  # sorts after the test document
+        real_list = App.listDocuments
+
+        class FailingUndo:
+            """``doc`` whose undo() raises once ``works`` undos have run."""
+
+            def __init__(self, doc, works):
+                self._doc, self._works = doc, works
+
+            def __getattr__(self, name):
+                return getattr(self._doc, name)
+
+            def undo(self):
+                if self._works == 0:
+                    raise RuntimeError("undo failed")
+                self._works -= 1
+                self._doc.undo()
+
+        try:
+            other_doc = App.getDocument(other)
+            cases = {  # failing document, undos that work there, expected message
+                "second document": (other, 0, "undoing the turn failed in document %r after 0 of 1 steps "
+                                    "(RuntimeError: undo failed); already undone: %r (2 steps); check the documents "
+                                    "and undo step by step with Ctrl+Z" % (other, self.doc_name)),
+                "first document, midway": (self.doc_name, 1, "undoing the turn failed in document %r after 1 of 2 "
+                                           "steps (RuntimeError: undo failed); already undone: none; check the "
+                                           "documents and undo step by step with Ctrl+Z" % self.doc_name),
+            }
+            for what, (failing, works, expected) in cases.items():
+                with self.subTest(what):
+                    turns.begin()
+                    self.body()
+                    self.body()
+                    self.body(other)
+                    self.assertEqual(turns.end(), {self.doc_name: 2, other: 1})
+                    counts = (self.doc.UndoCount, other_doc.UndoCount)
+
+                    def listing(failing=failing, works=works):
+                        docs = real_list()
+                        docs[failing] = FailingUndo(docs[failing], works)
+                        return docs
+
+                    with mock.patch.object(turns.App, "listDocuments", listing), \
+                            self.assertRaises(turns.TurnError) as cm:
+                        turns.undo_turn()
+                    self.assertEqual(str(cm.exception), expected)
+                    undone = 2 if failing == other else works
+                    self.assertEqual((self.doc.UndoCount, other_doc.UndoCount), (counts[0] - undone, counts[1]))
+                    self.assertRefused("no finished turn")  # the same turn is never undone twice
+        finally:
+            if other in App.listDocuments():
+                App.closeDocument(other)
 
     def test_refuses_while_a_turn_runs_and_without_a_finished_turn(self):
         before = self.state()
@@ -251,10 +336,22 @@ class TurnTest(DocTestCase):
         self.assertEqual(self.state()[0], objects_before)
         self.assertIsNotNone(self.doc.getObject("UserBox"))
 
+    def undo_limit(self, body):
+        """The document's real undo limit (FreeCAD's MaxUndoSize): steps are added until UndoCount stops growing."""
+        count = self.doc.UndoCount
+        for index in itertools.count():
+            self.call("object.set", {"object": body, "property": "Label", "value": "Probe%d" % index})
+            if self.doc.UndoCount == count:
+                return count
+            count = self.doc.UndoCount
+            if index > 10000:
+                self.fail("the undo stack kept growing past 10000 steps")
+
     def test_refuses_a_turn_longer_than_the_undo_stack(self):
         body = self.body()
+        limit = self.undo_limit(body)
         turns.begin()
-        for index in range(21):
+        for index in range(limit + 1):
             self.call("object.set", {"object": body, "property": "Label", "value": "Body%d" % index})
-        self.assertEqual(turns.end(), {self.doc_name: 21})
-        self.assertRefused("keeps only the last 20 undo steps")
+        self.assertEqual(turns.end(), {self.doc_name: limit + 1})
+        self.assertRefused("keeps only the last %d undo steps" % limit)

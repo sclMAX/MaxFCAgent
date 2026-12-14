@@ -96,7 +96,7 @@ class HeadlessServeTest(unittest.TestCase):
         self.assertEqual(ping, {"id": 1, "ok": True, "result": {"version": self.info["version"]}})
         self.assertEqual(self.request("ping", token="0" * 64)["error"]["code"], "unauthorized")
         inspect = self.request("inspect")
-        self.assertEqual(inspect["error"]["code"], "bad_reference", "no document is created by default")
+        self.assertIsNone(inspect["result"]["document"], "no document is created by default")
         self.proc.stdin.close()
         self.assertEqual(self.wait_exit(), 0, self.output())
         self.assertFalse(os.path.exists(self.bridge_file), "bridge file removed on exit")

@@ -7,9 +7,11 @@
 The profile is .freecad-test/26.3-profile/ (gitignored): its own config, data, cache and temp dirs, and
 data/FreeCAD/Mod/MaxFCAgent is a symlink to this checkout. Each --mod directory (e.g. a workbench such as
 MaxProFrame) is symlinked into that Mod dir under the basename of the path as given (for "/", of the path it
-resolves to); an existing entry with that name that is not a link to the same directory, or two --mod
-directories with the same name, is refused, and nothing is linked or launched. FreeCAD runs under the shared
-lock (S10): flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of tools/freecadcmd-locked.
+resolves to); an existing entry with that name that is not a link to the same directory, two --mod
+directories with the same name, or one directory under two names (an alias and its real path, or a directory
+already linked under another name, MaxFCAgent included), is refused, and nothing is linked or launched.
+FreeCAD runs under the shared lock (S10): flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of
+tools/freecadcmd-locked.
 Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
 """
 
@@ -59,6 +61,11 @@ def main():
     modules = PROFILE / "data/FreeCAD/Mod"
     targets = {"MaxFCAgent": ROOT}
     sources = {}  # name -> the --mod path that claimed it
+    names = {ROOT: "MaxFCAgent"}  # directory -> the one name it is, or will be, linked under
+    if modules.is_dir():
+        for entry in sorted(modules.iterdir()):
+            if entry.is_symlink():
+                names.setdefault(entry.resolve(), entry.name)
     for path in args.mod:
         if not os.path.isdir(path):
             parser.error(f"--mod {path} is not an existing directory")
@@ -73,6 +80,9 @@ def main():
                 parser.error(f"--mod {sources[name]} and --mod {path} are different directories with the same "
                              f"name {name}")
             parser.error(f"Refusing to replace existing module path: {modules / name}")
+        other = names.setdefault(target, name)
+        if other != name:
+            parser.error(f"Refusing to link {target} twice, as {other} and as {name} (--mod {path})")
         sources.setdefault(name, path)
     missing = [name for name, target in targets.items() if check_link(parser, modules / name, target)]
 

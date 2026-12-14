@@ -5,7 +5,8 @@ Every tool call stays its own undo step, so Ctrl+Z still undoes one call at a ti
 executor is not involved. While a turn runs, an observer counts per document the transactions
 the registry commits (a failed call is aborted and leaves none; a batch is one) and the steps
 the agent's ``document.undo`` removes. ``undo_turn()`` undoes the last finished turn in every
-document it touched, or refuses with ``TurnError`` and touches nothing.
+document it touched, or refuses with ``TurnError`` and touches nothing. Only if FreeCAD's own
+undo fails midway is the turn left partly undone; the ``TurnError`` then says how far it got.
 
 The chat calls this on FreeCAD's main thread, where the registry runs too.
 """
@@ -16,7 +17,8 @@ from . import context
 
 
 class TurnError(Exception):
-    """The turn operation was refused; the message says why. No document was changed."""
+    """The turn operation was refused; the message says why. No document was changed, unless the message
+    says that undoing the turn failed midway."""
 
 
 _running = None  # the running _Turn
@@ -85,13 +87,21 @@ def undo_turn():
     docs = App.listDocuments()
     for name, entry in _last.items():
         _check(name, docs.get(name), entry)
+    turn, _last = _last, None  # from here on, however it ends, this turn cannot be undone again
     undone = {}
-    for name, entry in _last.items():
-        doc = docs[name]
-        for _ in entry["steps"]:
-            doc.undo()
-        undone[name] = len(entry["steps"])
-    _last = None
+    for name, entry in turn.items():
+        doc, count = docs[name], len(entry["steps"])
+        for step in range(count):
+            try:
+                doc.undo()
+            except Exception as exc:
+                done = ", ".join("%r (%d step%s)" % (n, c, "" if c == 1 else "s") for n, c in undone.items())
+                raise TurnError(
+                    "undoing the turn failed in document %r after %d of %d steps (%s: %s); already undone: %s; "
+                    "check the documents and undo step by step with Ctrl+Z"
+                    % (name, step, count, type(exc).__name__, exc, done or "none")
+                ) from exc
+        undone[name] = count
     return undone
 
 

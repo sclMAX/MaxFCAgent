@@ -11,14 +11,20 @@ from freecad.maxfcagent import commands
 
 GLOBAL_TOOLBARS = "User parameter:BaseApp/Workbench/Global/Toolbar"
 TOOLBAR = "MaxFCAgent"
+CHAT_COMMAND = "MaxFCAgent_OpenChat"
 
 commands.register()
 
 
 def _ensure_global_toolbar():
-    """A toolbar shown in every workbench, created once (the user may customize it afterwards)."""
+    """A toolbar shown in every workbench, created once (the user may customize it afterwards).
+
+    A toolbar made before the chat existed gains the chat command at its end; nothing else in it changes."""
     toolbars = App.ParamGet(GLOBAL_TOOLBARS)
     if TOOLBAR in toolbars.GetGroups():
+        group = toolbars.GetGroup(TOOLBAR)
+        if CHAT_COMMAND not in group.GetStrings():
+            group.SetString(CHAT_COMMAND, "FreeCAD")
         return
     group = toolbars.GetGroup(TOOLBAR)
     group.SetString("Name", TOOLBAR)
