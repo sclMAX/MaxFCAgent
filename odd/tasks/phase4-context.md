@@ -56,9 +56,9 @@ S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and
 |---|---|---|---|---|
 | T1 | S3, S5 (with the attachment rules) | Writer, in parallel with T3 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/tools/gui.py`, `tests/host/test_chat_*.py`, `tests/host/chat_test_support.py`, `tests/freecad/test_gui_capture.py` | `1031089` |
 | T3 | S6 | Writer, in parallel with T1. Risk item 1: a new object type persisted in FCStd files | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/tools/__init__.py`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/skills/**`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py` | `22a032a` |
-| T3b | S6 (fix pass, L5) | Writer. Risk items 1 and 2 | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/skills/**`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py`, `tests/host/test_chat_dock.py` | |
+| T3b | S6 (fix pass, L5) | Writer. Risk items 1 and 2 | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/skills/**`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py`, `tests/host/test_chat_dock.py` | `e9101bf`, skill `HEAD` |
 | T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | `d6317a1` |
-| T4 | S7 | Parent | `README.md`, `docs/**` | |
+| T4 | S7 | Writer | `README.md`, `docs/**` | `6afbba2` |
 | T5 | S1 | Parent and user, on the GUI | this file | |
 
 ## Log
@@ -105,3 +105,16 @@ L5: T3b fix pass:
 - (d) R3-002 and verify (d): the list marks an anchor whose subelement no longer exists, and tests cover the stale-anchor and vertex branches.
 - (e) "Add note" also goes on the global toolbar and in COMMANDS, now that T2 is done; update the toolbar pins.
 - (f) R3-004: test isolation.
+
+L6: T3b landed as `e9101bf`.
+- Notes now carry the hidden, read-only `MaxFCAgentNote` marker. `is_note` accepts a proxy-less `App::FeaturePython` that has the marker, and create/resolve/delete restore every note's proxy and view provider in their own undo step.
+- The skill treats note text as information; the agent acts only on the current user's request in the chat.
+- The list sets `missing: true` for anchors that no longer resolve, and never fakes a position.
+- "Add note" joins COMMANDS and the toolbar migration. The host test isolation is fixed.
+- Worker RED: 8 FreeCAD failures plus host failures. GREEN: FreeCAD 238 OK, host 343 OK.
+- Native review (risk, reliability; escalated item 1) approved it. Accepted advisories:
+  - the toolbar re-adds a removed command;
+  - `missing` also covers a temporarily shapeless anchor.
+- Independent verify re-ran the L4 blocker with three real FreeCAD processes (with the addon, without it, with it again): every note listed with intact data; one resolve wrote module and class again; the look-alike was refused and untouched; undo and redo were exact. All of L5 (a)-(f) met; no failing scenario.
+- Its one advisory was the skill's "or your own stale ones": `agent` authorship is plain data, so deleting by author is a planted-note channel. The parent fixed it in the skill commit after `e9101bf`. RED: the skill test failed on the missing phrase. GREEN: FreeCAD 238 OK.
+- T4 docs landed as `6afbba2`: `docs/chat.md` attachments and markups, the new `docs/notes.md`, and the README status.
