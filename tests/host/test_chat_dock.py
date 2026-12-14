@@ -685,7 +685,7 @@ class ChatDockTest(unittest.TestCase):
         label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
         dock.input.toPlainText.return_value = "agujero acá"
         dock.send_button.clicked.emit()
-        self.assertEqual(proc.messages()[-1]["params"]["prompt"][1]["type"], "image")
+        self.assertEqual(proc.messages()[-1]["params"]["prompt"][-1]["type"], "image")
         self.assertEqual(self.attachment_rows(dock), ([], []), "the list empties once the prompt is sent")
         label.deleteLater.assert_called_once_with()
 
@@ -788,7 +788,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(label.args[0], "markup-1.png")
         dock.input.toPlainText.return_value = "agujero acá"
         dock.send_button.clicked.emit()
-        self.assertEqual(proc.messages()[-1]["params"]["prompt"][1], attachment["block"])
+        self.assertEqual(proc.messages()[-1]["params"]["prompt"][-1], attachment["block"])
 
     def test_each_markup_gets_the_next_number(self):
         dock, proc, first = self.open_markup()

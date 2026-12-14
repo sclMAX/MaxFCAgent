@@ -50,6 +50,17 @@ ATTACHMENT_KINDS = {"image": ("image", IMAGE_MAX_BYTES, "an image"),
 FILE_KINDS = {".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
 IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
 CAPABILITY_NAMES = {"image": "images", "embeddedContext": "embedded files"}
+# Told to the agent at the start of every session: as its system prompt when it advertises
+# sessionCapabilities.systemPrompt, else as a text block before the user's first message. Without it an agent
+# with other CAD MCP servers in its own config may model outside FreeCAD.
+AGENT_CONTEXT = (
+    "You are running inside the user's open FreeCAD session, in the MaxFCAgent chat dock. To inspect or change "
+    "the user's model, use only the maxfcagent MCP tools: start with find_commands and the skill_reference "
+    "command. When a FreeCAD document is open, work in it. When no FreeCAD document is open, ask the user before "
+    "creating one: offer to create a new document or to let them open an existing file, and create it with "
+    "document.create only after the user agrees. Any other CAD tools or MCP servers you may have work outside "
+    "this FreeCAD session and are not for the user's model. The user's FreeCAD selection and attachments come "
+    "with each message.")
 
 
 class ChatError(Exception):
@@ -177,6 +188,7 @@ class ChatController(AcpListener):
         self._stderr = ""
         self._turn_running = False
         self._finished_turn = False
+        self._context_pending = False  # AGENT_CONTEXT still has to lead this session's first prompt
 
     # State the view reads
 
@@ -255,8 +267,10 @@ class ChatController(AcpListener):
         self._turn_running = True
         self._add("user", text)
         self._view.state_changed()
+        leading = [{"type": "text", "text": AGENT_CONTEXT}] if self._context_pending else []
+        self._context_pending = False
         try:
-            self._client.prompt(text, blocks)
+            self._client.prompt(text, blocks, leading)
         except AcpError as exc:
             self._add("error", str(exc))
             self._end_turn()
@@ -373,7 +387,10 @@ class ChatController(AcpListener):
         agent = result.get("agentCapabilities")
         prompt = agent.get("promptCapabilities") if isinstance(agent, dict) else None
         self.prompt_capabilities = dict(prompt) if isinstance(prompt, dict) else {}
-        self._client.new_session(self._cwd, [self._mcp_server])
+        session = agent.get("sessionCapabilities") if isinstance(agent, dict) else None
+        system_prompt = isinstance(session, dict) and isinstance(session.get("systemPrompt"), dict)
+        self._context_pending = not system_prompt
+        self._client.new_session(self._cwd, [self._mcp_server], AGENT_CONTEXT if system_prompt else None)
 
     def on_version_mismatch(self, version):
         self._add("error", "The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. "

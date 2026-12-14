@@ -89,19 +89,25 @@ class AcpClient:
         self._request("initialize", {"protocolVersion": PROTOCOL_VERSION,
                                      "clientCapabilities": CLIENT_CAPABILITIES, "clientInfo": CLIENT_INFO})
 
-    def new_session(self, cwd, mcp_servers):
-        """``session/new`` in absolute ``cwd`` with ``mcp_servers`` (see ``maxfcagent_mcp_server``)."""
+    def new_session(self, cwd, mcp_servers, system_prompt=None):
+        """``session/new`` in absolute ``cwd`` with ``mcp_servers`` (see ``maxfcagent_mcp_server``).
+
+        A ``system_prompt`` text goes as ``systemPrompt`` in ``append`` mode; pass it only when the agent
+        advertised ``agentCapabilities.sessionCapabilities.systemPrompt`` (session-setup, "System prompt")."""
         if not self.initialized:
             self._check_open()
             raise AcpError("initialize the connection first")
         if not os.path.isabs(cwd):
             raise ValueError("cwd must be an absolute path: %r" % cwd)
-        self._request("session/new", {"cwd": cwd, "mcpServers": list(mcp_servers)})
+        params = {"cwd": cwd, "mcpServers": list(mcp_servers)}
+        if system_prompt is not None:
+            params["systemPrompt"] = {"mode": "append", "content": [{"type": "text", "text": system_prompt}]}
+        self._request("session/new", params)
 
-    def prompt(self, text, extra_blocks=()):
-        """``session/prompt`` with a text block followed by ``extra_blocks`` (ACP content blocks)."""
-        self._request("session/prompt", {"sessionId": self._session(),
-                                         "prompt": [{"type": "text", "text": text}, *extra_blocks]})
+    def prompt(self, text, extra_blocks=(), leading_blocks=()):
+        """``session/prompt`` with ``leading_blocks``, a text block, then ``extra_blocks`` (ACP content blocks)."""
+        self._request("session/prompt", {"sessionId": self._session(), "prompt": [
+            *leading_blocks, {"type": "text", "text": text}, *extra_blocks]})
 
     def cancel(self):
         """``session/cancel``, then answer every pending permission request with ``cancelled``."""

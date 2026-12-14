@@ -129,9 +129,13 @@ class Base(unittest.TestCase):
         return FakeTransport.instances[-1]
 
     def ready(self, prompt_capabilities=None):
+        """A session with an agent that takes the S8 context as its system prompt, so prompts carry only the
+        user's message and its context blocks (AgentContextTests covers the other path)."""
         self.ctl.start()
         t = self.transport
-        agent = {} if prompt_capabilities is None else {"promptCapabilities": prompt_capabilities}
+        agent = {"sessionCapabilities": {"systemPrompt": {}}}
+        if prompt_capabilities is not None:
+            agent["promptCapabilities"] = prompt_capabilities
         t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
         t.reply({"id": t.last()["id"], "result": {"sessionId": "sess_1"}})
         t.written.clear()
@@ -272,6 +276,92 @@ class PromptCapabilityTests(Base):
         t = self.transport
         t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
         self.assertEqual(self.ctl.prompt_capabilities, {})
+
+
+class AgentContextTests(Base):
+    """S8: the agent is told it runs inside FreeCAD and must use the maxfcagent tools for the user's model."""
+
+    @property
+    def CONTEXT_BLOCK(self):
+        return {"type": "text", "text": chat.AGENT_CONTEXT}
+
+    def open(self, agent):
+        """Start, answer initialize with ``agentCapabilities`` ``agent``; returns (transport, session/new message)."""
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
+        new = t.last()
+        self.assertEqual(new["method"], "session/new")
+        t.reply({"id": new["id"], "result": {"sessionId": "sess_1"}})
+        return t, new
+
+    def prompt_of(self, t, text):
+        """Send ``text``, end the turn, and return the prompt blocks that were written."""
+        self.assertTrue(self.ctl.send(text))
+        msg = t.last()
+        self.assertEqual(msg["method"], "session/prompt")
+        t.reply({"id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return msg["params"]["prompt"]
+
+    def test_context_text_says_where_the_agent_runs_and_which_tools_are_for_the_users_model(self):
+        text = chat.AGENT_CONTEXT
+        for phrase in ("inside the user's open FreeCAD session", "MaxFCAgent chat dock",
+                       "only the maxfcagent MCP tools", "find_commands", "skill_reference",
+                       "When a FreeCAD document is open, work in it.",
+                       "When no FreeCAD document is open, ask the user before creating one: offer to create a new "
+                       "document or to let them open an existing file, and create it with document.create only after "
+                       "the user agrees.",
+                       "other CAD tools or MCP servers", "outside this FreeCAD session",
+                       "not for the user's model", "selection and attachments come with each message"):
+            self.assertIn(phrase, text)
+
+    def test_advertised_system_prompt_goes_on_session_new_and_not_in_the_prompts(self):
+        for system_prompt in ({}, {"mode": {"override": {}}}):
+            with self.subTest(system_prompt=system_prompt):
+                self.setUp()
+                t, new = self.open({"sessionCapabilities": {"systemPrompt": system_prompt}})
+                self.assertEqual(new["params"]["systemPrompt"],
+                                 {"mode": "append", "content": [self.CONTEXT_BLOCK]})
+                self.assertEqual(self.prompt_of(t, "hola"), [{"type": "text", "text": "hola"}])
+                self.assertEqual(self.prompt_of(t, "otra"), [{"type": "text", "text": "otra"}])
+                self.assertEqual(self.texts("user"), ["hola", "otra"])
+
+    def test_without_the_capability_the_context_leads_only_the_first_prompt(self):
+        for agent in ({}, {"sessionCapabilities": None}, {"sessionCapabilities": {}},
+                      {"sessionCapabilities": {"systemPrompt": None}}, {"sessionCapabilities": "systemPrompt"}, None):
+            with self.subTest(agent=agent):
+                self.setUp()
+                self.selection = [picked("Unnamed", "Pad", "Pad", ["Face6"])]
+                t, new = self.open(agent)
+                self.assertEqual(set(new["params"]), {"cwd", "mcpServers"})
+                selection = chat.selection_blocks(self.selection)
+                self.assertEqual(self.prompt_of(t, "hola"),
+                                 [self.CONTEXT_BLOCK, {"type": "text", "text": "hola"}, *selection])
+                self.assertEqual(self.prompt_of(t, "otra"), [{"type": "text", "text": "otra"}, *selection])
+                self.assertEqual(self.texts("user"), ["hola", "otra"], "the transcript shows only the user's text")
+
+    def test_a_prompt_that_was_not_sent_leaves_the_context_for_the_first_one_sent(self):
+        t, _ = self.open({})
+        self.turns.running = True  # the turn is refused: nothing is written
+        self.assertFalse(self.ctl.send("hola"))
+        self.turns.running = False
+        self.assertEqual(self.prompt_of(t, "hola"), [self.CONTEXT_BLOCK, {"type": "text", "text": "hola"}])
+
+    def test_new_chat_starts_over(self):
+        for agent, advertised in (({"sessionCapabilities": {"systemPrompt": {}}}, True), ({}, False)):
+            with self.subTest(advertised=advertised):
+                self.setUp()
+                t, _ = self.open(agent)
+                self.prompt_of(t, "hola")
+                t, new = self.open(agent)  # New chat: a fresh agent process and session
+                if advertised:
+                    self.assertEqual(new["params"]["systemPrompt"],
+                                     {"mode": "append", "content": [self.CONTEXT_BLOCK]})
+                    self.assertEqual(self.prompt_of(t, "de nuevo"), [{"type": "text", "text": "de nuevo"}])
+                else:
+                    self.assertNotIn("systemPrompt", new["params"])
+                    self.assertEqual(self.prompt_of(t, "de nuevo"),
+                                     [self.CONTEXT_BLOCK, {"type": "text", "text": "de nuevo"}])
 
 
 class AttachmentTests(Base):
@@ -1076,13 +1166,35 @@ class EndToEndTests(unittest.TestCase):
         self.agent.pump(lambda: not self.ctl.can_stop)
         self.assertEqual(self.turns.calls, ["begin", "end"])
         echo = self.agent_text()[0]
-        self.assertTrue(echo.startswith("echo: hola "), echo)
+        self.assertTrue(echo.startswith("echo: %s hola " % chat.AGENT_CONTEXT), echo)
         self.assertIn('object "Pad" (label "Pad"), subelements: Face6', echo, "the selection block reached the agent")
         self.assertIn("mcp: maxfcagent ok", "".join(self.agent_text()))
         tool = [e for e in self.ctl.transcript if e["kind"] == "tool"]
         self.assertEqual([(e["title"], e["status"]) for e in tool], [("Pad the sketch", "completed")])
         self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
         self.assertTrue(self.ctl.can_undo)
+
+    def finish_turn(self, text):
+        self.ctl.send(text)
+        self.agent.pump(lambda: self.ctl.permissions)
+        [request_id] = self.ctl.permissions
+        self.ctl.choose_permission(request_id, "allow-once")
+        self.agent.pump(lambda: not self.ctl.can_stop)
+        self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
+        return "".join(self.agent_text())
+
+    def test_system_prompt_reaches_an_agent_that_advertises_it(self):
+        self.start("--system-prompt")
+        said = self.finish_turn("hola")
+        self.assertIn("system prompt: %s\necho: hola " % chat.AGENT_CONTEXT, said)
+        self.assertEqual(said.count(chat.AGENT_CONTEXT), 1, "not repeated in the prompt")
+
+    def test_context_leads_the_first_prompt_of_an_agent_without_system_prompt(self):
+        # The fake agent rejects session/new with a systemPrompt it did not advertise.
+        self.start()
+        said = self.finish_turn("hola")
+        self.assertIn("echo: %s hola " % chat.AGENT_CONTEXT, said)
+        self.assertNotIn("system prompt:", said)
 
     def test_stop_during_permission_ends_the_turn_cancelled(self):
         self.start()

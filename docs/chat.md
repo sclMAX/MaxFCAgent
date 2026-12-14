@@ -18,6 +18,8 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 
 Opening the chat starts the agent bridge if it is not running, then starts the agent and a session. The session's working directory is the folder of the active document if it was saved, else your home directory. The agent uses its own file and terminal tools there.
 
+Each session starts by telling the agent that it runs inside your open FreeCAD session, in this dock, and that it must use only the `maxfcagent` MCP tools to inspect or change your model. With no document open, it asks you before creating one. This matters because the agent loads your own Claude configuration too: another CAD MCP server there would otherwise build the part outside FreeCAD. The text goes as the session's system prompt when the agent supports it (ACP `sessionCapabilities.systemPrompt`; `claude-agent-acp` does), and otherwise before your first message.
+
 Closing the dock or quitting FreeCAD stops the agent.
 
 ## Choose the agent

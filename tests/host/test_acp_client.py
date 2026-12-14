@@ -179,6 +179,19 @@ class SessionTests(Base):
         self.assertEqual(self.client.session_id, "sess_abc")
         self.assertEqual(self.listener.events[-1], ("session", "sess_abc"))
 
+    def test_new_session_sends_a_given_system_prompt_in_append_mode(self):
+        # S8, ACP v1 session-setup "System prompt": append mode with text content blocks.
+        self.initialized()
+        self.client.new_session(CWD, [], system_prompt="You run inside FreeCAD.")
+        self.assertEqual(self.wire.last()["params"], {
+            "cwd": CWD, "mcpServers": [],
+            "systemPrompt": {"mode": "append", "content": [{"type": "text", "text": "You run inside FreeCAD."}]}})
+
+    def test_new_session_without_a_system_prompt_sends_no_system_prompt_field(self):
+        self.initialized()
+        self.client.new_session(CWD, [], system_prompt=None)
+        self.assertEqual(self.wire.last()["params"], {"cwd": CWD, "mcpServers": []})
+
     def test_relative_cwd_is_rejected(self):
         self.initialized()
         sent = len(self.wire.sent)
@@ -207,6 +220,13 @@ class PromptTests(Base):
         self.assertEqual(self.listener.events, [])
         self.client.feed(line({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}}))
         self.assertEqual(self.listener.events, [("finished", "end_turn")])
+
+    def test_leading_blocks_go_before_the_text_and_extra_blocks_after(self):
+        self.ready()
+        lead = {"type": "text", "text": "context"}
+        extra = {"type": "text", "text": "selection"}
+        self.client.prompt("hola", [extra], leading_blocks=[lead])
+        self.assertEqual(self.wire.last()["params"]["prompt"], [lead, {"type": "text", "text": "hola"}, extra])
 
     def test_prompt_with_text_only(self):
         self.ready()
