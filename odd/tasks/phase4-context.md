@@ -64,7 +64,7 @@ S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and
 | T3 | S6 | Writer, in parallel with T1. Risk item 1: a new object type persisted in FCStd files | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/tools/__init__.py`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/skills/**`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py` | `22a032a` |
 | T3b | S6 (fix pass, L5) | Writer. Risk items 1 and 2 | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/skills/**`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py`, `tests/host/test_chat_dock.py` | `e9101bf`, skill `HEAD` |
 | T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | `d6317a1` |
-| T6 | S8 | Writer | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/fake_acp_agent.py`, `docs/chat.md` | |
+| T6 | S8 | Writer | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/fake_acp_agent.py`, `docs/chat.md`, then `tests/host/test_chat_dock.py` (parent, two index reads) | `ffa2c4c` |
 | T4 | S7 | Writer | `README.md`, `docs/**` | `6afbba2` |
 | T5 | S1 | Parent and user, on the GUI | this file | |
 
@@ -132,3 +132,10 @@ L7: T5's first attempt in the installed FreeCAD 26.3. With no document open, the
 - Nothing told the agent it runs inside FreeCAD. The fix is S8 (T6): a client-provided system prompt (ACP v1 `sessionCapabilities.systemPrompt`, `mode: append`), which claude-agent-acp supports, with a first-prompt text block as the fallback.
 
 L8: The user, verbatim: "Tambien, deberia preguntar (si no hay documento) si crea un documento nuevo, que opinas?". The parent agreed, with one nuance: ask only when no document is open, and offer a new document or opening an existing one. The rule was added to S8 and sent to the T6 writer while it was running.
+
+L9: T6 landed as `ffa2c4c`.
+- `AGENT_CONTEXT` goes as the ACP v1 `systemPrompt` (append mode) on session/new when the agent advertises `sessionCapabilities.systemPrompt`. Otherwise it goes as a text block before the user's text on the session's first prompt only. New chat starts over.
+- The text includes the L8 rule: ask before creating a document when none is open.
+- Worker RED: TypeErrors on `new_session(system_prompt)` and `prompt(leading_blocks)`, plus missing `AGENT_CONTEXT`. GREEN: client and controller tests, 135 OK.
+- Two dock tests read the attachment at `prompt[1]`; the fallback block moved it. The parent changed both to `prompt[-1]`. Host suite OK.
+- Native assess: medium, review not due.
