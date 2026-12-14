@@ -48,3 +48,15 @@ Artboards:
 - `02-chat-bubbles.html` (Burbujas de chat);
 - `03-turn-timeline.html` (Turnos en tarjetas con línea de tiempo).
 The canvas is open; the next step is the user's pick.
+
+L3: The user picked "02 Burbujas" (`design/chat-panel/02-chat-bubbles.html`); `01-compact-ide.html` and `03-turn-timeline.html` remain as alternatives. The parent had recommended 01 with details from 03.
+
+L4: Research for S3. ACP v1 has session config options (https://agentclientprotocol.com/protocol/session-config-options):
+- `session/new` may return `configOptions` (each with id, name, category, type select|boolean, currentValue, options flat or grouped);
+- the client changes one with `session/set_config_option {sessionId, configId, value}`, and the response carries the complete list;
+- the agent may push a `config_option_update` session update;
+- categories are UX-only: `mode`, `model`, `model_config`, `speed`, `thought_level`.
+Probed locally (raw `initialize` + `session/new`, no MCP servers):
+- `claude-agent-acp`: `model` (category model; default, opus, claude-fable-5-2, sonnet, haiku, fable, claude-opus-5…), `effort` (category thought_level; default, low, medium, high, xhigh, max), plus `mode`, `fast`, `ultracode`, `agent`.
+- `codex-acp`: `model` (gpt-6-luna, gpt-5.6-luna) and `reasoning_effort` (category thought_level; low…max), plus `mode` and `collaboration_mode`.
+So the model selector uses the option with category `model`, and the effort selector the one with category `thought_level`, matched by category, not by id. `gemini` is not installed here.
