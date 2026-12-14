@@ -72,7 +72,7 @@ S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It 
 | T0b | S6 | Parent, inline: `chat/theme.py` | `freecad/maxfcagent/chat/theme.py`, `tests/host/test_theme.py` | d5992d8 |
 | T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | 8b9407b |
 | T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | f215786 |
-| T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | |
+| T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | a305d58 |
 | T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | |
 | T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | |
 
@@ -155,3 +155,11 @@ L9: T2 is done (`f215786`).
 - **Bug fixed during the check:** a stylesheet set on the Composer reset its palette, so the QSS now lives on an inner `_body` widget.
 - **Parent's check:** the dark and light dock-column screenshots match the artboard's composer.
 - **Notes for T4:** give the transcript the stretch, and extend the dock-test stubs for the new Qt classes (QToolButton, QFrame, QLayout, QSize, QRect, QtSvg.QSvgRenderer).
+
+L10: T3 is done (`a305d58`).
+- **API:** `Transcript(on_undo, on_permission, parent=None)`, with `set_entries(entries, can_undo)`, `set_permissions(perms)`, `set_busy_since(t)` and `set_agent_label(text)`.
+- **Updates:** incremental. Rows are reused while streaming, and the view sticks to the bottom only when it was already there.
+- **Tests:** RED was a ModuleNotFoundError, then 29 host tests GREEN. The host suite runs 471 OK. A real Qt check in FreeCAD, offscreen, ran 22 checks with 0 failed.
+- **Theme:** the QSS sits on the content widget, because a QSS on the QScrollArea reset the palette.
+- **Parent's check:** the dark and light screenshots match the artboard's transcript.
+- **For T5:** check the Markdown link colour (the palette's Link role) and the real fonts. Tool groups start collapsed.
