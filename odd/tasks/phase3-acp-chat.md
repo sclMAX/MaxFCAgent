@@ -170,3 +170,7 @@ L9: T5, first GUI attempt (2026-12-14). The chat opened and reported "Session re
 - "session/prompt failed: Authentication required (-32000)". Cause: `tools/freecad-dev.py` sets HOME to a test profile, so Claude can't find the user's login. From a terminal, `claude-agent-acp` works with or without the AppImage PYTHONHOME (`authMethods: []`). This is not a product bug; a normal FreeCAD keeps the real HOME.
 - Retry plan: reopen `freecad-dev.py`, set `AgentCommand` to `env HOME=/home/max claude-agent-acp` from the Python console, then send the P1 prompt.
 - The user paused the session here ("dejamos aca"). T5 is pending. Nothing has been pushed.
+
+L10: The user asked to run MaxFCAgent in their installed FreeCAD instead of the dev profile ("porque no hacemos un link para que MaxFCAgent funcione en el Freecad que tengo instalado?") and chose "Solo 26.3".
+- The parent created `/home/max/.local/share/FreeCAD/v26-3/Mod/MaxFCAgent`, a symlink to the repo checkout. It sits next to the existing `FrameForge` link to MaxProFrame. To undo it, remove the symlink.
+- T5 then runs in `~/AppImages/freecad.appimage` (26.3) with the real HOME. Claude's login works, and `AgentCommand` stays empty, so the default `claude-agent-acp` is used.
