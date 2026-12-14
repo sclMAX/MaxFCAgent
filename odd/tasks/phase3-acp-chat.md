@@ -67,7 +67,7 @@ S9. **Docs.**
 | T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | `0df2386` |
 | T3b | S3, S5, S6 (fix pass from L6) | Writer. Risk item 2 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/acp/client.py`, `tests/host/test_chat_*.py`, `tests/host/test_acp_client.py` | `4f561de` |
 | T4 | S9 | Writer, then parent | `README.md`, `docs/**` | `013ec55`, T3b facts in the L7 commit |
-| T5 | S1 | Parent and user, on the GUI | `docs/phase3-eval.md`, this file | |
+| T5 | S1 | Parent and user, on the GUI | this file | Passed, L11 |
 
 ## Log
 
@@ -174,3 +174,14 @@ L9: T5, first GUI attempt (2026-12-14). The chat opened and reported "Session re
 L10: The user asked to run MaxFCAgent in their installed FreeCAD instead of the dev profile ("porque no hacemos un link para que MaxFCAgent funcione en el Freecad que tengo instalado?") and chose "Solo 26.3".
 - The parent created `/home/max/.local/share/FreeCAD/v26-3/Mod/MaxFCAgent`, a symlink to the repo checkout. It sits next to the existing `FrameForge` link to MaxProFrame. To undo it, remove the symlink.
 - T5 then runs in `~/AppImages/freecad.appimage` (26.3) with the real HOME. Claude's login works, and `AgentCommand` stays empty, so the default `claude-agent-acp` is used.
+
+L11: T5 (S1) passed in the installed FreeCAD 26.3 (`~/AppImages/freecad.appimage`, via the L10 link).
+- The chat started `/home/max/.local/bin/claude-agent-acp` in /home/max and reported "Session ready.", and the maxfcagent MCP server started.
+- From the P1 prompt, Claude built the mounting plate in a new document `MountingPlate`:
+  - a sketch with a 100×60 rectangle and four Ø6 circles at 10 mm from the edges, 0 DoF;
+  - a pad of 8;
+  - an R5 fillet on the four vertical edges.
+- `inspect_document` matched the hand calculation: 47095.22 mm³ before the fillet and 46923.54 mm³ after.
+- Every permission was answered by the user's click. "Yes, and don't ask again" options were offered and used.
+- The user checked the part visually and tested "Deshacer turno" and Ctrl+Z/redo: "todo ok".
+- The S1 exit criterion is met.
