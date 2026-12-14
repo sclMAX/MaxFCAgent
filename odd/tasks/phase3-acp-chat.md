@@ -1,0 +1,92 @@
+# Phase 3: ACP chat inside FreeCAD
+
+This phase is built on branch `feat/phase3-acp-chat`, which starts from `main` at `522c034`, after Phase 2 merged. A chat dock inside the FreeCAD GUI launches an external agent over the Agent Client Protocol (ACP). The agent drives FreeCAD through the MaxFCAgent tools that the running GUI already serves over its bridge.
+
+## Specs
+
+S1. **Scope and exit criterion.**
+- Phase 3 as agreed in the roadmap: "3 ACP chat". The user started it by choosing "Arrancar la Fase 3 (chat ACP)".
+- Exit (proposed by the parent, L2): on the FreeCAD 26.3 GUI, the user opens the chat dock and asks Claude (through `claude-agent-acp`) to build reference part P1. The agent builds it through the MaxFCAgent tools. "Deshacer turno" removes that whole turn. The user accepts the result visually.
+
+S2. **Constraints carried over:**
+- agnostic, with no pip dependencies; stdlib plus FreeCAD only;
+- FreeCAD 26.3+;
+- LGPL-3.0-only;
+- SolidCraft is inspiration only;
+- Qt comes from FreeCAD's `PySide`;
+- nothing touches FreeCAD off the Qt main thread.
+
+S3. **ACP client.**
+- ACP protocol v1, the stable version. v2 is in Preview since 2026-11-20 and stays out of this phase.
+- Transport: newline-delimited JSON-RPC 2.0 over the agent process's stdin and stdout. It is hand-written with the stdlib; the official Python SDK needs pydantic.
+- `initialize` sends `protocolVersion: 1`. If the agent answers with another version, the client closes the connection and tells the user.
+- The client advertises no `fs` or `terminal` capabilities, so the agent uses its own.
+- `session/new` sends the cwd and the MaxFCAgent MCP server as a stdio entry:
+  - the command is an absolute path to the host `python3`, running `mcp/maxfcagent_mcp.py`;
+  - `MAXFCAGENT_BRIDGE_FILE` points to the running GUI bridge's file.
+- The client supports `session/prompt` and its `stopReason`, `session/cancel`, and streamed `session/update` notifications.
+- `session/request_permission` goes to a UI callback (S6).
+- An Agent→Client request for a method the client doesn't implement gets `-32601`.
+- If the agent exits or sends a malformed line, the user sees an error and FreeCAD does not crash.
+
+S4. **Agents.** The user chose "Solo Claude (Recomendado)": "Criterio de salida con claude-agent-acp. Los demás se pueden configurar a mano, pero no se prueban."
+- The agent launch command is a user preference.
+- The default is `claude-agent-acp` (`@agentclientprotocol/claude-agent-acp`).
+
+S5. **Chat dock.**
+- A command and a menu entry open a dock widget.
+- Opening the chat starts the bridge if it is not already running.
+- The dock shows:
+  - the user's messages;
+  - streamed agent messages;
+  - each tool call and its status;
+  - errors.
+- Send transmits a prompt.
+- Stop sends `session/cancel`.
+- New chat starts a fresh session.
+- The agent process runs through `QProcess` on the main thread.
+
+S6. **Permissions.** The user chose "Botones en el chat para cada pedido (Recomendado)": "Muestra las opciones que ofrece el agente (permitir una vez, siempre, rechazar) y responde con tu elección."
+- Stopping the turn answers every pending permission request with the `cancelled` outcome.
+
+S7. **Undo per turn.** The user chose "Botón \"Deshacer turno\" en el chat (Recomendado)": "Ctrl+Z sigue deshaciendo de a una llamada. El chat cuenta cuántos pasos dejó el turno y los deshace juntos. Si editaste a mano en el medio, se niega. No toca el executor."
+
+S8. **Selection context.** The user chose "Sí, adjunta en cada mensaje (Recomendado)": "Objetos y subelementos seleccionados van como contexto del prompt, así \"agrandá esta cara\" funciona."
+
+S9. **Docs.**
+- The README covers the chat and drops its stale "Phase 0 spike" status.
+- A user guide explains how to set up and use the chat.
+- The ADR's "one agent turn is one undo step" note points to S7.
+
+## Tasks
+
+| Task | Specs | Route | Allowed edit surfaces | Commit |
+|---|---|---|---|---|
+| T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | |
+| T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | |
+| T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | |
+| T4 | S9 | Parent | `README.md`, `docs/**` | |
+| T5 | S1 | Parent and user, on the GUI | `docs/phase3-eval.md`, this file | |
+
+## Log
+
+L1: The user's request, verbatim:
+- "en que estabamos?"
+- Then they chose "Arrancar la Fase 3 (chat ACP)".
+- Then they answered the four design questions:
+  - "Botón \"Deshacer turno\" en el chat (Recomendado)";
+  - "Solo Claude (Recomendado)";
+  - "Botones en el chat para cada pedido (Recomendado)";
+  - "Sí, adjunta en cada mensaje (Recomendado)".
+
+L2: Research from 2026-12-14:
+- ACP v1 is stable. v2 has been in Preview since 2026-11-20, and the authors advise keeping it opt-in.
+- `claude-agent-acp` and `codex-acp` both serve v1 and v2.
+- MCP-over-ACP (`"type": "acp"`) is a draft RFD and unstable, so we use a stdio MCP server instead.
+- Repo map:
+  - an MCP server spawned by any process already reaches the GUI bridge through `MAXFCAGENT_BRIDGE_FILE`;
+  - `gui_bridge.start()` returns `.bridge_file`;
+  - `batch` is one undo step per call, not per turn;
+  - no Qt widget exists yet;
+  - real GUI widgets can't be tested in CI, so GUI tests stub PySide the way `tests/host/test_gui_bridge.py` does.
+- The S1 exit criterion is the parent's proposal, modelled on Phases 0 and 2.
