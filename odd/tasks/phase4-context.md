@@ -48,6 +48,11 @@ S6. **Annotations in the document.** The user chose "Anotaciones en el documento
 - **User side:** a GUI command creates a note on the current selection.
 - **Agent guidance:** the skill tells the agent to read the notes when it starts working on a document.
 
+S8. **The agent knows it is inside FreeCAD** (from T5's first attempt, L7).
+- On `session/new` the chat tells the agent that it runs inside the user's open FreeCAD session, in the MaxFCAgent chat dock.
+- To inspect or change the user's model it uses only the `maxfcagent` MCP tools. Other CAD tools or MCP servers it may have work outside this FreeCAD session and are not for the user's model.
+- When the agent advertises `agentCapabilities.sessionCapabilities.systemPrompt` (ACP v1, stabilized 2026-11-06), the text goes as `systemPrompt: {mode: "append", content: [text block]}`. Otherwise the same text goes as a text block before the first prompt of the session.
+
 S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and the skill cover annotations. The README status mentions Phase 4.
 
 ## Tasks
@@ -58,6 +63,7 @@ S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and
 | T3 | S6 | Writer, in parallel with T1. Risk item 1: a new object type persisted in FCStd files | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/tools/__init__.py`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/skills/**`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py` | `22a032a` |
 | T3b | S6 (fix pass, L5) | Writer. Risk items 1 and 2 | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/skills/**`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py`, `tests/host/test_chat_dock.py` | `e9101bf`, skill `HEAD` |
 | T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | `d6317a1` |
+| T6 | S8 | Writer | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/fake_acp_agent.py`, `docs/chat.md` | |
 | T4 | S7 | Writer | `README.md`, `docs/**` | `6afbba2` |
 | T5 | S1 | Parent and user, on the GUI | this file | |
 
@@ -118,3 +124,8 @@ L6: T3b landed as `e9101bf`.
 - Independent verify re-ran the L4 blocker with three real FreeCAD processes (with the addon, without it, with it again): every note listed with intact data; one resolve wrote module and class again; the look-alike was refused and untouched; undo and redo were exact. All of L5 (a)-(f) met; no failing scenario.
 - Its one advisory was the skill's "or your own stale ones": `agent` authorship is plain data, so deleting by author is a planted-note channel. The parent fixed it in the skill commit after `e9101bf`. RED: the skill test failed on the missing phrase. GREEN: FreeCAD 238 OK.
 - T4 docs landed as `6afbba2`: `docs/chat.md` attachments and markups, the new `docs/notes.md`, and the README status.
+
+L7: T5's first attempt in the installed FreeCAD 26.3. With no document open, the user sent "haz una placa de 60x50x10mm con un agujero de 10mm al centro".
+- The chat started `claude-agent-acp` and the `maxfcagent` MCP server loaded: its four tools were listed in the session.
+- But the agent chose `mcp__solidcraft__*`, another CAD MCP server in the user's global Claude config. It built the plate headless in SolidCraft and copied `placa_60x50x10.{scd,step,stl}` to /home/max.
+- Nothing told the agent it runs inside FreeCAD. The fix is S8 (T6): a client-provided system prompt (ACP v1 `sessionCapabilities.systemPrompt`, `mode: append`), which claude-agent-acp supports, with a first-prompt text block as the fallback.
