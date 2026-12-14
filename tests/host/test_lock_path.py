@@ -23,12 +23,16 @@ UID = os.getuid()
 FALLBACK_DIR = "/tmp/freecad-agents-%d" % UID
 FALLBACK = FALLBACK_DIR + "/freecad-agents.lock"
 # Records its arguments; a leading ``-n`` (a probe) exits $FAKE_PROBE_CODE, anything else $FAKE_CODE.
-# With $FAKE_FLOCK_RUN it records the lock state file instead and runs the command after ``-w <s> <lock>``.
+# With $FAKE_FLOCK_RUN it records the lock state file instead and runs the command after ``-w <s> <lock>``;
+# with $FAKE_BREAK_STATE as well, it first turns the state file into a directory, so "locked" cannot be written.
 FAKE_FLOCK = """#!/bin/sh
 printf '%s\\n' "$*" >> "$FAKE_FLOCK_LOG"
 [ "$1" = -n ] && exit "${FAKE_PROBE_CODE:-0}"
 if [ -n "$FAKE_FLOCK_RUN" ]; then
     cat "$MAXFCAGENT_LOCK_STATE_FILE" >> "$FAKE_FLOCK_LOG"
+    if [ -n "$FAKE_BREAK_STATE" ]; then
+        mv "$MAXFCAGENT_LOCK_STATE_FILE" "$MAXFCAGENT_LOCK_STATE_FILE.old" && mkdir "$MAXFCAGENT_LOCK_STATE_FILE"
+    fi
     shift 3
     exec "$@"
 fi
@@ -43,8 +47,8 @@ printf 'nice %s\\n' "$*" >> "$FAKE_FLOCK_LOG"
 """
 
 
-def load(filename):
-    spec = importlib.util.spec_from_file_location(filename.replace("-", "_")[:-3], os.path.join(TOOLS, filename))
+def load(filename, directory=TOOLS):
+    spec = importlib.util.spec_from_file_location(filename.replace("-", "_")[:-3], os.path.join(directory, filename))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -80,6 +84,18 @@ class FreecadcmdLockedTest(FakeFlockTest):
         (call,) = self.flock_calls()
         return call
 
+    def test_without_a_lock_state_file_the_argv_is_unchanged(self):
+        # S5: the state file handling adds nothing to the command line when MAXFCAGENT_LOCK_STATE_FILE is unset.
+        self.env.pop("MAXFCAGENT_LOCK_STATE_FILE", None)
+        self.assertEqual(self.run_locked(XDG_RUNTIME_DIR="/run/user/4242"),
+                         ["-w", "1800", "/run/user/4242/freecad-agents.lock", "nice", "-n", "10", FREECADCMD,
+                          "script.py", "--flag"])
+
+    def test_server_lock_wait_ceiling_is_the_wrappers_lock_wait(self):
+        # S5: the MCP server's LOCK_WAIT_TIMEOUT and this wrapper's flock -w must not drift apart.
+        server = load("maxfcagent_mcp.py", os.path.join(REPO, "mcp"))
+        self.assertEqual(float(self.run_locked()[1]), server.LOCK_WAIT_TIMEOUT)
+
     def test_this_users_lock_stays_in_run_user_1000(self):
         self.assertEqual(self.run_locked(XDG_RUNTIME_DIR="/run/user/1000"),
                          ["-w", "1800", "/run/user/1000/freecad-agents.lock", "nice", "-n", "10", FREECADCMD,
@@ -98,14 +114,20 @@ class FreecadcmdLockedTest(FakeFlockTest):
         proc = subprocess.run([LOCKED, "x.py"], env=dict(self.env, FAKE_CODE="5"), timeout=30)
         self.assertEqual(proc.returncode, 5)
 
-    def run_with_state(self, state):
+    def run_with_state(self, state, **env):
         nice = os.path.join(self.tmp, "bin", "nice")
         with open(nice, "w") as fh:
             fh.write(FAKE_NICE)
         os.chmod(nice, 0o700)
         return subprocess.run([LOCKED, "script.py", "--flag"], capture_output=True, text=True, timeout=30,
                               env=dict(self.env, XDG_RUNTIME_DIR="/run/user/4242", FAKE_FLOCK_RUN="1",
-                                       MAXFCAGENT_LOCK_STATE_FILE=state, FAKE_STATE=state))
+                                       MAXFCAGENT_LOCK_STATE_FILE=state, FAKE_STATE=state, **env))
+
+    def unwritable_state(self):
+        """A lock state path whose parent is a file, so not even "waiting" can be written."""
+        parent = os.path.join(self.tmp, "not-a-dir")
+        open(parent, "w").close()
+        return os.path.join(parent, "lock-state")
 
     def test_lock_state_file_says_waiting_until_the_lock_is_held(self):
         # S9: the MCP server's --headless start-up budget must not count the time queued on the lock.
@@ -122,15 +144,40 @@ class FreecadcmdLockedTest(FakeFlockTest):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.flock_calls()[3], ["env", "unset"])
 
-    def test_failed_locked_write_stops_the_launch(self):
-        # S10: a state file that cannot be written (its parent is a file) must not let FreeCAD start unannounced.
-        parent = os.path.join(self.tmp, "not-a-dir")
-        open(parent, "w").close()
-        proc = self.run_with_state(os.path.join(parent, "lock-state"))
-        self.assertNotEqual(proc.returncode, 0)
+    def test_failed_waiting_write_stops_before_the_lock(self):
+        # S5: an unchecked "waiting" write would queue on the lock with nothing telling the server so.
+        state = self.unwritable_state()
+        proc = self.run_with_state(state)
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn('freecadcmd-locked: cannot write "waiting" to %s; not starting FreeCAD' % state, proc.stderr)
+        self.assertFalse(os.path.exists(self.flock_log), "the lock must not be requested")
+
+    def test_failed_locked_write_stops_the_launch_as_a_failed_state_write(self):
+        # S10, S5: once the lock is held, a state file that cannot be written must not let FreeCAD start
+        # unannounced, and the exit says why.
+        state = os.path.join(self.tmp, "lock-state")
+        proc = self.run_with_state(state, FAKE_BREAK_STATE="1")
+        self.assertEqual(proc.returncode, 3, proc.stderr)
+        self.assertIn('freecadcmd-locked: cannot write "locked" to %s; not starting FreeCAD' % state, proc.stderr)
         calls = self.flock_calls()
         self.assertEqual(calls[0][:3], ["-w", "1800", "/run/user/4242/freecad-agents.lock"])
+        self.assertEqual(calls[1], ["waiting"])
         self.assertNotIn("nice", [call[0] for call in calls if call], "FreeCAD must not be launched")
+
+    def test_server_reports_a_failed_state_write_of_this_wrapper(self):
+        # S5: the MCP server reads this wrapper's exit as a failed state write, not as an exit while waiting.
+        server = load("maxfcagent_mcp.py", os.path.join(REPO, "mcp"))
+        for case, state, env in (("waiting", self.unwritable_state(), {}),
+                                 ("locked", os.path.join(self.tmp, "lock-state"), {"FAKE_BREAK_STATE": "1"})):
+            with self.subTest(case=case):
+                proc = self.run_with_state(state, **env)
+                child = mock.Mock(**{"poll.return_value": proc.returncode})
+                client = server.BridgeClient(os.path.join(self.tmp, "bridge.json"), child, time.monotonic() + 30,
+                                             state)
+                with self.assertRaises(server.BridgeUnavailable) as caught:
+                    client._wait_for_child_file()
+                self.assertIn("the headless FreeCAD launcher could not write its lock state file %s (exit code 3)"
+                              % state, str(caught.exception))
 
 
 class PythonLaunchersLockPathTest(unittest.TestCase):
@@ -252,6 +299,49 @@ class FreecadDevTest(FakeFlockTest):
                       % (frame, elsewhere), err)
         self.assertFalse(os.path.exists(self.profile), "the profile must be left unchanged")
         self.assert_not_launched()
+
+    def assert_refused_twice(self, code, err, target, first, second):
+        self.assertEqual(code, 2)
+        self.assertIn("Refusing to link %s twice, as %s and as %s" % (target, first, second), err)
+        self.assert_not_launched()
+
+    def test_alias_and_real_path_of_one_directory_are_refused(self):
+        # S5: FreeCAD would load the same workbench twice, under two Mod names.
+        frame = self.workbench("MaxProFrame")
+        alias = os.path.join(self.tmp, "aliases", "Frame")
+        os.makedirs(os.path.dirname(alias))
+        os.symlink(frame, alias)
+        code, out, err = self.run_dev("--mod", alias, "--mod", frame)
+        self.assert_refused_twice(code, err, frame, "Frame", "MaxProFrame")
+        self.assertFalse(os.path.exists(self.profile), "the profile must be left unchanged")
+
+    def test_this_checkout_under_another_name_is_refused(self):
+        alias = os.path.join(self.tmp, "aliases", "Agent")
+        os.makedirs(os.path.dirname(alias))
+        os.symlink(REPO, alias)
+        code, out, err = self.run_dev("--mod", alias)
+        self.assert_refused_twice(code, err, os.path.realpath(REPO), "MaxFCAgent", "Agent")
+        self.assertFalse(os.path.exists(self.profile), "the profile must be left unchanged")
+
+    def test_directory_already_linked_under_another_name_is_refused(self):
+        frame = self.workbench("MaxProFrame")
+        alias = os.path.join(self.tmp, "aliases", "Frame")
+        os.makedirs(os.path.dirname(alias))
+        os.symlink(frame, alias)
+        self.assertEqual(self.run_dev("--mod", alias)[0], 0)
+        os.remove(self.flock_log)
+        before = self.snapshot()
+        code, out, err = self.run_dev("--mod", frame)
+        self.assert_refused_twice(code, err, frame, "Frame", "MaxProFrame")
+        self.assertEqual(self.snapshot(), before)
+
+    def test_one_directory_given_twice_under_one_name_is_linked_once(self):
+        frame = self.workbench("MaxProFrame")
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(os.path.dirname(frame))
+        code, out, err = self.run_dev("--mod", frame, "--mod", "MaxProFrame/")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(sorted(os.listdir(self.mod_dir())), ["MaxFCAgent", "MaxProFrame"])
 
     def test_rerun_leaves_existing_links_alone(self):
         frame = self.workbench("MaxProFrame")

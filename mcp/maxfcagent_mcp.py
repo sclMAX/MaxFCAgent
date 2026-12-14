@@ -35,7 +35,11 @@ SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 CALL_TIMEOUT = 120.0
 CONNECT_TIMEOUT = 5.0
 HEADLESS_START_TIMEOUT = 90.0
-LOCK_WAIT_TIMEOUT = 1800.0  # tools/freecadcmd-locked's flock -w: the longest a launcher may say "waiting"
+# tools/freecadcmd-locked's flock -w: the longest a launcher may say "waiting" (tests/host/test_lock_path.py
+# fails if the two differ).
+LOCK_WAIT_TIMEOUT = 1800.0
+# tools/freecadcmd-locked's exit code when it cannot write its lock state file; flock itself exits 1 or 64-78.
+LAUNCHER_STATE_WRITE_FAILED = 3
 CHILD_GRACE = 5.0
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")
@@ -95,21 +99,26 @@ class BridgeClient:
         if code is not None:
             raise self.unavailable("the headless FreeCAD exited with code %s" % code)
 
-    def _waiting_for_lock(self):
-        """True while a launcher such as tools/freecadcmd-locked says it is queued on the shared FreeCAD lock."""
+    def _lock_state(self):
+        """What a launcher such as tools/freecadcmd-locked says: "waiting" (queued on the shared FreeCAD lock),
+        "locked" (FreeCAD started), or None."""
         if self.lock_state_file is None:
-            return False
+            return None
         try:
             with open(self.lock_state_file, encoding="utf-8") as fh:
-                return fh.read().strip() == "waiting"
+                return fh.read().strip()
         except (OSError, ValueError):
-            return False
+            return None
 
     def _wait_for_child_file(self):
         while not os.path.exists(self.bridge_file):
             code = self.child.poll()
-            waiting = self._waiting_for_lock()  # after poll: an exit is blamed on the lock wait only if it was one
+            state = self._lock_state()  # after poll: an exit is blamed on the lock wait only if it was one
+            waiting = state == "waiting"
             if code is not None:
+                if self.lock_state_file is not None and state != "locked" and code == LAUNCHER_STATE_WRITE_FAILED:
+                    raise self.unavailable("the headless FreeCAD launcher could not write its lock state file %s "
+                                           "(exit code %s)" % (self.lock_state_file, code))
                 if waiting:
                     raise self.unavailable("the headless FreeCAD launcher exited with code %s while waiting for "
                                            "the shared FreeCAD lock" % code)
