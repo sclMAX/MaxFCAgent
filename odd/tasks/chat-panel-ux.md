@@ -70,7 +70,7 @@ S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It 
 |---|---|---|---|---|
 | T0 | S1-S4 | Writer: mockup directions | `design/chat-panel/**` | 6dacbe5 |
 | T0b | S6 | Parent, inline: `chat/theme.py` | `freecad/maxfcagent/chat/theme.py`, `tests/host/test_theme.py` | d5992d8 |
-| T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | |
+| T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | 8b9407b |
 | T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | |
 | T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | |
 | T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | |
@@ -121,3 +121,25 @@ L7: T0b. The parent wrote `freecad/maxfcagent/chat/theme.py` inline, before the 
 Checks:
 - RED: `tests/host/test_theme.py` failed with ModuleNotFoundError. GREEN: 7 OK, including WCAG contrast on a dark and a light palette.
 - A smoke run in FreeCAD read a real QPalette through `palette_roles`.
+
+L8: T1 is done (`8b9407b`).
+- RED to GREEN:
+  - client: 9 failing tests;
+  - providers: ImportError;
+  - controller: 2 failures and 52 errors;
+  - a gap found during review, re-applying picks after the client closed.
+- Results: host suite 471 OK; FreeCAD suite 238 OK. The parent re-ran the 5 touched host modules: 237 OK.
+- API, as in S7:
+  - `AcpListener.on_config_options(options)` and `AcpClient.set_config_option(config_id, value)`;
+  - `ChatController(..., providers=None)`, with `config_options`, `config_option(category)`, `set_config`, `busy_since`, `providers`, `provider`, `set_provider`, `selection_summary`, `replace_image`, and the view method `config_changed()`;
+  - `chat/providers.py`, which now holds the command resolution moved out of the controller and re-exported from it.
+- Gaps filled:
+  - booleans are refused, because the client advertises no boolean capability;
+  - picking the current value sends nothing;
+  - picks are re-applied once per session;
+  - choosing the provider already in use does nothing;
+  - `command` is set only for the title `mcp__maxfcagent__call_command`;
+  - the selection summary uses ObjectName.
+- Risks:
+  - **for T4, must fix:** the real ChatDock lacks `config_changed`, so the dock breaks with claude-agent-acp until T4 adds it and passes `providers=` the providers module.
+  - codex-acp's tool titles are unverified.
