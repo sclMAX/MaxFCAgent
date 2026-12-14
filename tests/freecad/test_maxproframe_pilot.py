@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """S4 Phase 2 gate: the MaxProFrame skill's worked example through the real registry and adapters.
 
-MaxProFrame is used as an installed workbench (see _frame_support). Without it (CI) the test skips; any other
+MaxProFrame is used as an installed workbench (see _frame_support). Without it (a local run; CI installs it) the test skips; any other
 import failure is an error.
 """
 

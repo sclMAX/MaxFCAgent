@@ -3,7 +3,7 @@
 
 MaxProFrame is never copied here; it is used as an installed workbench. FreeCADCmd 26.3 puts each user Mod's
 ``freecad`` directory on ``freecad.__path__`` at startup (``<UserAppData>/Mod/<wb>/freecad``), so an installed
-MaxProFrame is found with no setup. Without it (CI) ``MISSING`` gives the skip reason; any other import failure is
+MaxProFrame is found with no setup. Without it (a local run; CI installs it) ``MISSING`` gives the skip reason; any other import failure is
 an error.
 """
 

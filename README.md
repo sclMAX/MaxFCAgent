@@ -42,6 +42,6 @@ Tests: `python3 -m unittest discover -s tests/host` (host side, including an end
 `.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets; it never runs Claude or the eval.
 
 - **host**: `python3 -m unittest discover -s tests/host` on Python 3.11. The tests that need FreeCAD skip there.
-- **freecad**: downloads the official FreeCAD 26.3 Linux x86_64 AppImage pinned in `ci/targets.json` (cached by its sha256), checks the sha256 and extracts it to `.freecad-test/26.3/` with `--appimage-extract` (no FUSE). It then checks the FreeCAD and Python versions (`ci/check_runtime.py`), runs `tests/freecad/run_tests.py` with the extracted `freecadcmd`, and runs the host suite again with no skips allowed (end-to-end over MCP included).
+- **freecad**: downloads the official FreeCAD 26.3 Linux x86_64 AppImage pinned in `ci/targets.json` (cached by its sha256), checks the sha256 and extracts it to `.freecad-test/26.3/` with `--appimage-extract` (no FUSE). It then checks the FreeCAD and Python versions (`ci/check_runtime.py`), installs MaxProFrame at a pinned commit as a FreeCAD user Mod (so the MaxProFrame pilot and P4 checker tests run), runs `tests/freecad/run_tests.py` with the extracted `freecadcmd` with no skips allowed, and runs the host suite again with no skips allowed (end-to-end over MCP included).
 
 The pinned sha256 is the digest GitHub publishes for the release asset. To move to another FreeCAD, update all four fields of `ci/targets.json`.
