@@ -51,6 +51,7 @@ S6. **Annotations in the document.** The user chose "Anotaciones en el documento
 S8. **The agent knows it is inside FreeCAD** (from T5's first attempt, L7).
 - On `session/new` the chat tells the agent that it runs inside the user's open FreeCAD session, in the MaxFCAgent chat dock.
 - To inspect or change the user's model it uses only the `maxfcagent` MCP tools. Other CAD tools or MCP servers it may have work outside this FreeCAD session and are not for the user's model.
+- When no FreeCAD document is open, the agent asks the user before creating one, offering a new document or opening an existing file, and creates it only after the user agrees. When a document is open, it works in it (L8).
 - When the agent advertises `agentCapabilities.sessionCapabilities.systemPrompt` (ACP v1, stabilized 2026-11-06), the text goes as `systemPrompt: {mode: "append", content: [text block]}`. Otherwise the same text goes as a text block before the first prompt of the session.
 
 S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and the skill cover annotations. The README status mentions Phase 4.
@@ -129,3 +130,5 @@ L7: T5's first attempt in the installed FreeCAD 26.3. With no document open, the
 - The chat started `claude-agent-acp` and the `maxfcagent` MCP server loaded: its four tools were listed in the session.
 - But the agent chose `mcp__solidcraft__*`, another CAD MCP server in the user's global Claude config. It built the plate headless in SolidCraft and copied `placa_60x50x10.{scd,step,stl}` to /home/max.
 - Nothing told the agent it runs inside FreeCAD. The fix is S8 (T6): a client-provided system prompt (ACP v1 `sessionCapabilities.systemPrompt`, `mode: append`), which claude-agent-acp supports, with a first-prompt text block as the fallback.
+
+L8: The user, verbatim: "Tambien, deberia preguntar (si no hay documento) si crea un documento nuevo, que opinas?". The parent agreed, with one nuance: ask only when no document is open, and offer a new document or opening an existing one. The rule was added to S8 and sent to the T6 writer while it was running.
