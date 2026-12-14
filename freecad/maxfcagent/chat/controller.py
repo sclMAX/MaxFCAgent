@@ -14,17 +14,23 @@ The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` retur
 - ``on_stdout(bytes)`` and ``on_stderr(bytes)`` deliver its output; ``on_exit(reason)`` reports that
   it exited or could not start.
 
-The view is told what changed: ``transcript_changed()``, ``permissions_changed()`` and
-``state_changed()`` (re-read ``can_send``, ``can_stop`` and ``can_undo``).
+``capture()`` returns PNG bytes of the active 3D view as the user sees it, or raises (a ToolError says why).
+
+The view is told what changed: ``transcript_changed()``, ``permissions_changed()``, ``attachments_changed()``
+(re-read ``attachments``) and ``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo`` and
+``can_attach``).
 """
 
+import base64
 import html
 import json
 import os
+import pathlib
 import shlex
 import shutil
 
 from ..acp.client import PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
+from ..errors import ToolError
 
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
@@ -32,6 +38,29 @@ DEFAULT_ADAPTER = "claude-agent-acp"
 DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
 STDERR_TAIL_LINES = 20
 STDERR_TAIL_CHARS = 2000
+MB = 1024 * 1024
+# Claude's API refuses an image over 5 MB, measured on its base64 data, which is 4/3 of the file.
+IMAGE_MAX_BYTES = 5 * MB * 3 // 4
+# Claude's API takes requests up to 32 MB and a PDF travels as base64 (4/3 of the file): a 20 MB PDF is about
+# 28 MB encoded, which leaves room for the rest of the conversation.
+PDF_MAX_BYTES = 20 * MB
+# kind -> (the promptCapabilities flag its ACP block needs, size limit, what the size message calls it)
+ATTACHMENT_KINDS = {"image": ("image", IMAGE_MAX_BYTES, "an image"),
+                    "pdf": ("embeddedContext", PDF_MAX_BYTES, "a PDF")}
+FILE_KINDS = {".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
+IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
+CAPABILITY_NAMES = {"image": "images", "embeddedContext": "embedded files"}
+# Told to the agent at the start of every session: as its system prompt when it advertises
+# sessionCapabilities.systemPrompt, else as a text block before the user's first message. Without it an agent
+# with other CAD MCP servers in its own config may model outside FreeCAD.
+AGENT_CONTEXT = (
+    "You are running inside the user's open FreeCAD session, in the MaxFCAgent chat dock. To inspect or change "
+    "the user's model, use only the maxfcagent MCP tools: start with find_commands and the skill_reference "
+    "command. When a FreeCAD document is open, work in it. When no FreeCAD document is open, ask the user before "
+    "creating one: offer to create a new document or to let them open an existing file, and create it with "
+    "document.create only after the user agrees. Any other CAD tools or MCP servers you may have work outside "
+    "this FreeCAD session and are not for the user's model. The user's FreeCAD selection and attachments come "
+    "with each message.")
 
 
 class ChatError(Exception):
@@ -106,6 +135,11 @@ def selection_blocks(selection):
     return [{"type": "text", "text": "Current FreeCAD selection (context for this message):\n" + "\n".join(lines)}]
 
 
+def _not_accepted(capability):
+    return "the agent does not accept %s (it did not advertise promptCapabilities.%s)" % (
+        CAPABILITY_NAMES[capability], capability)
+
+
 def _escape(text):
     return html.escape(text).replace("\n", "<br>")
 
@@ -131,8 +165,9 @@ def render_html(transcript):
 class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
-    def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns):
+    def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture):
         self._view = view
+        self._capture = capture
         self._make_transport = make_transport
         self._start_bridge = start_bridge
         self._agent_command = agent_command
@@ -141,6 +176,9 @@ class ChatController(AcpListener):
         self._turns = turns
         self.transcript = []  # entries: {"kind": user|agent|tool|error|info, ...}, oldest first
         self.permissions = {}  # agent request id -> {"title": str, "options": [ACP permission options]}
+        # pending attachments, in order: {"name", "mimeType", "capability", "block": the ACP content block}
+        self.attachments = []
+        self.prompt_capabilities = {}  # the agent's agentCapabilities.promptCapabilities from initialize
         self._tools = {}  # tool call id -> its transcript entry
         self._generation = 0  # bumped whenever a process is dropped; stale callbacks carry an older one
         self._transport = None
@@ -150,6 +188,7 @@ class ChatController(AcpListener):
         self._stderr = ""
         self._turn_running = False
         self._finished_turn = False
+        self._context_pending = False  # AGENT_CONTEXT still has to lead this session's first prompt
 
     # State the view reads
 
@@ -170,6 +209,12 @@ class ChatController(AcpListener):
     @property
     def can_undo(self):
         return self._finished_turn and not self._turn_running
+
+    @property
+    def can_attach(self):
+        """A session is up, so the agent's prompt capabilities are known."""
+        client = self._client
+        return client is not None and not client.closed and client.session_id is not None
 
     # Actions
 
@@ -201,10 +246,19 @@ class ChatController(AcpListener):
         self._view.state_changed()
 
     def send(self, text):
-        """Send ``text`` as a prompt with the current selection attached. False if nothing was sent."""
+        """Send ``text`` as a prompt with the current selection and the pending attachments, which are then
+        cleared. False if nothing was sent."""
         if not self.can_send or not text.strip():
             return False
-        blocks = selection_blocks(self._selection())
+        unaccepted = {}
+        for attachment in self.attachments:
+            if self.prompt_capabilities.get(attachment["capability"]) is not True:
+                unaccepted.setdefault(attachment["capability"], []).append(attachment["name"])
+        if unaccepted:
+            self._add("error", "Cannot send: %s. Remove them to send." % "; ".join(
+                "%s: %s" % (_not_accepted(capability), ", ".join(names)) for capability, names in unaccepted.items()))
+            return False
+        blocks = selection_blocks(self._selection()) + [attachment["block"] for attachment in self.attachments]
         try:
             self._turns.begin()
         except self._turns.TurnError as exc:
@@ -213,12 +267,58 @@ class ChatController(AcpListener):
         self._turn_running = True
         self._add("user", text)
         self._view.state_changed()
+        leading = [{"type": "text", "text": AGENT_CONTEXT}] if self._context_pending else []
+        self._context_pending = False
         try:
-            self._client.prompt(text, blocks)
+            self._client.prompt(text, blocks, leading)
         except AcpError as exc:
             self._add("error", str(exc))
             self._end_turn()
+        if self._turn_running and self.attachments:  # sent; a failed write keeps them for the next try
+            self.attachments.clear()
+            self._view.attachments_changed()
         return self._turn_running
+
+    def add_image(self, name, data):
+        """Attach PNG or JPEG bytes as ``name``. False, with the reason in the transcript, if refused."""
+        return self._accepts(name, "image") and self._attach(name, "image", data)
+
+    def add_file(self, path):
+        """Attach a PDF, PNG or JPEG file. False, with the reason in the transcript, if refused."""
+        name = os.path.basename(path)
+        kind = FILE_KINDS.get(os.path.splitext(name)[1].lower())
+        if kind is None:
+            return self._refuse(name, "only PDF, PNG and JPEG files can be attached")
+        if not self._accepts(name, kind):
+            return False
+        try:
+            with open(path, "rb") as attached:
+                data = attached.read(ATTACHMENT_KINDS[kind][1] + 1)  # one byte over the limit is enough to refuse
+        except OSError as exc:
+            return self._refuse(name, exc.strerror or str(exc))
+        return self._attach(name, kind, data, path)
+
+    def remove_attachment(self, index):
+        """Drop pending attachment number ``index``. False if there is none."""
+        if type(index) is not int or not 0 <= index < len(self.attachments):
+            return False
+        del self.attachments[index]
+        self._view.attachments_changed()
+        return True
+
+    def capture_view(self):
+        """A fresh PNG of the current 3D view (no refit, no camera change), or None with the reason shown."""
+        try:
+            return self._capture()
+        except Exception as exc:
+            reason = exc.message if isinstance(exc, ToolError) else "%s: %s" % (type(exc).__name__, exc)
+            self._add("error", "Cannot capture the 3D view: %s" % reason)
+            return None
+
+    def attach_screenshot(self):
+        """Screenshot: attach the current 3D view as a PNG. False, with the reason shown, if it failed."""
+        data = self.capture_view()
+        return data is not None and self.add_image("Screenshot", data)
 
     def stop(self):
         """``session/cancel``; the client answers every pending permission request ``cancelled``."""
@@ -284,7 +384,13 @@ class ChatController(AcpListener):
     # AcpListener
 
     def on_initialized(self, result):
-        self._client.new_session(self._cwd, [self._mcp_server])
+        agent = result.get("agentCapabilities")
+        prompt = agent.get("promptCapabilities") if isinstance(agent, dict) else None
+        self.prompt_capabilities = dict(prompt) if isinstance(prompt, dict) else {}
+        session = agent.get("sessionCapabilities") if isinstance(agent, dict) else None
+        system_prompt = isinstance(session, dict) and isinstance(session.get("systemPrompt"), dict)
+        self._context_pending = not system_prompt
+        self._client.new_session(self._cwd, [self._mcp_server], AGENT_CONTEXT if system_prompt else None)
 
     def on_version_mismatch(self, version):
         self._add("error", "The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. "
@@ -341,6 +447,33 @@ class ChatController(AcpListener):
         self.transcript.append({"kind": kind, "text": text})
         self._view.transcript_changed()
 
+    def _refuse(self, name, reason):
+        self._add("error", "Cannot attach %s: %s." % (name, reason))
+        return False
+
+    def _accepts(self, name, kind):
+        capability = ATTACHMENT_KINDS[kind][0]
+        return self.prompt_capabilities.get(capability) is True or self._refuse(name, _not_accepted(capability))
+
+    def _attach(self, name, kind, data, path=None):
+        capability, limit, what = ATTACHMENT_KINDS[kind]
+        if len(data) > limit:
+            return self._refuse(name, "it is over the %g MB limit for %s" % (limit / MB, what))
+        if kind == "image":
+            mime = next((mime for signature, mime in IMAGE_SIGNATURES if data.startswith(signature)), None)
+            if mime is None:
+                return self._refuse(name, "it is not a PNG or JPEG image")
+        encoded = base64.b64encode(data).decode("ascii")
+        if kind == "image":
+            block = {"type": "image", "mimeType": mime, "data": encoded}
+        else:
+            mime = "application/pdf"
+            block = {"type": "resource", "resource": {"uri": pathlib.Path(os.path.abspath(path)).as_uri(),
+                                                    "mimeType": mime, "blob": encoded}}
+        self.attachments.append({"name": name, "mimeType": mime, "capability": capability, "block": block})
+        self._view.attachments_changed()
+        return True
+
     def _add_agent_text(self, text):
         last = self.transcript[-1] if self.transcript else None
         if last is not None and last["kind"] == "agent":
@@ -380,6 +513,7 @@ class ChatController(AcpListener):
     def _drop_process(self):
         """Forget the current process (its late callbacks are ignored) and terminate it."""
         self._generation += 1
+        self.prompt_capabilities = {}  # the next agent advertises its own
         if self._client is not None:  # before the process goes: the agent must not wait for a click
             self._client.cancel_permissions()
         transport, self._transport, self._client = self._transport, None, None

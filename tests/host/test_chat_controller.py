@@ -1,10 +1,14 @@
 """S4-S8 chat controller (freecad/maxfcagent/chat/controller.py): host python, no FreeCAD, no Qt."""
 
+import base64
 import json
 import os
+import pathlib
 import queue
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import types
 import unittest
@@ -29,6 +33,14 @@ OPTIONS = [
     {"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"},
     {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
 ]
+PNG = b"\x89PNG\r\n\x1a\n" + b"png body"
+JPEG = b"\xff\xd8\xff\xe0" + b"jpeg body"
+PDF = b"%PDF-1.7\n" + b"pdf body"
+ALL_CAPS = {"image": True, "embeddedContext": True, "audio": False}
+
+
+def no_capture():
+    raise AssertionError("capture not expected")
 
 
 class FakeTransport:
@@ -79,6 +91,9 @@ class RecordingView:
     def state_changed(self):
         self.events.append("state")
 
+    def attachments_changed(self):
+        self.events.append("attachments")
+
 
 def picked(doc, name, label, subs=()):
     """A Gui.Selection.getSelectionEx() item."""
@@ -93,9 +108,17 @@ class Base(unittest.TestCase):
         self.turns = FakeTurns()
         self.selection = []
         self.bridge_starts = 0
+        self.captures = []  # what each capture returns (bytes) or raises (an exception), in order
         self.ctl = ChatController(
             self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
-            session_cwd=lambda: CWD, selection=lambda: list(self.selection), turns=self.turns)
+            session_cwd=lambda: CWD, selection=lambda: list(self.selection), turns=self.turns,
+            capture=self.capture)
+
+    def capture(self):
+        result = self.captures.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
 
     def start_bridge(self):
         self.bridge_starts += 1
@@ -105,10 +128,15 @@ class Base(unittest.TestCase):
     def transport(self):
         return FakeTransport.instances[-1]
 
-    def ready(self):
+    def ready(self, prompt_capabilities=None):
+        """A session with an agent that takes the S8 context as its system prompt, so prompts carry only the
+        user's message and its context blocks (AgentContextTests covers the other path)."""
         self.ctl.start()
         t = self.transport
-        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": {}}})
+        agent = {"sessionCapabilities": {"systemPrompt": {}}}
+        if prompt_capabilities is not None:
+            agent["promptCapabilities"] = prompt_capabilities
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
         t.reply({"id": t.last()["id"], "result": {"sessionId": "sess_1"}})
         t.written.clear()
         return t
@@ -170,7 +198,7 @@ class StartTests(Base):
             raise ChatError("Cannot find the agent")
 
         ctl = ChatController(self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=missing,
-                             session_cwd=lambda: CWD, selection=list, turns=self.turns)
+                             session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture)
         ctl.start()
         self.assertEqual(FakeTransport.instances, [])
         self.assertEqual([e["text"] for e in ctl.transcript if e["kind"] == "error"], ["Cannot find the agent"])
@@ -223,6 +251,312 @@ class SelectionTests(Base):
         t, _ = self.sent_prompt("hola")
         self.assertEqual(t.last()["params"]["prompt"], [{"type": "text", "text": "hola"}])
         self.assertEqual(self.texts("user"), ["hola"])
+
+
+class PromptCapabilityTests(Base):
+    def test_initialize_result_prompt_capabilities_are_stored(self):
+        self.assertEqual(self.ctl.prompt_capabilities, {})
+        self.ready(ALL_CAPS)
+        self.assertEqual(self.ctl.prompt_capabilities, ALL_CAPS)
+
+    def test_missing_or_malformed_prompt_capabilities_are_empty(self):
+        for agent in ({}, {"promptCapabilities": "image"}, "caps", None):
+            with self.subTest(agent=agent):
+                self.setUp()
+                self.ctl.start()
+                t = self.transport
+                t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
+                self.assertEqual(self.ctl.prompt_capabilities, {})
+                self.assertEqual(t.last()["method"], "session/new")
+
+    def test_new_chat_resets_prompt_capabilities(self):
+        self.ready(ALL_CAPS)
+        self.ctl.start()
+        self.assertEqual(self.ctl.prompt_capabilities, {})
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        self.assertEqual(self.ctl.prompt_capabilities, {})
+
+
+class AgentContextTests(Base):
+    """S8: the agent is told it runs inside FreeCAD and must use the maxfcagent tools for the user's model."""
+
+    @property
+    def CONTEXT_BLOCK(self):
+        return {"type": "text", "text": chat.AGENT_CONTEXT}
+
+    def open(self, agent):
+        """Start, answer initialize with ``agentCapabilities`` ``agent``; returns (transport, session/new message)."""
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
+        new = t.last()
+        self.assertEqual(new["method"], "session/new")
+        t.reply({"id": new["id"], "result": {"sessionId": "sess_1"}})
+        return t, new
+
+    def prompt_of(self, t, text):
+        """Send ``text``, end the turn, and return the prompt blocks that were written."""
+        self.assertTrue(self.ctl.send(text))
+        msg = t.last()
+        self.assertEqual(msg["method"], "session/prompt")
+        t.reply({"id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return msg["params"]["prompt"]
+
+    def test_context_text_says_where_the_agent_runs_and_which_tools_are_for_the_users_model(self):
+        text = chat.AGENT_CONTEXT
+        for phrase in ("inside the user's open FreeCAD session", "MaxFCAgent chat dock",
+                       "only the maxfcagent MCP tools", "find_commands", "skill_reference",
+                       "When a FreeCAD document is open, work in it.",
+                       "When no FreeCAD document is open, ask the user before creating one: offer to create a new "
+                       "document or to let them open an existing file, and create it with document.create only after "
+                       "the user agrees.",
+                       "other CAD tools or MCP servers", "outside this FreeCAD session",
+                       "not for the user's model", "selection and attachments come with each message"):
+            self.assertIn(phrase, text)
+
+    def test_advertised_system_prompt_goes_on_session_new_and_not_in_the_prompts(self):
+        for system_prompt in ({}, {"mode": {"override": {}}}):
+            with self.subTest(system_prompt=system_prompt):
+                self.setUp()
+                t, new = self.open({"sessionCapabilities": {"systemPrompt": system_prompt}})
+                self.assertEqual(new["params"]["systemPrompt"],
+                                 {"mode": "append", "content": [self.CONTEXT_BLOCK]})
+                self.assertEqual(self.prompt_of(t, "hola"), [{"type": "text", "text": "hola"}])
+                self.assertEqual(self.prompt_of(t, "otra"), [{"type": "text", "text": "otra"}])
+                self.assertEqual(self.texts("user"), ["hola", "otra"])
+
+    def test_without_the_capability_the_context_leads_only_the_first_prompt(self):
+        for agent in ({}, {"sessionCapabilities": None}, {"sessionCapabilities": {}},
+                      {"sessionCapabilities": {"systemPrompt": None}}, {"sessionCapabilities": "systemPrompt"}, None):
+            with self.subTest(agent=agent):
+                self.setUp()
+                self.selection = [picked("Unnamed", "Pad", "Pad", ["Face6"])]
+                t, new = self.open(agent)
+                self.assertEqual(set(new["params"]), {"cwd", "mcpServers"})
+                selection = chat.selection_blocks(self.selection)
+                self.assertEqual(self.prompt_of(t, "hola"),
+                                 [self.CONTEXT_BLOCK, {"type": "text", "text": "hola"}, *selection])
+                self.assertEqual(self.prompt_of(t, "otra"), [{"type": "text", "text": "otra"}, *selection])
+                self.assertEqual(self.texts("user"), ["hola", "otra"], "the transcript shows only the user's text")
+
+    def test_a_prompt_that_was_not_sent_leaves_the_context_for_the_first_one_sent(self):
+        t, _ = self.open({})
+        self.turns.running = True  # the turn is refused: nothing is written
+        self.assertFalse(self.ctl.send("hola"))
+        self.turns.running = False
+        self.assertEqual(self.prompt_of(t, "hola"), [self.CONTEXT_BLOCK, {"type": "text", "text": "hola"}])
+
+    def test_new_chat_starts_over(self):
+        for agent, advertised in (({"sessionCapabilities": {"systemPrompt": {}}}, True), ({}, False)):
+            with self.subTest(advertised=advertised):
+                self.setUp()
+                t, _ = self.open(agent)
+                self.prompt_of(t, "hola")
+                t, new = self.open(agent)  # New chat: a fresh agent process and session
+                if advertised:
+                    self.assertEqual(new["params"]["systemPrompt"],
+                                     {"mode": "append", "content": [self.CONTEXT_BLOCK]})
+                    self.assertEqual(self.prompt_of(t, "de nuevo"), [{"type": "text", "text": "de nuevo"}])
+                else:
+                    self.assertNotIn("systemPrompt", new["params"])
+                    self.assertEqual(self.prompt_of(t, "de nuevo"),
+                                     [self.CONTEXT_BLOCK, {"type": "text", "text": "de nuevo"}])
+
+
+class AttachmentTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp(prefix="maxfcagent-chat-test-")
+        self.addCleanup(shutil.rmtree, self.folder)
+
+    def file(self, name, data):
+        path = os.path.join(self.folder, name)
+        with open(path, "wb") as f:
+            f.write(data)
+        return path
+
+    def sparse(self, name, size):
+        path = os.path.join(self.folder, name)
+        with open(path, "wb") as f:
+            f.truncate(size)
+        return path
+
+    def names(self):
+        return [a["name"] for a in self.ctl.attachments]
+
+    def image(self, data, mime):
+        return {"type": "image", "mimeType": mime, "data": base64.b64encode(data).decode("ascii")}
+
+    def pdf(self, path, data):
+        return {"type": "resource", "resource": {"uri": pathlib.Path(os.path.abspath(path)).as_uri(),
+                                                "mimeType": "application/pdf",
+                                                "blob": base64.b64encode(data).decode("ascii")}}
+
+    def prompt_blocks(self, t, text="hola"):
+        self.assertTrue(self.ctl.send(text))
+        prompt = t.last()
+        self.assertEqual(prompt["method"], "session/prompt")
+        return prompt["params"]["prompt"]
+
+    def refused(self, ok, message):
+        self.assertFalse(ok)
+        self.assertEqual(self.texts("error")[-1], message)
+        self.assertEqual(self.ctl.attachments, [])
+
+    def test_images_go_as_image_blocks_after_the_selection_and_are_then_cleared(self):
+        t = self.ready(ALL_CAPS)
+        self.selection = [picked("Unnamed", "Pad", "Pad", ["Face6"])]
+        self.assertTrue(self.ctl.add_image("Screenshot", PNG))
+        self.assertTrue(self.ctl.add_image("photo", JPEG))
+        self.assertEqual(self.names(), ["Screenshot", "photo"])
+        self.assertEqual(self.view.events.count("attachments"), 2)
+        blocks = self.prompt_blocks(t, "agujero acá")
+        self.assertEqual(blocks, [{"type": "text", "text": "agujero acá"}, *chat.selection_blocks(self.selection),
+                                  self.image(PNG, "image/png"), self.image(JPEG, "image/jpeg")])
+        self.assertEqual(self.ctl.attachments, [])
+        self.assertEqual(self.view.events[-1:], ["attachments"], "the dock's list is told it emptied")
+        t.reply({"id": t.last()["id"], "result": {"stopReason": "end_turn"}})
+        self.selection = []
+        self.assertEqual(self.prompt_blocks(t, "again"), [{"type": "text", "text": "again"}], "sent only once")
+
+    def test_pdf_file_goes_as_an_embedded_resource_with_a_file_uri(self):
+        t = self.ready(ALL_CAPS)
+        path = self.file("plano pieza.pdf", PDF)
+        self.assertTrue(self.ctl.add_file(path))
+        self.assertEqual(self.names(), ["plano pieza.pdf"])
+        blocks = self.prompt_blocks(t)
+        self.assertEqual(blocks[1:], [self.pdf(path, PDF)])
+        self.assertTrue(blocks[1]["resource"]["uri"].startswith("file:///"), blocks[1]["resource"]["uri"])
+        self.assertEqual(self.ctl.attachments, [])
+
+    def test_extensions_are_matched_case_insensitively(self):
+        t = self.ready(ALL_CAPS)
+        files = [self.file("A.PDF", PDF), self.file("b.Png", PNG), self.file("c.JPG", JPEG),
+                 self.file("d.jpeg", JPEG)]
+        for path in files:
+            self.assertTrue(self.ctl.add_file(path), path)
+        self.assertEqual(self.names(), ["A.PDF", "b.Png", "c.JPG", "d.jpeg"])
+        self.assertEqual(self.prompt_blocks(t)[1:], [self.pdf(files[0], PDF), self.image(PNG, "image/png"),
+                                                     self.image(JPEG, "image/jpeg"), self.image(JPEG, "image/jpeg")])
+
+    def test_other_file_types_are_refused(self):
+        self.ready(ALL_CAPS)
+        for name in ("notes.txt", "part.step", "README", "drawing.pdf.zip"):
+            with self.subTest(name):
+                self.refused(self.ctl.add_file(self.file(name, PDF)),
+                             "Cannot attach %s: only PDF, PNG and JPEG files can be attached." % name)
+
+    def test_image_whose_content_is_not_png_or_jpeg_is_refused(self):
+        self.ready(ALL_CAPS)
+        self.refused(self.ctl.add_file(self.file("fake.png", b"GIF89a...")),
+                     "Cannot attach fake.png: it is not a PNG or JPEG image.")
+        self.refused(self.ctl.add_image("Markup", b""), "Cannot attach Markup: it is not a PNG or JPEG image.")
+
+    def test_unreadable_file_is_refused(self):
+        self.ready(ALL_CAPS)
+        self.assertFalse(self.ctl.add_file(os.path.join(self.folder, "gone.pdf")))
+        self.assertTrue(self.texts("error")[-1].startswith("Cannot attach gone.pdf: "), self.texts("error"))
+        self.assertEqual(self.ctl.attachments, [])
+
+    def test_size_caps(self):
+        self.ready(ALL_CAPS)
+        self.assertEqual(chat.IMAGE_MAX_BYTES, 3932160)  # Claude's 5 MB per image, measured on its base64
+        self.assertEqual(chat.PDF_MAX_BYTES, 20 * 1024 * 1024)
+        self.refused(self.ctl.add_image("Screenshot", PNG.ljust(chat.IMAGE_MAX_BYTES + 1, b"\0")),
+                     "Cannot attach Screenshot: it is over the 3.75 MB limit for an image.")
+        self.refused(self.ctl.add_file(self.sparse("big.pdf", chat.PDF_MAX_BYTES + 1)),
+                     "Cannot attach big.pdf: it is over the 20 MB limit for a PDF.")
+        big_png = self.sparse("big.png", chat.IMAGE_MAX_BYTES + 1)
+        self.refused(self.ctl.add_file(big_png), "Cannot attach big.png: it is over the 3.75 MB limit for an image.")
+        self.assertTrue(self.ctl.add_image("edge", PNG.ljust(chat.IMAGE_MAX_BYTES, b"\0")))
+        self.assertTrue(self.ctl.add_file(self.file("edge.pdf", PDF.ljust(chat.PDF_MAX_BYTES, b"\0"))))
+        self.assertEqual(self.names(), ["edge", "edge.pdf"])
+
+    def test_unadvertised_capability_is_refused_when_adding(self):
+        self.ready({"image": True})
+        self.refused(self.ctl.add_file(self.file("plano.pdf", PDF)),
+                     "Cannot attach plano.pdf: the agent does not accept embedded files "
+                     "(it did not advertise promptCapabilities.embeddedContext).")
+        self.setUp()
+        self.ready({"embeddedContext": True, "image": False})
+        self.refused(self.ctl.add_image("Screenshot", PNG),
+                     "Cannot attach Screenshot: the agent does not accept images "
+                     "(it did not advertise promptCapabilities.image).")
+        self.refused(self.ctl.add_file(self.file("photo.jpg", JPEG)),
+                     "Cannot attach photo.jpg: the agent does not accept images "
+                     "(it did not advertise promptCapabilities.image).")
+
+    def test_attachment_the_new_agent_did_not_advertise_is_refused_when_sending(self):
+        self.ready(ALL_CAPS)
+        self.ctl.add_image("Screenshot", PNG)
+        self.ctl.add_file(self.file("plano.pdf", PDF))
+        self.ctl.add_image("Markup", PNG)
+        t = self.ready({})  # New chat with an agent that advertises nothing
+        self.assertFalse(self.ctl.send("hola"))
+        self.assertEqual(self.texts("error")[-1],
+                         "Cannot send: the agent does not accept images (it did not advertise "
+                         "promptCapabilities.image): Screenshot, Markup; the agent does not accept embedded files (it "
+                         "did not advertise promptCapabilities.embeddedContext): plano.pdf. Remove them to send.")
+        self.assertEqual(t.written, [], "no prompt was sent")
+        self.assertEqual(self.turns.calls, [])
+        self.assertEqual(self.names(), ["Screenshot", "plano.pdf", "Markup"], "nothing is dropped silently")
+        self.assertTrue(self.ctl.can_send)
+
+    def test_remove_an_attachment_before_sending(self):
+        t = self.ready(ALL_CAPS)
+        self.ctl.add_image("one", PNG)
+        self.ctl.add_image("two", JPEG)
+        self.view.events.clear()
+        self.assertTrue(self.ctl.remove_attachment(0))
+        self.assertEqual(self.names(), ["two"])
+        self.assertEqual(self.view.events, ["attachments"])
+        for index in (1, -1, "0", None):
+            self.assertFalse(self.ctl.remove_attachment(index), index)
+        self.assertEqual(self.names(), ["two"])
+        self.assertEqual(self.prompt_blocks(t)[1:], [self.image(JPEG, "image/jpeg")])
+
+    def test_attachments_stay_when_the_prompt_could_not_be_sent(self):
+        t = self.ready(ALL_CAPS)
+        self.ctl.add_image("Screenshot", PNG)
+        t.write_error = OSError("pipe closed")
+        self.assertFalse(self.ctl.send("hola"))
+        self.assertEqual(self.names(), ["Screenshot"])
+
+    def test_can_attach_follows_the_session(self):
+        self.assertFalse(self.ctl.can_attach)
+        t = self.ready(ALL_CAPS)
+        self.assertTrue(self.ctl.can_attach)
+        t.on_exit("agent exited with code 0")
+        self.assertFalse(self.ctl.can_attach)
+
+
+class CaptureTests(Base):
+    def test_screenshot_attaches_the_current_view_as_a_png(self):
+        t = self.ready(ALL_CAPS)
+        self.captures = [PNG]
+        self.assertTrue(self.ctl.attach_screenshot())
+        self.assertEqual([(a["name"], a["mimeType"]) for a in self.ctl.attachments], [("Screenshot", "image/png")])
+        self.assertTrue(self.ctl.send("hola"))
+        self.assertEqual(t.last()["params"]["prompt"][1:], [
+            {"type": "image", "mimeType": "image/png", "data": base64.b64encode(PNG).decode("ascii")}])
+
+    def test_capture_failure_is_shown_and_nothing_is_attached(self):
+        from freecad.maxfcagent.errors import GUI_REQUIRED, ToolError
+
+        self.ready(ALL_CAPS)
+        self.captures = [ToolError(GUI_REQUIRED, "there is no active 3D view to capture"), RuntimeError("boom")]
+        self.assertFalse(self.ctl.attach_screenshot())
+        self.assertEqual(self.texts("error"), ["Cannot capture the 3D view: there is no active 3D view to capture"])
+        self.assertIsNone(self.ctl.capture_view())
+        self.assertEqual(self.texts("error")[-1], "Cannot capture the 3D view: RuntimeError: boom")
+        self.assertEqual(self.ctl.attachments, [])
+
+    def test_capture_view_returns_the_png_without_attaching_it(self):
+        self.ready(ALL_CAPS)
+        self.captures = [PNG]
+        self.assertEqual(self.ctl.capture_view(), PNG)
+        self.assertEqual(self.ctl.attachments, [])
 
 
 class TurnTests(Base):
@@ -813,7 +1147,7 @@ class EndToEndTests(unittest.TestCase):
         self.ctl = ChatController(
             self.view, make, start_bridge=lambda: types.SimpleNamespace(bridge_file=BRIDGE_FILE),
             agent_command=lambda: [sys.executable, FAKE_AGENT, *agent_args], session_cwd=lambda: REPO,
-            selection=lambda: [picked("Unnamed", "Pad", "Pad", ["Face6"])], turns=self.turns)
+            selection=lambda: [picked("Unnamed", "Pad", "Pad", ["Face6"])], turns=self.turns, capture=no_capture)
         self.ctl.start()
         self.agent = self.transports[-1]
         self.agent.pump(lambda: self.ctl.can_send)
@@ -832,13 +1166,35 @@ class EndToEndTests(unittest.TestCase):
         self.agent.pump(lambda: not self.ctl.can_stop)
         self.assertEqual(self.turns.calls, ["begin", "end"])
         echo = self.agent_text()[0]
-        self.assertTrue(echo.startswith("echo: hola "), echo)
+        self.assertTrue(echo.startswith("echo: %s hola " % chat.AGENT_CONTEXT), echo)
         self.assertIn('object "Pad" (label "Pad"), subelements: Face6', echo, "the selection block reached the agent")
         self.assertIn("mcp: maxfcagent ok", "".join(self.agent_text()))
         tool = [e for e in self.ctl.transcript if e["kind"] == "tool"]
         self.assertEqual([(e["title"], e["status"]) for e in tool], [("Pad the sketch", "completed")])
         self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
         self.assertTrue(self.ctl.can_undo)
+
+    def finish_turn(self, text):
+        self.ctl.send(text)
+        self.agent.pump(lambda: self.ctl.permissions)
+        [request_id] = self.ctl.permissions
+        self.ctl.choose_permission(request_id, "allow-once")
+        self.agent.pump(lambda: not self.ctl.can_stop)
+        self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
+        return "".join(self.agent_text())
+
+    def test_system_prompt_reaches_an_agent_that_advertises_it(self):
+        self.start("--system-prompt")
+        said = self.finish_turn("hola")
+        self.assertIn("system prompt: %s\necho: hola " % chat.AGENT_CONTEXT, said)
+        self.assertEqual(said.count(chat.AGENT_CONTEXT), 1, "not repeated in the prompt")
+
+    def test_context_leads_the_first_prompt_of_an_agent_without_system_prompt(self):
+        # The fake agent rejects session/new with a systemPrompt it did not advertise.
+        self.start()
+        said = self.finish_turn("hola")
+        self.assertIn("echo: %s hola " % chat.AGENT_CONTEXT, said)
+        self.assertNotIn("system prompt:", said)
 
     def test_stop_during_permission_ends_the_turn_cancelled(self):
         self.start()

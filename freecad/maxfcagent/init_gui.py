@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""FreeCAD GUI entry point: chat and bridge commands on a global toolbar, plus a minimal workbench.
+"""FreeCAD GUI entry point: the chat, bridge and Add note commands on a global toolbar and in a minimal workbench's
+menu.
 
 Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
@@ -19,12 +20,14 @@ commands.register()
 def _ensure_global_toolbar():
     """A toolbar shown in every workbench, created once (the user may customize it afterwards).
 
-    A toolbar made before the chat existed gains the chat command at its end; nothing else in it changes."""
+    A toolbar made before the chat or the Add note command existed gains the missing one at its end; nothing else in
+    it changes."""
     toolbars = App.ParamGet(GLOBAL_TOOLBARS)
     if TOOLBAR in toolbars.GetGroups():
         group = toolbars.GetGroup(TOOLBAR)
-        if CHAT_COMMAND not in group.GetStrings():
-            group.SetString(CHAT_COMMAND, "FreeCAD")
+        for name in (CHAT_COMMAND, commands.NOTE_COMMAND):
+            if name not in group.GetStrings():
+                group.SetString(name, "FreeCAD")
         return
     group = toolbars.GetGroup(TOOLBAR)
     group.SetString("Name", TOOLBAR)

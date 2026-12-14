@@ -1,10 +1,13 @@
 """Fake ACP v1 agent over stdio (newline-delimited JSON-RPC 2.0), for host tests.
 
-Run as a script: ``python3 fake_acp_agent.py [--protocol-version N] [--exit-on-prompt]``.
+Run as a script: ``python3 fake_acp_agent.py [--protocol-version N] [--exit-on-prompt] [--system-prompt]``.
 
 - ``initialize`` answers ``--protocol-version`` (default 1); it rejects with -32602 a request that is
   not v1 or that advertises ``fs`` or ``terminal`` support.
-- ``session/new`` answers ``sess_fake_1`` and checks the MaxFCAgent stdio MCP server entry.
+- ``session/new`` answers ``sess_fake_1`` and checks the MaxFCAgent stdio MCP server entry. It rejects with
+  -32602 a ``systemPrompt`` it did not advertise or one that is not append mode with text blocks.
+- ``--system-prompt`` advertises ``agentCapabilities.sessionCapabilities.systemPrompt`` (``{}``); the prompt
+  turn then starts with an ``agent_message_chunk`` "system prompt: <text>" echoing the one it received.
 - ``session/prompt`` streams ``agent_message_chunk`` ("echo: <text>") and a ``tool_call``, asks
   ``session/request_permission``, then sends a ``tool_call_update`` and an ``agent_message_chunk``
   with the MCP check ("mcp: maxfcagent ok" or the problem) and ends with ``end_turn``. A
@@ -70,7 +73,24 @@ def check_session_new(params):
     return None
 
 
-def run_prompt(msg, stream, mcp_status):
+def check_system_prompt(params, advertised):
+    """(problem, text): the ``systemPrompt`` text of ``session/new`` params, or None if there is none."""
+    system_prompt = params.get("systemPrompt")
+    if system_prompt is None:
+        return None, None
+    if not advertised:
+        return "systemPrompt was not advertised", None
+    content = system_prompt.get("content") if isinstance(system_prompt, dict) else None
+    if (not isinstance(content, list) or system_prompt.get("mode") != "append" or not content
+            or any(not isinstance(b, dict) or b.get("type") != "text" for b in content)):
+        return "systemPrompt must be append mode with text blocks", None
+    return None, " ".join(b.get("text", "") for b in content)
+
+
+def run_prompt(msg, stream, mcp_status, system_text):
+    if system_text is not None:
+        update({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "system prompt: %s\n" % system_text}})
     text = " ".join(b.get("text", "") for b in msg["params"]["prompt"] if b.get("type") == "text")
     update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "echo: " + text}})
     update({"sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Pad the sketch",
@@ -100,8 +120,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--protocol-version", type=int, default=1)
     parser.add_argument("--exit-on-prompt", action="store_true")
+    parser.add_argument("--system-prompt", action="store_true")
     args = parser.parse_args()
     mcp_status = "no session"
+    system_text = None
+    agent_capabilities = {"loadSession": False}
+    if args.system_prompt:
+        agent_capabilities["sessionCapabilities"] = {"systemPrompt": {}}
     stream = messages()
     for msg in stream:
         method, msg_id = msg.get("method"), msg.get("id")
@@ -111,15 +136,19 @@ def main():
                 send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": problem}})
                 continue
             send({"jsonrpc": "2.0", "id": msg_id, "result": {
-                "protocolVersion": args.protocol_version, "agentCapabilities": {"loadSession": False},
+                "protocolVersion": args.protocol_version, "agentCapabilities": agent_capabilities,
                 "agentInfo": {"name": "fake-acp-agent", "version": "0"}, "authMethods": []}})
         elif method == "session/new":
+            problem, system_text = check_system_prompt(msg.get("params", {}), args.system_prompt)
+            if problem:
+                send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": problem}})
+                continue
             mcp_status = check_session_new(msg.get("params", {})) or "maxfcagent ok"
             send({"jsonrpc": "2.0", "id": msg_id, "result": {"sessionId": SESSION_ID}})
         elif method == "session/prompt":
             if args.exit_on_prompt:
                 sys.exit(3)
-            run_prompt(msg, stream, mcp_status)
+            run_prompt(msg, stream, mcp_status, system_text)
         elif method is not None and msg_id is not None:
             send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32601, "message": "Method not found"}})
 

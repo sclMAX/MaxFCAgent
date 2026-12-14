@@ -18,6 +18,8 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 
 Opening the chat starts the agent bridge if it is not running, then starts the agent and a session. The session's working directory is the folder of the active document if it was saved, else your home directory. The agent uses its own file and terminal tools there.
 
+Each session starts by telling the agent that it runs inside your open FreeCAD session, in this dock, and that it must use only the `maxfcagent` MCP tools to inspect or change your model. With no document open, it asks you before creating one. This matters because the agent loads your own Claude configuration too: another CAD MCP server there would otherwise build the part outside FreeCAD. The text goes as the session's system prompt when the agent supports it (ACP `sessionCapabilities.systemPrompt`; `claude-agent-acp` does), and otherwise before your first message.
+
 Closing the dock or quitting FreeCAD stops the agent.
 
 ## Choose the agent
@@ -51,6 +53,40 @@ Every message carries the current FreeCAD selection as context: each selected ob
 ### Permissions
 
 When the agent asks permission for a tool call, the dock shows "The agent asks permission for: ..." with one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. **Stop** answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its buttons disappear. The title is shown as plain text, exactly as the agent sent it.
+
+## Attachments
+
+Three buttons at the bottom of the dock attach images and files to your next message. They are enabled once the agent's session is ready, because the agent says then which content it accepts (`promptCapabilities` in ACP).
+
+- **Screenshot** attaches the active 3D view exactly as you see it (no refit, no camera change) as a PNG named `Screenshot`.
+- **Mark up…** lets you draw on a capture of the view first (see below).
+- **Attach file…** opens a file dialog; you can pick several PDF, PNG or JPEG files (`.pdf`, `.png`, `.jpg`, `.jpeg`).
+
+| Kind | Size limit | Sent as | Agent must advertise |
+|---|---|---|---|
+| PNG or JPEG image (screenshot, markup or file) | 3.75 MB | an ACP `image` block | `promptCapabilities.image` |
+| PDF | 20 MB | an embedded `resource` block (`application/pdf`) | `promptCapabilities.embeddedContext` |
+
+(1 MB is 1024 × 1024 bytes. The image limit keeps the base64 data under Claude's 5 MB per image.)
+
+An attachment is refused, with the reason in the chat ("Cannot attach ..."), when the agent did not advertise the capability it needs, when it is over its size limit, when an image file is not really a PNG or JPEG, or when the file cannot be read. Claude through `claude-agent-acp` advertises both capabilities.
+
+Pending attachments are listed above the message box, each with a **Remove** button. They go with your next message and the list is then cleared; if the message could not be written to the agent, they stay for the next try. If an agent that does not accept a pending attachment is running when you send (for example after **New chat** with another agent), nothing is sent and the chat names the attachments to remove.
+
+### Screenshot
+
+The capture needs an open document with its 3D view active. If there is none, the chat says "Cannot capture the 3D view: ..." and attaches nothing.
+
+### Mark up…
+
+**Mark up…** captures the view as **Screenshot** does and opens it in the **Mark up the 3D view** window:
+
+- drag with the left mouse button to draw red freehand strokes (circles, arrows, crosses);
+- **Undo stroke** removes the last stroke and **Clear** removes them all;
+- **Attach** adds the marked image, at the capture's full resolution, to the pending list as `markup-1.png`, `markup-2.png`, ...;
+- **Cancel**, or closing the window, attaches nothing.
+
+**Undo stroke**, **Clear** and **Attach** stay disabled until you draw a stroke: an unmarked capture is not a markup, use **Screenshot** for that.
 
 ## Undo a turn
 
