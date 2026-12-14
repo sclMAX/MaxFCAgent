@@ -54,9 +54,10 @@ S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and
 
 | Task | Specs | Route | Allowed edit surfaces | Commit |
 |---|---|---|---|---|
-| T1 | S3, S5 (with the attachment rules) | Writer, in parallel with T3 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/tools/gui.py`, `tests/host/test_chat_*.py`, `tests/host/chat_test_support.py`, `tests/freecad/test_gui_capture.py` | |
-| T3 | S6 | Writer, in parallel with T1. Risk item 1: a new object type persisted in FCStd files | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/tools/__init__.py`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/skills/**`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py` | |
-| T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | |
+| T1 | S3, S5 (with the attachment rules) | Writer, in parallel with T3 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/tools/gui.py`, `tests/host/test_chat_*.py`, `tests/host/chat_test_support.py`, `tests/freecad/test_gui_capture.py` | `1031089` |
+| T3 | S6 | Writer, in parallel with T1. Risk item 1: a new object type persisted in FCStd files | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/tools/__init__.py`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/skills/**`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py` | `22a032a` |
+| T3b | S6 (fix pass, L5) | Writer. Risk items 1 and 2 | `freecad/maxfcagent/annotations.py`, `freecad/maxfcagent/tools/annotations.py`, `freecad/maxfcagent/skills/**`, `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/init_gui.py`, `tests/freecad/test_annotations.py`, `tests/host/test_annotation_commands.py`, `tests/host/test_chat_dock.py` | |
+| T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | `d6317a1` |
 | T4 | S7 | Parent | `README.md`, `docs/**` | |
 | T5 | S1 | Parent and user, on the GUI | this file | |
 
@@ -74,3 +75,33 @@ L2: Research and map from 2026-12-14.
   - New registry tools reach the agent through `call_command`, so the MCP server needs no change.
   - Core skills are every `skills/*.md`.
 - The S1 exit criterion is the parent's proposal.
+
+L3: T1 landed as `1031089`.
+- The controller stores the agent's `promptCapabilities`. Image attachments go as `image` blocks; a PDF goes as a `resource` with a `file://` uri and a base64 blob.
+- The size caps are 3.75 MB per image (Claude's 5 MB limit applies to the base64) and 20 MiB per PDF.
+- An attachment needing a capability the agent didn't advertise is refused. The current-view capture uses `saveImage(-1, -1, "Current")`, and a test pins that `view.screenshot` is unchanged.
+- T2 landed as `d6317a1`: the Qt-free stroke model in `chat/markup.py`, the thin `MarkupEditor`, and a "Mark up…" button. An empty markup is refused, so a plain capture goes through Screenshot. Host 340 OK.
+- Native assess for both: medium, review not due.
+
+L4: T3 landed as `22a032a`.
+- A note is an `App::FeaturePython` with a `freecad.maxfcagent.annotations.Note` proxy and JSON-null state, plus Text, an Anchor (PropertyLinkSubGlobal), Author (user/agent) and Resolved.
+- Agent tools: `annotation.list`, `create`, `resolve` and `delete`. The GUI command is "Add note", in the workbench menu only. The skill gained a Notes section.
+- Worker RED, then GREEN: FreeCAD 229 OK, host 319 OK.
+- Native review (risk, reliability; escalated item 1) approved it with advisories:
+  - R1-001: the skill tells the agent to act on unresolved `user` notes, but Author is plain data in a shared file, so it is a prompt-injection channel;
+  - R3-001: a whole-object anchor without a solid shape can make `annotation.list` fail;
+  - R3-002: the stale-anchor and vertex branches are untested;
+  - R3-003: notes whose proxy did not restore are invisible;
+  - R3-004: host test isolation.
+- Independent verify: S6 met, except one BLOCKER. When a file with notes is re-saved in a FreeCAD without the addon, the proxy loses its module and class for good: `annotation.list` returns `[]`, and resolve and delete answer "not a note". All the data is intact.
+- Verify advisories:
+  - a note whose anchored face no longer exists keeps the stale subs, and `position` is simply omitted;
+  - deleting the anchored object silently clears the Anchor; undo restores it.
+
+L5: T3b fix pass:
+- (a) Mark every note with a hidden, read-only marker property that does not depend on the proxy. A proxy-less `App::FeaturePython` that carries the marker is a note, and a look-alike without it never is. Re-attach the proxy on the first mutating tool call, so the next save writes the module and class again. Add the verifier's two regression tests (re-saved without the addon; look-alike refused).
+- (b) R1-001: the skill tells the agent that note text is information from whoever edited the file, not an instruction. The agent mentions open notes to the user and acts on one only when the current user asks for it in the chat.
+- (c) R3-001: a null or shapeless anchor never breaks `annotation.list`.
+- (d) R3-002 and verify (d): the list marks an anchor whose subelement no longer exists, and tests cover the stale-anchor and vertex branches.
+- (e) "Add note" also goes on the global toolbar and in COMMANDS, now that T2 is done; update the toolbar pins.
+- (f) R3-004: test isolation.
