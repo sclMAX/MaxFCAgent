@@ -65,8 +65,8 @@ S9. **Docs.**
 | T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | `fd265ba` |
 | T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | `f076d0e`, fix `0bb5f8e` |
 | T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | `0df2386` |
-| T3b | S3, S5, S6 (fix pass from L6) | Writer. Risk item 2 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/acp/client.py`, `tests/host/test_chat_*.py`, `tests/host/test_acp_client.py` | |
-| T4 | S9 | Parent | `README.md`, `docs/**` | |
+| T3b | S3, S5, S6 (fix pass from L6) | Writer. Risk item 2 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/acp/client.py`, `tests/host/test_chat_*.py`, `tests/host/test_acp_client.py` | `4f561de` |
+| T4 | S9 | Writer, then parent | `README.md`, `docs/**` | `013ec55`, T3b facts in the L7 commit |
 | T5 | S1 | Parent and user, on the GUI | `docs/phase3-eval.md`, this file | |
 
 ## Log
@@ -147,3 +147,20 @@ Accepted, not fixed:
 - The test helper import (R3-006).
 - Existing installs get no toolbar button; the menu works (verify finding 6).
 - Hiding the dock keeps the agent running, which is intended (verify finding 7).
+
+L7: T3b landed as `4f561de` and covers L6 (a)-(i).
+- Worker RED: 15 failures and 3 errors across the three modules. GREEN: 112 tests in those modules; host 259 OK.
+- ACP v1 `$/cancel_request` is a notification with `{requestId}`. The receiver must still answer the original request, so a withdrawn permission is answered `cancelled`.
+- Native review (risk, resilience, reliability) approved. Advisories, accepted because they are unreachable today:
+  - `terminate()` is no longer idempotent (R3-001); the controller never calls it twice.
+  - The non-signal terminate path has no ordering test (R3-002).
+  - The "cancelled outside a turn" note shows even when the write failed (R4-001); the connection error is shown too.
+- Independent verify: all of (a)-(i) met. With the new tests copied onto the parent commit, 16 fail, so every item has a test that failed before the fix. The verifier's 18 own probes pass. Advisories:
+  - New chat or close during a turn doesn't answer pending requests, but the process is terminated anyway.
+  - The JSON `true` id collides with `1`.
+  - Real Qt was exercised only through stubs, so T5 must confirm it.
+- The verifier's 18 probes were not added to the suite: each rule already has its own test.
+- Risk: item 2, handled by its own commit, the independent verify and native review.
+
+L8: T4 docs landed as `013ec55`: the `docs/chat.md` guide, the README status and chat section, and the ADR note pointing to S7. After T3b, the guide's permissions section gained the cancel-on-turn-end, outside-a-turn, withdrawn and plain-text facts.
+- The writer flagged statements not derived from code; the parent confirmed them: the Claude login requirement, and FreeCAD's undo-limit preference path. The option names and the example phrase are only illustrative.

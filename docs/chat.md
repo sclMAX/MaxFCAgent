@@ -50,7 +50,7 @@ Every message carries the current FreeCAD selection as context: each selected ob
 
 ### Permissions
 
-When the agent asks permission for a tool call, the dock shows "The agent asks permission for: ..." with one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. **Stop** answers every pending request as cancelled.
+When the agent asks permission for a tool call, the dock shows "The agent asks permission for: ..." with one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. **Stop** answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its buttons disappear. The title is shown as plain text, exactly as the agent sent it.
 
 ## Undo a turn
 
