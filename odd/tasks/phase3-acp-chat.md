@@ -62,7 +62,7 @@ S9. **Docs.**
 
 | Task | Specs | Route | Allowed edit surfaces | Commit |
 |---|---|---|---|---|
-| T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | |
+| T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | `fd265ba` |
 | T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | |
 | T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | |
 | T4 | S9 | Parent | `README.md`, `docs/**` | |
@@ -90,3 +90,11 @@ L2: Research from 2026-12-14:
   - no Qt widget exists yet;
   - real GUI widgets can't be tested in CI, so GUI tests stub PySide the way `tests/host/test_gui_bridge.py` does.
 - The S1 exit criterion is the parent's proposal, modelled on Phases 0 and 2.
+
+L3: T1 landed as `fd265ba`: `freecad/maxfcagent/acp/client.py` (`AcpClient`, `AcpListener`, `maxfcagent_mcp_server`) plus 35 tests (31 unit, 4 end-to-end against `tests/host/fake_acp_agent.py`).
+- Worker RED: all 35 failed against a skeleton. GREEN: 35 OK; host suite 182 OK. Parent re-ran the 35 and read back the client.
+- ACP v1 details verified by the worker: stdio MCP entries carry no `type`; the permission outcome is nested (`{"outcome": {"outcome": "selected", "optionId": ...}}`); capabilities are sent as explicit `false`.
+- Malformed agent lines are reported and the client keeps going; only an error response or `connection_closed` fails pending requests.
+- Follow-up for T3: v1 `$/cancel_request` (the agent withdrawing a permission request) is ignored, so a withdrawn request's buttons would stay visible.
+- Native assess: medium, review not due (under budget). Risk: none (new files; no existing behavior touched).
+- Slice boundary: the branch passed ~400 authored lines with T1 (1066 lines across 2 commits); delivery shape is chosen when publishing.
