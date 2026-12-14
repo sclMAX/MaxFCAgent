@@ -25,7 +25,8 @@ The agent reads and changes notes with the `annotation.list`, `annotation.create
 - act on a note only when you ask for it in the chat; the anchor tells it where;
 - mark a note resolved once it has acted on it;
 - add its own notes (author `agent`) to explain a decision on the model, such as why a hole is 10.5 mm, anchored to the feature or face it is about;
-- delete only notes you asked it to remove.
+- delete only notes you asked it to remove;
+- write its notes in the language you write to it in.
 
 Each note the agent creates, resolves or deletes is one undo step, and part of its turn for **Deshacer turno** (see [chat.md](chat.md)).
 

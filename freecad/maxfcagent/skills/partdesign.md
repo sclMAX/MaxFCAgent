@@ -44,6 +44,8 @@ one).
   `missing: true` names a face, edge or vertex that no longer exists (the model changed) and has no `position`:
   find the element again with `shape.topology` from the note's text, or ask the user.
 - After you act on a note, mark it with `annotation.resolve`.
+- Write a note's text in the language the user is writing to you in, even when other text in the model is in
+  English: notes are for the people who open the file.
 - Add a note with `annotation.create` to explain a decision on the model (e.g. why a hole is 10.5 mm), anchored to
   the feature or face it is about.
 - `annotation.delete` removes a note; delete only notes the current user asked you to remove (an `agent` author

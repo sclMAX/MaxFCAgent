@@ -426,6 +426,7 @@ class NoteSkillTest(DocTestCase):
             "Add a note with `annotation.create` to explain a decision on the model",
             "`missing: true`",
             "delete only notes the current user asked you to remove",
+            "Write a note's text in the language the user is writing to you in",
         ):
             self.assertIn(phrase, markdown)
         self.assertNotIn("are requests", markdown)
