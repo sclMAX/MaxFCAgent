@@ -64,7 +64,8 @@ S9. **Docs.**
 |---|---|---|---|---|
 | T1 | S3 | Writer, in parallel with T2 | `freecad/maxfcagent/acp/**`, `tests/host/test_acp_client.py`, `tests/host/fake_acp_agent.py` | `fd265ba` |
 | T2 | S7 (tracking and undo, without UI) | Writer, in parallel with T1. Risk item 1: it undoes document steps | `freecad/maxfcagent/turns.py`, `freecad/maxfcagent/context.py`, `tests/freecad/test_turns.py`, `tests/freecad/run_tests.py` | `f076d0e`, fix `0bb5f8e` |
-| T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | |
+| T3 | S4, S5, S6, S8, S7 (button) | After T1 and T2. Risk item 2: permissions | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/init_gui.py`, `freecad/maxfcagent/commands.py`, `tests/host/test_chat_*.py` | `0df2386` |
+| T3b | S3, S5, S6 (fix pass from L6) | Writer. Risk item 2 | `freecad/maxfcagent/chat/**`, `freecad/maxfcagent/acp/client.py`, `tests/host/test_chat_*.py`, `tests/host/test_acp_client.py` | |
 | T4 | S9 | Parent | `README.md`, `docs/**` | |
 | T5 | S1 | Parent and user, on the GUI | `docs/phase3-eval.md`, this file | |
 
@@ -122,3 +123,27 @@ L5: Fix `0bb5f8e`:
   - the closed-document test doesn't assert `end()`'s return value or that the other documents are untouched (R3-001);
   - a stale `opening` entry after an aborted agent transaction could count a later foreign commit (R3-002). This is unreachable without a hand edit during the turn, which already refuses.
 - Risk: item 1, handled by its own commits, the independent verify and native review.
+
+L6: T3 landed as `0df2386`: `chat/controller.py` (a Qt-free `ChatController`), `chat/dock.py` (`ChatDock`, `QProcessTransport`), and the `MaxFCAgent_OpenChat` command (menu MaxFCAgent > Agent chat; preference `Mod/MaxFCAgent/AgentCommand`).
+- Worker RED: 46 errors against the skeletons. GREEN: 54 chat tests OK; host 236 OK.
+
+Native review (risk, resilience, reliability) approved. Independent verify: S4, S5, S7 (button) and S8 met. S6 met, except that the permission label renders HTML. No path sends `selected` without a click, and `turns.begin` is always paired with exactly one `end`.
+
+The T3b fix pass covers:
+- (a) R1-001 / verify finding 1: the permission label renders the agent's title as rich text, which could hide what the user approves. Make it plain text. Option buttons must show `&` literally (verify finding 8).
+- (b) R3-001 / R4-001: the transport's `QProcess` is released inside its own signal emission (on exit and on version mismatch). This is a crash risk, and S3 says FreeCAD must not crash. Keep it alive until control returns to the event loop.
+- (c) R3-002 and the L3 follow-up: when the agent withdraws a permission request with `$/cancel_request`, remove its buttons.
+- (d) Verify finding 2: a permission request still pending when the turn ends is answered `cancelled`.
+- (e) Verify finding 3: a permission request outside a turn is answered `cancelled` at once, with a note in the transcript.
+- (f) Verify finding 4: a permission request reusing a pending id is rejected.
+- (g) Verify finding 5: `respond_permission` returns False when the write failed, so the transcript doesn't say "You chose".
+- (h) R4-002: coalesce transcript redraws, because every chunk re-renders the whole HTML on the main thread that also runs the agent's tool calls.
+- (i) Add the verifier's regression tests.
+
+Accepted, not fixed:
+- `shlex` POSIX mode on Windows paths (R3-003): Linux is the only target exercised.
+- R3-004 is already guarded by the client (`-32602`).
+- Missing failure-path tests (R3-005).
+- The test helper import (R3-006).
+- Existing installs get no toolbar button; the menu works (verify finding 6).
+- Hiding the dock keeps the agent running, which is intended (verify finding 7).
