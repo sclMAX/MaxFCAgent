@@ -164,3 +164,9 @@ L7: T3b landed as `4f561de` and covers L6 (a)-(i).
 
 L8: T4 docs landed as `013ec55`: the `docs/chat.md` guide, the README status and chat section, and the ADR note pointing to S7. After T3b, the guide's permissions section gained the cancel-on-turn-end, outside-a-turn, withdrawn and plain-text facts.
 - The writer flagged statements not derived from code; the parent confirmed them: the Claude login requirement, and FreeCAD's undo-limit preference path. The option names and the example phrase are only illustrative.
+
+L9: T5, first GUI attempt (2026-12-14). The chat opened and reported "Session ready.", then:
+- "MCP server "maxfcagent" failed to start". Cause: the AppImage's AppRun exports PYTHONHOME for FreeCAD's Python 3.13, the agent passes it to the MCP server, and the host python3 (3.14) cannot start with it. Fixed in `744977e`: the MCP entry runs `python3 -E`, which ignores all PYTHON* variables. Parent RED: 3 tests, including an entry started with a bogus PYTHONHOME that wrote nothing. GREEN: host 260 OK. The fake agent now requires only the command and the script to be absolute; v1 doesn't require absolute args. Native assess: medium, review not due.
+- "session/prompt failed: Authentication required (-32000)". Cause: `tools/freecad-dev.py` sets HOME to a test profile, so Claude can't find the user's login. From a terminal, `claude-agent-acp` works with or without the AppImage PYTHONHOME (`authMethods: []`). This is not a product bug; a normal FreeCAD keeps the real HOME.
+- Retry plan: reopen `freecad-dev.py`, set `AgentCommand` to `env HOME=/home/max claude-agent-acp` from the Python console, then send the P1 prompt.
+- The user paused the session here ("dejamos aca"). T5 is pending. Nothing has been pushed.
