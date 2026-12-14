@@ -71,7 +71,7 @@ S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It 
 | T0 | S1-S4 | Writer: mockup directions | `design/chat-panel/**` | 6dacbe5 |
 | T0b | S6 | Parent, inline: `chat/theme.py` | `freecad/maxfcagent/chat/theme.py`, `tests/host/test_theme.py` | d5992d8 |
 | T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | 8b9407b |
-| T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | |
+| T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | f215786 |
 | T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | |
 | T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | |
 | T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | |
@@ -143,3 +143,15 @@ L8: T1 is done (`8b9407b`).
 - Risks:
   - **for T4, must fix:** the real ChatDock lacks `config_changed`, so the dock breaks with claude-agent-acp until T4 adds it and passes `providers=` the providers module.
   - codex-acp's tool titles are unverified.
+
+L9: T2 is done (`f215786`).
+- **Composer:** `Composer(on_send, on_stop, on_screenshot, on_markup, on_attach, on_add_note, on_paste_image, on_files, on_open_attachment, on_remove_attachment, parent=None)`.
+  - Setters: `set_busy`, `set_can_send`, `set_can_attach`, `set_attachments([{name, mimeType, png, size?}])`, `set_selection`, `set_drop_active`.
+  - Public buttons: `screenshot_button`, `markup_button`, `attach_button`, `note_button`, `send_button`, `input`.
+- **Dock-wide drop:** `FileDropFilter(on_files, on_active, enabled).install(widget)`.
+- **Icons:** 9 SVG line icons, recoloured from the theme tokens.
+- **RED to GREEN:** 22 of 22 host tests failed against a NotImplementedError skeleton, then passed.
+- **Real Qt check in FreeCAD, offscreen:** 34 checks, 0 failed. It covered Enter, Shift+Enter and Esc, paste of an image and of file URLs, drop, thumbnail click and ✕, `can_attach` gating, and a dark-to-light palette switch.
+- **Bug fixed during the check:** a stylesheet set on the Composer reset its palette, so the QSS now lives on an inner `_body` widget.
+- **Parent's check:** the dark and light dock-column screenshots match the artboard's composer.
+- **Notes for T4:** give the transcript the stretch, and extend the dock-test stubs for the new Qt classes (QToolButton, QFrame, QLayout, QSize, QRect, QtSvg.QSvgRenderer).
