@@ -164,6 +164,14 @@ class Base(unittest.TestCase):
         """Answers the client wrote to agent requests (messages with an id and a result)."""
         return [m for m in t.messages() if "result" in m]
 
+    def selected(self, *transports):
+        """Every ``selected`` permission answer written to ``transports``."""
+        return [m for t in transports for m in self.responses(t)
+                if isinstance(m["result"], dict) and m["result"].get("outcome", {}).get("outcome") == "selected"]
+
+    def cancelled(self, request_id):
+        return {"jsonrpc": "2.0", "id": request_id, "result": {"outcome": {"outcome": "cancelled"}}}
+
 
 class StartTests(Base):
     def test_start_launches_agent_with_bridge_cwd_and_mcp_server(self):
@@ -351,13 +359,74 @@ class PermissionTests(Base):
         self.assertFalse(self.ctl.choose_permission(7, "allow-once"))
         self.assertEqual(len(self.responses(t)), 2)
 
-    def test_buttons_disappear_when_the_turn_ends(self):
+    def test_buttons_disappear_when_the_turn_ends_and_the_request_is_cancelled(self):
         t, prompt_id = self.sent_prompt()
         self.permission(t, 7)
         t.reply({"id": prompt_id, "result": {"stopReason": "end_turn"}})
         self.assertEqual(self.ctl.permissions, {})
+        self.assertEqual(self.responses(t), [self.cancelled(7)], "a request pending at turn end is cancelled")
         self.assertFalse(self.ctl.choose_permission(7, "allow-once"), "a stale button answers nothing")
+        self.assertEqual(self.responses(t), [self.cancelled(7)])
+
+    def test_pending_requests_are_cancelled_when_the_prompt_fails(self):
+        t, prompt_id = self.sent_prompt()
+        self.permission(t, 7)
+        self.permission(t, 8)
+        t.reply({"id": prompt_id, "error": {"code": -32603, "message": "boom"}})
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertEqual(self.responses(t), [self.cancelled(7), self.cancelled(8)])
+        self.assertEqual(self.ctl.permissions, {})
+
+    def test_agent_withdrawing_a_request_removes_its_buttons(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7, title="Pad")
+        self.permission(t, 8, title="Pocket")
+        self.view.events.clear()
+        t.reply({"method": "$/cancel_request", "params": {"requestId": 7}})
+        self.assertEqual(list(self.ctl.permissions), [8])
+        self.assertEqual(self.view.events, ["permissions"])
+        self.assertEqual(self.responses(t), [self.cancelled(7)])
+        self.assertFalse(self.ctl.choose_permission(7, "allow-once"))
+        self.assertEqual(self.selected(t), [])
+        self.assertTrue(self.ctl.can_stop, "the turn goes on")
+
+    def test_request_outside_a_turn_is_cancelled_at_once_without_buttons(self):
+        t = self.ready()
+        self.view.events.clear()
+        self.permission(t, 7, title="Pad the sketch")
+        self.assertEqual(self.responses(t), [self.cancelled(7)])
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertNotIn("permissions", self.view.events)
+        self.assertEqual(self.texts("info")[-1],
+                         "The agent asked permission outside a turn; it was cancelled: Pad the sketch")
+        self.assertFalse(self.ctl.choose_permission(7, "allow-once"))
+        self.assertEqual(self.turns.calls, [])
+
+    def test_request_after_the_turn_ended_is_cancelled_at_once(self):
+        t, prompt_id = self.sent_prompt()
+        t.reply({"id": prompt_id, "result": {"stopReason": "end_turn"}})
+        self.permission(t, 9, title="Late")
+        self.assertEqual(self.responses(t), [self.cancelled(9)])
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+
+    def test_request_reusing_a_pending_id_is_rejected_and_the_first_buttons_stay(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7, title="Pad")
+        self.permission(t, 7, options=[{"optionId": "allow-always", "name": "Always"}], title="rm -rf")
+        last = t.last()
+        self.assertEqual((last["id"], last["error"]["code"]), (7, -32600))
+        self.assertEqual(self.ctl.permissions, {7: {"title": "Pad", "options": OPTIONS}})
         self.assertEqual(self.responses(t), [])
+
+    def test_failed_write_of_a_choice_is_not_reported_as_chosen(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7)
+        t.write_error = OSError("pipe closed")
+        self.assertFalse(self.ctl.choose_permission(7, "allow-once"))
+        self.assertFalse(any(text.startswith("You chose") for text in self.texts("info")), self.texts("info"))
+        self.assertTrue(any("pipe closed" in text for text in self.texts("error")))
+        self.assertEqual(self.ctl.permissions, {})
 
     def test_buttons_disappear_when_the_agent_exits(self):
         t, _ = self.sent_prompt()
@@ -372,6 +441,87 @@ class PermissionTests(Base):
             "sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Pad the sketch", "status": "pending"}}})
         self.permission(t, 7)
         self.assertEqual(self.ctl.permissions[7]["title"], "Pad the sketch")
+
+
+class PermissionSafetyProbes(Base):
+    """The independent verifier's regression probes (L6 item i): no ``selected`` answer without a click."""
+
+    def test_stale_and_late_requests_after_new_chat_are_never_selected(self):
+        old, _ = self.sent_prompt()
+        self.permission(old, 7)
+        self.ctl.start()  # New chat
+        new = self.transport
+        self.assertIsNot(old, new)
+        self.assertEqual(self.ctl.permissions, {})
+        self.permission(old, 8)  # a late request from the dropped process
+        self.assertEqual(self.ctl.permissions, {})
+        for request_id in (7, 8):
+            for option in OPTIONS:
+                self.assertFalse(self.ctl.choose_permission(request_id, option["optionId"]))
+        new.reply({"id": new.last()["id"], "result": {"protocolVersion": 1}})
+        new.reply({"id": new.last()["id"], "result": {"sessionId": "sess_2"}})
+        self.permission(new, 7)  # the old id on the new session, outside a turn
+        self.assertFalse(self.ctl.choose_permission(7, "allow-once"))
+        self.assertEqual(self.selected(old, new), [])
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+
+    def test_unoffered_option_or_mistyped_id_sends_nothing(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7, options=OPTIONS[:1])
+        written = len(t.written)
+        for request_id, option_id in ((7, "allow-always"), (7, "Allow-Once"), (7, "allow-once "), (7, None),
+                                      ("7", "allow-once"), (7.5, "allow-once"), (None, "allow-once")):
+            self.assertFalse(self.ctl.choose_permission(request_id, option_id), (request_id, option_id))
+        self.assertEqual(len(t.written), written)
+        self.assertIn(7, self.ctl.permissions)
+
+    def test_request_after_stop_stays_answerable_and_a_second_stop_cancels_it(self):
+        # Adapted to L6 (e): a request arriving after Stop while the turn still runs is a request inside a
+        # turn, so it shows buttons and waits for a click; a second Stop (or the turn ending, (d)) cancels it.
+        t, _ = self.sent_prompt()
+        self.permission(t, 7)
+        self.ctl.stop()
+        self.assertEqual(self.responses(t), [self.cancelled(7)])
+        self.permission(t, 9, title="After stop")
+        self.assertEqual(list(self.ctl.permissions), [9])
+        self.assertEqual(self.responses(t), [self.cancelled(7)], "nothing is answered for it yet")
+        self.ctl.stop()
+        self.assertEqual(self.responses(t), [self.cancelled(7), self.cancelled(9)])
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertEqual(self.selected(t), [])
+
+    def test_request_after_stop_is_cancelled_when_the_turn_ends(self):
+        t, prompt_id = self.sent_prompt()
+        self.ctl.stop()
+        self.permission(t, 9)
+        t.reply({"id": prompt_id, "result": {"stopReason": "cancelled"}})
+        self.assertEqual(self.responses(t), [self.cancelled(9)])
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+
+    def test_malformed_prompt_result_ends_the_turn(self):
+        for result in ({}, "done", {"stopReason": 3}):
+            with self.subTest(result=result):
+                self.setUp()
+                t, prompt_id = self.sent_prompt()
+                t.reply({"id": prompt_id, "result": result})
+                self.assertEqual(self.turns.calls, ["begin", "end"])
+                self.assertEqual(self.texts("error"), ["session/prompt returned no stopReason"])
+                self.assertTrue(self.ctl.can_send)
+                self.assertFalse(self.ctl.can_stop)
+
+    def test_stop_with_a_failing_write_ends_the_turn_once(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7)
+        t.write_error = OSError("pipe closed")
+        self.ctl.stop()
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertFalse(self.ctl.can_stop)
+        self.assertEqual(self.ctl.permissions, {})
+        self.ctl.stop()
+        t.on_exit("agent exited with code 1")
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertEqual(self.selected(t), [])
 
 
 class TranscriptTests(Base):

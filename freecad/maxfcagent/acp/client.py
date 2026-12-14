@@ -25,8 +25,10 @@ MCP_SCRIPT = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
     "mcp", "maxfcagent_mcp.py")
 
+INVALID_REQUEST = -32600
 METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
+CANCELLED = {"outcome": {"outcome": "cancelled"}}
 
 
 class AcpError(RuntimeError):
@@ -52,6 +54,10 @@ class AcpListener:
     def on_permission_request(self, request_id, params):
         """A ``session/request_permission`` request; ``params`` holds ``sessionId``, ``toolCall`` and
         ``options``. Answer later with ``client.respond_permission(request_id, option_id)``."""
+
+    def on_permission_cancelled(self, request_id):
+        """The agent withdrew pending permission request ``request_id`` (``$/cancel_request``); the client
+        already answered it ``cancelled``."""
 
     def on_prompt_finished(self, stop_reason):
         """``session/prompt`` returned; ``stop_reason`` is e.g. ``end_turn`` or ``cancelled``."""
@@ -100,17 +106,21 @@ class AcpClient:
     def cancel(self):
         """``session/cancel``, then answer every pending permission request with ``cancelled``."""
         self._send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self._session()}})
+        self.cancel_permissions()
+
+    def cancel_permissions(self):
+        """Answer every pending permission request ``cancelled`` (no ``session/cancel``)."""
         for request_id in list(self.pending_permissions):
-            del self.pending_permissions[request_id]
-            self._send({"jsonrpc": "2.0", "id": request_id, "result": {"outcome": {"outcome": "cancelled"}}})
+            self.cancel_permission(request_id)
+
+    def cancel_permission(self, request_id):
+        """Answer a pending permission request ``cancelled``. False if it is not pending or the write failed."""
+        return self._answer_permission(request_id, CANCELLED)
 
     def respond_permission(self, request_id, option_id):
-        """Answer a pending permission request with the chosen option. False if it is no longer pending."""
-        if self.closed or self.pending_permissions.pop(request_id, None) is None:
-            return False
-        self._send({"jsonrpc": "2.0", "id": request_id,
-                    "result": {"outcome": {"outcome": "selected", "optionId": option_id}}})
-        return True
+        """Answer a pending permission request with the chosen option. False if it is no longer pending or the
+        write failed (the connection is then closed)."""
+        return self._answer_permission(request_id, {"outcome": {"outcome": "selected", "optionId": option_id}})
 
     # Agent -> Client
 
@@ -158,14 +168,22 @@ class AcpClient:
         self._pending[request_id] = method
         self._send({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
 
+    def _answer_permission(self, request_id, result):
+        if self.closed or self.pending_permissions.pop(request_id, None) is None:
+            return False
+        return self._send({"jsonrpc": "2.0", "id": request_id, "result": result})
+
     def _send(self, msg):
+        """Write ``msg``; False if the connection is closed or the write failed (which closes it)."""
         if self.closed:
-            return
+            return False
         data = json.dumps(msg, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
         try:
             self._write(data)
         except Exception as exc:
             self.connection_closed("cannot write to the agent: %s" % exc)
+            return False
+        return True
 
     def _emit(self, name, *args):
         try:
@@ -229,6 +247,9 @@ class AcpClient:
             self._emit("on_prompt_finished", stop_reason)
 
     def _handle_notification(self, msg):
+        if msg["method"] == "$/cancel_request":
+            self._handle_cancel_request(msg.get("params"))
+            return
         if msg["method"] != "session/update":
             return  # JSON-RPC: notifications get no answer; nothing else is defined for v1 clients
         params = msg.get("params")
@@ -237,11 +258,26 @@ class AcpClient:
             return
         self._emit("on_session_update", params.get("sessionId"), params["update"])
 
+    def _handle_cancel_request(self, params):
+        """v1 ``$/cancel_request`` (https://agentclientprotocol.com/protocol/v1/cancellation): the agent
+        withdraws a request. The receiver must still answer it; for a pending permission request that is
+        the ``cancelled`` outcome. Only permission requests stay pending here, so anything else is ignored."""
+        request_id = params.get("requestId") if isinstance(params, dict) else None
+        if type(request_id) not in (int, str) or request_id not in self.pending_permissions:
+            return
+        self.cancel_permission(request_id)
+        self._emit("on_permission_cancelled", request_id)
+
     def _handle_request(self, msg):
         request_id, method, params = msg["id"], msg["method"], msg.get("params")
         if method != "session/request_permission":
             self._send({"jsonrpc": "2.0", "id": request_id,
                         "error": {"code": METHOD_NOT_FOUND, "message": "Method not found: %s" % method}})
+            return
+        if request_id in self.pending_permissions:  # the first request with this id stays pending, unchanged
+            self._send({"jsonrpc": "2.0", "id": request_id,
+                        "error": {"code": INVALID_REQUEST, "message": "request id %s is already pending" %
+                                  json.dumps(request_id)}})
             return
         if not isinstance(params, dict) or not isinstance(params.get("options"), list):
             self._send({"jsonrpc": "2.0", "id": request_id,

@@ -13,8 +13,15 @@ from .controller import ChatController, read_agent_preference, render_html, reso
 
 TERMINATE_WAIT_MS = 3000
 START_WAIT_MS = 10000
+# Streamed chunks arrive many per second and each redraw re-renders the whole transcript on the main
+# thread, which also runs the agent's tool calls: redraw at most once per this interval.
+REDRAW_DELAY_MS = 50
 
 _state = {"dock": None, "quit_hooked": False}
+# Terminated transports, kept referenced until control returns to the event loop: the controller drops
+# a transport from inside its QProcess's own signals (exit, version mismatch), and a QProcess freed
+# during its own emission crashes FreeCAD.
+_retired = set()
 
 
 class QProcessTransport:
@@ -23,6 +30,7 @@ class QProcessTransport:
     def __init__(self, on_stdout, on_stderr, on_exit):
         self._on_stdout, self._on_stderr, self._on_exit = on_stdout, on_stderr, on_exit
         self._program = None
+        self._delivering = 0  # > 0 while a callback runs from one of the QProcess's own signals
         proc = self._proc = QtCore.QProcess()
         proc.readyReadStandardOutput.connect(self._read_stdout)
         proc.readyReadStandardError.connect(self._read_stderr)
@@ -42,36 +50,58 @@ class QProcessTransport:
             raise OSError("cannot write to the agent: %s" % self._proc.errorString())
 
     def terminate(self):
+        """Stop the agent; this transport is then retired. From inside one of the QProcess's own signals
+        the blocking wait is left to the next event-loop pass instead of re-entering the process."""
+        _retired.add(self)
         proc = self._proc
-        if proc.state() == QtCore.QProcess.ProcessState.NotRunning:
-            return
-        proc.closeWriteChannel()
-        proc.terminate()
-        if not proc.waitForFinished(TERMINATE_WAIT_MS):
+        if proc.state() != QtCore.QProcess.ProcessState.NotRunning:
+            proc.closeWriteChannel()
+            proc.terminate()
+            if not self._delivering:
+                self._wait()
+        QtCore.QTimer.singleShot(0, self._release)
+
+    def _wait(self):
+        proc = self._proc
+        if proc.state() != QtCore.QProcess.ProcessState.NotRunning and not proc.waitForFinished(TERMINATE_WAIT_MS):
             proc.kill()
             proc.waitForFinished(TERMINATE_WAIT_MS)
+
+    def _release(self):
+        """Back in the event loop: finish stopping the agent, then let the QProcess go."""
+        self._wait()
+        self._proc.deleteLater()
+        _retired.discard(self)
+
+    def _deliver(self, callback, arg):
+        self._delivering += 1
+        try:
+            callback(arg)
+        finally:
+            self._delivering -= 1
 
     def _read_stdout(self):
         data = self._proc.readAllStandardOutput().data()
         if data:
-            self._on_stdout(data)
+            self._deliver(self._on_stdout, data)
 
     def _read_stderr(self):
         data = self._proc.readAllStandardError().data()
         if data:
-            self._on_stderr(data)
+            self._deliver(self._on_stderr, data)
 
     def _finished(self, code, status):
         self._read_stderr()
         self._read_stdout()
         if status == QtCore.QProcess.ExitStatus.CrashExit:
-            self._on_exit("the agent crashed")
+            self._deliver(self._on_exit, "the agent crashed")
         else:
-            self._on_exit("agent exited with code %d" % code)
+            self._deliver(self._on_exit, "agent exited with code %d" % code)
 
     def _error(self, error):
         if error == QtCore.QProcess.ProcessError.FailedToStart:  # no finished signal follows
-            self._on_exit("could not start the agent %s: %s" % (self._program, self._proc.errorString()))
+            self._deliver(self._on_exit,
+                          "could not start the agent %s: %s" % (self._program, self._proc.errorString()))
 
 
 class ChatDock(QtWidgets.QDockWidget):
@@ -102,6 +132,7 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.addLayout(row)
         self.setWidget(body)
         self._permission_widgets = []
+        self._redraw_pending = False
         self.controller = ChatController(
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=session_cwd,
@@ -119,6 +150,12 @@ class ChatDock(QtWidgets.QDockWidget):
     # View interface (ChatController)
 
     def transcript_changed(self):
+        if not self._redraw_pending:
+            self._redraw_pending = True
+            QtCore.QTimer.singleShot(REDRAW_DELAY_MS, self._redraw)
+
+    def _redraw(self):
+        self._redraw_pending = False
         self.view.setHtml(render_html(self.controller.transcript))
         bar = self.view.verticalScrollBar()
         bar.setValue(bar.maximum())
@@ -130,11 +167,13 @@ class ChatDock(QtWidgets.QDockWidget):
         self._permission_widgets = []
         for request_id, entry in self.controller.permissions.items():
             label = QtWidgets.QLabel("The agent asks permission for: %s" % entry["title"])
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # what the user approves is what they read
             label.setWordWrap(True)
             self.permission_layout.addWidget(label)
             self._permission_widgets.append(label)
             for option in entry["options"]:
-                button = QtWidgets.QPushButton(option.get("name") or option["optionId"])
+                # "&&": a lone "&" would be hidden as a keyboard mnemonic
+                button = QtWidgets.QPushButton(str(option.get("name") or option["optionId"]).replace("&", "&&"))
                 button.clicked.connect(
                     lambda *_, r=request_id, o=option["optionId"]: self.controller.choose_permission(r, o))
                 self.permission_layout.addWidget(button)

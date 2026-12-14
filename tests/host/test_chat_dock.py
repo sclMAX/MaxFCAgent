@@ -1,11 +1,13 @@
 """S5-S7 chat dock (freecad/maxfcagent/chat/dock.py) with stubbed FreeCAD, FreeCADGui and PySide: no GUI."""
 
+import gc
 import importlib
 import json
 import os
 import sys
 import types
 import unittest
+import weakref
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -55,6 +57,22 @@ class QPushButton(Widget):
 
 def widget_class(name):
     return type(name, (Widget,), {})
+
+
+class QTimer:
+    """``QTimer.singleShot`` queues the callback; ``run_event_loop`` runs it, as control returning to Qt would."""
+
+    pending = []
+
+    @staticmethod
+    def singleShot(ms, callback):
+        QTimer.pending.append((ms, callback))
+
+
+def run_event_loop():
+    while QTimer.pending:
+        _, callback = QTimer.pending.pop(0)
+        callback()
 
 
 class ByteArray:
@@ -141,6 +159,9 @@ class QProcess:
             self.finished.emit(-1 if "kill" in self.calls else 0, QProcess.ExitStatus.NormalExit)
         return True
 
+    def deleteLater(self):
+        self.calls.append("deleteLater")
+
     # test helpers
 
     def out(self, msg):
@@ -153,10 +174,11 @@ class QProcess:
 
 class ChatDockTest(unittest.TestCase):
     def setUp(self):
-        Widget.instances, QProcess.instances = [], []
+        Widget.instances, QProcess.instances, QTimer.pending = [], [], []
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
-        qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=mock.MagicMock(name="Qt"),
+        self.qt = mock.MagicMock(name="Qt")
+        qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=self.qt, QTimer=QTimer,
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
         qtwidgets = types.SimpleNamespace(QPushButton=QPushButton, **{name: widget_class(name) for name in (
             "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QTextBrowser", "QPlainTextEdit", "QLabel")})
@@ -286,6 +308,87 @@ class ChatDockTest(unittest.TestCase):
                                     "result": {"outcome": {"outcome": "selected", "optionId": "reject-once"}}}])
         buttons["Allow once"].clicked.emit()  # a stale button of the answered request
         self.assertEqual(len([m for m in proc.messages() if "result" in m]), 1)
+
+    def permission_widgets(self, dock):
+        return {"labels": [w for w in dock._permission_widgets if type(w).__name__ == "QLabel"],
+                "buttons": [w for w in dock._permission_widgets if isinstance(w, QPushButton)]}
+
+    def test_permission_title_is_plain_text_and_option_ampersands_are_literal(self):
+        dock, proc = self.ready()
+        dock.input.toPlainText.return_value = "hola"
+        dock.send_button.clicked.emit()
+        proc.out({"id": 9, "method": "session/request_permission", "params": {
+            "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "<b>Read</b> notes<br><s>rm -rf ~</s>"},
+            "options": [{"optionId": "run", "name": "Save & &run", "kind": "allow_once"},
+                        {"optionId": "no&pe", "kind": "reject_once"}]}})
+        widgets = self.permission_widgets(dock)
+        [label] = widgets["labels"]
+        self.assertEqual(label.args[0], "The agent asks permission for: <b>Read</b> notes<br><s>rm -rf ~</s>")
+        label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
+        self.assertEqual([b.args[0] for b in widgets["buttons"]], ["Save && &&run", "no&&pe"])
+        widgets["buttons"][0].clicked.emit()
+        self.assertEqual([m for m in proc.messages() if "result" in m], [
+            {"jsonrpc": "2.0", "id": 9, "result": {"outcome": {"outcome": "selected", "optionId": "run"}}}])
+
+    def test_exited_process_outlives_its_finished_signal_and_is_deleted_later(self):
+        dock, proc = self.ready()
+        calls, finished = proc.calls, proc.finished
+        alive = weakref.ref(proc)
+        proc.running = False
+        QProcess.instances.clear()
+        del proc  # from here only the transport holds the QProcess, as in FreeCAD
+        finished.emit(0, QProcess.ExitStatus.NormalExit)
+        del finished  # the stub signal's slots would keep the transport reachable
+        gc.collect()
+        self.assertIsNotNone(alive(), "the QProcess must survive until control returns to the event loop")
+        self.assertNotIn("deleteLater", calls)
+        self.assertFalse(dock.controller.running)
+        run_event_loop()
+        self.assertEqual(calls.count("deleteLater"), 1)
+
+    def test_version_mismatch_does_not_wait_inside_the_process_signal(self):
+        dock, proc = self.open()
+        calls, ready_read = proc.calls, proc.readyReadStandardOutput
+        proc.stdout += json.dumps({"jsonrpc": "2.0", "id": proc.messages()[-1]["id"],
+                                   "result": {"protocolVersion": 2}}).encode("utf-8") + b"\n"
+        alive = weakref.ref(proc)
+        QProcess.instances.clear()
+        del proc
+        ready_read.emit()
+        del ready_read
+        gc.collect()
+        self.assertIsNotNone(alive(), "the QProcess must survive until control returns to the event loop")
+        self.assertEqual(calls, ["start", "closeWriteChannel", "terminate"], "no blocking wait inside readyRead")
+        errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+        self.assertEqual(errors, ["The agent speaks ACP protocol version 2; MaxFCAgent needs version 1. "
+                                  "The agent was stopped."])
+        run_event_loop()
+        self.assertEqual(calls, ["start", "closeWriteChannel", "terminate", "waitForFinished", "deleteLater"])
+        self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], errors,
+                         "the late finished signal is ignored")
+
+    def test_transcript_redraws_are_coalesced(self):
+        dock, proc = self.ready()
+        dock.input.toPlainText.return_value = "hola"
+        dock.send_button.clicked.emit()
+        run_event_loop()
+        dock.view.setHtml.reset_mock()
+
+        def chunk(text):
+            proc.out({"method": "session/update", "params": {"sessionId": "sess_1", "update": {
+                "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}}}})
+
+        for text in ("Hel", "lo", " there"):
+            chunk(text)
+        dock.view.setHtml.assert_not_called()
+        self.assertEqual(len(QTimer.pending), 1, "one redraw is scheduled for the whole burst")
+        run_event_loop()
+        dock.view.setHtml.assert_called_once_with(self.dock_module.render_html(dock.controller.transcript))
+        self.assertIn("Hello there", dock.view.setHtml.call_args[0][0])
+        chunk("!")
+        run_event_loop()
+        self.assertEqual(dock.view.setHtml.call_count, 2)
+        self.assertIn("Hello there!", dock.view.setHtml.call_args[0][0])
 
     def test_undo_button_shows_turn_error(self):
         dock, proc = self.ready()

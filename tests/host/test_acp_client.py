@@ -55,6 +55,9 @@ class Recorder(AcpListener):
     def on_permission_request(self, request_id, params):
         self.events.append(("permission", request_id, params))
 
+    def on_permission_cancelled(self, request_id):
+        self.events.append(("permission_cancelled", request_id))
+
     def on_prompt_finished(self, stop_reason):
         self.events.append(("finished", stop_reason))
 
@@ -320,6 +323,92 @@ class PermissionTests(Base):
         with self.assertRaises(AcpError):
             self.client.cancel()
         self.assertEqual(len(self.wire.sent), sent)
+
+    def cancel_request(self, request_id):
+        return line({"jsonrpc": "2.0", "method": "$/cancel_request", "params": {"requestId": request_id}})
+
+    def test_agent_withdrawing_a_pending_request_answers_cancelled_and_tells_the_listener(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+        self.client.feed(self.permission_request("p8"))
+        self.listener.events.clear()
+        self.client.feed(self.cancel_request(7))
+        self.assertEqual(self.listener.events, [("permission_cancelled", 7)])
+        self.assertEqual(self.wire.messages(), [{"jsonrpc": "2.0", "id": 7,
+                                                 "result": {"outcome": {"outcome": "cancelled"}}}])
+        self.assertEqual(list(self.client.pending_permissions), ["p8"])
+        self.assertFalse(self.client.respond_permission(7, "allow-once"))
+        self.assertEqual(len(self.wire.sent), 1)
+
+    def test_cancel_request_for_an_unknown_or_malformed_id_is_ignored(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+        self.listener.events.clear()
+        for params in ({"requestId": 8}, {"requestId": "7"}, {"requestId": [7]}, {}, "x"):
+            self.client.feed(line({"jsonrpc": "2.0", "method": "$/cancel_request", "params": params}))
+        self.assertEqual(self.listener.events, [])
+        self.assertEqual(self.wire.sent, [])
+        self.assertEqual(list(self.client.pending_permissions), [7])
+
+    def test_default_listener_ignores_a_withdrawn_request(self):
+        client = AcpClient(self.wire, AcpListener())
+        client.initialize()
+        client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {"protocolVersion": 1}}))
+        client.feed(self.permission_request(7))
+        client.feed(self.cancel_request(7))
+        self.assertEqual(client.pending_permissions, {})
+        self.assertEqual(self.wire.last(), {"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "cancelled"}}})
+
+    def test_cancel_permission_answers_one_pending_request_cancelled(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+        self.client.feed(self.permission_request(8))
+        self.assertTrue(self.client.cancel_permission(8))
+        self.assertEqual(self.wire.messages(), [{"jsonrpc": "2.0", "id": 8,
+                                                 "result": {"outcome": {"outcome": "cancelled"}}}])
+        self.assertEqual(list(self.client.pending_permissions), [7])
+        self.assertFalse(self.client.cancel_permission(8))
+        self.assertFalse(self.client.cancel_permission(99))
+        self.assertEqual(len(self.wire.sent), 1)
+
+    def test_cancel_permissions_answers_every_pending_request_without_session_cancel(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+        self.client.feed(self.permission_request("p8"))
+        self.client.cancel_permissions()
+        self.assertEqual(self.wire.messages(), [
+            {"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "cancelled"}}},
+            {"jsonrpc": "2.0", "id": "p8", "result": {"outcome": {"outcome": "cancelled"}}},
+        ])
+        self.assertEqual(self.client.pending_permissions, {})
+        self.client.cancel_permissions()
+        self.assertEqual(len(self.wire.sent), 2)
+
+    def test_request_reusing_a_pending_id_is_rejected_and_the_first_stays(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+        first = dict(self.client.pending_permissions[7])
+        self.client.feed(self.permission_request(7, options=[{"optionId": "allow-always", "name": "Always"}]))
+        msg = self.wire.last()
+        self.assertEqual((msg["id"], msg["error"]["code"]), (7, -32600))
+        self.assertNotIn("result", msg)
+        self.assertEqual(len(self.wire.sent), 1)
+        self.assertEqual(self.client.pending_permissions, {7: first})
+        self.assertEqual(self.listener.kinds(), ["permission"])
+        self.assertTrue(self.client.respond_permission(7, "allow-once"))
+        self.assertEqual(self.wire.last()["result"], {"outcome": {"outcome": "selected", "optionId": "allow-once"}})
+
+    def test_respond_permission_is_false_when_the_write_fails(self):
+        self.ready()
+        self.client.feed(self.permission_request(7))
+
+        def broken(data):
+            raise OSError("pipe closed")
+
+        self.client._write = broken
+        self.assertFalse(self.client.respond_permission(7, "allow-once"))
+        self.assertTrue(self.client.closed)
+        self.assertTrue(any("pipe closed" in e[1] for e in self.listener.errors()))
 
 
 class AgentRequestTests(Base):

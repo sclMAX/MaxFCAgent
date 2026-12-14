@@ -8,7 +8,9 @@ output by calling back into the controller, never from another thread.
 The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` returns one per process):
 
 - ``start(program, args, cwd)`` launches the agent; ``write(bytes)`` feeds its stdin (raises
-  ``OSError`` on failure); ``terminate()`` stops it and returns once it is gone (no-op if it is).
+  ``OSError`` on failure); ``terminate()`` stops it and returns once it is gone (no-op if it is),
+  except when called from inside one of the transport's own callbacks: then it may finish on the
+  next event-loop pass. The controller forgets the transport after ``terminate()``.
 - ``on_stdout(bytes)`` and ``on_stderr(bytes)`` deliver its output; ``on_exit(reason)`` reports that
   it exited or could not start.
 
@@ -295,9 +297,17 @@ class ChatController(AcpListener):
         tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         known = self._tools.get(tool_call.get("toolCallId"))
         title = tool_call.get("title") or (known["title"] if known else "a tool call")
+        if not self._turn_running:  # nobody is there to approve it: no buttons
+            self._client.cancel_permission(request_id)
+            self._add("info", "The agent asked permission outside a turn; it was cancelled: %s" % title)
+            return
         options = [o for o in params["options"] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
         self.permissions[request_id] = {"title": str(title), "options": options}
         self._view.permissions_changed()
+
+    def on_permission_cancelled(self, request_id):
+        if self.permissions.pop(request_id, None) is not None:
+            self._view.permissions_changed()
 
     def on_prompt_finished(self, stop_reason):
         if not self._turn_running:
@@ -347,6 +357,8 @@ class ChatController(AcpListener):
         """Every way a turn ends comes here, so turns.end() pairs every turns.begin()."""
         self._turn_running = False
         self._finished_turn = True
+        if self._client is not None:  # requests left unanswered: the agent must not wait for a click
+            self._client.cancel_permissions()
         self._clear_permissions()
         self._turns.end()
         self._view.state_changed()
