@@ -28,11 +28,52 @@ S3. **Constraints:**
 
 S4. **Next step chosen by the user:** "Mockup primero (Recomendado)": "Una maqueta visual del panel para ajustar el diseño antes de codificar."
 
+S5. **Chosen direction:** "02 Burbujas", `design/chat-panel/02-chat-bubbles.html` (L3). The artboard is the visual spec for layout, hierarchy and states, not its colors; see S7. Map it to Qt widgets; do not copy its HTML.
+
+S6. **Theme, verbatim:** "REcuerda que debe funcionar con los cambios de tema de freecad".
+- Every color comes from the widget's current `QPalette` roles: Window, Base, AlternateBase, Text, WindowText, Button, ButtonText, Highlight, HighlightedText, Mid, PlaceholderText, or blends of them.
+- No hard-coded hex colors, except the semantic error, warning and success tints, which must stay readable on both light and dark palettes. Pick them by the palette's lightness.
+- Each widget rebuilds its stylesheet on `QEvent.PaletteChange` and `QEvent.StyleChange`, so a FreeCAD theme switch (Preferences > General > Theme) repaints the panel without a restart.
+- The mockup's dark navy is only one instance of a dark palette.
+
+S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It lets T1, T2 and T3 run in parallel.
+
+- **Transcript entries** in `controller.transcript`:
+  - Existing keys stay.
+  - `user` entries gain `attachments` (a list of `{name, mimeType, data}`; `data` is base64 for images and None for PDFs) and `selection` (a str summary such as "Pad001 · Face6", "" when nothing is selected).
+  - `agent` text is Markdown.
+  - `tool` entries gain `toolKind` (the ACP `kind` or None) and `command`. `command` is `rawInput["command"]` when the tool is `mcp__maxfcagent__call_command` (its MCP argument is `command`, for example "partdesign.pad"), else None.
+  - `info` and `error` entries are unchanged.
+- **Controller additions:**
+  - `busy_since`: a `time.monotonic()` value while a turn runs, else None.
+  - `config_options`: the agent's list, kept from the `session/new` result, `session/set_config_option` responses and `config_option_update` notifications.
+  - `config_option(category)` returns the first option with that category, or None. Grouped select options are flattened, preserving order.
+  - `set_config(config_id, value)`.
+  - `selection_summary()`.
+  - `replace_image(index, name, png)`: same checks as `add_image`, same position.
+  - `providers`, `provider` and `set_provider(provider_id)`.
+  - A new view method `config_changed()`.
+- **Providers** (`chat/providers.py`):
+  - `claude` runs `claude-agent-acp` (current fallback chain); `codex` runs `codex-acp`; `custom` runs the `AgentCommand` preference, offered only when that preference is non-empty.
+  - Only providers whose command resolves are offered.
+  - The last choice is stored in the `Provider` string in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`. Default: `custom` if set, else the first available provider.
+  - Changing the provider ends the session and starts a new chat (S3).
+  - Gemini is left out: it is not installed here, so its ACP command cannot be verified (L4).
+- **Model and effort:**
+  - The model selector is `config_option("model")` and the effort selector `config_option("thought_level")`. They are hidden when the agent does not offer them.
+  - Values the user picked are remembered per provider for the dock's lifetime and re-applied after New chat when they are still offered.
+- **UI strings:** English, consistent with the existing buttons. "Deshacer turno" stays as it is.
+
 ## Tasks
 
 | Task | Specs | Route | Allowed edit surfaces | Commit |
 |---|---|---|---|---|
-| T0 | S1-S4 | Writer: mockup directions | `design/chat-panel/**` | |
+| T0 | S1-S4 | Writer: mockup directions | `design/chat-panel/**` | 6dacbe5 |
+| T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | |
+| T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `freecad/maxfcagent/chat/theme.py`, `tests/host/test_composer.py`, `tests/host/test_theme.py` | |
+| T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | |
+| T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | |
+| T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | |
 
 ## Log
 
@@ -60,3 +101,14 @@ Probed locally (raw `initialize` + `session/new`, no MCP servers):
 - `claude-agent-acp`: `model` (category model; default, opus, claude-fable-5-2, sonnet, haiku, fable, claude-opus-5…), `effort` (category thought_level; default, low, medium, high, xhigh, max), plus `mode`, `fast`, `ultracode`, `agent`.
 - `codex-acp`: `model` (gpt-6-luna, gpt-5.6-luna) and `reasoning_effort` (category thought_level; low…max), plus `mode` and `collaboration_mode`.
 So the model selector uses the option with category `model`, and the effort selector the one with category `thought_level`, matched by category, not by id. `gemini` is not installed here.
+
+L5: The user clicked "Implement" on the canvas for `02-chat-bubbles.html` (handoff in progress). The explorer mapped the seams:
+- the view interface has 4 methods;
+- `rawInput` is dropped in `_tool_call`;
+- `session/new` keeps only `sessionId`;
+- dock tests use widget names in `tests/host/test_chat_dock.py`.
+Tasks T1-T5 above; S7 is the contract between them.
+
+L6: The user said mid-planning: "REcuerda que debe funcionar con los cambios de tema de freecad". This became S6.
+- **Shared theme module:** T2 owns `chat/theme.py`. It holds the palette helpers (blend, lightness, semantic tints) and a function that builds a QSS from a `QPalette`. T3 and T4 import it.
+- **T3 independence:** T3 defines nothing of its own about color. It imports `theme.stylesheet_for(palette, part)`, or, until that exists, its own palette-derived QSS that T4 later moves onto `theme.py`.
