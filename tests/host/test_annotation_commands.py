@@ -25,9 +25,13 @@ class FakeObject:
         self.properties = {}
         self.ViewObject = types.SimpleNamespace(Proxy=None)
 
-    def addProperty(self, type_id, name, group="", doc=""):
+    def addProperty(self, type_id, name, group="", doc="", attr=0, read_only=False, hidden=False):
         self.properties[name] = type_id
         setattr(self, name, None)
+
+    @property
+    def PropertiesList(self):
+        return list(self.properties)
 
 
 class FakeDoc:
@@ -104,9 +108,15 @@ class GuiStubTestCase(unittest.TestCase):
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        package = importlib.import_module("freecad.maxfcagent")
         for name in MODULES:
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
+            attribute = name.rsplit(".", 1)[1]  # importing a submodule binds it on the package; put back the old one
+            if hasattr(package, attribute):
+                self.addCleanup(setattr, package, attribute, getattr(package, attribute))
+            else:
+                self.addCleanup(lambda attribute=attribute: package.__dict__.pop(attribute, None))
         # annotations first: commands' ``from . import annotations`` reuses the package attribute this import sets
         self.annotations = importlib.import_module("freecad.maxfcagent.annotations")
         self.commands = importlib.import_module("freecad.maxfcagent.commands")
@@ -179,11 +189,13 @@ class AddNoteTest(GuiStubTestCase):
         self.assertEqual(self.commands.NOTE_COMMAND, "MaxFCAgent_AddNote")
         workbench = self.workbenches[0]
         workbench.Initialize()
-        self.assertEqual(workbench.menus, [("MaxFCAgent", self.commands.COMMANDS + ["MaxFCAgent_AddNote"])])
+        self.assertEqual(workbench.menus, [("MaxFCAgent", self.commands.COMMANDS)])
+        self.assertIn("MaxFCAgent_AddNote", self.commands.COMMANDS)
 
-    def test_gui_bridge_commands_are_unchanged(self):
+    def test_register_adds_every_command(self):
         self.commands.register()
         self.assertEqual(sorted(self.added), sorted(self.commands.COMMANDS))
+        self.assertIsInstance(self.added["MaxFCAgent_AddNote"], self.commands.AddNote)
 
 
 class NoteViewProviderTest(GuiStubTestCase):
@@ -199,6 +211,31 @@ class NoteViewProviderTest(GuiStubTestCase):
         self.app.GuiUp = False
         note = self.annotations.make_note(FakeDoc("Doc"), "nota")
         self.assertIsNone(note.ViewObject.Proxy)
+
+    def test_restoring_a_proxy_less_note_with_the_gui_up_gives_back_its_view_provider(self):
+        note = self.annotations.make_note(FakeDoc("Doc"), "nota")
+        note.Proxy, note.ViewObject.Proxy = None, None  # reopened from a file re-saved without the addon
+        self.assertTrue(self.annotations.is_note(note))
+        self.annotations.restore(note)
+        self.assertIsInstance(note.Proxy, self.annotations.Note)
+        self.assertIsInstance(note.ViewObject.Proxy, self.annotations.ViewProviderNote)
+
+
+class PackageIsolationTest(unittest.TestCase):
+    def test_stubbed_imports_leave_the_package_attributes_as_they_were(self):
+        package = importlib.import_module("freecad.maxfcagent")
+        missing = object()
+
+        def attributes():
+            return {name: getattr(package, name.rsplit(".", 1)[1], missing) for name in MODULES}
+
+        before = attributes()
+        result = unittest.TestResult()
+        AddNoteTest("test_add_note_without_selection_has_no_anchor").run(result)
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        after = attributes()
+        for name in MODULES:
+            self.assertIs(after[name], before[name], name)
 
 
 if __name__ == "__main__":

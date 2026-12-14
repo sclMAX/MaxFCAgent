@@ -6,8 +6,8 @@ import FreeCADGui as Gui
 
 from . import annotations, gui_bridge  # annotations: imported at GUI start-up, so FreeCAD restores note proxies
 
-COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"]
 NOTE_COMMAND = "MaxFCAgent_AddNote"
+COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", NOTE_COMMAND]
 
 
 class OpenChat:
@@ -109,3 +109,4 @@ def register():
     Gui.addCommand("MaxFCAgent_OpenChat", OpenChat())
     Gui.addCommand("MaxFCAgent_StartBridge", StartBridge())
     Gui.addCommand("MaxFCAgent_StopBridge", StopBridge())
+    Gui.addCommand(NOTE_COMMAND, AddNote())

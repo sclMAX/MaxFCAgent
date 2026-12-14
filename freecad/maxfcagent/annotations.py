@@ -4,12 +4,15 @@
 FCStd files store this module path and the class names ``Note`` and ``ViewProviderNote``, so other people's files
 depend on them: never rename or move them. Both proxies are stateless and store JSON ``null``, never pickled data.
 FreeCAD 26.3 restores a proxy only from a module already imported or from an installed addon. Without the addon, a
-note opens as a plain App::FeaturePython with its properties and no proxy.
+note opens as a plain App::FeaturePython with its properties and no proxy, and re-saving it there drops the module
+and class for good. So every note also carries ``MARKER``, a hidden read-only property that does not depend on the
+proxy: a proxy-less App::FeaturePython with it is still a note, and ``restore`` gives it its proxy back.
 """
 
 import FreeCAD as App
 
 AUTHORS = ["user", "agent"]
+MARKER = "MaxFCAgentNote"
 
 _PROPERTIES = (
     ("App::PropertyString", "Text", "The note's text."),
@@ -73,7 +76,26 @@ class ViewProviderNote:
 
 
 def is_note(obj):
-    return isinstance(getattr(obj, "Proxy", None), Note)
+    """An object with the Note proxy, or a proxy-less App::FeaturePython with the marker; a look-alike never is."""
+    proxy = getattr(obj, "Proxy", None)
+    if isinstance(proxy, Note):
+        return True
+    return proxy is None and getattr(obj, "TypeId", None) == "App::FeaturePython" and MARKER in obj.PropertiesList
+
+
+def _mark(obj):
+    obj.addProperty("App::PropertyString", MARKER, "MaxFCAgent", "Marks a MaxFCAgent note.", 0, True, True)
+
+
+def restore(note):
+    """Give a note its marker and proxies back: a note from before the marker gains it, and a note re-saved without
+    the addon gets its Note proxy (and its view provider, with the GUI up), so the next save names this module."""
+    if MARKER not in note.PropertiesList:
+        _mark(note)
+    if not isinstance(note.Proxy, Note):
+        Note(note)
+    if App.GuiUp and note.ViewObject is not None and not isinstance(note.ViewObject.Proxy, ViewProviderNote):
+        ViewProviderNote(note.ViewObject)
 
 
 def make_note(doc, text, anchor=None, subs=(), author="user"):
@@ -94,6 +116,7 @@ def make_note(doc, text, anchor=None, subs=(), author="user"):
     Note(obj)
     for type_id, name, tooltip in _PROPERTIES:
         obj.addProperty(type_id, name, "Note", tooltip)
+    _mark(obj)
     obj.Author = AUTHORS
     obj.Author = author
     obj.Text = text

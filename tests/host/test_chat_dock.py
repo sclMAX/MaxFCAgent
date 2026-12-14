@@ -893,10 +893,11 @@ class ChatDockTest(unittest.TestCase):
         commands = importlib.import_module("freecad.maxfcagent.commands")
         commands.register()
         self.assertEqual(sorted(added), sorted(commands.COMMANDS))
-        self.assertEqual(commands.COMMANDS,
-                         ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"])
+        self.assertEqual(commands.COMMANDS, ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge",
+                                             "MaxFCAgent_StopBridge", "MaxFCAgent_AddNote"])
         self.assertIsInstance(added["MaxFCAgent_StartBridge"], commands.StartBridge)
         self.assertIsInstance(added["MaxFCAgent_StopBridge"], commands.StopBridge)
+        self.assertIsInstance(added["MaxFCAgent_AddNote"], commands.AddNote)
         added["MaxFCAgent_OpenChat"].Activated()
         self.assertEqual(len(QProcess.instances), 1, "the chat opened and started one agent")
         self.assertEqual(self.bridge_starts, 1)
@@ -955,10 +956,11 @@ class GlobalToolbarTest(unittest.TestCase):
     def test_new_profile_gets_the_toolbar_with_every_command(self):
         group = self.load()
         self.assertEqual(group.strings, {"Name": "MaxFCAgent", "MaxFCAgent_OpenChat": "FreeCAD",
-                                         "MaxFCAgent_StartBridge": "FreeCAD", "MaxFCAgent_StopBridge": "FreeCAD"})
+                                         "MaxFCAgent_StartBridge": "FreeCAD", "MaxFCAgent_StopBridge": "FreeCAD",
+                                         "MaxFCAgent_AddNote": "FreeCAD"})
         self.assertEqual(group.bools, {"Active": True})
 
-    def test_existing_toolbar_gains_the_chat_command_and_nothing_else_changes(self):
+    def test_existing_toolbar_gains_the_chat_and_note_commands_and_nothing_else_changes(self):
         old = self.toolbars().GetGroup("MaxFCAgent")  # an install from before the chat, then customized
         old.strings = {"Name": "MaxFCAgent", "Std_New": "Std", "MaxFCAgent_StartBridge": "FreeCAD"}
         old.bools = {"Active": False}
@@ -967,19 +969,29 @@ class GlobalToolbarTest(unittest.TestCase):
         group = self.load()
         self.assertEqual(list(group.strings.items()), [
             ("Name", "MaxFCAgent"), ("Std_New", "Std"), ("MaxFCAgent_StartBridge", "FreeCAD"),
-            ("MaxFCAgent_OpenChat", "FreeCAD")])
+            ("MaxFCAgent_OpenChat", "FreeCAD"), ("MaxFCAgent_AddNote", "FreeCAD")])
         self.assertEqual(group.bools, {"Active": False})
         self.assertEqual((other.strings, other.bools), ({"Name": "Mine", "Std_Open": "Std"}, {}))
         self.assertEqual(self.toolbars().GetGroups(), ["MaxFCAgent", "Custom_1"])
 
-    def test_toolbar_that_has_the_chat_command_is_left_alone(self):
+    def test_toolbar_that_has_the_chat_command_gains_only_the_note_command(self):
         old = self.toolbars().GetGroup("MaxFCAgent")
         old.strings = {"Name": "MaxFCAgent", "MaxFCAgent_StopBridge": "FreeCAD", "MaxFCAgent_OpenChat": "Mine"}
         old.bools = {"Active": True}
         group = self.load()
         self.assertEqual(list(group.strings.items()), [
-            ("Name", "MaxFCAgent"), ("MaxFCAgent_StopBridge", "FreeCAD"), ("MaxFCAgent_OpenChat", "Mine")])
+            ("Name", "MaxFCAgent"), ("MaxFCAgent_StopBridge", "FreeCAD"), ("MaxFCAgent_OpenChat", "Mine"),
+            ("MaxFCAgent_AddNote", "FreeCAD")])
         self.assertEqual(group.bools, {"Active": True})
+
+    def test_toolbar_that_has_the_chat_and_note_commands_is_left_alone(self):
+        old = self.toolbars().GetGroup("MaxFCAgent")
+        old.strings = {"Name": "MaxFCAgent", "MaxFCAgent_AddNote": "Mine", "MaxFCAgent_OpenChat": "Mine"}
+        old.bools = {"Active": False}
+        group = self.load()
+        self.assertEqual(list(group.strings.items()), [
+            ("Name", "MaxFCAgent"), ("MaxFCAgent_AddNote", "Mine"), ("MaxFCAgent_OpenChat", "Mine")])
+        self.assertEqual(group.bools, {"Active": False})
 
 
 if __name__ == "__main__":

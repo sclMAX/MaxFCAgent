@@ -10,17 +10,23 @@ NOTE_PARAM = {"type": "string", "description": "Note name or label, from annotat
 
 
 def _position(obj, subs):
-    """Global center of the first sub-element (a vertex's point), or of the object's bounding box; None if unknown."""
+    """``(position, missing)``: the global center of the first sub-element (a vertex's point), or of the object's
+    bounding box, None if unknown (no shape, or one without elements); ``missing`` when a sub-element no longer
+    exists, e.g. after a remodel, and then position is None."""
     shape = _global_shape(obj)
-    if shape is None:
-        return None
     if not subs:
-        return fmt.vec(shape.BoundBox.Center)
-    try:
-        element = shape.getElement(subs[0])
-    except Exception:  # the element no longer exists, e.g. after a remodel
-        return None
-    return fmt.vec(element.Point if subs[0].startswith("Vertex") else element.CenterOfMass)
+        if shape is None or not shape.BoundBox.isValid():
+            return None, False
+        return fmt.vec(shape.BoundBox.Center), False
+    if shape is None:
+        return None, True
+    elements = []
+    for sub in subs:
+        try:
+            elements.append(shape.getElement(sub))
+        except Exception:  # the element no longer exists
+            return None, True
+    return fmt.vec(elements[0].Point if subs[0].startswith("Vertex") else elements[0].CenterOfMass), False
 
 
 def note_info(note):
@@ -29,8 +35,10 @@ def note_info(note):
         obj, subs = note.Anchor
         subs = [s for s in subs if s]
         anchor = {"object": obj.Name, "label": obj.Label, "subs": subs}
-        position = _position(obj, subs)
-        if position is not None:
+        position, missing = _position(obj, subs)
+        if missing:
+            anchor["missing"] = True
+        elif position is not None:
             anchor["position"] = position
     return {
         "name": note.Name,
@@ -54,6 +62,13 @@ def _find_note(doc, ref):
     return note
 
 
+def _restore_notes(doc):
+    """Inside a mutating call's transaction: give every note its marker and proxy back (annotations.restore)."""
+    for obj in doc.Objects:
+        if annotations.is_note(obj):
+            annotations.restore(obj)
+
+
 def list_notes(params):
     doc = refs.find_document(params.get("document"))
     return {"document": doc.Name, "notes": [note_info(o) for o in doc.Objects if annotations.is_note(o)]}
@@ -74,11 +89,14 @@ def create(params):
     except ValueError as exc:
         field = str(exc).split(":", 1)[0]
         raise ToolError(INVALID_PARAMS, "params.%s" % exc, {"path": "params.%s" % field}) from exc
+    _restore_notes(doc)
     return note_info(note)
 
 
 def resolve(params):
-    note = _find_note(refs.find_document(params.get("document")), params["note"])
+    doc = refs.find_document(params.get("document"))
+    note = _find_note(doc, params["note"])
+    _restore_notes(doc)
     note.Resolved = params.get("resolved", True)
     return note_info(note)
 
@@ -86,6 +104,7 @@ def resolve(params):
 def delete(params):
     doc = refs.find_document(params.get("document"))
     name = _find_note(doc, params["note"]).Name
+    _restore_notes(doc)
     doc.removeObject(name)
     return {"deleted": name}
 
@@ -96,7 +115,8 @@ def register(registry):
         "List the notes in the document: notes the user or the agent left on objects or faces, saved in the "
         "FCStd. Each has name, label, text, author (user or agent), resolved, and anchor: null or {object, "
         "label, subs, position}, where position is the global center of the first sub-element (or of the "
-        "object's bounding box). Read the notes when you start working on a document.",
+        "object's bounding box), omitted when unknown. An anchor whose sub-element no longer exists (the model "
+        "changed) has missing: true and no position. Read the notes when you start working on a document.",
         {"type": "object", "additionalProperties": False, "properties": {"document": DOCUMENT_PARAM}},
         list_notes,
     )
