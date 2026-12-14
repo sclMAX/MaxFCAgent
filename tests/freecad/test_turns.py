@@ -159,6 +159,16 @@ class TurnTest(DocTestCase):
         message = self.assertRefused("was closed")
         self.assertIn(created, message)
 
+    def test_refuses_when_a_document_of_the_turn_was_closed_during_the_turn(self):
+        turns.begin()
+        self.body()
+        created = self.call("document.create", {"name": "ClosedDuring"})["document"]
+        self.body(created)
+        App.closeDocument(created)
+        turns.end()
+        message = self.assertRefused("was closed")
+        self.assertIn(created, message)
+
     def test_refuses_while_a_turn_runs_and_without_a_finished_turn(self):
         before = self.state()
         turns.begin()
@@ -218,6 +228,28 @@ class TurnTest(DocTestCase):
         self.body()
         turns.end()
         self.assertRefused("made before the turn")
+
+    def test_refuses_when_the_agent_undid_a_pending_user_transaction(self):
+        self.body()
+        self.doc.openTransaction("UserEdit")
+        self.doc.addObject("Part::Box", "UserBox")  # uncommitted, before the turn
+        turns.begin()
+        self.call("document.undo", {})
+        self.body()
+        turns.end()
+        self.assertRefused("made before the turn")
+
+    def test_pending_user_transaction_committed_by_the_agent_is_not_the_turns(self):
+        self.body()
+        self.doc.openTransaction("UserEdit")
+        self.doc.addObject("Part::Box", "UserBox")  # uncommitted, before the turn
+        objects_before = self.state()[0]
+        turns.begin()
+        self.body()  # FreeCAD commits the user's transaction before opening the agent's
+        self.assertEqual(turns.end(), {self.doc_name: 1})
+        self.assertEqual(turns.undo_turn(), {self.doc_name: 1})
+        self.assertEqual(self.state()[0], objects_before)
+        self.assertIsNotNone(self.doc.getObject("UserBox"))
 
     def test_refuses_a_turn_longer_than_the_undo_stack(self):
         body = self.body()

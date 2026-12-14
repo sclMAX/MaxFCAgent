@@ -55,7 +55,10 @@ def end():
     for name in sorted(set(turn.steps) | turn.undid_earlier):
         doc = docs.get(name)
         steps = turn.steps.get(name, [])
-        if doc is None or not (steps or name in turn.undid_earlier):
+        if not (steps or name in turn.undid_earlier):
+            continue
+        if doc is None:  # closed during the turn: undo_turn() refuses it
+            _last[name] = {"steps": list(steps)}
             continue
         _last[name] = {
             "steps": list(steps),
@@ -133,8 +136,10 @@ def _opened(doc, title):
 
 def _committed(doc):
     turn = _agent_turn()
-    if turn is not None:
-        turn.steps.setdefault(doc.Name, []).append(turn.opening.pop(doc.Name, ""))
+    # A commit the registry did not open is someone else's pending transaction, which FreeCAD
+    # commits before the agent's transaction opens or before an undo: it is not the turn's step.
+    if turn is not None and doc.Name in turn.opening:
+        turn.steps.setdefault(doc.Name, []).append(turn.opening.pop(doc.Name))
 
 
 def _undone(doc):
