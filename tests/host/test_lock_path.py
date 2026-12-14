@@ -93,8 +93,15 @@ class FreecadcmdLockedTest(FakeFlockTest):
 
     def test_server_lock_wait_ceiling_is_the_wrappers_lock_wait(self):
         # S5: the MCP server's LOCK_WAIT_TIMEOUT and this wrapper's flock -w must not drift apart.
+        # Both branches: the server always launches through the lock-state branch.
         server = load("maxfcagent_mcp.py", os.path.join(REPO, "mcp"))
         self.assertEqual(float(self.run_locked()[1]), server.LOCK_WAIT_TIMEOUT)
+        os.remove(self.flock_log)
+        proc = self.run_with_state(os.path.join(self.tmp, "lock-state"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        flock = self.flock_calls()[0]
+        self.assertEqual(flock[0], "-w")
+        self.assertEqual(float(flock[1]), server.LOCK_WAIT_TIMEOUT)
 
     def test_this_users_lock_stays_in_run_user_1000(self):
         self.assertEqual(self.run_locked(XDG_RUNTIME_DIR="/run/user/1000"),
