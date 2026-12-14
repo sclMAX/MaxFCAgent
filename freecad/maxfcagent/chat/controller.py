@@ -45,12 +45,21 @@ def read_agent_preference():
     return App.ParamGet(PREF_GROUP).GetString(PREF_AGENT_COMMAND, "")
 
 
+def _split(command):
+    """``command`` as argv. On Windows backslashes are path separators, not escapes, so a path such as
+    ``"C:\\Program Files\\agent.exe"`` survives; only quotes around a whole argument are removed."""
+    if os.name != "nt":
+        return shlex.split(command)
+    return [arg[1:-1] if len(arg) > 1 and arg[0] == arg[-1] and arg[0] in "\"'" else arg
+            for arg in shlex.split(command, posix=False)]
+
+
 def resolve_command(preference, which=shutil.which):
     """The agent's argv with an absolute program: the ``preference`` command, else the Claude adapter."""
     where = "%s/%s" % (PREF_GROUP, PREF_AGENT_COMMAND)
     if preference.strip():
         try:
-            argv = shlex.split(preference)
+            argv = _split(preference)
         except ValueError as exc:
             raise ChatError("Cannot parse the agent command preference %s: %s" % (where, exc)) from None
         program = which(argv[0])
@@ -298,8 +307,8 @@ class ChatController(AcpListener):
         known = self._tools.get(tool_call.get("toolCallId"))
         title = tool_call.get("title") or (known["title"] if known else "a tool call")
         if not self._turn_running:  # nobody is there to approve it: no buttons
-            self._client.cancel_permission(request_id)
-            self._add("info", "The agent asked permission outside a turn; it was cancelled: %s" % title)
+            if self._client.cancel_permission(request_id):  # else the failed write is reported as an error
+                self._add("info", "The agent asked permission outside a turn; it was cancelled: %s" % title)
             return
         options = [o for o in params["options"] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
         self.permissions[request_id] = {"title": str(title), "options": options}
@@ -366,6 +375,8 @@ class ChatController(AcpListener):
     def _drop_process(self):
         """Forget the current process (its late callbacks are ignored) and terminate it."""
         self._generation += 1
+        if self._client is not None:  # before the process goes: the agent must not wait for a click
+            self._client.cancel_permissions()
         transport, self._transport, self._client = self._transport, None, None
         if self._turn_running:
             self._end_turn()

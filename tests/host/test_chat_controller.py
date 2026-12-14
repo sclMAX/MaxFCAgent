@@ -13,9 +13,11 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 FAKE_AGENT = os.path.join(HERE, "fake_acp_agent.py")
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from chat_test_support import FakeTurns  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
 
@@ -29,38 +31,6 @@ OPTIONS = [
 ]
 
 
-class FakeTurns:
-    """Stands in for freecad.maxfcagent.turns, with its begin/end pairing rule."""
-
-    class TurnError(Exception):
-        pass
-
-    def __init__(self):
-        self.calls = []
-        self.running = False
-        self.undo_result = {"Unnamed": 3}
-        self.undo_error = None
-
-    def begin(self):
-        if self.running:
-            raise self.TurnError("a turn is already running; end it first")
-        self.running = True
-        self.calls.append("begin")
-
-    def end(self):
-        if not self.running:
-            raise self.TurnError("no turn is running")
-        self.running = False
-        self.calls.append("end")
-        return {}
-
-    def undo_turn(self):
-        self.calls.append("undo")
-        if self.undo_error:
-            raise self.TurnError(self.undo_error)
-        return dict(self.undo_result)
-
-
 class FakeTransport:
     instances = []
 
@@ -69,6 +39,7 @@ class FakeTransport:
         self.started = None
         self.written = []
         self.terminated = 0
+        self.written_before_terminate = None  # what was written when terminate() was first called
         self.write_error = None
         FakeTransport.instances.append(self)
 
@@ -81,10 +52,12 @@ class FakeTransport:
         self.written.append(data)
 
     def terminate(self):
+        if self.written_before_terminate is None:
+            self.written_before_terminate = list(self.written)
         self.terminated += 1
 
-    def messages(self):
-        return [json.loads(chunk.decode("utf-8")) for chunk in self.written]
+    def messages(self, written=None):
+        return [json.loads(chunk.decode("utf-8")) for chunk in (self.written if written is None else written)]
 
     def last(self):
         return self.messages()[-1]
@@ -419,6 +392,15 @@ class PermissionTests(Base):
         self.assertEqual(self.ctl.permissions, {7: {"title": "Pad", "options": OPTIONS}})
         self.assertEqual(self.responses(t), [])
 
+    def test_request_outside_a_turn_whose_cancel_write_fails_shows_no_cancelled_note(self):
+        t = self.ready()
+        t.write_error = OSError("pipe closed")
+        self.permission(t, 7, title="Pad the sketch")
+        self.assertEqual(self.texts("info")[-1], "Session ready.", "no 'it was cancelled' note")
+        self.assertEqual(self.texts("error"), ["cannot write to the agent: pipe closed"])
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertEqual(self.turns.calls, [])
+
     def test_failed_write_of_a_choice_is_not_reported_as_chosen(self):
         t, _ = self.sent_prompt()
         self.permission(t, 7)
@@ -509,6 +491,34 @@ class PermissionSafetyProbes(Base):
                 self.assertEqual(self.texts("error"), ["session/prompt returned no stopReason"])
                 self.assertTrue(self.ctl.can_send)
                 self.assertFalse(self.ctl.can_stop)
+
+    def test_new_chat_or_close_during_a_turn_cancels_pending_requests_before_terminating(self):
+        for action in ("start", "close"):  # New chat; dock closed or FreeCAD quitting
+            with self.subTest(action):
+                self.setUp()
+                t, _ = self.sent_prompt()
+                self.permission(t, 7)
+                self.permission(t, 8)
+                getattr(self.ctl, action)()
+                self.assertEqual(t.terminated, 1)
+                answered = [m for m in t.messages(t.written_before_terminate) if "result" in m]
+                self.assertEqual(answered, [self.cancelled(7), self.cancelled(8)])
+                self.assertEqual(self.responses(t), answered, "nothing is written after terminate")
+                self.assertEqual(self.ctl.permissions, {})
+                self.assertEqual(self.turns.calls, ["begin", "end"])
+                for option in OPTIONS:
+                    self.assertFalse(self.ctl.choose_permission(7, option["optionId"]))
+                self.assertEqual(self.selected(*FakeTransport.instances), [])
+
+    def test_close_during_a_turn_with_a_failing_write_ends_the_turn_once(self):
+        t, _ = self.sent_prompt()
+        self.permission(t, 7)
+        t.write_error = OSError("pipe closed")
+        self.ctl.close()
+        self.assertEqual((t.terminated, self.turns.calls), (1, ["begin", "end"]))
+        self.assertEqual(self.ctl.permissions, {})
+        self.assertFalse(self.ctl.can_stop)
+        self.assertEqual(self.selected(t), [])
 
     def test_stop_with_a_failing_write_ends_the_turn_once(self):
         t, _ = self.sent_prompt()
@@ -615,6 +625,43 @@ class CommandTests(unittest.TestCase):
     def test_preference_command_is_split_and_resolved(self):
         argv = chat.resolve_command("my-agent --flag 'a b'", which=self.which({"my-agent": "/opt/bin/my-agent"}))
         self.assertEqual(argv, ["/opt/bin/my-agent", "--flag", "a b"])
+
+    def test_posix_preference_split_is_unchanged(self):
+        seen = []
+
+        def which(name):
+            seen.append(name)
+            return "/opt/bin/my-agent"
+
+        with mock.patch.object(chat.os, "name", "posix"):
+            argv = chat.resolve_command(r"""my\ agent --name 'a b' "c d" back\\slash 'it''s'""", which=which)
+        self.assertEqual(seen, ["my agent"])
+        self.assertEqual(argv, ["/opt/bin/my-agent", "--name", "a b", "c d", "back\\slash", "its"])
+
+    def test_windows_preference_keeps_backslash_paths_and_strips_surrounding_quotes(self):
+        cases = {
+            r'"C:\Program Files\Agent\agent.exe" --config C:\Users\u\cfg.json "a b" ' + "'x'":
+                (r"C:\Program Files\Agent\agent.exe", ["--config", r"C:\Users\u\cfg.json", "a b", "x"]),
+            r"C:\nodejs\npx.cmd -y @agentclientprotocol/claude-agent-acp":
+                (r"C:\nodejs\npx.cmd", ["-y", "@agentclientprotocol/claude-agent-acp"]),
+        }
+        for preference, (program, args) in cases.items():
+            with self.subTest(preference):
+                seen = []
+
+                def which(name):
+                    seen.append(name)
+                    return "/opt/agent"  # an absolute path on the host running the test
+
+                with mock.patch.object(chat.os, "name", "nt"):
+                    argv = chat.resolve_command(preference, which=which)
+                self.assertEqual(seen, [program])
+                self.assertEqual(argv, ["/opt/agent", *args])
+
+    def test_windows_unparsable_preference(self):
+        with mock.patch.object(chat.os, "name", "nt"), self.assertRaises(ChatError) as cm:
+            chat.resolve_command(r'"C:\Program Files\agent.exe', which=self.which({}))
+        self.assertIn("Cannot parse the agent command preference", str(cm.exception))
 
     def test_preference_command_not_found(self):
         with self.assertRaises(ChatError) as cm:

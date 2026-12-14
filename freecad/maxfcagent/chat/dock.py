@@ -30,6 +30,7 @@ class QProcessTransport:
     def __init__(self, on_stdout, on_stderr, on_exit):
         self._on_stdout, self._on_stderr, self._on_exit = on_stdout, on_stderr, on_exit
         self._program = None
+        self._terminated = False
         self._delivering = 0  # > 0 while a callback runs from one of the QProcess's own signals
         proc = self._proc = QtCore.QProcess()
         proc.readyReadStandardOutput.connect(self._read_stdout)
@@ -47,11 +48,15 @@ class QProcessTransport:
 
     def write(self, data):
         if self._proc.write(data) < 0:
-            raise OSError("cannot write to the agent: %s" % self._proc.errorString())
+            raise OSError(self._proc.errorString())  # the client reports it as "cannot write to the agent"
 
     def terminate(self):
         """Stop the agent; this transport is then retired. From inside one of the QProcess's own signals
-        the blocking wait is left to the next event-loop pass instead of re-entering the process."""
+        the blocking wait is left to the next event-loop pass instead of re-entering the process. A second call
+        does nothing: the QProcess is released once."""
+        if self._terminated:
+            return
+        self._terminated = True
         _retired.add(self)
         proc = self._proc
         if proc.state() != QtCore.QProcess.ProcessState.NotRunning:
