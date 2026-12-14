@@ -73,7 +73,7 @@ S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It 
 | T1 | S1, S3, S7 | Writer, parallel with T2 and T3: Qt-free core (ACP config options, providers, transcript data, selection summary, replace_image) | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `freecad/maxfcagent/chat/providers.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_providers.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py` | 8b9407b |
 | T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | f215786 |
 | T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | a305d58 |
-| T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | |
+| T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | 9ec5d24 |
 | T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | |
 
 ## Log
@@ -165,3 +165,23 @@ L10: T3 is done (`a305d58`).
 - **For T5:** check the Markdown link colour (the palette's Link role) and the real fonts. Tool groups start collapsed.
 
 L11: The first T4 writer stopped on the provider's five-hour quota (reset at 20:30). It left only an untracked `tests/host/test_topbar.py`. After the user said "continua" past the reset, T4 was relaunched once, with that file as its starting evidence.
+
+L12: T4 is done (`9ec5d24`).
+- **TopBar:** `TopBar(on_provider, on_config, on_new_chat, on_undo)` in `chat/topbar.py`. It refills the selectors with signals blocked, so showing controller state never calls `set_config`.
+- **Dock layout:** TopBar, then Transcript (which takes the stretch), then Composer.
+- **Dock wiring:**
+  - every view method, including `config_changed` (fixes the L8 risk), and `providers=` the providers module;
+  - Esc stops a turn from anywhere in the dock;
+  - files dropped anywhere on the dock attach;
+  - the selection observer is added on open and removed on close;
+  - clicking a thumbnail opens Mark up, which replaces that image in place;
+  - Add note runs the FreeCAD command;
+  - if the agent refuses a pick, the selector shows the agent's value again.
+- **Docs:** `docs/chat.md` and `README.md` are updated.
+- **RED to GREEN:**
+  - topbar: ModuleNotFoundError, then 16 OK;
+  - new dock tests against HEAD's dock: 44 errors, then 64 OK.
+- **Results:** host suite 500 OK; FreeCAD suite 238 OK; real Qt check in FreeCAD, offscreen: 34 of 34. The parent reviewed the dark and light dock screenshots.
+- **Dock tests:** Composer and Transcript are recording fakes, because their real code needs real font and palette numbers; the real Qt check covers how they fit together.
+- **Parent cleanup:** removed `render_html`, used only by the old dock, with its test and the `html` import. Host suite 499 OK.
+- **For T5:** whether a child widget that handles Esc itself still lets Esc stop a turn.
