@@ -1,4 +1,7 @@
-"""S5-S7 chat dock (freecad/maxfcagent/chat/dock.py) with stubbed FreeCAD, FreeCADGui and PySide: no GUI."""
+"""S1-S7 chat dock (freecad/maxfcagent/chat/dock.py) with stubbed FreeCAD, FreeCADGui and PySide: no GUI.
+
+The real TopBar runs on the stubs; Composer, FileDropFilter and Transcript are recording fakes that expose the
+callbacks the dock passes them (their widgets have their own tests and a real-Qt check)."""
 
 import base64
 import gc
@@ -53,6 +56,12 @@ class Widget:
     def closeEvent(self, event):
         pass
 
+    def keyPressEvent(self, event):
+        Widget.unhandled_keys.append(event)
+
+
+Widget.unhandled_keys = []  # key events the dock passed on to QDockWidget
+
 
 class QPushButton(Widget):
     def __init__(self, *args, **kwargs):
@@ -60,8 +69,103 @@ class QPushButton(Widget):
         self.clicked = Signal()
 
 
+class QComboBox(Widget):
+    """Items, current index and visibility; currentIndexChanged is emitted as Qt does (also by clear and by the
+    first addItem) unless signals are blocked."""
+
+    SizeAdjustPolicy = mock.MagicMock(name="SizeAdjustPolicy")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.currentIndexChanged = Signal()
+        self.items, self.index, self.blocked, self.visible = [], -1, False, True
+
+    def blockSignals(self, blocked):
+        old, self.blocked = self.blocked, blocked
+        return old
+
+    def _select(self, index):
+        if index != self.index:
+            self.index = index
+            if not self.blocked:
+                self.currentIndexChanged.emit(index)
+
+    def clear(self):
+        self.items = []
+        self._select(-1)
+
+    def addItem(self, text, data=None):
+        self.items.append((text, data))
+        if self.index == -1:
+            self._select(0)
+
+    def setCurrentIndex(self, index):
+        self._select(index if 0 <= index < len(self.items) else -1)
+
+    def itemData(self, index):
+        return self.items[index][1]
+
+    def current(self):
+        return self.items[self.index][0] if self.index >= 0 else None
+
+    def show(self):
+        self.visible = True
+
+    def hide(self):
+        self.visible = False
+
+
 def widget_class(name):
     return type(name, (Widget,), {})
+
+
+class FakeComposer(Widget):
+    """Records the setters (mocks) and keeps the callbacks: on_send, on_stop, on_screenshot, ..."""
+
+    def __init__(self, **callbacks):
+        super().__init__()
+        self.__dict__.update(callbacks)
+
+
+class FakeTranscript(Widget):
+    def __init__(self, on_undo, on_permission, parent=None):
+        super().__init__()
+        self.on_undo, self.on_permission = on_undo, on_permission
+
+
+class FakeDropFilter:
+    def __init__(self, on_files, on_active, enabled=lambda: True, parent=None):
+        self.on_files, self.on_active, self.enabled = on_files, on_active, enabled
+        self.installed = []
+
+    def install(self, widget):
+        self.installed.append(widget)
+
+
+DARK_ROLES = {
+    "window": (37, 42, 58), "base": (28, 32, 48), "alternate_base": (44, 50, 68), "text": (220, 224, 232),
+    "window_text": (220, 224, 232), "button": (58, 74, 102), "button_text": (230, 234, 240),
+    "highlight": (48, 140, 198), "highlighted_text": (255, 255, 255), "mid": (70, 76, 94),
+    "placeholder_text": (120, 128, 146),
+}
+# What fake_which finds on PATH: the Claude and Codex adapters; absolute paths as they are.
+ADAPTERS = {"claude-agent-acp": "/opt/bin/claude-agent-acp", "codex-acp": "/opt/bin/codex-acp"}
+
+
+def fake_which(program):
+    return ADAPTERS.get(program, program if os.path.isabs(program) else None)
+
+
+CONFIG_OPTIONS = [
+    {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+     "options": [{"value": "default", "name": "Default"}]},
+    {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+     "options": [{"value": "default", "name": "Default"}, {"value": "opus", "name": "Opus"}]},
+    {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+     "options": [{"group": "fast", "name": "Fast", "options": [{"value": "low", "name": "Low"}]},
+                 {"group": "deep", "name": "Deep", "options": [{"value": "medium", "name": "Medium"},
+                                                             {"value": "high", "name": "High"}]}]},
+]
 
 
 class QFileDialog:
@@ -314,9 +418,17 @@ class QProcess:
         return [json.loads(chunk.decode("utf-8")) for chunk in self.written]
 
 
+def forget(name):
+    """Drop an imported module, and its attribute on its package: ``from . import x`` would reuse that."""
+    sys.modules.pop(name, None)
+    package, _, child = name.rpartition(".")
+    if package in sys.modules:
+        vars(sys.modules[package]).pop(child, None)
+
+
 class ChatDockTest(unittest.TestCase):
     def setUp(self):
-        Widget.instances, QProcess.instances, QTimer.pending = [], [], []
+        Widget.instances, Widget.unhandled_keys, QProcess.instances, QTimer.pending = [], [], [], []
         QFileDialog.picked, QFileDialog.calls = [], []
         QPainter.widget_ops = []
         self.about_to_quit = Signal()
@@ -324,38 +436,56 @@ class ChatDockTest(unittest.TestCase):
         self.qt = mock.MagicMock(name="Qt")
         qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=self.qt, QTimer=QTimer, QPointF=QPointF,
                                        QBuffer=QBuffer, QByteArray=QByteArray, QIODevice=mock.MagicMock(),
+                                       QEvent=mock.MagicMock(name="QEvent"),
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
         qtgui = types.SimpleNamespace(QImage=QImage, QPainter=QPainter, QPen=QPen, QColor=QColor)
-        qtwidgets = types.SimpleNamespace(QPushButton=QPushButton, QFileDialog=QFileDialog, QDialog=QDialog, **{
-            name: widget_class(name) for name in (
-                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QTextBrowser",
-                "QPlainTextEdit", "QLabel")})
+        qtwidgets = types.SimpleNamespace(
+            QPushButton=QPushButton, QComboBox=QComboBox, QFileDialog=QFileDialog, QDialog=QDialog,
+            QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
+                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel")})
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
-        params = types.SimpleNamespace(GetString=lambda key, default="": sys.executable + " fake-agent.py")
+        self.observers = []
+        self.saved_params = {}
+        self.run_command = mock.MagicMock(name="runCommand")
+        params = types.SimpleNamespace(GetString=lambda key, default="": sys.executable + " fake-agent.py",
+                                       SetString=lambda key, value: self.saved_params.update({key: value}))
+        self.freecad = types.SimpleNamespace(ParamGet=lambda path: params, ActiveDocument=None,
+                                             Console=mock.MagicMock())
         modules = {
-            "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: params, ActiveDocument=None,
-                                             Console=mock.MagicMock()),
+            "FreeCAD": self.freecad,
             "FreeCADGui": types.SimpleNamespace(
-                getMainWindow=lambda: self.main_window,
-                Selection=types.SimpleNamespace(getSelectionEx=lambda: list(self.selection))),
+                getMainWindow=lambda: self.main_window, runCommand=self.run_command,
+                Selection=types.SimpleNamespace(getSelectionEx=lambda: list(self.selection),
+                                                addObserver=self.observers.append,
+                                                removeObserver=self.observers.remove)),
             "PySide": types.SimpleNamespace(QtCore=qtcore, QtGui=qtgui, QtWidgets=qtwidgets),
             "PySide.QtCore": qtcore,
             "PySide.QtGui": qtgui,
             "PySide.QtWidgets": qtwidgets,
+            "freecad.maxfcagent.chat.composer": types.SimpleNamespace(Composer=FakeComposer,
+                                                                      FileDropFilter=FakeDropFilter),
+            "freecad.maxfcagent.chat.transcript": types.SimpleNamespace(Transcript=FakeTranscript),
         }
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
         for name in ("freecad.maxfcagent.chat.dock", "freecad.maxfcagent.chat.markup_editor",
+                     "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.commands",
                      "freecad.maxfcagent.gui_bridge", "freecad.maxfcagent.turns"):
-            sys.modules.pop(name, None)
-            self.addCleanup(sys.modules.pop, name, None)
+            forget(name)
+            self.addCleanup(forget, name)
         self.dock_module = importlib.import_module("freecad.maxfcagent.chat.dock")
         self.bridge_starts = 0
         self.turns = FakeTurns()
-        for target, value in ((self.dock_module.gui_bridge, ("start", self.start_bridge)),
-                              (self.dock_module, ("turns", self.turns))):
+        providers = self.dock_module.providers
+        for target, value in (
+                (self.dock_module.gui_bridge, ("start", self.start_bridge)),
+                (self.dock_module, ("turns", self.turns)),
+                (providers, ("available", lambda: providers.available_providers(
+                    sys.executable + " fake-agent.py", fake_which))),
+                (importlib.import_module("freecad.maxfcagent.chat.theme"),
+                 ("palette_roles", lambda palette: DARK_ROLES))):
             patch = mock.patch.object(target, *value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -368,12 +498,24 @@ class ChatDockTest(unittest.TestCase):
         dock = self.dock_module.open_chat()
         return dock, QProcess.instances[-1]
 
-    def ready(self, prompt_capabilities=None):
+    def ready(self, prompt_capabilities=None, config_options=None):
         dock, proc = self.open()
         agent = {} if prompt_capabilities is None else {"promptCapabilities": prompt_capabilities}
         proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
-        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        session = {"sessionId": "sess_1"}
+        if config_options is not None:
+            session["configOptions"] = config_options
+        proc.out({"id": proc.messages()[-1]["id"], "result": session})
         return dock, proc
+
+    def send(self, dock, text="hola"):
+        """Type ``text`` and press Enter: the composer's on_send."""
+        return dock.composer.on_send(text)
+
+    def shown(self, dock):
+        """The attachments the composer shows now: its last set_attachments call."""
+        calls = dock.composer.set_attachments.call_args_list
+        return calls[-1][0][0] if calls else []
 
     def test_open_chat_starts_bridge_and_agent_once(self):
         dock, proc = self.open()
@@ -388,6 +530,21 @@ class ChatDockTest(unittest.TestCase):
         self.assertIs(again, dock)
         self.assertEqual((len(QProcess.instances), self.bridge_starts), (1, 1))
         self.assertEqual(len(self.about_to_quit.slots), 1)
+
+    def test_top_bar_transcript_with_the_stretch_then_composer(self):
+        dock, proc = self.open()
+        layout = next(w for w in Widget.instances if type(w).__name__ == "QVBoxLayout"
+                      and w.args and w.args[0] is dock.setWidget.call_args[0][0])
+        self.assertEqual([c.args for c in layout.addWidget.call_args_list],
+                         [(dock.topbar,), (dock.transcript, 1), (dock.composer,)])
+        self.assertEqual((dock.topbar.new_button.args[0], dock.topbar.undo_button.args[0]),
+                         ("New chat", "Deshacer turno"))
+
+    def test_context_line_shows_the_document_and_the_session_folder(self):
+        self.freecad.ActiveDocument = types.SimpleNamespace(FileName="/home/max/placas/Placa.FCStd", Label="Placa")
+        dock, proc = self.open()
+        self.assertEqual(proc.cwd, "/home/max/placas")
+        dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
 
     def test_closing_the_dock_terminates_the_agent(self):
         dock, proc = self.ready()
@@ -406,14 +563,13 @@ class ChatDockTest(unittest.TestCase):
 
     def test_terminate_outside_a_signal_waits_then_deletes_on_the_next_event_loop_pass(self):
         def new_chat(dock):
-            dock.new_button.clicked.emit()
+            dock.topbar.new_button.clicked.emit()
 
         for name, action in (("new chat", new_chat), ("quit", lambda dock: self.about_to_quit.emit())):
             with self.subTest(name):
                 self.setUp()
                 dock, proc = self.ready()
-                dock.input.toPlainText.return_value = "hola"
-                dock.send_button.clicked.emit()
+                self.send(dock)
                 proc.out({"id": 9, "method": "session/request_permission", "params": {
                     "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "Pad"},
                     "options": [{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"}]}})
@@ -454,22 +610,51 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(proc.calls, ["start", "closeWriteChannel", "terminate", "waitForFinished",
                                       "deleteLater"])
 
+    def test_send_and_stop_follow_the_turn(self):
+        dock, proc = self.ready()
+        dock.composer.set_can_send.assert_called_with(True)
+        self.assertTrue(self.send(dock), "the composer clears its input")
+        self.assertEqual(proc.messages()[-1]["method"], "session/prompt")
+        dock.composer.set_busy.assert_called_with(True)
+        dock.composer.set_can_send.assert_called_with(False)
+        dock.transcript.set_busy_since.assert_called_with(dock.controller.busy_since)
+        self.assertIsNotNone(dock.controller.busy_since)
+        dock.composer.on_stop()
+        self.assertEqual(proc.messages()[-1]["method"], "session/cancel")
+        proc.out({"id": proc.messages()[-2]["id"], "result": {"stopReason": "cancelled"}})
+        dock.composer.set_busy.assert_called_with(False)
+        dock.transcript.set_busy_since.assert_called_with(None)
+        self.assertFalse(self.send(dock, "   "), "a blank message is not sent and stays in the input")
+
+    def test_escape_anywhere_in_the_dock_stops_a_running_turn(self):
+        dock, proc = self.ready()
+        escape = mock.MagicMock(name="event")
+        escape.key.return_value = self.qt.Key.Key_Escape
+        dock.keyPressEvent(escape)
+        self.assertEqual(Widget.unhandled_keys, [escape], "idle: Esc goes on to the dock as usual")
+        self.send(dock)
+        dock.keyPressEvent(escape)
+        self.assertEqual(proc.messages()[-1]["method"], "session/cancel")
+        escape.accept.assert_called_once_with()
+        self.assertEqual(Widget.unhandled_keys, [escape])
+        other = mock.MagicMock(name="other key")
+        dock.keyPressEvent(other)
+        self.assertEqual(Widget.unhandled_keys, [escape, other])
+
     def test_failed_write_is_reported_and_ends_the_turn(self):
         dock, proc = self.ready()
         proc.write = lambda data: -1
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors, ["cannot write to the agent: No such file or directory",
                                   "session/prompt failed: cannot write to the agent: No such file or directory"])
         self.assertEqual(self.turns.calls, ["begin", "end"])
         self.assertFalse(dock.controller.can_send)
-        dock.send_button.setEnabled.assert_called_with(False)
+        dock.composer.set_can_send.assert_called_with(False)
 
     def test_crash_exit_is_reported_and_ends_the_turn(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
         proc.running = False
         proc.finished.emit(11, QProcess.ExitStatus.CrashExit)
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
@@ -507,9 +692,8 @@ class ChatDockTest(unittest.TestCase):
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors, ["session/new failed: Authentication required (-32000)"])
         self.assertFalse(dock.controller.can_send)
-        dock.send_button.setEnabled.assert_called_with(False)
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        dock.composer.set_can_send.assert_called_with(False)
+        self.assertFalse(self.send(dock))
         self.assertEqual(self.turns.calls, [])
         self.assertEqual(proc.messages()[-1]["method"], "session/new", "no prompt was sent")
 
@@ -527,8 +711,7 @@ class ChatDockTest(unittest.TestCase):
 
     def test_exit_reports_code_and_stderr_and_ends_the_turn(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
         self.assertEqual(self.turns.calls, ["begin"])
         proc.stderr = b"fatal: not logged in\n"
         proc.readyReadStandardError.emit()
@@ -552,41 +735,34 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(QProcess.instances[-1].written, [], "nothing is sent to a process that did not start")
         self.assertFalse(dock.controller.can_send)
 
-    def test_permission_button_click_answers_that_option_only(self):
+    def test_permission_click_answers_that_option_only(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
+        options = [{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+                   {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]
         proc.out({"id": 9, "method": "session/request_permission", "params": {
-            "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "Pad"}, "options": [
-                {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-                {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"}]}})
-        buttons = {b.args[0]: b for b in Widget.instances if isinstance(b, QPushButton) and b.args}
+            "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "Pad"}, "options": options}})
+        dock.transcript.set_permissions.assert_called_with({9: {"title": "Pad", "options": options}})
         self.assertNotIn(9, [m.get("id") for m in proc.messages() if "result" in m], "no answer before a click")
-        buttons["Reject"].clicked.emit()
+        dock.transcript.on_permission(9, "reject-once")
         answers = [m for m in proc.messages() if "result" in m]
         self.assertEqual(answers, [{"jsonrpc": "2.0", "id": 9,
                                     "result": {"outcome": {"outcome": "selected", "optionId": "reject-once"}}}])
-        buttons["Allow once"].clicked.emit()  # a stale button of the answered request
+        dock.transcript.set_permissions.assert_called_with({})
+        dock.transcript.on_permission(9, "allow-once")  # a stale button of the answered request
         self.assertEqual(len([m for m in proc.messages() if "result" in m]), 1)
 
-    def permission_widgets(self, dock):
-        return {"labels": [w for w in dock._permission_widgets if type(w).__name__ == "QLabel"],
-                "buttons": [w for w in dock._permission_widgets if isinstance(w, QPushButton)]}
-
-    def test_permission_title_is_plain_text_and_option_ampersands_are_literal(self):
+    def test_permission_title_and_option_names_reach_the_transcript_verbatim(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
+        options = [{"optionId": "run", "name": "Save & &run", "kind": "allow_once"},
+                   {"optionId": "no&pe", "kind": "reject_once"}]
         proc.out({"id": 9, "method": "session/request_permission", "params": {
             "sessionId": "sess_1", "toolCall": {"toolCallId": "c1", "title": "<b>Read</b> notes<br><s>rm -rf ~</s>"},
-            "options": [{"optionId": "run", "name": "Save & &run", "kind": "allow_once"},
-                        {"optionId": "no&pe", "kind": "reject_once"}]}})
-        widgets = self.permission_widgets(dock)
-        [label] = widgets["labels"]
-        self.assertEqual(label.args[0], "The agent asks permission for: <b>Read</b> notes<br><s>rm -rf ~</s>")
-        label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
-        self.assertEqual([b.args[0] for b in widgets["buttons"]], ["Save && &&run", "no&&pe"])
-        widgets["buttons"][0].clicked.emit()
+            "options": options}})
+        dock.transcript.set_permissions.assert_called_with(
+            {9: {"title": "<b>Read</b> notes<br><s>rm -rf ~</s>", "options": options}})
+        dock.transcript.on_permission(9, "run")
         self.assertEqual([m for m in proc.messages() if "result" in m], [
             {"jsonrpc": "2.0", "id": 9, "result": {"outcome": {"outcome": "selected", "optionId": "run"}}}])
 
@@ -627,12 +803,18 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], errors,
                          "the late finished signal is ignored")
 
+    def drawn(self, dock):
+        """Record what each transcript redraw shows: (entries snapshot, can_undo)."""
+        drawn = []
+        dock.transcript.set_entries.side_effect = lambda entries, can_undo: drawn.append(
+            ([dict(e) for e in entries], can_undo))
+        return drawn
+
     def test_transcript_redraws_are_coalesced(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        self.send(dock)
         run_event_loop()
-        dock.view.setHtml.reset_mock()
+        drawn = self.drawn(dock)
 
         def chunk(text):
             proc.out({"method": "session/update", "params": {"sessionId": "sess_1", "update": {
@@ -640,33 +822,38 @@ class ChatDockTest(unittest.TestCase):
 
         for text in ("Hel", "lo", " there"):
             chunk(text)
-        dock.view.setHtml.assert_not_called()
+        self.assertEqual(drawn, [])
         self.assertEqual(len(QTimer.pending), 1, "one redraw is scheduled for the whole burst")
+        self.assertEqual(QTimer.pending[0][0], self.dock_module.REDRAW_DELAY_MS)
         run_event_loop()
-        dock.view.setHtml.assert_called_once_with(self.dock_module.render_html(dock.controller.transcript))
-        self.assertIn("Hello there", dock.view.setHtml.call_args[0][0])
+        self.assertEqual(len(drawn), 1)
+        self.assertEqual((drawn[0][0][-1], drawn[0][1]), ({"kind": "agent", "text": "Hello there"}, False))
         chunk("!")
         run_event_loop()
-        self.assertEqual(dock.view.setHtml.call_count, 2)
-        self.assertIn("Hello there!", dock.view.setHtml.call_args[0][0])
+        self.assertEqual(len(drawn), 2)
+        self.assertEqual(drawn[1][0][-1]["text"], "Hello there!")
 
-    def test_undo_button_shows_turn_error(self):
+    def test_undo_follows_the_finished_turn_from_the_top_bar_and_the_transcript(self):
         dock, proc = self.ready()
-        dock.input.toPlainText.return_value = "hola"
-        dock.send_button.clicked.emit()
+        dock.topbar.undo_button.setEnabled.assert_called_with(False)
+        self.send(dock)
+        run_event_loop()
+        drawn = self.drawn(dock)
         proc.out({"id": proc.messages()[-1]["id"], "result": {"stopReason": "end_turn"}})
-        dock.undo_button.setEnabled.assert_called_with(True)
+        dock.topbar.undo_button.setEnabled.assert_called_with(True)
+        run_event_loop()
+        self.assertEqual([can_undo for _, can_undo in drawn], [True], "the transcript shows ↶ undo")
         self.turns.undo_error = "the turn left no undo steps"
-        dock.undo_button.clicked.emit()
+        dock.topbar.undo_button.clicked.emit()
+        dock.transcript.on_undo()
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
-        self.assertEqual(errors, ["the turn left no undo steps"])
+        self.assertEqual(errors, ["the turn left no undo steps"] * 2)
+        self.turns.undo_error = None
+        dock.transcript.on_undo()
+        self.assertEqual(self.turns.calls[-1], "undo")
+        dock.topbar.undo_button.setEnabled.assert_called_with(False)
 
-    def attachment_rows(self, dock):
-        labels = [w for w in dock._attachment_widgets if type(w).__name__ == "QLabel"]
-        buttons = [w for w in dock._attachment_widgets if isinstance(w, QPushButton)]
-        return labels, buttons
-
-    def test_screenshot_button_attaches_the_current_view_and_lists_it(self):
+    def test_screenshot_attaches_the_current_view_and_shows_its_thumbnail(self):
         png = b"\x89PNG\r\n\x1a\n<b>view</b>"
         captures = []
 
@@ -676,18 +863,14 @@ class ChatDockTest(unittest.TestCase):
 
         with mock.patch.object(self.dock_module, "capture_current_view", capture):
             dock, proc = self.ready({"image": True})
-            self.assertEqual(dock.screenshot_button.args[0], "Screenshot")
-            dock.screenshot_button.clicked.emit()
+            dock.composer.on_screenshot()
         self.assertEqual(captures, [1])
         self.assertEqual([a["name"] for a in dock.controller.attachments], ["Screenshot"])
-        [label], [remove] = self.attachment_rows(dock)
-        self.assertEqual(label.args[0], "Screenshot")
-        label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
-        dock.input.toPlainText.return_value = "agujero acá"
-        dock.send_button.clicked.emit()
+        self.assertEqual(self.shown(dock), [{"name": "Screenshot", "mimeType": "image/png", "png": png,
+                                             "size": len(png)}])
+        self.send(dock, "agujero acá")
         self.assertEqual(proc.messages()[-1]["params"]["prompt"][-1]["type"], "image")
-        self.assertEqual(self.attachment_rows(dock), ([], []), "the list empties once the prompt is sent")
-        label.deleteLater.assert_called_once_with()
+        self.assertEqual(self.shown(dock), [], "the composer empties once the prompt is sent")
 
     def test_screenshot_failure_is_shown(self):
         from freecad.maxfcagent.errors import GUI_REQUIRED, ToolError
@@ -697,57 +880,163 @@ class ChatDockTest(unittest.TestCase):
 
         with mock.patch.object(self.dock_module, "capture_current_view", capture):
             dock, proc = self.ready({"image": True})
-            dock.screenshot_button.clicked.emit()
+            dock.composer.on_screenshot()
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors, ["Cannot capture the 3D view: there is no active 3D view to capture"])
-        self.assertEqual(self.attachment_rows(dock), ([], []))
+        self.assertEqual(self.shown(dock), [])
 
-    def test_attach_file_button_offers_pdf_png_jpg_and_lists_names_with_remove_buttons(self):
+    def files(self, *named):
         folder = tempfile.mkdtemp(prefix="maxfcagent-dock-test-")
         self.addCleanup(shutil.rmtree, folder)
         paths = []
-        for name, data in (("<b>plano &amp;.pdf", b"%PDF-1.7"), ("foto.JPG", b"\xff\xd8\xff\xe0")):
+        for name, data in named:
             paths.append(os.path.join(folder, name))
             with open(paths[-1], "wb") as f:
                 f.write(data)
+        return paths
+
+    def test_attach_offers_pdf_png_jpg_and_shows_chips_and_thumbnails_with_remove(self):
+        paths = self.files(("<b>plano &amp;.pdf", b"%PDF-1.7"), ("foto.JPG", b"\xff\xd8\xff\xe0"))
         dock, proc = self.ready({"image": True, "embeddedContext": True})
-        self.assertEqual(dock.attach_button.args[0], "Attach file…")
         QFileDialog.picked = paths
-        dock.attach_button.clicked.emit()
+        dock.composer.on_attach()
         [(parent, caption, directory, filters)] = QFileDialog.calls
         self.assertIs(parent, dock)
         for pattern in ("*.pdf", "*.png", "*.jpg", "*.jpeg", "*.PDF", "*.PNG", "*.JPG", "*.JPEG"):
             self.assertIn(pattern, filters)
-        labels, buttons = self.attachment_rows(dock)
-        self.assertEqual([label.args[0] for label in labels], ["<b>plano &amp;.pdf", "foto.JPG"])
-        for label in labels:
-            label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
-        buttons[0].clicked.emit()
+        self.assertEqual(self.shown(dock), [
+            {"name": "<b>plano &amp;.pdf", "mimeType": "application/pdf", "png": None, "size": 8},
+            {"name": "foto.JPG", "mimeType": "image/jpeg", "png": b"\xff\xd8\xff\xe0", "size": 4}])
+        dock.composer.on_remove_attachment(0)
         self.assertEqual([a["name"] for a in dock.controller.attachments], ["foto.JPG"])
-        self.assertEqual([label.args[0] for label in self.attachment_rows(dock)[0]], ["foto.JPG"])
+        self.assertEqual([a["name"] for a in self.shown(dock)], ["foto.JPG"])
         QFileDialog.picked = []  # Cancel
-        dock.attach_button.clicked.emit()
+        dock.composer.on_attach()
         self.assertEqual([a["name"] for a in dock.controller.attachments], ["foto.JPG"])
 
-    def test_attach_buttons_follow_the_session(self):
+    def test_files_dropped_anywhere_on_the_dock_attach(self):
+        paths = self.files(("plano.pdf", b"%PDF-1.7"), ("foto.png", PNG_SIGNATURE))
         dock, proc = self.open()
-        dock.screenshot_button.setEnabled.assert_called_with(False)
-        dock.attach_button.setEnabled.assert_called_with(False)
-        dock.markup_button.setEnabled.assert_called_with(False)
+        drop = dock.drop_filter
+        self.assertEqual(drop.installed, [dock])
+        self.assertFalse(drop.enabled(), "no drop before the session says what the agent accepts")
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1, "agentCapabilities": {
+            "promptCapabilities": {"image": True, "embeddedContext": True}}}})
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        self.assertTrue(drop.enabled())
+        drop.on_active(True)
+        dock.composer.set_drop_active.assert_called_with(True)
+        drop.on_files(paths)
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["plano.pdf", "foto.png"])
+
+    def test_paste_attaches_the_image(self):
+        dock, proc = self.ready({"image": True})
+        dock.composer.on_paste_image("pasted-1.png", fake_png(10, 10))
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["pasted-1.png"])
+        self.assertEqual(self.shown(dock)[0]["png"], fake_png(10, 10))
+
+    def test_attach_commands_follow_the_session(self):
+        dock, proc = self.open()
+        dock.composer.set_can_attach.assert_called_with(False)
         proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
         proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
-        dock.screenshot_button.setEnabled.assert_called_with(True)
-        dock.attach_button.setEnabled.assert_called_with(True)
-        dock.markup_button.setEnabled.assert_called_with(True)
+        dock.composer.set_can_attach.assert_called_with(True)
+
+    def test_add_note_runs_the_freecad_command(self):
+        dock, proc = self.ready()
+        dock.composer.on_add_note()
+        self.run_command.assert_called_once_with("MaxFCAgent_AddNote")
+
+    def test_selection_chip_follows_the_freecad_selection_while_the_dock_is_open(self):
+        def picked(obj, subs):
+            return types.SimpleNamespace(DocumentName="Doc", ObjectName=obj, SubElementNames=subs,
+                                         Object=types.SimpleNamespace(Label=obj))
+
+        self.selection = [picked("Pad001", ["Face6"])]
+        dock, proc = self.ready()
+        [observer] = self.observers
+        dock.composer.set_selection.assert_called_with("Pad001 · Face6")
+        self.selection = []
+        observer.clearSelection("Doc")
+        dock.composer.set_selection.assert_called_with("")
+        self.selection = [picked("Pad", []), picked("Sketch", [])]
+        observer.addSelection("Doc", "Sketch", "", (0, 0, 0))
+        dock.composer.set_selection.assert_called_with("Pad +1")
+        dock.composer.set_selection.reset_mock()
+        self.send(dock)
+        dock.composer.set_selection.assert_called_once_with("Pad +1")
+        self.dock_module.open_chat()
+        self.assertEqual(self.observers, [observer], "one observer while open")
+        dock.closeEvent(mock.MagicMock(name="event"))
+        self.assertEqual(self.observers, [], "closing the dock removes it")
+        self.dock_module.open_chat()
+        self.assertEqual(len(self.observers), 1, "reopening adds it again")
+
+    # S7 provider, model and effort
+
+    def test_providers_fill_the_top_bar_and_a_pick_starts_a_new_chat_with_it(self):
+        dock, proc = self.ready()
+        combo = dock.topbar.provider_combo
+        self.assertEqual(combo.items, [("Claude", "claude"), ("Codex", "codex"), ("Custom", "custom")])
+        self.assertEqual(combo.current(), "Custom")
+        dock.transcript.set_agent_label.assert_called_with("Custom")
+        self.assertEqual(len(QProcess.instances), 1, "showing the providers starts nothing")
+        combo.setCurrentIndex(1)
+        self.assertEqual(self.saved_params, {"Provider": "codex"})
+        self.assertIn("terminate", proc.calls)
+        self.assertEqual(QProcess.instances[-1].program, "/opt/bin/codex-acp")
+        self.assertEqual(dock.controller.provider, "codex")
+        self.assertEqual(combo.current(), "Codex")
+        dock.transcript.set_agent_label.assert_called_with("Codex")
+        self.assertEqual(len(QProcess.instances), 2)
+
+    def test_model_and_effort_show_the_agent_options_and_refills_send_nothing_back(self):
+        dock, proc = self.ready(config_options=CONFIG_OPTIONS)
+        model, effort = dock.topbar.model_combo, dock.topbar.effort_combo
+        self.assertEqual((model.visible, model.items, model.current()),
+                         (True, [("Default", "default"), ("Opus", "opus")], "Default"))
+        self.assertEqual((effort.visible, effort.items, effort.current()),
+                         (True, [("Low", "low"), ("Medium", "medium"), ("High", "high")], "Medium"))
+        dock.transcript.set_agent_label.assert_called_with("Custom · Default")
+        sets = lambda: [m for m in proc.messages() if m.get("method") == "session/set_config_option"]  # noqa: E731
+        self.assertEqual(sets(), [], "showing the agent's values sends nothing")
+        effort.setCurrentIndex(2)
+        [request] = sets()
+        self.assertEqual(request["params"], {"sessionId": "sess_1", "configId": "effort", "value": "high"})
+        updated = [dict(o) for o in CONFIG_OPTIONS]
+        updated[2] = dict(updated[2], currentValue="high")
+        proc.out({"id": request["id"], "result": {"configOptions": updated}})
+        self.assertEqual(effort.current(), "High")
+        model.setCurrentIndex(1)
+        request = sets()[-1]
+        self.assertEqual(request["params"], {"sessionId": "sess_1", "configId": "model", "value": "opus"})
+        updated[1] = dict(updated[1], currentValue="opus")
+        proc.out({"method": "session/update", "params": {"sessionId": "sess_1", "update": {
+            "sessionUpdate": "config_option_update", "configOptions": updated}}})
+        self.assertEqual(len(sets()), 2, "the agent's answers refill the combos without a set_config loop")
+        self.assertEqual((model.current(), effort.current()), ("Opus", "High"))
+        dock.transcript.set_agent_label.assert_called_with("Custom · Opus")
+
+    def test_a_pick_the_controller_refuses_shows_the_agent_value_again(self):
+        dock, proc = self.ready(config_options=CONFIG_OPTIONS)
+        proc.write = lambda data: -1  # the request cannot be written
+        dock.topbar.effort_combo.setCurrentIndex(2)
+        self.assertEqual(dock.topbar.effort_combo.current(), "Medium")
+
+    def test_options_the_agent_does_not_offer_are_hidden(self):
+        dock, proc = self.ready(config_options=CONFIG_OPTIONS[:1])
+        self.assertFalse(dock.topbar.model_combo.visible)
+        self.assertFalse(dock.topbar.effort_combo.visible)
+        dock.topbar.new_button.clicked.emit()
+        self.assertEqual((dock.topbar.model_combo.items, dock.topbar.effort_combo.items), ([], []))
 
     # S4 markups
 
     def open_markup(self, png=fake_png(800, 600)):
-        """A ready dock whose Mark up… button was clicked on a capture returning ``png``."""
+        """A ready dock whose Mark up… command was clicked on a capture returning ``png``."""
         with mock.patch.object(self.dock_module, "capture_current_view", lambda: png):
             dock, proc = self.ready({"image": True})
-            self.assertEqual(dock.markup_button.args[0], "Mark up…")
-            dock.markup_button.clicked.emit()
+            dock.composer.on_markup()
         return dock, proc, self.editors()[-1]
 
     def editors(self):
@@ -784,10 +1073,8 @@ class ChatDockTest(unittest.TestCase):
             ["pen", [255, 0, 0], 6], ["polyline", [[200, 100], [300, 200], [799, 0]]],
             ["pen", [255, 0, 0], 6], ["point", [400, 300]], ["end"]]})
         editor.accept.assert_called_once_with()
-        [label], _ = self.attachment_rows(dock)
-        self.assertEqual(label.args[0], "markup-1.png")
-        dock.input.toPlainText.return_value = "agujero acá"
-        dock.send_button.clicked.emit()
+        self.assertEqual([a["name"] for a in self.shown(dock)], ["markup-1.png"])
+        self.send(dock, "agujero acá")
         self.assertEqual(proc.messages()[-1]["params"]["prompt"][-1], attachment["block"])
 
     def test_each_markup_gets_the_next_number(self):
@@ -795,13 +1082,30 @@ class ChatDockTest(unittest.TestCase):
         self.draw(first, (100, 100))
         first.attach_button.clicked.emit()
         with mock.patch.object(self.dock_module, "capture_current_view", lambda: fake_png(640, 480)):
-            dock.markup_button.clicked.emit()
+            dock.composer.on_markup()
         second = self.editors()[-1]
         self.assertIsNot(second, first)
         self.draw(second, (100, 100), size=(640, 480))
         second.attach_button.clicked.emit()
         self.assertEqual([a["name"] for a in dock.controller.attachments], ["markup-1.png", "markup-2.png"])
         self.assertEqual(self.decoded(dock.controller.attachments[1])["size"], [640, 480])
+
+    def test_a_thumbnail_click_marks_up_that_image_in_its_place(self):
+        dock, proc = self.ready({"image": True})
+        dock.composer.on_paste_image("pasted-1.png", fake_png(320, 200))
+        dock.composer.on_paste_image("pasted-2.png", fake_png(640, 480))
+        first = dict(dock.controller.attachments[0])
+        dock.composer.on_open_attachment(1)
+        editor = self.editors()[-1]
+        self.assertIs(editor.args[-1], dock)
+        editor.open.assert_called_once_with()
+        self.draw(editor, (100, 100), size=(640, 480))
+        editor.attach_button.clicked.emit()
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["pasted-1.png", "pasted-2.png"])
+        self.assertEqual(dock.controller.attachments[0], first)
+        self.assertEqual(self.decoded(dock.controller.attachments[1]), {"size": [640, 480], "ops": [  # that image
+            ["pen", [255, 0, 0], 6], ["point", [100, 100]], ["end"]]})
+        self.assertEqual(self.shown(dock)[1]["png"], base64.b64decode(dock.controller.attachments[1]["block"]["data"]))
 
     def test_canvas_shows_the_capture_scaled_to_fit_with_the_strokes(self):
         dock, proc, editor = self.open_markup()
@@ -820,7 +1124,7 @@ class ChatDockTest(unittest.TestCase):
         editor.reject.assert_called_once_with()
         editor.accept.assert_not_called()
         self.assertEqual(dock.controller.attachments, [])
-        self.assertEqual(self.attachment_rows(dock), ([], []))
+        self.assertEqual(self.shown(dock), [])
 
     def test_empty_markup_cannot_be_attached(self):
         dock, proc, editor = self.open_markup()
@@ -851,7 +1155,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(self.decoded(dock.controller.attachments[0])["ops"], [
             ["pen", [255, 0, 0], 6], ["polyline", [[200, 100], [300, 200]]], ["end"]])
         with mock.patch.object(self.dock_module, "capture_current_view", lambda: fake_png(800, 600)):
-            dock.markup_button.clicked.emit()
+            dock.composer.on_markup()
         editor = self.editors()[-1]
         self.draw(editor, (100, 100))
         editor.clear_button.clicked.emit()
@@ -868,7 +1172,7 @@ class ChatDockTest(unittest.TestCase):
 
         with mock.patch.object(self.dock_module, "capture_current_view", capture):
             dock, proc = self.ready({"image": True})
-            dock.markup_button.clicked.emit()
+            dock.composer.on_markup()
         self.assertEqual(self.editors(), [])
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors, ["Cannot capture the 3D view: there is no active 3D view to capture"])

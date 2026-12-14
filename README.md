@@ -35,7 +35,7 @@ Tests: `python3 -m unittest discover -s tests/host` (host side, including an end
 
 ## Chat inside FreeCAD
 
-**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn with **Deshacer turno**. You can attach screenshots, marked-up captures, PDFs and images to a message. See [docs/chat.md](docs/chat.md).
+**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. Its top bar picks the provider (Claude, Codex or your own command) and the model and effort the agent offers. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn with **Deshacer turno**. You can attach screenshots, marked-up captures, PDFs and images to a message, also by pasting or dropping them. See [docs/chat.md](docs/chat.md).
 
 Notes saved in the document, which you and the agent leave on objects and faces: see [docs/notes.md](docs/notes.md).
 

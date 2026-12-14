@@ -1086,11 +1086,6 @@ class TranscriptTests(Base):
             {"kind": "tool", "id": "c5", "title": call, "status": "pending", "toolKind": None, "command": None},
         ])
 
-    def test_render_escapes_html(self):
-        html = chat.render_html([{"kind": "agent", "text": "<b>x</b> & y"}])
-        self.assertIn("&lt;b&gt;x&lt;/b&gt; &amp; y", html)
-        self.assertNotIn("<b>x</b>", html)
-
 
 class ConfigTests(Base):
     """S7 model and effort: the agent's session config options."""

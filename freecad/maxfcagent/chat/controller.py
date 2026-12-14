@@ -26,7 +26,6 @@ With a ``providers`` source (``chat/providers.py`` or a stand-in with ``availabl
 """
 
 import base64
-import html
 import json
 import os
 import pathlib
@@ -128,28 +127,6 @@ def _offers(option, value):
 def _not_accepted(capability):
     return "the agent does not accept %s (it did not advertise promptCapabilities.%s)" % (
         CAPABILITY_NAMES[capability], capability)
-
-
-def _escape(text):
-    return html.escape(text).replace("\n", "<br>")
-
-
-def render_html(transcript):
-    """The transcript as HTML for a QTextBrowser."""
-    parts = []
-    for entry in transcript:
-        kind = entry["kind"]
-        if kind == "user":
-            parts.append("<p><b>You:</b> %s</p>" % _escape(entry["text"]))
-        elif kind == "agent":
-            parts.append("<p>%s</p>" % _escape(entry["text"]))
-        elif kind == "tool":
-            parts.append("<p><i>Tool: %s [%s]</i></p>" % (_escape(entry["title"]), _escape(entry["status"])))
-        elif kind == "error":
-            parts.append("<p style=\"color:#c00\">%s</p>" % _escape(entry["text"]))
-        else:
-            parts.append("<p style=\"color:#666\">%s</p>" % _escape(entry["text"]))
-    return "\n".join(parts)
 
 
 class ChatController(AcpListener):
