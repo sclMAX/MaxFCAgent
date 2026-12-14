@@ -658,6 +658,12 @@ class CommandTests(unittest.TestCase):
                 self.assertEqual(seen, [program])
                 self.assertEqual(argv, ["/opt/agent", *args])
 
+    def test_windows_keeps_quoted_value_inside_an_argument(self):
+        with mock.patch.object(chat.os, "name", "nt"):
+            argv = chat.resolve_command(r'C:\agent.exe --name="a b" --dir="C:\Program Files\x"',
+                                        which=lambda n: "/opt/agent")
+        self.assertEqual(argv, ["/opt/agent", "--name=a b", r"--dir=C:\Program Files\x"])
+
     def test_windows_unparsable_preference(self):
         with mock.patch.object(chat.os, "name", "nt"), self.assertRaises(ChatError) as cm:
             chat.resolve_command(r'"C:\Program Files\agent.exe', which=self.which({}))
