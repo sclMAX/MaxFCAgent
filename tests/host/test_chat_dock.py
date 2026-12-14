@@ -4,7 +4,9 @@ import gc
 import importlib
 import json
 import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 import weakref
@@ -59,6 +61,18 @@ class QPushButton(Widget):
 
 def widget_class(name):
     return type(name, (Widget,), {})
+
+
+class QFileDialog:
+    """``getOpenFileNames`` returns ``picked`` (paths, or [] for Cancel) and records its arguments."""
+
+    picked = []
+    calls = []
+
+    @staticmethod
+    def getOpenFileNames(*args):
+        QFileDialog.calls.append(args)
+        return list(QFileDialog.picked), ""
 
 
 class QTimer:
@@ -177,13 +191,15 @@ class QProcess:
 class ChatDockTest(unittest.TestCase):
     def setUp(self):
         Widget.instances, QProcess.instances, QTimer.pending = [], [], []
+        QFileDialog.picked, QFileDialog.calls = [], []
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
         self.qt = mock.MagicMock(name="Qt")
         qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=self.qt, QTimer=QTimer,
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
-        qtwidgets = types.SimpleNamespace(QPushButton=QPushButton, **{name: widget_class(name) for name in (
-            "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QTextBrowser", "QPlainTextEdit", "QLabel")})
+        qtwidgets = types.SimpleNamespace(QPushButton=QPushButton, QFileDialog=QFileDialog, **{name: widget_class(name) for name in (
+            "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QTextBrowser", "QPlainTextEdit",
+            "QLabel")})
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
         params = types.SimpleNamespace(GetString=lambda key, default="": sys.executable + " fake-agent.py")
@@ -220,9 +236,10 @@ class ChatDockTest(unittest.TestCase):
         dock = self.dock_module.open_chat()
         return dock, QProcess.instances[-1]
 
-    def ready(self):
+    def ready(self, prompt_capabilities=None):
         dock, proc = self.open()
-        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        agent = {} if prompt_capabilities is None else {"promptCapabilities": prompt_capabilities}
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent}})
         proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
         return dock, proc
 
@@ -511,6 +528,83 @@ class ChatDockTest(unittest.TestCase):
         dock.undo_button.clicked.emit()
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors, ["the turn left no undo steps"])
+
+    def attachment_rows(self, dock):
+        labels = [w for w in dock._attachment_widgets if type(w).__name__ == "QLabel"]
+        buttons = [w for w in dock._attachment_widgets if isinstance(w, QPushButton)]
+        return labels, buttons
+
+    def test_screenshot_button_attaches_the_current_view_and_lists_it(self):
+        png = b"\x89PNG\r\n\x1a\n<b>view</b>"
+        captures = []
+
+        def capture():
+            captures.append(1)
+            return png
+
+        with mock.patch.object(self.dock_module, "capture_current_view", capture):
+            dock, proc = self.ready({"image": True})
+            self.assertEqual(dock.screenshot_button.args[0], "Screenshot")
+            dock.screenshot_button.clicked.emit()
+        self.assertEqual(captures, [1])
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["Screenshot"])
+        [label], [remove] = self.attachment_rows(dock)
+        self.assertEqual(label.args[0], "Screenshot")
+        label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
+        dock.input.toPlainText.return_value = "agujero acá"
+        dock.send_button.clicked.emit()
+        self.assertEqual(proc.messages()[-1]["params"]["prompt"][1]["type"], "image")
+        self.assertEqual(self.attachment_rows(dock), ([], []), "the list empties once the prompt is sent")
+        label.deleteLater.assert_called_once_with()
+
+    def test_screenshot_failure_is_shown(self):
+        from freecad.maxfcagent.errors import GUI_REQUIRED, ToolError
+
+        def capture():
+            raise ToolError(GUI_REQUIRED, "there is no active 3D view to capture")
+
+        with mock.patch.object(self.dock_module, "capture_current_view", capture):
+            dock, proc = self.ready({"image": True})
+            dock.screenshot_button.clicked.emit()
+        errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
+        self.assertEqual(errors, ["Cannot capture the 3D view: there is no active 3D view to capture"])
+        self.assertEqual(self.attachment_rows(dock), ([], []))
+
+    def test_attach_file_button_offers_pdf_png_jpg_and_lists_names_with_remove_buttons(self):
+        folder = tempfile.mkdtemp(prefix="maxfcagent-dock-test-")
+        self.addCleanup(shutil.rmtree, folder)
+        paths = []
+        for name, data in (("<b>plano &amp;.pdf", b"%PDF-1.7"), ("foto.JPG", b"\xff\xd8\xff\xe0")):
+            paths.append(os.path.join(folder, name))
+            with open(paths[-1], "wb") as f:
+                f.write(data)
+        dock, proc = self.ready({"image": True, "embeddedContext": True})
+        self.assertEqual(dock.attach_button.args[0], "Attach file…")
+        QFileDialog.picked = paths
+        dock.attach_button.clicked.emit()
+        [(parent, caption, directory, filters)] = QFileDialog.calls
+        self.assertIs(parent, dock)
+        for pattern in ("*.pdf", "*.png", "*.jpg", "*.jpeg", "*.PDF", "*.PNG", "*.JPG", "*.JPEG"):
+            self.assertIn(pattern, filters)
+        labels, buttons = self.attachment_rows(dock)
+        self.assertEqual([label.args[0] for label in labels], ["<b>plano &amp;.pdf", "foto.JPG"])
+        for label in labels:
+            label.setTextFormat.assert_called_once_with(self.qt.TextFormat.PlainText)
+        buttons[0].clicked.emit()
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["foto.JPG"])
+        self.assertEqual([label.args[0] for label in self.attachment_rows(dock)[0]], ["foto.JPG"])
+        QFileDialog.picked = []  # Cancel
+        dock.attach_button.clicked.emit()
+        self.assertEqual([a["name"] for a in dock.controller.attachments], ["foto.JPG"])
+
+    def test_attach_buttons_follow_the_session(self):
+        dock, proc = self.open()
+        dock.screenshot_button.setEnabled.assert_called_with(False)
+        dock.attach_button.setEnabled.assert_called_with(False)
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        dock.screenshot_button.setEnabled.assert_called_with(True)
+        dock.attach_button.setEnabled.assert_called_with(True)
 
     def test_commands_register_the_chat_next_to_the_bridge_commands(self):
         added = {}

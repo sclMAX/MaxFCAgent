@@ -22,6 +22,15 @@ _state = {"dock": None, "quit_hooked": False}
 # a transport from inside its QProcess's own signals (exit, version mismatch), and a QProcess freed
 # during its own emission crashes FreeCAD.
 _retired = set()
+# Native file dialogs may match patterns case-sensitively; a drawing saved as PLANO.PDF must show.
+ATTACH_FILTER = "PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)"
+
+
+def capture_current_view():
+    """PNG bytes of the active 3D view as the user sees it (tools.gui is imported only once the chat runs)."""
+    from ..tools.gui import capture_current_view as capture
+
+    return capture()
 
 
 class QProcessTransport:
@@ -122,6 +131,9 @@ class ChatDock(QtWidgets.QDockWidget):
         self.permission_box = QtWidgets.QWidget()
         self.permission_layout = QtWidgets.QVBoxLayout(self.permission_box)
         layout.addWidget(self.permission_box)
+        self.attachment_box = QtWidgets.QWidget()
+        self.attachment_layout = QtWidgets.QGridLayout(self.attachment_box)
+        layout.addWidget(self.attachment_box)
         self.input = QtWidgets.QPlainTextEdit()
         self.input.setPlaceholderText("Ask the agent…")
         self.input.setMaximumHeight(100)
@@ -135,14 +147,25 @@ class ChatDock(QtWidgets.QDockWidget):
         for button in (self.send_button, self.stop_button, self.new_button, self.undo_button):
             row.addWidget(button)
         layout.addLayout(row)
+        attach_row = QtWidgets.QHBoxLayout()
+        self.screenshot_button = QtWidgets.QPushButton("Screenshot")
+        self.screenshot_button.setToolTip("Attach the 3D view as you see it to the next message")
+        self.attach_button = QtWidgets.QPushButton("Attach file…")
+        self.attach_button.setToolTip("Attach a PDF, PNG or JPEG file to the next message")
+        for button in (self.screenshot_button, self.attach_button):
+            attach_row.addWidget(button)
+        layout.addLayout(attach_row)
         self.setWidget(body)
         self._permission_widgets = []
+        self._attachment_widgets = []
         self._redraw_pending = False
         self.controller = ChatController(
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=session_cwd,
-            selection=lambda: Gui.Selection.getSelectionEx(), turns=turns)
+            selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view())
         self.send_button.clicked.connect(self._send)
+        self.screenshot_button.clicked.connect(self.controller.attach_screenshot)
+        self.attach_button.clicked.connect(self._attach_files)
         self.stop_button.clicked.connect(self.controller.stop)
         self.new_button.clicked.connect(self.controller.start)
         self.undo_button.clicked.connect(self.controller.undo_turn)
@@ -151,6 +174,11 @@ class ChatDock(QtWidgets.QDockWidget):
     def _send(self):
         if self.controller.send(self.input.toPlainText()):
             self.input.clear()
+
+    def _attach_files(self):
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Attach files", "", ATTACH_FILTER)
+        for path in paths:
+            self.controller.add_file(path)
 
     # View interface (ChatController)
 
@@ -184,11 +212,28 @@ class ChatDock(QtWidgets.QDockWidget):
                 self.permission_layout.addWidget(button)
                 self._permission_widgets.append(button)
 
+    def attachments_changed(self):
+        for widget in self._attachment_widgets:
+            self.attachment_layout.removeWidget(widget)
+            widget.hide()
+            widget.deleteLater()
+        self._attachment_widgets = []
+        for index, attachment in enumerate(self.controller.attachments):
+            label = QtWidgets.QLabel(attachment["name"])
+            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # a file name is not markup
+            button = QtWidgets.QPushButton("Remove")
+            button.clicked.connect(lambda *_, i=index: self.controller.remove_attachment(i))
+            self.attachment_layout.addWidget(label, index, 0)
+            self.attachment_layout.addWidget(button, index, 1)
+            self._attachment_widgets += [label, button]
+
     def state_changed(self):
         controller = self.controller
         self.send_button.setEnabled(controller.can_send)
         self.stop_button.setEnabled(controller.can_stop)
         self.undo_button.setEnabled(controller.can_undo)
+        self.screenshot_button.setEnabled(controller.can_attach)
+        self.attach_button.setEnabled(controller.can_attach)
 
     def closeEvent(self, event):
         self.controller.close()

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""selection.get and view.screenshot. FreeCADGui is imported only when the GUI is up."""
+"""selection.get, view.screenshot and the chat's current-view capture. FreeCADGui is imported only when the GUI
+is up."""
 
 import base64
 import os
@@ -56,15 +57,33 @@ def screenshot(params):
         getattr(view, VIEWS[params["view"]])()
     view.fitAll()
     width, height = params.get("width", 800), params.get("height", 600)
+    data = base64.b64encode(_save_png(view, width, height)).decode("ascii")
+    return {"mime": "image/png", "data": data, "width": width, "height": height}
+
+
+def capture_current_view():
+    """PNG bytes of the active document's 3D view as the user sees it: no refit, no camera change, the view's
+    own size (saveImage's -1 width and height)."""
+    if not App.GuiUp:
+        raise ToolError(GUI_REQUIRED, "capturing the 3D view needs the FreeCAD GUI")
+    import FreeCADGui as Gui
+
+    gui_doc = Gui.ActiveDocument
+    view = gui_doc.ActiveView if gui_doc is not None else None
+    if not hasattr(view, "saveImage"):
+        raise ToolError(GUI_REQUIRED, "there is no active 3D view to capture; open a document and show its 3D view")
+    return _save_png(view, -1, -1)
+
+
+def _save_png(view, width, height):
     handle, path = tempfile.mkstemp(prefix="maxfcagent-", suffix=".png")
     os.close(handle)
     try:
         view.saveImage(path, width, height, "Current")
         with open(path, "rb") as image:
-            data = base64.b64encode(image.read()).decode("ascii")
+            return image.read()
     finally:
         os.remove(path)
-    return {"mime": "image/png", "data": data, "width": width, "height": height}
 
 
 def register(registry):
