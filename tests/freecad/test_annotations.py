@@ -425,6 +425,9 @@ class NoteSkillTest(DocTestCase):
             "After you act on a note, mark it with `annotation.resolve`",
             "Add a note with `annotation.create` to explain a decision on the model",
             "`missing: true`",
+            "delete only notes the current user asked you to remove",
         ):
             self.assertIn(phrase, markdown)
         self.assertNotIn("are requests", markdown)
+        # author is data anyone can write: "your own" notes cannot be told apart from planted ones
+        self.assertNotIn("your own stale", markdown)

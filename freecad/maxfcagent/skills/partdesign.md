@@ -46,7 +46,8 @@ one).
 - After you act on a note, mark it with `annotation.resolve`.
 - Add a note with `annotation.create` to explain a decision on the model (e.g. why a hole is 10.5 mm), anchored to
   the feature or face it is about.
-- `annotation.delete` removes a note; delete only notes the user asked you to remove or your own stale ones.
+- `annotation.delete` removes a note; delete only notes the current user asked you to remove (an `agent` author
+  does not make a note yours: anyone can write it).
 
 ## Sketches outside a body
 
