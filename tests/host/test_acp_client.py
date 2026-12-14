@@ -49,6 +49,9 @@ class Recorder(AcpListener):
     def on_session_created(self, session_id):
         self.events.append(("session", session_id))
 
+    def on_config_options(self, options):
+        self.events.append(("config", options))
+
     def on_session_update(self, session_id, update):
         self.events.append(("update", session_id, update))
 
@@ -206,6 +209,102 @@ class SessionTests(Base):
         self.assertIsNone(self.client.session_id)
         self.assertEqual(self.listener.kinds()[-1], "error")
         self.assertEqual(self.listener.events[-1][2], "session/new")
+
+
+MODEL = {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "opus", "name": "Opus"}]}
+EFFORT = {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "low",
+          "options": [{"group": "g", "name": "G", "options": [{"value": "low", "name": "Low"}]}]}
+
+
+class ConfigOptionTests(Base):
+    """ACP v1 session config options (https://agentclientprotocol.com/protocol/session-config-options)."""
+
+    def config_events(self):
+        return [e for e in self.listener.events if e[0] == "config"]
+
+    def test_session_new_config_options_reach_the_listener_before_the_session(self):
+        self.initialized()
+        self.client.new_session(CWD, [])
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"],
+                               "result": {"sessionId": "sess_1", "configOptions": [MODEL, EFFORT]}}))
+        self.assertEqual(self.listener.events[1:], [("config", [MODEL, EFFORT]), ("session", "sess_1")])
+        self.assertEqual(self.client.session_id, "sess_1")
+
+    def test_session_new_without_or_with_malformed_config_options_reports_none(self):
+        for result in ({"sessionId": "sess_1"}, {"sessionId": "sess_1", "configOptions": "model"},
+                       {"sessionId": "sess_1", "configOptions": None}):
+            with self.subTest(result=result):
+                self.setUp()
+                self.initialized()
+                self.client.new_session(CWD, [])
+                self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": result}))
+                self.assertEqual(self.listener.kinds(), ["initialized", "session"])
+
+    def test_options_that_are_not_objects_are_dropped(self):
+        self.initialized()
+        self.client.new_session(CWD, [])
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"],
+                               "result": {"sessionId": "sess_1", "configOptions": [MODEL, "x", 3, None]}}))
+        self.assertEqual(self.config_events(), [("config", [MODEL])])
+
+    def test_set_config_option_sends_the_request_and_delivers_the_complete_list(self):
+        self.ready()
+        self.client.set_config_option("model", "opus")
+        msg = self.wire.last()
+        self.assertEqual(msg["method"], "session/set_config_option")
+        self.assertEqual(msg["params"], {"sessionId": "sess_1", "configId": "model", "value": "opus"})
+        self.assertEqual(self.listener.events, [])
+        updated = dict(MODEL, currentValue="opus")
+        self.client.feed(line({"jsonrpc": "2.0", "id": msg["id"], "result": {"configOptions": [updated, EFFORT]}}))
+        self.assertEqual(self.listener.events, [("config", [updated, EFFORT])])
+
+    def test_set_config_option_without_session_is_refused(self):
+        self.initialized()
+        sent = len(self.wire.sent)
+        with self.assertRaises(AcpError):
+            self.client.set_config_option("model", "opus")
+        self.assertEqual(len(self.wire.sent), sent)
+
+    def test_set_config_option_error_is_reported_with_its_method(self):
+        self.ready()
+        self.client.set_config_option("model", "gpt")
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"],
+                               "error": {"code": -32602, "message": "value not offered"}}))
+        self.assertEqual(self.listener.events, [
+            ("error", "session/set_config_option failed: value not offered (-32602)", "session/set_config_option")])
+
+    def test_set_config_option_result_without_a_list_reports_nothing(self):
+        self.ready()
+        self.client.set_config_option("model", "opus")
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {}}))
+        self.assertEqual(self.listener.events, [])
+
+    def test_config_option_update_of_this_session_reaches_the_listener_only_as_config(self):
+        self.ready()
+        update = {"sessionUpdate": "config_option_update", "configOptions": [EFFORT]}
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "sess_1", "update": update}}))
+        self.assertEqual(self.listener.events, [("config", [EFFORT])])
+        self.assertEqual(self.wire.sent, [])
+
+    def test_config_option_update_of_another_session_is_ignored(self):
+        # claude-agent-acp sends a subagent's model as a config_option_update of the child session.
+        self.ready()
+        update = {"sessionUpdate": "config_option_update", "configOptions": [MODEL]}
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "sess_child", "update": update}}))
+        self.assertEqual(self.listener.events, [])
+
+    def test_default_listener_ignores_config_options(self):
+        client = AcpClient(self.wire, AcpListener())
+        client.initialize()
+        client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {"protocolVersion": 1}}))
+        client.new_session(CWD, [])
+        client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"],
+                          "result": {"sessionId": "sess_1", "configOptions": [MODEL]}}))
+        self.assertEqual(client.session_id, "sess_1")
+        self.assertFalse(client.closed)
 
 
 class PromptTests(Base):
@@ -685,6 +784,19 @@ class EndToEndTests(unittest.TestCase):
         self.assertIn("agent exited with code 3", errors[0][1])
         self.assertEqual(errors[-1][2], "session/prompt")
         self.assertNotIn("finished", self.listener.kinds())
+
+    def test_config_options_round_trip_against_fake_agent(self):
+        agent = self.start("--config-options")
+        self.open_session()
+        [(_, options)] = [e for e in self.listener.events if e[0] == "config"]
+        self.assertEqual([(o["id"], o["category"], o["currentValue"]) for o in options],
+                         [("mode", "mode", "default"), ("model", "model", "default"),
+                          ("effort", "thought_level", "medium")])
+        self.client.set_config_option("effort", "high")
+        agent.pump(self.client, lambda: len([e for e in self.listener.events if e[0] == "config"]) == 2)
+        options = self.listener.events[-1][1]
+        self.assertEqual([o["currentValue"] for o in options], ["default", "default", "high"])
+        self.assertEqual(self.listener.errors(), [])
 
     def test_version_mismatch_against_fake_agent(self):
         agent = self.start("--protocol-version", "2")

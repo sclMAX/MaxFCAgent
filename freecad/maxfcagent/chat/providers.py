@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""The chat's agent providers (Claude, Codex, a custom command): their launch commands and the saved choice.
+
+Only providers whose command resolves on this machine are offered. The user's last choice is the ``Provider``
+string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
+"""
+
+import os
+import shlex
+import shutil
+
+PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
+PREF_AGENT_COMMAND = "AgentCommand"
+PREF_PROVIDER = "Provider"
+DEFAULT_ADAPTER = "claude-agent-acp"
+DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
+CODEX_ADAPTER = "codex-acp"
+
+
+class ChatError(Exception):
+    """The chat cannot start; the message says why and what to do."""
+
+
+def read_agent_preference():
+    """The user's agent launch command, or "" for the default."""
+    import FreeCAD as App
+
+    return App.ParamGet(PREF_GROUP).GetString(PREF_AGENT_COMMAND, "")
+
+
+def saved():
+    """The provider id the user chose last, or ""."""
+    import FreeCAD as App
+
+    return App.ParamGet(PREF_GROUP).GetString(PREF_PROVIDER, "")
+
+
+def save(provider_id):
+    """Remember ``provider_id`` as the user's choice."""
+    import FreeCAD as App
+
+    App.ParamGet(PREF_GROUP).SetString(PREF_PROVIDER, provider_id)
+
+
+def _split(command):
+    """``command`` as argv. On Windows backslashes are path separators, not escapes, so a path such as
+    ``"C:\\Program Files\\agent.exe"`` survives; as in Windows, only double quotes group words (also inside
+    an argument), and ``'`` and ``#`` are ordinary characters."""
+    if os.name != "nt":
+        return shlex.split(command)
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    lexer.escape = ""
+    lexer.quotes = '"'
+    lexer.commenters = ""
+    return list(lexer)
+
+
+def resolve_command(preference, which=shutil.which):
+    """The agent's argv with an absolute program: the ``preference`` command, else the Claude adapter."""
+    where = "%s/%s" % (PREF_GROUP, PREF_AGENT_COMMAND)
+    if preference.strip():
+        try:
+            argv = _split(preference)
+        except ValueError as exc:
+            raise ChatError("Cannot parse the agent command preference %s: %s" % (where, exc)) from None
+        program = which(argv[0])
+        if program is None:
+            raise ChatError("Cannot find the agent command %r set in the preference %s." % (argv[0], where))
+        return [os.path.abspath(program), *argv[1:]]
+    program = which(DEFAULT_ADAPTER)
+    if program is not None:
+        return [os.path.abspath(program)]
+    npx = which("npx")
+    if npx is not None:
+        return [os.path.abspath(npx), "-y", DEFAULT_PACKAGE]
+    raise ChatError("Cannot find the agent: neither %s nor npx is on PATH. Install it with \"npm install -g %s\" "
+                    "or set the agent command in the preference %s." % (DEFAULT_ADAPTER, DEFAULT_PACKAGE, where))
+
+
+def _codex(which):
+    program = which(CODEX_ADAPTER)
+    if program is None:
+        raise ChatError("Cannot find %s on PATH." % CODEX_ADAPTER)
+    return [os.path.abspath(program)]
+
+
+def available_providers(custom_command, which=shutil.which):
+    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex`` and, when
+    ``custom_command`` is not blank, ``custom``; each only when its command resolves. Raises ChatError when
+    none does: the custom command's problem if one is set, else how to install the Claude adapter."""
+    candidates = [("claude", "Claude", lambda: resolve_command("", which)), ("codex", "Codex", lambda: _codex(which))]
+    if custom_command.strip():
+        candidates.append(("custom", "Custom", lambda: resolve_command(custom_command, which)))
+    offered, problems = [], {}
+    for provider_id, name, resolve in candidates:
+        try:
+            offered.append({"id": provider_id, "name": name, "argv": resolve()})
+        except ChatError as exc:
+            problems[provider_id] = exc
+    if not offered:
+        raise problems.get("custom", problems["claude"])
+    return offered
+
+
+def available(which=shutil.which):
+    """``available_providers`` with the ``AgentCommand`` preference as the custom command."""
+    return available_providers(read_agent_preference(), which)
+
+
+def choose_provider(offered, saved_id):
+    """The provider to use: ``saved_id`` when offered, else ``custom`` when offered, else the first offered."""
+    ids = [p["id"] for p in offered]
+    if saved_id in ids:
+        return saved_id
+    return "custom" if "custom" in ids else ids[0]

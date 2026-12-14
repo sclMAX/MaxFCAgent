@@ -21,7 +21,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from chat_test_support import FakeTurns  # noqa: E402
+from chat_test_support import FakeProviders, FakeTurns  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
 
@@ -37,6 +37,20 @@ PNG = b"\x89PNG\r\n\x1a\n" + b"png body"
 JPEG = b"\xff\xd8\xff\xe0" + b"jpeg body"
 PDF = b"%PDF-1.7\n" + b"pdf body"
 ALL_CAPS = {"image": True, "embeddedContext": True, "audio": False}
+CLAUDE = {"id": "claude", "name": "Claude", "argv": ["/usr/bin/claude-agent-acp"]}
+CODEX = {"id": "codex", "name": "Codex", "argv": ["/usr/bin/codex-acp"]}
+CUSTOM = {"id": "custom", "name": "Custom", "argv": ["/opt/my-agent", "--acp"]}
+MODE = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+        "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]}
+MODEL = {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
+         "options": [{"value": "default", "name": "Default"}, {"value": "opus", "name": "Opus"}]}
+EFFORT_VALUES = [{"value": "low", "name": "Low"}, {"value": "medium", "name": "Medium", "description": "Balanced"},
+                 {"value": "high", "name": "High"}]
+EFFORT = {"id": "effort", "name": "Effort", "category": "thought_level", "type": "select", "currentValue": "medium",
+          "options": [{"group": "fast", "name": "Fast", "options": EFFORT_VALUES[:1]},
+                      {"group": "deep", "name": "Deep", "options": EFFORT_VALUES[1:]}]}
+FAST = {"id": "fast", "name": "Fast mode", "category": "speed", "type": "boolean", "currentValue": False}
+CONFIG = [MODE, MODEL, EFFORT, FAST]
 
 
 def no_capture():
@@ -93,6 +107,9 @@ class RecordingView:
 
     def attachments_changed(self):
         self.events.append("attachments")
+
+    def config_changed(self):
+        self.events.append("config")
 
 
 def picked(doc, name, label, subs=()):
@@ -173,6 +190,28 @@ class Base(unittest.TestCase):
     def cancelled(self, request_id):
         return {"jsonrpc": "2.0", "id": request_id, "result": {"outcome": {"outcome": "cancelled"}}}
 
+    def answer_session(self, options=CONFIG):
+        """Answer initialize and session/new (with ``options`` as configOptions unless None) on the current
+        transport; it then holds only what the controller wrote after session/new was answered."""
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": {
+            "sessionCapabilities": {"systemPrompt": {}}}}})
+        new_id = t.last()["id"]
+        t.written.clear()
+        result = {"sessionId": "sess_1"}
+        if options is not None:
+            result["configOptions"] = options
+        t.reply({"id": new_id, "result": result})
+        return t
+
+    def config_session(self, options=CONFIG):
+        """Start (New chat) and answer the session with ``options``."""
+        self.ctl.start()
+        return self.answer_session(options)
+
+    def set_requests(self, t):
+        return [m["params"] for m in t.messages() if m.get("method") == "session/set_config_option"]
+
 
 class StartTests(Base):
     def test_start_launches_agent_with_bridge_cwd_and_mcp_server(self):
@@ -251,6 +290,24 @@ class SelectionTests(Base):
         t, _ = self.sent_prompt("hola")
         self.assertEqual(t.last()["params"]["prompt"], [{"type": "text", "text": "hola"}])
         self.assertEqual(self.texts("user"), ["hola"])
+
+
+class SelectionSummaryTests(Base):
+    def test_summary_names_the_object_its_subelements_and_how_many_more(self):
+        cases = [
+            ([], ""),
+            ([picked("Unnamed", "Pad001", "Pad", ["Face6"])], "Pad001 · Face6"),
+            ([picked("Unnamed", "Pad001", "Pad", ["Face6", "Edge2"])], "Pad001 · Face6, Edge2"),
+            ([picked("Unnamed", "Pad001", "Pad", ["Face6"]), picked("Unnamed", "Sketch", "Base")],
+             "Pad001 · Face6 +1"),
+            ([picked("Unnamed", "Sketch", "Base sketch")], "Sketch"),
+            ([picked("Unnamed", "Sketch", "S", [""]), picked("Unnamed", "Pad", "P"), picked("Other", "Box", "B")],
+             "Sketch +2"),
+        ]
+        for selection, summary in cases:
+            with self.subTest(summary=summary):
+                self.selection = selection
+                self.assertEqual(self.ctl.selection_summary(), summary)
 
 
 class PromptCapabilityTests(Base):
@@ -523,6 +580,47 @@ class AttachmentTests(Base):
         self.assertFalse(self.ctl.send("hola"))
         self.assertEqual(self.names(), ["Screenshot"])
 
+    def test_replace_image_keeps_the_position(self):
+        t = self.ready(ALL_CAPS)
+        pdf = self.file("plano.pdf", PDF)
+        self.ctl.add_image("one", PNG)
+        self.ctl.add_file(pdf)
+        self.ctl.add_image("three", PNG)
+        self.view.events.clear()
+        self.assertTrue(self.ctl.replace_image(0, "markup-1.png", JPEG))
+        self.assertEqual(self.names(), ["markup-1.png", "plano.pdf", "three"])
+        self.assertEqual(self.ctl.attachments[0]["mimeType"], "image/jpeg")
+        self.assertEqual(self.view.events, ["attachments"])
+        self.assertEqual(self.prompt_blocks(t)[1:], [self.image(JPEG, "image/jpeg"), self.pdf(pdf, PDF),
+                                                     self.image(PNG, "image/png")])
+
+    def test_replace_image_refusals_leave_the_attachment(self):
+        self.ready(ALL_CAPS)
+        self.ctl.add_image("one", PNG)
+        self.view.events.clear()
+        for data, message in ((b"GIF89a", "Cannot attach m.png: it is not a PNG or JPEG image."),
+                              (PNG.ljust(chat.IMAGE_MAX_BYTES + 1, b"\0"),
+                               "Cannot attach m.png: it is over the 3.75 MB limit for an image.")):
+            with self.subTest(message):
+                self.assertFalse(self.ctl.replace_image(0, "m.png", data))
+                self.assertEqual(self.texts("error")[-1], message)
+        errors = list(self.texts("error"))
+        for index in (1, -1, "0", None):
+            self.assertFalse(self.ctl.replace_image(index, "m.png", PNG), index)
+        self.assertEqual(self.texts("error"), errors, "a stale index is not an error to show")
+        self.assertEqual(self.names(), ["one"])
+        self.assertEqual(self.ctl.attachments[0]["block"], self.image(PNG, "image/png"))
+        self.assertNotIn("attachments", self.view.events)
+
+    def test_replace_image_needs_an_agent_that_accepts_images(self):
+        self.ready(ALL_CAPS)
+        self.ctl.add_image("one", PNG)
+        self.ready({"embeddedContext": True})  # New chat with an agent that takes no images
+        self.assertFalse(self.ctl.replace_image(0, "m.png", PNG))
+        self.assertEqual(self.texts("error")[-1], "Cannot attach m.png: the agent does not accept images "
+                                                   "(it did not advertise promptCapabilities.image).")
+        self.assertEqual(self.names(), ["one"])
+
     def test_can_attach_follows_the_session(self):
         self.assertFalse(self.ctl.can_attach)
         t = self.ready(ALL_CAPS)
@@ -623,6 +721,51 @@ class TurnTests(Base):
         self.assertFalse(self.ctl.send("hola"))
         self.assertEqual(self.turns.calls, ["begin", "end"])
         self.assertFalse(self.ctl.can_stop)
+
+
+class BusyTests(Base):
+    def test_busy_since_is_the_turn_start_while_it_runs(self):
+        t = self.ready()
+        self.assertIsNone(self.ctl.busy_since)
+        seen = []
+        self.view.state_changed = lambda: seen.append(self.ctl.busy_since)
+        with mock.patch.object(chat.time, "monotonic", return_value=1234.5):
+            self.assertTrue(self.ctl.send("hola"))
+        self.assertEqual(self.ctl.busy_since, 1234.5)
+        self.assertEqual(seen, [1234.5], "the view is told when the turn starts")
+        t.reply({"id": t.last()["id"], "result": {"stopReason": "end_turn"}})
+        self.assertIsNone(self.ctl.busy_since)
+        self.assertEqual(seen, [1234.5, None], "and when it ends")
+
+    def test_busy_since_clears_however_the_turn_ends(self):
+        def stop(t, prompt_id):
+            self.ctl.stop()
+            t.reply({"id": prompt_id, "result": {"stopReason": "cancelled"}})
+
+        endings = {
+            "stop": stop,
+            "prompt error": lambda t, i: t.reply({"id": i, "error": {"code": -32603, "message": "boom"}}),
+            "agent exit": lambda t, i: t.on_exit("agent exited with code 1"),
+            "close": lambda t, i: self.ctl.close(),
+            "new chat": lambda t, i: self.ctl.start(),
+        }
+        for label, end in endings.items():
+            with self.subTest(label):
+                self.setUp()
+                t, prompt_id = self.sent_prompt()
+                self.assertIsNotNone(self.ctl.busy_since)
+                end(t, prompt_id)
+                self.assertIsNone(self.ctl.busy_since)
+
+    def test_a_prompt_that_was_not_sent_leaves_it_none(self):
+        t = self.ready()
+        self.turns.running = True
+        self.assertFalse(self.ctl.send("hola"))
+        self.assertIsNone(self.ctl.busy_since)
+        self.turns.running = False
+        t.write_error = OSError("pipe closed")
+        self.assertFalse(self.ctl.send("hola"))
+        self.assertIsNone(self.ctl.busy_since)
 
 
 class PermissionTests(Base):
@@ -887,10 +1030,307 @@ class TranscriptTests(Base):
         self.assertEqual([(e["id"], e["title"], e["status"]) for e in self.entries("tool")],
                          [("c1", "Pad", "completed")])
 
+    def test_user_entry_carries_its_attachments_and_selection(self):
+        t = self.ready(ALL_CAPS)
+        folder = tempfile.mkdtemp(prefix="maxfcagent-chat-test-")
+        self.addCleanup(shutil.rmtree, folder)
+        pdf = os.path.join(folder, "plano.pdf")
+        with open(pdf, "wb") as f:
+            f.write(PDF)
+        self.selection = [picked("Unnamed", "Pad001", "Pad", ["Face6"])]
+        self.ctl.add_image("Screenshot", PNG)
+        self.ctl.add_file(pdf)
+        self.assertTrue(self.ctl.send("hola"))
+        self.assertEqual(self.entries("user"), [{
+            "kind": "user", "text": "hola", "selection": "Pad001 · Face6",
+            "attachments": [{"name": "Screenshot", "mimeType": "image/png",
+                             "data": base64.b64encode(PNG).decode("ascii")},
+                            {"name": "plano.pdf", "mimeType": "application/pdf", "data": None}]}])
+
+    def test_user_entry_without_attachments_or_selection(self):
+        self.sent_prompt("hola")
+        self.assertEqual(self.entries("user"), [{"kind": "user", "text": "hola", "attachments": [], "selection": ""}])
+
+    def test_the_summary_describes_the_selection_that_was_sent(self):
+        t = self.ready()
+        pad = [picked("Unnamed", "Pad001", "Pad", ["Face6"])]
+        selections = iter([pad, [picked("Unnamed", "Box", "Box")]])  # the selection changes between reads
+        self.ctl._selection = lambda: next(selections)
+        self.assertTrue(self.ctl.send("hola"))
+        self.assertEqual(self.entries("user")[0]["selection"], "Pad001 · Face6")
+        self.assertEqual(t.last()["params"]["prompt"][1:], chat.selection_blocks(pad))
+
+    def test_tool_entries_carry_the_acp_kind_and_the_called_command(self):
+        t, _ = self.sent_prompt()
+        call = "mcp__maxfcagent__call_command"
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "c1", "title": call, "kind": "other",
+                        "status": "pending", "rawInput": {}})
+        self.assertIsNone(self.entries("tool")[0]["command"], "the input is still streaming")
+        self.update(t, {"sessionUpdate": "tool_call_update", "toolCallId": "c1",
+                        "rawInput": {"command": "partdesign.pad", "args": {"length": 10}}})
+        self.update(t, {"sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed"})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "c2", "title": call, "kind": "other",
+                        "status": "pending", "rawInput": {"command": "sketcher.add_line"}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "c3", "title": "mcp__maxfcagent__find_commands",
+                        "kind": "search", "status": "pending", "rawInput": {"command": "pad"}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "c4", "title": "Read file"})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "c5", "title": call, "rawInput": {"command": 3}})
+        self.assertEqual(self.entries("tool"), [
+            {"kind": "tool", "id": "c1", "title": call, "status": "completed", "toolKind": "other",
+             "command": "partdesign.pad"},
+            {"kind": "tool", "id": "c2", "title": call, "status": "pending", "toolKind": "other",
+             "command": "sketcher.add_line"},
+            {"kind": "tool", "id": "c3", "title": "mcp__maxfcagent__find_commands", "status": "pending",
+             "toolKind": "search", "command": None},
+            {"kind": "tool", "id": "c4", "title": "Read file", "status": "pending", "toolKind": None, "command": None},
+            {"kind": "tool", "id": "c5", "title": call, "status": "pending", "toolKind": None, "command": None},
+        ])
+
     def test_render_escapes_html(self):
         html = chat.render_html([{"kind": "agent", "text": "<b>x</b> & y"}])
         self.assertIn("&lt;b&gt;x&lt;/b&gt; &amp; y", html)
         self.assertNotIn("<b>x</b>", html)
+
+
+class ConfigTests(Base):
+    """S7 model and effort: the agent's session config options."""
+
+    def update(self, t, options, session_id="sess_1"):
+        t.reply({"method": "session/update", "params": {"sessionId": session_id, "update": {
+            "sessionUpdate": "config_option_update", "configOptions": options}}})
+
+    def answer(self, t, options):
+        t.reply({"id": t.last()["id"], "result": {"configOptions": options}})
+
+    def test_session_new_options_are_kept_and_the_view_is_told(self):
+        t = self.config_session()
+        self.assertEqual(self.ctl.config_options, CONFIG)
+        self.assertEqual(self.view.events.count("config"), 1)
+        self.assertEqual(t.written, [], "nothing to re-apply")
+
+    def test_config_option_is_the_first_of_its_category_with_flat_values(self):
+        self.config_session([MODE, MODEL, EFFORT, dict(MODEL, id="model2"), FAST])
+        self.assertEqual(self.ctl.config_option("model"), MODEL)
+        self.assertEqual(self.ctl.config_option("thought_level"), dict(EFFORT, options=EFFORT_VALUES))
+        self.assertEqual(self.ctl.config_option("speed"), FAST)
+        self.assertIsNone(self.ctl.config_option("model_config"))
+        self.assertEqual(self.ctl.config_options[2], EFFORT, "the agent's list is left as it came")
+
+    def test_no_options_before_a_session_or_from_an_agent_that_offers_none(self):
+        self.assertEqual(self.ctl.config_options, [])
+        self.assertIsNone(self.ctl.config_option("model"))
+        self.config_session(None)
+        self.assertEqual(self.ctl.config_options, [])
+        self.assertIsNone(self.ctl.config_option("thought_level"))
+        self.assertNotIn("config", self.view.events)
+
+    def test_set_config_sends_the_request_and_the_answer_updates_the_options(self):
+        t = self.config_session()
+        self.view.events.clear()
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        msg = t.last()
+        self.assertEqual((msg["method"], msg["params"]), ("session/set_config_option", {
+            "sessionId": "sess_1", "configId": "effort", "value": "high"}))
+        self.assertEqual(self.ctl.config_option("thought_level")["currentValue"], "medium", "until the agent answers")
+        updated = [MODE, MODEL, dict(EFFORT, currentValue="high"), FAST]
+        self.answer(t, updated)
+        self.assertEqual(self.ctl.config_options, updated)
+        self.assertEqual(self.view.events, ["config"])
+
+    def test_set_config_refuses_what_is_not_offered(self):
+        t = self.config_session()
+        for config_id, value in (("model", "gpt"), ("model", None), ("model", ["opus"]), ("missing", "opus"),
+                                 ("effort", "fast"), ("fast", True), ("fast", "on")):
+            with self.subTest(config_id=config_id, value=value):
+                self.assertFalse(self.ctl.set_config(config_id, value))
+        self.assertEqual(t.written, [])
+        t = self.config_session()
+        self.assertEqual(self.set_requests(t), [], "a refused value is not re-applied")
+
+    def test_set_config_to_the_current_value_sends_nothing(self):
+        t = self.config_session()
+        self.assertTrue(self.ctl.set_config("model", "default"))
+        self.assertEqual(t.written, [])
+
+    def test_set_config_without_a_session_sends_nothing(self):
+        self.assertFalse(self.ctl.set_config("model", "opus"))
+        t = self.config_session()
+        t.on_exit("agent exited with code 0")
+        self.assertFalse(self.ctl.set_config("model", "opus"))
+        self.assertEqual(self.set_requests(t), [])
+
+    def test_set_config_failure_is_shown_and_the_options_stay(self):
+        t = self.config_session()
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        t.reply({"id": t.last()["id"], "error": {"code": -32602, "message": "nope"}})
+        self.assertEqual(self.texts("error"), ["session/set_config_option failed: nope (-32602)"])
+        self.assertEqual(self.ctl.config_options, CONFIG)
+
+    def test_set_config_write_failure_returns_false_and_is_not_remembered(self):
+        t = self.config_session()
+        t.write_error = OSError("pipe closed")
+        self.assertFalse(self.ctl.set_config("model", "opus"))
+        self.assertIn("cannot write to the agent: pipe closed", self.texts("error"))
+        t = self.config_session()
+        self.assertEqual(self.set_requests(t), [])
+
+    def test_config_option_update_replaces_the_options(self):
+        t = self.config_session()
+        self.view.events.clear()
+        self.update(t, [dict(MODEL, currentValue="opus")])
+        self.assertEqual(self.ctl.config_options, [dict(MODEL, currentValue="opus")])
+        self.assertEqual(self.view.events, ["config"])
+        self.update(t, [EFFORT], session_id="sess_child")
+        self.assertEqual(self.ctl.config_options, [dict(MODEL, currentValue="opus")])
+        self.assertEqual(self.view.events, ["config"])
+
+    def test_new_chat_and_close_clear_the_options(self):
+        for action in ("start", "close"):
+            with self.subTest(action):
+                self.setUp()
+                self.config_session()
+                self.view.events.clear()
+                getattr(self.ctl, action)()
+                self.assertEqual(self.ctl.config_options, [])
+                self.assertIsNone(self.ctl.config_option("model"))
+                self.assertEqual(self.view.events.count("config"), 1)
+
+    def test_picks_are_reapplied_after_new_chat(self):
+        t = self.config_session()
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT, FAST])
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        t = self.config_session()  # New chat: the new agent starts at its defaults
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"},
+                                                {"sessionId": "sess_1", "configId": "effort", "value": "high"}])
+        self.assertEqual(self.texts("info")[-1], "Session ready.")
+
+    def test_a_failed_reapply_write_is_shown_once_and_the_view_is_updated(self):
+        self.config_session()
+        self.ctl.set_config("model", "opus")
+        self.ctl.set_config("effort", "high")
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        new_id = t.last()["id"]
+        t.write_error = OSError("pipe closed")
+        errors = len(self.texts("error"))
+        self.view.events.clear()
+        t.reply({"id": new_id, "result": {"sessionId": "sess_1", "configOptions": CONFIG}})
+        self.assertEqual(self.texts("error")[errors:], ["cannot write to the agent: pipe closed",
+                                                       "session/set_config_option failed: cannot write to the agent: "
+                                                       "pipe closed"])
+        self.assertEqual(self.view.events[-1], "state")
+
+    def test_picks_no_longer_offered_or_already_current_are_not_reapplied(self):
+        t = self.config_session()
+        self.ctl.set_config("model", "opus")
+        self.ctl.set_config("effort", "high")
+        t = self.config_session([dict(MODEL, options=MODEL["options"][:1]), dict(EFFORT, currentValue="high")])
+        self.assertEqual(self.set_requests(t), [])
+        t = self.config_session(None)
+        self.assertEqual(self.set_requests(t), [])
+        t = self.config_session()
+        self.assertEqual(len(self.set_requests(t)), 2, "remembered for the dock's lifetime")
+
+
+class ProviderTests(Base):
+    """S7 providers: the agent command comes from the chosen provider."""
+
+    def make(self, offered, saved_id=""):
+        def no_agent_command():
+            raise AssertionError("the provider's command is used")
+
+        self.providers = FakeProviders(offered, saved_id)
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=no_agent_command,
+            session_cwd=lambda: CWD, selection=lambda: list(self.selection), turns=self.turns, capture=no_capture,
+            providers=self.providers)
+
+    def test_without_providers_the_agent_command_is_used(self):
+        self.ctl.start()
+        self.assertEqual(self.transport.started, ("/usr/bin/agent", ["--acp"], CWD))
+        self.assertEqual((self.ctl.providers, self.ctl.provider), ([], None))
+        self.assertFalse(self.ctl.set_provider("claude"))
+        self.assertEqual(len(FakeTransport.instances), 1)
+
+    def test_start_runs_the_default_provider(self):
+        self.make([CLAUDE, CODEX])
+        self.assertEqual((self.ctl.providers, self.ctl.provider), ([], None), "resolved when the chat starts")
+        self.ctl.start()
+        self.assertEqual(self.transport.started, ("/usr/bin/claude-agent-acp", [], CWD))
+        self.assertEqual(self.ctl.provider, "claude")
+        self.assertEqual(self.ctl.providers, [CLAUDE, CODEX])
+        self.assertEqual(self.providers.saves, [])
+
+    def test_saved_choice_else_custom_else_the_first(self):
+        for offered, saved_id, expected in (([CLAUDE, CODEX, CUSTOM], "codex", CODEX),
+                                            ([CLAUDE, CODEX, CUSTOM], "", CUSTOM),
+                                            ([CLAUDE, CODEX], "custom", CLAUDE)):
+            with self.subTest(saved_id=saved_id):
+                self.setUp()
+                self.make(offered, saved_id)
+                self.ctl.start()
+                self.assertEqual(self.ctl.provider, expected["id"])
+                self.assertEqual([self.transport.started[0], *self.transport.started[1]], expected["argv"])
+
+    def test_no_provider_available_is_shown_and_nothing_starts(self):
+        self.make(ChatError("Cannot find the agent: install it"))
+        self.ctl.start()
+        self.assertEqual(FakeTransport.instances, [])
+        self.assertEqual(self.texts("error"), ["Cannot find the agent: install it"])
+        self.assertEqual((self.ctl.providers, self.ctl.provider), ([], None))
+        self.assertFalse(self.ctl.can_send)
+
+    def test_set_provider_saves_it_and_starts_a_new_chat_with_its_command(self):
+        self.make([CLAUDE, CODEX])
+        first = self.ready()
+        self.view.events.clear()
+        self.assertTrue(self.ctl.set_provider("codex"))
+        self.assertEqual(first.terminated, 1)
+        second = self.transport
+        self.assertEqual(second.started, ("/usr/bin/codex-acp", [], CWD))
+        self.assertEqual(second.last()["method"], "initialize")
+        self.assertEqual((self.ctl.provider, self.providers.saves), ("codex", ["codex"]))
+        self.assertEqual(self.texts("info")[-1], "Starting the agent: /usr/bin/codex-acp (in %s)" % CWD)
+        self.assertIn("state", self.view.events)
+        self.ctl.start()  # New chat keeps the provider
+        self.assertEqual(self.transport.started[0], "/usr/bin/codex-acp")
+
+    def test_set_provider_refuses_a_provider_that_is_not_offered(self):
+        self.make([CLAUDE, CODEX])
+        self.assertFalse(self.ctl.set_provider("claude"), "nothing is offered before the chat starts")
+        t = self.ready()
+        for provider_id in ("custom", "gemini", None):
+            self.assertFalse(self.ctl.set_provider(provider_id))
+        self.assertEqual((t.terminated, len(FakeTransport.instances)), (0, 1))
+        self.assertEqual((self.ctl.provider, self.providers.saves), ("claude", []))
+
+    def test_set_provider_to_the_current_one_changes_nothing(self):
+        self.make([CLAUDE, CODEX])
+        t = self.ready()
+        self.assertTrue(self.ctl.set_provider("claude"))
+        self.assertEqual((t.terminated, len(FakeTransport.instances), self.providers.saves), (0, 1, []))
+
+    def test_set_provider_during_a_turn_ends_it(self):
+        self.make([CLAUDE, CODEX])
+        t, _ = self.sent_prompt()
+        self.assertTrue(self.ctl.set_provider("codex"))
+        self.assertEqual(self.turns.calls, ["begin", "end"])
+        self.assertEqual(t.terminated, 1)
+        self.assertFalse(self.ctl.can_stop)
+
+    def test_picks_are_remembered_per_provider(self):
+        self.make([CLAUDE, CODEX])
+        t = self.config_session()
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        self.ctl.set_provider("codex")
+        t = self.answer_session()
+        self.assertEqual(self.set_requests(t), [], "Claude's picks are not Codex's")
+        self.assertTrue(self.ctl.set_config("effort", "low"))
+        self.ctl.set_provider("claude")
+        t = self.answer_session()
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"}])
 
 
 class UndoTests(Base):
@@ -1213,6 +1653,18 @@ class EndToEndTests(unittest.TestCase):
         self.assertEqual(self.turns.calls, ["begin", "end"])
         errors = [e["text"] for e in self.ctl.transcript if e["kind"] == "error"]
         self.assertEqual(errors[0], "agent exited with code 3")
+
+    def test_model_and_effort_round_trip_and_survive_new_chat(self):
+        self.start("--config-options")
+        self.assertEqual(self.ctl.config_option("model")["currentValue"], "default")
+        effort = self.ctl.config_option("thought_level")
+        self.assertEqual([o["value"] for o in effort["options"]], ["low", "medium", "high"])
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        self.agent.pump(lambda: self.ctl.config_option("thought_level")["currentValue"] == "high")
+        self.ctl.start()  # New chat: a fresh fake agent at its defaults
+        self.agent = self.transports[-1]
+        self.agent.pump(lambda: (self.ctl.config_option("thought_level") or {}).get("currentValue") == "high")
+        self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
 
     def test_close_terminates_the_agent_process(self):
         self.start()

@@ -1,6 +1,28 @@
 """Shared chat test helpers. Test modules import this next to them, however the suite is invoked."""
 
 
+class FakeProviders:
+    """Stands in for freecad.maxfcagent.chat.providers: ``offered`` is what ``available()`` returns (or an
+    exception it raises), ``saved_id`` the stored choice; ``save`` calls are recorded in ``saves``."""
+
+    def __init__(self, offered, saved_id=""):
+        self.offered = offered
+        self.saved_id = saved_id
+        self.saves = []
+
+    def available(self):
+        if isinstance(self.offered, Exception):
+            raise self.offered
+        return [dict(p) for p in self.offered]
+
+    def saved(self):
+        return self.saved_id
+
+    def save(self, provider_id):
+        self.saves.append(provider_id)
+        self.saved_id = provider_id
+
+
 class FakeTurns:
     """Stands in for freecad.maxfcagent.turns, with its begin/end pairing rule."""
 
