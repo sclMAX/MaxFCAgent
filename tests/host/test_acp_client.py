@@ -1,0 +1,573 @@
+"""S3 ACP v1 client core (freecad/maxfcagent/acp): host python, no FreeCAD, no Qt."""
+
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+FAKE_AGENT = os.path.join(HERE, "fake_acp_agent.py")
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+from freecad.maxfcagent.acp import (  # noqa: E402
+    PROTOCOL_VERSION,
+    AcpClient,
+    AcpError,
+    AcpListener,
+    maxfcagent_mcp_server,
+)
+
+CWD = "/home/user/project"
+OPTIONS = [
+    {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+    {"optionId": "allow-always", "name": "Always allow", "kind": "allow_always"},
+    {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+]
+
+
+def line(obj):
+    return json.dumps(obj).encode("utf-8") + b"\n"
+
+
+class Recorder(AcpListener):
+    """Listener that records every callback as a tuple."""
+
+    def __init__(self):
+        self.events = []
+
+    def on_initialized(self, result):
+        self.events.append(("initialized", result))
+
+    def on_version_mismatch(self, version):
+        self.events.append(("version_mismatch", version))
+
+    def on_session_created(self, session_id):
+        self.events.append(("session", session_id))
+
+    def on_session_update(self, session_id, update):
+        self.events.append(("update", session_id, update))
+
+    def on_permission_request(self, request_id, params):
+        self.events.append(("permission", request_id, params))
+
+    def on_prompt_finished(self, stop_reason):
+        self.events.append(("finished", stop_reason))
+
+    def on_error(self, message, method=None):
+        self.events.append(("error", message, method))
+
+    def kinds(self):
+        return [e[0] for e in self.events]
+
+    def errors(self):
+        return [e for e in self.events if e[0] == "error"]
+
+
+class Wire:
+    """The write callback: records every outgoing chunk."""
+
+    def __init__(self):
+        self.sent = []
+
+    def __call__(self, data):
+        self.sent.append(data)
+
+    def messages(self):
+        return [json.loads(chunk.decode("utf-8")) for chunk in self.sent]
+
+    def last(self):
+        return self.messages()[-1]
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.wire = Wire()
+        self.listener = Recorder()
+        self.client = AcpClient(self.wire, self.listener)
+
+    def initialized(self):
+        self.client.initialize()
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"],
+                               "result": {"protocolVersion": 1, "agentCapabilities": {}}}))
+        return self.client
+
+    def ready(self, session_id="sess_1"):
+        self.initialized()
+        self.client.new_session(CWD, [])
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {"sessionId": session_id}}))
+        self.listener.events.clear()
+        self.wire.sent.clear()
+        return self.client
+
+    def permission_request(self, request_id, session_id="sess_1", options=OPTIONS):
+        return line({"jsonrpc": "2.0", "id": request_id, "method": "session/request_permission",
+                     "params": {"sessionId": session_id, "toolCall": {"toolCallId": "call_1"}, "options": options}})
+
+
+class InitializeTests(Base):
+    def test_initialize_sends_v1_without_fs_or_terminal(self):
+        self.client.initialize()
+        self.assertEqual(len(self.wire.sent), 1)
+        self.assertTrue(self.wire.sent[0].endswith(b"\n"))
+        self.assertEqual(self.wire.sent[0].count(b"\n"), 1)
+        msg = self.wire.last()
+        self.assertEqual(msg["jsonrpc"], "2.0")
+        self.assertEqual(msg["method"], "initialize")
+        self.assertIsInstance(msg["id"], int)
+        params = msg["params"]
+        self.assertIs(type(params["protocolVersion"]), int)
+        self.assertEqual(params["protocolVersion"], 1)
+        self.assertEqual(PROTOCOL_VERSION, 1)
+        caps = params["clientCapabilities"]
+        self.assertEqual(caps["fs"], {"readTextFile": False, "writeTextFile": False})
+        self.assertIs(caps["terminal"], False)
+        self.assertEqual(params["clientInfo"]["name"], "maxfcagent")
+        self.assertIsInstance(params["clientInfo"]["version"], str)
+
+    def test_v1_reply_reports_initialized(self):
+        self.initialized()
+        self.assertEqual(self.listener.events,
+                         [("initialized", {"protocolVersion": 1, "agentCapabilities": {}})])
+        self.assertFalse(self.client.closed)
+
+    def test_other_version_reports_mismatch_and_refuses_requests(self):
+        self.client.initialize()
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {"protocolVersion": 2}}))
+        self.assertEqual(self.listener.events, [("version_mismatch", 2)])
+        self.assertTrue(self.client.closed)
+        sent = len(self.wire.sent)
+        with self.assertRaises(AcpError):
+            self.client.new_session(CWD, [])
+        with self.assertRaises(AcpError):
+            self.client.initialize()
+        self.assertEqual(len(self.wire.sent), sent)
+        # Input after the mismatch is ignored.
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "s", "update": {"sessionUpdate": "agent_message_chunk"}}}))
+        self.assertEqual(len(self.listener.events), 1)
+
+    def test_missing_version_is_a_mismatch(self):
+        self.client.initialize()
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {}}))
+        self.assertEqual(self.listener.events, [("version_mismatch", None)])
+        self.assertTrue(self.client.closed)
+
+    def test_session_new_before_initialize_is_refused(self):
+        with self.assertRaises(AcpError):
+            self.client.new_session(CWD, [])
+        self.assertEqual(self.wire.sent, [])
+
+
+class SessionTests(Base):
+    def test_new_session_sends_cwd_and_mcp_servers_and_stores_id(self):
+        self.initialized()
+        server = maxfcagent_mcp_server("/tmp/bridge.json", python="/usr/bin/python3", script="/opt/mcp/m.py")
+        self.client.new_session(CWD, [server])
+        msg = self.wire.last()
+        self.assertEqual(msg["method"], "session/new")
+        self.assertEqual(msg["params"], {"cwd": CWD, "mcpServers": [server]})
+        self.assertIsNone(self.client.session_id)
+        self.client.feed(line({"jsonrpc": "2.0", "id": msg["id"], "result": {"sessionId": "sess_abc"}}))
+        self.assertEqual(self.client.session_id, "sess_abc")
+        self.assertEqual(self.listener.events[-1], ("session", "sess_abc"))
+
+    def test_relative_cwd_is_rejected(self):
+        self.initialized()
+        sent = len(self.wire.sent)
+        with self.assertRaises(ValueError):
+            self.client.new_session("project", [])
+        self.assertEqual(len(self.wire.sent), sent)
+
+    def test_session_new_without_session_id_is_an_error(self):
+        self.initialized()
+        self.client.new_session(CWD, [])
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {}}))
+        self.assertIsNone(self.client.session_id)
+        self.assertEqual(self.listener.kinds()[-1], "error")
+        self.assertEqual(self.listener.events[-1][2], "session/new")
+
+
+class PromptTests(Base):
+    def test_prompt_sends_text_and_extra_blocks_and_reports_stop_reason(self):
+        self.ready()
+        extra = {"type": "resource", "resource": {"uri": "freecad://selection", "text": "Pad.Face6"}}
+        self.client.prompt("make it bigger", [extra])
+        msg = self.wire.last()
+        self.assertEqual(msg["method"], "session/prompt")
+        self.assertEqual(msg["params"], {"sessionId": "sess_1",
+                                         "prompt": [{"type": "text", "text": "make it bigger"}, extra]})
+        self.assertEqual(self.listener.events, [])
+        self.client.feed(line({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}}))
+        self.assertEqual(self.listener.events, [("finished", "end_turn")])
+
+    def test_prompt_with_text_only(self):
+        self.ready()
+        self.client.prompt("hola")
+        self.assertEqual(self.wire.last()["params"]["prompt"], [{"type": "text", "text": "hola"}])
+
+    def test_prompt_without_session_is_refused(self):
+        self.initialized()
+        sent = len(self.wire.sent)
+        with self.assertRaises(AcpError):
+            self.client.prompt("hola")
+        self.assertEqual(len(self.wire.sent), sent)
+
+    def test_error_response_fails_the_prompt(self):
+        self.ready()
+        self.client.prompt("hola")
+        prompt_id = self.wire.last()["id"]
+        self.client.feed(line({"jsonrpc": "2.0", "id": prompt_id,
+                               "error": {"code": -32603, "message": "model overloaded"}}))
+        [error] = self.listener.errors()
+        self.assertIn("model overloaded", error[1])
+        self.assertIn("-32603", error[1])
+        self.assertEqual(error[2], "session/prompt")
+        self.assertNotIn("finished", self.listener.kinds())
+        # The request is no longer pending: a late answer to it is reported, not delivered.
+        self.client.feed(line({"jsonrpc": "2.0", "id": prompt_id, "result": {"stopReason": "end_turn"}}))
+        self.assertNotIn("finished", self.listener.kinds())
+        self.assertEqual(len(self.listener.errors()), 2)
+
+    def test_prompt_reply_without_stop_reason_is_an_error(self):
+        self.ready()
+        self.client.prompt("hola")
+        self.client.feed(line({"jsonrpc": "2.0", "id": self.wire.last()["id"], "result": {}}))
+        self.assertEqual(self.listener.kinds(), ["error"])
+        self.assertEqual(self.listener.events[0][2], "session/prompt")
+
+
+class UpdateTests(Base):
+    def test_session_updates_are_forwarded_including_unknown_kinds(self):
+        self.ready()
+        updates = [
+            {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Hi"}},
+            {"sessionUpdate": "tool_call", "toolCallId": "call_1", "title": "Pad", "kind": "edit", "status": "pending"},
+            {"sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed"},
+            {"sessionUpdate": "some_future_kind", "payload": [1, 2]},
+        ]
+        self.client.feed(b"".join(line({"jsonrpc": "2.0", "method": "session/update",
+                                         "params": {"sessionId": "sess_1", "update": u}}) for u in updates))
+        self.assertEqual(self.listener.events, [("update", "sess_1", u) for u in updates])
+        self.assertEqual(self.wire.sent, [])  # notifications get no reply
+
+    def test_malformed_session_update_is_an_error(self):
+        self.ready()
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "sess_1"}}))
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update", "params": "x"}))
+        self.assertEqual(self.listener.kinds(), ["error", "error"])
+        self.assertEqual(self.wire.sent, [])
+
+
+class PermissionTests(Base):
+    def test_permission_request_is_forwarded_and_answered_later(self):
+        self.ready()
+        self.client.feed(self.permission_request(5))
+        [event] = self.listener.events
+        self.assertEqual(event[0], "permission")
+        self.assertEqual(event[1], 5)
+        self.assertEqual(event[2]["options"], OPTIONS)
+        self.assertEqual(event[2]["toolCall"], {"toolCallId": "call_1"})
+        self.assertEqual(self.wire.sent, [])  # nothing until the user chooses
+        self.assertEqual(list(self.client.pending_permissions), [5])
+        self.assertTrue(self.client.respond_permission(5, "allow-once"))
+        self.assertEqual(self.wire.messages(), [{"jsonrpc": "2.0", "id": 5,
+                                                 "result": {"outcome": {"outcome": "selected",
+                                                                        "optionId": "allow-once"}}}])
+        self.assertEqual(list(self.client.pending_permissions), [])
+        self.assertFalse(self.client.respond_permission(5, "allow-once"))
+        self.assertEqual(len(self.wire.sent), 1)
+
+    def test_string_request_ids_round_trip(self):
+        self.ready()
+        self.client.feed(self.permission_request("perm-a"))
+        self.client.respond_permission("perm-a", "reject-once")
+        self.assertEqual(self.wire.last()["id"], "perm-a")
+
+    def test_permission_request_without_options_is_32602(self):
+        self.ready()
+        self.client.feed(line({"jsonrpc": "2.0", "id": 9, "method": "session/request_permission",
+                               "params": {"sessionId": "sess_1", "toolCall": {"toolCallId": "c"}}}))
+        msg = self.wire.last()
+        self.assertEqual((msg["id"], msg["error"]["code"]), (9, -32602))
+        self.assertNotIn("permission", self.listener.kinds())
+        self.assertEqual(list(self.client.pending_permissions), [])
+
+    def test_cancel_sends_notification_and_cancels_pending_permissions(self):
+        self.ready()
+        self.client.prompt("hola")
+        self.client.feed(self.permission_request(7))
+        self.client.feed(self.permission_request(8))
+        self.wire.sent.clear()
+        self.client.cancel()
+        msgs = self.wire.messages()
+        self.assertEqual(msgs[0], {"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "sess_1"}})
+        self.assertEqual(sorted(msgs[1:], key=lambda m: m["id"]), [
+            {"jsonrpc": "2.0", "id": 7, "result": {"outcome": {"outcome": "cancelled"}}},
+            {"jsonrpc": "2.0", "id": 8, "result": {"outcome": {"outcome": "cancelled"}}},
+        ])
+        self.assertEqual(list(self.client.pending_permissions), [])
+        self.assertFalse(self.client.respond_permission(7, "allow-once"))
+        self.assertEqual(len(self.wire.sent), 3)
+
+    def test_cancel_without_session_is_refused(self):
+        self.initialized()
+        sent = len(self.wire.sent)
+        with self.assertRaises(AcpError):
+            self.client.cancel()
+        self.assertEqual(len(self.wire.sent), sent)
+
+
+class AgentRequestTests(Base):
+    def test_unimplemented_agent_request_is_32601(self):
+        self.ready()
+        for request_id, method in ((3, "fs/read_text_file"), ("t", "terminal/create"), (4, "x/unknown")):
+            self.client.feed(line({"jsonrpc": "2.0", "id": request_id, "method": method, "params": {}}))
+            msg = self.wire.last()
+            self.assertEqual(msg["jsonrpc"], "2.0")
+            self.assertEqual(msg["id"], request_id)
+            self.assertEqual(msg["error"]["code"], -32601)
+            self.assertNotIn("result", msg)
+        self.assertEqual(self.listener.events, [])
+
+    def test_unknown_notification_gets_no_reply(self):
+        self.ready()
+        self.client.feed(line({"jsonrpc": "2.0", "method": "x/notice", "params": {}}))
+        self.assertEqual(self.wire.sent, [])
+        self.assertEqual(self.listener.events, [])
+
+
+class FramingTests(Base):
+    def test_partial_lines_crlf_and_blank_lines(self):
+        self.ready()
+        data = line({"jsonrpc": "2.0", "method": "session/update",
+                     "params": {"sessionId": "sess_1", "update": {"sessionUpdate": "agent_message_chunk"}}})
+        data = data[:-1] + b"\r\n\n" + data
+        for i in range(len(data)):
+            self.client.feed(data[i:i + 1])
+        self.assertEqual(self.listener.kinds(), ["update", "update"])
+        self.assertEqual(self.listener.errors(), [])
+
+    def test_malformed_lines_are_reported_and_the_client_keeps_going(self):
+        self.ready()
+        for bad in (b"{not json\n", b"[1, 2]\n", b"\xff\xfe\n", b'{"jsonrpc": "2.0"}\n', b'"text"\n'):
+            self.client.feed(bad)
+        self.assertEqual(self.listener.kinds(), ["error"] * 5)
+        self.assertFalse(self.client.closed)
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "sess_1", "update": {"sessionUpdate": "plan"}}}))
+        self.assertEqual(self.listener.kinds()[-1], "update")
+
+    def test_response_to_unknown_id_is_reported(self):
+        self.ready()
+        self.client.feed(line({"jsonrpc": "2.0", "id": 999, "result": {}}))
+        self.assertEqual(self.listener.kinds(), ["error"])
+
+    def test_listener_exception_does_not_escape_feed(self):
+        self.ready()
+
+        def boom(session_id, update):
+            raise RuntimeError("listener bug")
+
+        self.listener.on_session_update = boom
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "sess_1", "update": {"sessionUpdate": "plan"}}}))
+        [error] = self.listener.errors()
+        self.assertIn("listener bug", error[1])
+
+    def test_write_failure_inside_feed_closes_the_connection(self):
+        self.ready()
+        self.client.prompt("hola")
+
+        def broken(data):
+            raise OSError("pipe closed")
+
+        self.client._write = broken
+        self.client.feed(line({"jsonrpc": "2.0", "id": 1, "method": "fs/read_text_file", "params": {}}))
+        self.assertTrue(self.client.closed)
+        errors = self.listener.errors()
+        self.assertTrue(any("pipe closed" in e[1] for e in errors), errors)
+        self.assertIn("session/prompt", [e[2] for e in errors])
+
+
+class ConnectionClosedTests(Base):
+    def test_close_reports_error_fails_pending_and_refuses_requests(self):
+        self.ready()
+        self.client.prompt("hola")
+        self.client.feed(self.permission_request(7))
+        self.listener.events.clear()
+        self.wire.sent.clear()
+        self.client.connection_closed("agent exited with code 1")
+        self.assertTrue(self.client.closed)
+        errors = self.listener.errors()
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn("agent exited with code 1", errors[0][1])
+        self.assertIsNone(errors[0][2])
+        self.assertEqual(errors[1][2], "session/prompt")
+        self.assertEqual(list(self.client.pending_permissions), [])
+        self.assertFalse(self.client.respond_permission(7, "allow-once"))
+        with self.assertRaises(AcpError):
+            self.client.prompt("again")
+        self.client.feed(line({"jsonrpc": "2.0", "method": "session/update",
+                               "params": {"sessionId": "sess_1", "update": {"sessionUpdate": "plan"}}}))
+        self.client.connection_closed("again")
+        self.assertEqual(len(self.listener.events), 2)
+        self.assertEqual(self.wire.sent, [])
+
+
+class McpServerEntryTests(unittest.TestCase):
+    def test_explicit_paths_build_a_stdio_entry(self):
+        entry = maxfcagent_mcp_server("/run/bridge.json", python="/usr/bin/python3", script="/opt/mcp/m.py")
+        self.assertEqual(entry, {
+            "name": "maxfcagent",
+            "command": "/usr/bin/python3",
+            "args": ["/opt/mcp/m.py"],
+            "env": [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": "/run/bridge.json"}],
+        })
+
+    def test_defaults_are_absolute_host_python_and_repo_script(self):
+        entry = maxfcagent_mcp_server("/run/bridge.json")
+        self.assertTrue(os.path.isabs(entry["command"]))
+        self.assertTrue(os.path.basename(entry["command"]).startswith("python3"))
+        self.assertEqual(entry["args"], [os.path.join(REPO, "mcp", "maxfcagent_mcp.py")])
+        self.assertTrue(os.path.isfile(entry["args"][0]))
+
+    def test_relative_paths_are_rejected(self):
+        for kwargs in ({"bridge_file": "bridge.json"},
+                       {"bridge_file": "/b.json", "python": "python3"},
+                       {"bridge_file": "/b.json", "script": "mcp/m.py"}):
+            with self.assertRaises(ValueError):
+                maxfcagent_mcp_server(**kwargs)
+
+
+class AgentProcess:
+    """tests/host/fake_acp_agent.py as a real subprocess, its stdout fed to the client in this thread."""
+
+    def __init__(self, *args):
+        self.proc = subprocess.Popen([sys.executable, FAKE_AGENT, *args],
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.chunks = queue.Queue()
+        self.stderr = []
+        self._readers = [threading.Thread(target=self._pump, daemon=True),
+                         threading.Thread(target=self._drain, daemon=True)]
+        for reader in self._readers:
+            reader.start()
+
+    def _pump(self):
+        fd = self.proc.stdout.fileno()
+        while True:
+            chunk = os.read(fd, 37)  # small reads: lines arrive split across feeds
+            if not chunk:
+                break
+            self.chunks.put(chunk)
+        self.chunks.put(None)
+
+    def _drain(self):
+        for raw in self.proc.stderr:
+            self.stderr.append(raw.decode("utf-8", "replace"))
+
+    def write(self, data):
+        self.proc.stdin.write(data)
+        self.proc.stdin.flush()
+
+    def pump(self, client, until, timeout=20):
+        """Feed agent output to ``client`` until ``until()`` holds or the agent closes stdout."""
+        while not until():
+            try:
+                chunk = self.chunks.get(timeout=timeout)
+            except queue.Empty:
+                raise AssertionError("fake agent went quiet; stderr:\n" + "".join(self.stderr)) from None
+            if chunk is None:
+                client.connection_closed("agent exited with code %s" % self.proc.wait(10))
+                return
+            client.feed(chunk)
+
+    def close(self):
+        if self.proc.poll() is None:
+            try:
+                self.proc.stdin.close()
+            except OSError:
+                pass
+            try:
+                self.proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        for reader in self._readers:
+            reader.join(5)
+        for stream in (self.proc.stdin, self.proc.stdout, self.proc.stderr):
+            stream.close()
+
+
+class EndToEndTests(unittest.TestCase):
+    def start(self, *args):
+        self.agent = AgentProcess(*args)
+        self.addCleanup(self.agent.close)
+        self.listener = Recorder()
+        self.client = AcpClient(self.agent.write, self.listener)
+        return self.agent
+
+    def has(self, kind):
+        return lambda: kind in self.listener.kinds()
+
+    def open_session(self):
+        agent = self.agent
+        self.client.initialize()
+        agent.pump(self.client, self.has("initialized"))
+        server = maxfcagent_mcp_server("/tmp/maxfcagent-bridge.json")
+        self.client.new_session(REPO, [server])
+        agent.pump(self.client, self.has("session"))
+        self.assertEqual(self.client.session_id, "sess_fake_1")
+
+    def test_full_turn_with_streamed_update_permission_and_end_turn(self):
+        agent = self.start()
+        self.open_session()
+        self.client.prompt("hola")
+        agent.pump(self.client, self.has("permission"))
+        [perm] = [e for e in self.listener.events if e[0] == "permission"]
+        self.assertEqual([o["optionId"] for o in perm[2]["options"]], ["allow-once", "reject-once"])
+        self.client.respond_permission(perm[1], "allow-once")
+        agent.pump(self.client, self.has("finished"))
+        self.assertEqual(self.listener.errors(), [])
+        updates = [e[2] for e in self.listener.events if e[0] == "update"]
+        self.assertEqual([u["sessionUpdate"] for u in updates],
+                         ["agent_message_chunk", "tool_call", "tool_call_update", "agent_message_chunk"])
+        self.assertEqual(updates[0]["content"], {"type": "text", "text": "echo: hola"})
+        # The fake agent checked the session/new shape and reports what it saw.
+        self.assertEqual(updates[-1]["content"]["text"], "mcp: maxfcagent ok")
+        self.assertEqual(updates[2]["status"], "completed")
+        self.assertEqual(self.listener.events[-1], ("finished", "end_turn"))
+
+    def test_cancel_during_permission_ends_turn_cancelled(self):
+        agent = self.start()
+        self.open_session()
+        self.client.prompt("hola")
+        agent.pump(self.client, self.has("permission"))
+        self.client.cancel()
+        agent.pump(self.client, self.has("finished"))
+        self.assertEqual(self.listener.events[-1], ("finished", "cancelled"))
+        self.assertEqual(self.listener.errors(), [])
+
+    def test_agent_exit_mid_turn_reports_error(self):
+        agent = self.start("--exit-on-prompt")
+        self.open_session()
+        self.client.prompt("hola")
+        agent.pump(self.client, lambda: self.client.closed)
+        errors = self.listener.errors()
+        self.assertIn("agent exited with code 3", errors[0][1])
+        self.assertEqual(errors[-1][2], "session/prompt")
+        self.assertNotIn("finished", self.listener.kinds())
+
+    def test_version_mismatch_against_fake_agent(self):
+        agent = self.start("--protocol-version", "2")
+        self.client.initialize()
+        agent.pump(self.client, lambda: self.client.closed)
+        self.assertEqual(self.listener.events, [("version_mismatch", 2)])
+
+
+if __name__ == "__main__":
+    unittest.main()
