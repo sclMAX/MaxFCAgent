@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""FreeCAD GUI entry point: bridge commands on a global toolbar, plus a minimal workbench.
+"""FreeCAD GUI entry point: chat and bridge commands on a global toolbar, plus a minimal workbench.
 
-Nothing starts automatically: the user runs MaxFCAgent_StartBridge.
+Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
 
 import FreeCAD as App
