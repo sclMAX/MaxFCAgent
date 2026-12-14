@@ -1,11 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""GUI commands: open the agent chat, start and stop the agent bridge."""
+"""GUI commands: open the agent chat, start and stop the agent bridge, add a note to the selection."""
 
+import FreeCAD as App
 import FreeCADGui as Gui
 
-from . import gui_bridge
+from . import annotations, gui_bridge  # annotations: imported at GUI start-up, so FreeCAD restores note proxies
 
 COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"]
+NOTE_COMMAND = "MaxFCAgent_AddNote"
 
 
 class OpenChat:
@@ -49,6 +51,58 @@ class StopBridge:
 
     def Activated(self):
         gui_bridge.stop()
+
+
+def note_anchor(selection, document):
+    """``(object name, subs)`` of the first selected object of ``document``, or ``(None, [])``.
+
+    ``selection``: ``(document name, object name, sub-element names)`` per selected object, in selection order.
+    """
+    for doc_name, obj_name, subs in selection:
+        if doc_name == document:
+            return obj_name, list(subs)
+    return None, []
+
+
+def add_note(doc, selection, text):
+    """A user note on the first selected object of ``doc`` and its sub-elements, as one undo step.
+
+    Blank text makes no note and returns None.
+    """
+    if not text.strip():
+        return None
+    name, subs = note_anchor(selection, doc.Name)
+    anchor = doc.getObject(name) if name else None
+    doc.openTransaction("Add note")
+    try:
+        note = annotations.make_note(doc, text, anchor, subs, author="user")
+    except BaseException:
+        doc.abortTransaction()
+        raise
+    doc.commitTransaction()
+    doc.recompute()
+    return note
+
+
+class AddNote:
+    def GetResources(self):
+        return {
+            "MenuText": "Add note",
+            "ToolTip": "Add a note to the selected object or face, saved in the document. The agent reads notes "
+            "with annotation.list.",
+        }
+
+    def IsActive(self):
+        return App.ActiveDocument is not None
+
+    def Activated(self):
+        from PySide import QtWidgets
+
+        doc = App.ActiveDocument
+        selection = [(s.DocumentName, s.ObjectName, s.SubElementNames) for s in Gui.Selection.getSelectionEx()]
+        text, ok = QtWidgets.QInputDialog.getMultiLineText(Gui.getMainWindow(), "Add note", "Note text:")
+        if ok:
+            add_note(doc, selection, text)
 
 
 def register():

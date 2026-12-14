@@ -3,14 +3,14 @@
 
 from .. import adapters, context
 from ..registry import Registry
-from . import batch, describe, document, gui, objects, partdesign, sketch, skills, topology
+from . import annotations, batch, describe, document, gui, objects, partdesign, sketch, skills, topology
 
 
 def build_registry():
     """A registry with every core tool and the workbench adapters' tools (S11); installs the S10 observer once."""
     context.install()
     registry = Registry()
-    for module in (document, partdesign, sketch, topology, objects, gui, batch):
+    for module in (document, partdesign, sketch, topology, objects, gui, batch, annotations):
         module.register(registry)
     loaded = adapters.register(registry)
     describe.register(registry, loaded)

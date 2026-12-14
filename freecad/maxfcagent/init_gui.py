@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""FreeCAD GUI entry point: chat and bridge commands on a global toolbar, plus a minimal workbench.
+"""FreeCAD GUI entry point: chat and bridge commands on a global toolbar, plus a minimal workbench whose menu also
+has MaxFCAgent_AddNote.
 
 Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
@@ -14,6 +15,7 @@ TOOLBAR = "MaxFCAgent"
 CHAT_COMMAND = "MaxFCAgent_OpenChat"
 
 commands.register()
+Gui.addCommand(commands.NOTE_COMMAND, commands.AddNote())
 
 
 def _ensure_global_toolbar():
@@ -44,7 +46,7 @@ class MaxFCAgentWorkbench(Gui.Workbench):
         return "Gui::PythonWorkbench"
 
     def Initialize(self):
-        self.appendMenu("MaxFCAgent", commands.COMMANDS)
+        self.appendMenu("MaxFCAgent", commands.COMMANDS + [commands.NOTE_COMMAND])
 
 
 Gui.addWorkbench(MaxFCAgentWorkbench())
