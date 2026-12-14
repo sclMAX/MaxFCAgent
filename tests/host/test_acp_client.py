@@ -514,7 +514,7 @@ class McpServerEntryTests(unittest.TestCase):
         self.assertEqual(entry, {
             "name": "maxfcagent",
             "command": "/usr/bin/python3",
-            "args": ["/opt/mcp/m.py"],
+            "args": ["-E", "/opt/mcp/m.py"],
             "env": [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": "/run/bridge.json"}],
         })
 
@@ -522,8 +522,23 @@ class McpServerEntryTests(unittest.TestCase):
         entry = maxfcagent_mcp_server("/run/bridge.json")
         self.assertTrue(os.path.isabs(entry["command"]))
         self.assertTrue(os.path.basename(entry["command"]).startswith("python3"))
-        self.assertEqual(entry["args"], [os.path.join(REPO, "mcp", "maxfcagent_mcp.py")])
-        self.assertTrue(os.path.isfile(entry["args"][0]))
+        self.assertEqual(entry["args"], ["-E", os.path.join(REPO, "mcp", "maxfcagent_mcp.py")])
+        self.assertTrue(os.path.isfile(entry["args"][1]))
+
+    def test_entry_starts_despite_freecads_pythonhome(self):
+        # The FreeCAD AppImage exports PYTHONHOME for its own Python; the agent passes it on to the
+        # MCP server, and the host python3 cannot start with it unless it ignores PYTHON* variables.
+        entry = maxfcagent_mcp_server("/run/bridge.json")
+        env = dict(os.environ, PYTHONHOME="/nonexistent/freecad/usr")
+        env.update({e["name"]: e["value"] for e in entry["env"]})
+        request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                              "clientInfo": {"name": "test", "version": "0"}}}
+        proc = subprocess.run([entry["command"], *entry["args"]], input=json.dumps(request) + "\n",
+                              capture_output=True, text=True, env=env, timeout=30)
+        reply = json.loads(proc.stdout.splitlines()[0])
+        self.assertEqual(reply["id"], 1)
+        self.assertIn("result", reply)
 
     def test_relative_paths_are_rejected(self):
         for kwargs in ({"bridge_file": "bridge.json"},

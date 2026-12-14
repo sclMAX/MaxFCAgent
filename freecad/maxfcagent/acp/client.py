@@ -301,5 +301,7 @@ def maxfcagent_mcp_server(bridge_file, python=None, script=None):
     for label, path in (("bridge_file", bridge_file), ("python", python), ("script", script)):
         if not os.path.isabs(path):
             raise ValueError("%s must be an absolute path: %r" % (label, path))
-    return {"name": MCP_SERVER_NAME, "command": python, "args": [script],
+    # -E: ignore PYTHON* variables; FreeCAD's AppImage exports PYTHONHOME for its own Python, the agent
+    # passes it on, and the host python3 cannot start with it.
+    return {"name": MCP_SERVER_NAME, "command": python, "args": ["-E", script],
             "env": [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": bridge_file}]}

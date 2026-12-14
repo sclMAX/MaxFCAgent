@@ -60,9 +60,9 @@ def check_session_new(params):
     server = servers[0]
     if set(server) != {"name", "command", "args", "env"} or server["name"] != "maxfcagent":
         return "bad stdio entry keys: %s" % sorted(server)
-    if not os.path.isabs(server["command"]) or not all(os.path.isabs(a) for a in server["args"]):
-        return "command and args must be absolute"
-    if not server["args"][0].endswith("maxfcagent_mcp.py"):
+    if not os.path.isabs(server["command"]) or not server["args"] or not os.path.isabs(server["args"][-1]):
+        return "command and script must be absolute"
+    if not server["args"][-1].endswith("maxfcagent_mcp.py"):
         return "args must run maxfcagent_mcp.py"
     env = {e["name"]: e["value"] for e in server["env"] if set(e) == {"name", "value"}}
     if "MAXFCAGENT_BRIDGE_FILE" not in env or len(env) != len(server["env"]):
