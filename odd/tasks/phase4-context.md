@@ -66,7 +66,7 @@ S7. **Docs.** `docs/chat.md` covers attachments and markups. A notes section and
 | T2 | S4 | Writer, after T1 (it uses T1's attachments and capture) | `freecad/maxfcagent/chat/**`, `tests/host/test_chat_*.py`, `tests/host/test_markup*.py` | `d6317a1` |
 | T6 | S8 | Writer | `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/fake_acp_agent.py`, `docs/chat.md`, then `tests/host/test_chat_dock.py` (parent, two index reads) | `ffa2c4c` |
 | T4 | S7 | Writer | `README.md`, `docs/**` | `6afbba2` |
-| T5 | S1 | Parent and user, on the GUI | this file | |
+| T5 | S1 | Parent and user, on the GUI | this file | Passed, L10 |
 
 ## Log
 
@@ -139,3 +139,11 @@ L9: T6 landed as `ffa2c4c`.
 - Worker RED: TypeErrors on `new_session(system_prompt)` and `prompt(leading_blocks)`, plus missing `AGENT_CONTEXT`. GREEN: client and controller tests, 135 OK.
 - Two dock tests read the attachment at `prompt[1]`; the fallback block moved it. The parent changed both to `prompt[-1]`. Host suite OK.
 - Native assess: medium, review not due.
+
+L10: T5 (S1) passed in the installed FreeCAD 26.3 after T6.
+- **No document open:** with "haz una placa de 60x50x10mm con un agujero de 10mm al centro" and no document, the agent used `mcp__maxfcagent__*`, said none was open and asked whether to create a new one or open a file. It created one only after "si crea uno nuevo".
+- **(a) Markup:** a markup plus "un agujero de 5mm" gave a Ø5 through hole at (20, 12.5). The agent explained how it read the mark; volume 29018.25 mm³.
+- **(b) PDF:** "crea la pieza del plano" with `.eval/P5/plate-drawing.pdf` gave Body001, 80×50×10 with 2×Ø8 at 20/25, volume 38994.69 mm³, matching the drawing.
+- **(c) Notes:** the user added "Este borde lleba un fillet de 2mm" on Edge10 with Add note. Asked "hya notas?", the agent reported it and asked before acting. After "si" it made the 2 mm fillet (volume 38926.02 mm³) and resolved the note. Asked to explain the X=40 placement, it created `Note001` (author agent, anchor Sketch002). The tree showed both notes with their icon.
+- **(d) Save and reopen:** the user saved, reopened and listed the notes, then answered "SI todo Ok". The S1 exit criterion is met.
+- The agent wrote its note in English, following the user's global artifact-language setting. The user asked: "agrega que las notas las escriba en el idioma en el que esta hablando el usuario". The skill now says so, pinned by the skill test (RED: phrase missing; GREEN: FreeCAD 238 OK); `docs/notes.md` is updated too.
