@@ -91,6 +91,28 @@ class DocumentToolsTest(DocTestCase):
         self.assertIn(self.doc_name, err.details["options"])
         self.assertIn(self.doc_name, err.message)
 
+    def close_every_document(self):
+        import FreeCAD as App
+
+        for name in list(App.listDocuments()):
+            App.closeDocument(name)
+        self.assertIsNone(App.ActiveDocument)
+
+    def test_inspect_without_an_open_document_says_how_to_create_one(self):
+        self.close_every_document()
+        info = self.call("document.inspect", {})
+        self.assertEqual(info, {
+            "document": None,
+            "objects": [],
+            "message": "no document is open; create one with document.create",
+        })
+
+    def test_inspect_naming_a_document_with_none_open_is_still_an_error(self):
+        self.close_every_document()
+        err = self.call_error("document.inspect", {"document": "Absent"})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("'Absent' not found", err.message)
+
 
 class SketchToolTest(DocTestCase):
     def setUp(self):

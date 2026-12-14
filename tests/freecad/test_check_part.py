@@ -314,7 +314,9 @@ class CheckPartTest(CheckerCase):
         self.assertEqual((verdict["part"], verdict["pass"]), ("P1", True))
 
 
-FRAME_CHECKS = ["file", "maxproframe", "describe", "pieces", "miters", "lengths", "bom", "cut_list"]
+FRAME_CHECKS = ["file", "maxproframe", "describe", "pieces", "tube", "miters", "lengths", "bom", "cut_list"]
+# The P4 prompt's 40x40x3 square hollow tube, as MaxProFrame's catalog names it (describe's family and size).
+TUBE = "Square Hollow 40x3.0"
 FRAME_LENGTHS = [440.0, 440.0, 640.0, 640.0]
 # The column titles create_bom writes (MaxProFrame freecad/maxproframe/create_bom.py, make_bom and make_cut_list).
 BOM_TITLES = ["Parent", "ID", "Family", "SizeName", "Length", "CutAngle1", "CutAngle2", "Ends", "Drill/Cutout",
@@ -353,9 +355,9 @@ def add_cut_list(doc, pieces, name="CutList"):
     return add_sheet(doc, name, rows)
 
 
-def piece(name, length=640.0, ends=None, unresolved=()):
-    """A describe dict of a frame piece: a miter of 45° at both ends unless ``ends`` says otherwise."""
-    return {"name": name, "label": name, "length": length, "derived": [],
+def piece(name, length=640.0, ends=None, unresolved=(), family="Square Hollow", size="40x3.0"):
+    """A describe dict of a frame piece of the P4 tube: a miter of 45° at both ends unless ``ends`` says otherwise."""
+    return {"name": name, "label": name, "family": family, "size": size, "length": length, "derived": [],
             "ends": ends if ends is not None else {"A": MITER, "B": MITER},
             "unresolved_treatments": list(unresolved)}
 
@@ -412,6 +414,19 @@ class FrameHelpersTest(CheckerCase):
             "P: describe gave no list of treatments for end B",
             "P: describe gave no list of unresolved_treatments",
         ])
+
+    def tube(self, **tube):
+        return self.checker._tube_problems(piece("P", **tube), self.checker.EXPECTED["P4"]["frame"]["tube"])
+
+    def test_tube_problems_of_the_p4_tube_is_empty(self):
+        self.assertEqual(self.tube(), [])
+
+    def test_tube_problems_name_another_family_or_size(self):
+        for tube, found in (({"family": "Rectangular Hollow", "size": "40x20x2"}, "Rectangular Hollow 40x20x2"),
+                            ({"size": "40x2.0"}, "Square Hollow 40x2.0"),
+                            ({"family": "Square", "size": "40"}, "Square 40")):
+            with self.subTest(tube=tube):
+                self.assertEqual(self.tube(**tube), ["P: %s" % found])
 
     def test_number_reads_a_decimal_comma_and_a_leading_quote(self):
         for text, number in (("640,5", 640.5), ("'45,0", 45.0), ("440", 440.0), ("abc", None), ("", None),
@@ -518,6 +533,14 @@ class FrameWithFakeDescribeTest(CheckerCase):
         bom = self.by_name(verdict, "bom")
         self.assertEqual((bom["expected"], bom["actual"]), (FRAME_LENGTHS, {"BOM": [440.0, 440.0, 640.0, 650.0]}))
 
+    def test_a_frame_of_another_tube_fails_the_tube_check_naming_both(self):
+        verdict = self.check_with(*self.frame(lengths=(640.0, 440.0, 640.0), sheet_lengths=FRAME_LENGTHS,
+                                              odd=lambda obj: piece("Odd", 440.0, size="40x2.0")))
+        self.assertFalse(verdict["pass"])
+        self.assertEqual(self.failing(verdict), ["tube"])
+        tube = self.by_name(verdict, "tube")
+        self.assertEqual((tube["expected"], tube["actual"]), (TUBE, ["Odd: Square Hollow 40x2.0"]))
+
     def test_a_describe_that_raises_is_a_failing_check(self):
         def odd(obj):
             raise RuntimeError("boom")
@@ -548,7 +571,8 @@ class FrameWithFakeDescribeTest(CheckerCase):
 
     def test_a_piece_without_ends_fails_the_miter_check(self):
         verdict = self.check_with(*self.frame(lengths=(640.0, 440.0, 640.0), sheet_lengths=FRAME_LENGTHS,
-                                              odd=lambda obj: {"name": "Odd", "length": 440.0, "derived": []}))
+                                              odd=lambda obj: {"name": "Odd", "family": "Square Hollow",
+                                                               "size": "40x3.0", "length": 440.0, "derived": []}))
         self.assertEqual(self.failing(verdict), ["miters"])
         self.assertEqual(self.by_name(verdict, "miters")["actual"], [
             "Odd: describe gave no list of treatments for end A",
@@ -574,13 +598,15 @@ class FrameWithFakeDescribeTest(CheckerCase):
 class FrameCheckTest(CheckerCase):
     """P4: the worked example's frame, built through the registry as the agent builds it."""
 
-    def build_frame(self, height=400, square=()):
-        """The frame on a 600 x ``height`` path; the profiles in ``square`` keep square ends; BOM and cut list."""
+    def build_frame(self, height=400, square=(), size="40x3.0"):
+        """The frame on a 600 x ``height`` path of Square Hollow ``size``; the profiles in ``square`` keep square ends;
+        BOM and cut list."""
         self.call("batch", frame.path_block(height=height))
         corners = [corner for corner in frame.CORNERS if corner[0] not in square]
         pieces = [name if name in square else name + "_Mt" for name, _before, _after in frame.CORNERS]
         bom = {"command": "maxproframe.make_bom", "params": {"objects": pieces, "cut_list": True}}
-        self.call("batch", {"steps": [frame.PROFILE_STEP] + [frame.miter_step(*c) for c in corners] + [bom]})
+        profile = dict(frame.PROFILE_STEP, params=dict(frame.PROFILE_STEP["params"], size=size))
+        self.call("batch", {"steps": [profile] + [frame.miter_step(*c) for c in corners] + [bom]})
         return self.save_and_close()
 
     def test_good_frame_passes(self):
@@ -609,3 +635,10 @@ class FrameCheckTest(CheckerCase):
         lengths = self.by_name(verdict, "lengths")
         self.assertEqual(lengths["expected"], [440.0, 440.0, 640.0, 640.0])
         self.assertEqual(lengths["actual"], [450.0, 450.0, 640.0, 640.0])
+
+    def test_frame_of_a_thinner_tube_fails_the_tube_check(self):
+        verdict = self.check("P4", self.build_frame(size="40x2.0"))
+        self.assertEqual(self.failing(verdict), ["tube"])
+        tube = self.by_name(verdict, "tube")
+        self.assertEqual(tube["expected"], TUBE)
+        self.assertEqual(tube["actual"], ["%s_Mt: Square Hollow 40x2.0" % name for name, _b, _a in frame.CORNERS])
