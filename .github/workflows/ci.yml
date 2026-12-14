@@ -107,7 +107,8 @@ jobs:
         shell: bash
         run: |
           .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd tests/freecad/run_tests.py 2>&1 | tee "$RUNNER_TEMP/freecad.log"
-          if ! grep -q "skipped=0 " "$RUNNER_TEMP/freecad.log"; then
+          # run_tests.py's own summary line: MAXFCAGENT TESTS: ran=N failures=0 errors=0 skipped=0 -> OK
+          if ! grep -qE '^MAXFCAGENT TESTS: ran=[0-9]+ failures=0 errors=0 skipped=0 -> OK$' "$RUNNER_TEMP/freecad.log"; then
             echo "::error::FreeCAD tests were skipped although MaxProFrame is installed"
             exit 1
           fi
