@@ -41,6 +41,9 @@ LOCK_WAIT_TIMEOUT = 1800.0
 # tools/freecadcmd-locked's exit code when it cannot write its lock state file; flock itself exits 1 or 64-78.
 LAUNCHER_STATE_WRITE_FAILED = 3
 CHILD_GRACE = 5.0
+# After a failed or dropped connection: a crashing FreeCAD drops its sockets a moment before it can be
+# reaped, so wait this long for its exit code before reporting a generic connection failure.
+CHILD_EXIT_GRACE = 2.0
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")
 
@@ -94,8 +97,11 @@ class BridgeClient:
             "with --headless <path to FreeCADCmd> to run its own headless FreeCAD." % (reason, self.bridge_file)
         )
 
-    def _check_child(self):
-        code = self.child.poll()
+    def _check_child(self, grace=0.0):
+        try:
+            code = self.child.wait(timeout=grace) if grace else self.child.poll()
+        except subprocess.TimeoutExpired:
+            code = None
         if code is not None:
             raise self.unavailable("the headless FreeCAD exited with code %s" % code)
 
@@ -204,7 +210,7 @@ class BridgeClient:
             sock, token = self._connect()
         except BridgeUnavailable:
             if self.child is not None:
-                self._check_child()
+                self._check_child(CHILD_EXIT_GRACE)
             raise
         rid = next(self._ids)
         line = json.dumps({"id": rid, "token": token, "method": method, "params": params}) + "\n"
@@ -221,11 +227,11 @@ class BridgeClient:
                 "Run inspect_document before retrying it." % CALL_TIMEOUT) from None
         except OSError as exc:
             if self.child is not None:
-                self._check_child()
+                self._check_child(CHILD_EXIT_GRACE)
             raise self.unavailable("connection failed (%s)" % exc) from None
         if not raw:
             if self.child is not None:
-                self._check_child()
+                self._check_child(CHILD_EXIT_GRACE)
             raise self.unavailable("the bridge closed the connection without answering")
         try:
             resp = json.loads(raw.decode("utf-8"))
