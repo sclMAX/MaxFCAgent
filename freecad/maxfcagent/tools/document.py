@@ -19,7 +19,7 @@ def create(params):
 
 
 def inspect(params):
-    if params.get("document") is None and App.ActiveDocument is None:
+    if params.get("document") is None and not App.listDocuments():
         # An agent's first look at FreeCAD: not an error, and it says how to start.
         return {"document": None, "objects": [], "message": "no document is open; create one with document.create"}
     doc = refs.find_document(params.get("document"))

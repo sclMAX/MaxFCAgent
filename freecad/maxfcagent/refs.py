@@ -22,6 +22,10 @@ def find_document(ref=None, path="params.document"):
     if ref is None:
         doc = App.ActiveDocument
         if doc is None:
+            names = sorted(App.listDocuments())
+            if names:  # headless, closing the active document leaves the others open with none active
+                raise ToolError(BAD_REFERENCE, "no document is active; name one of: %s" % ", ".join(names),
+                                {"path": path, "options": names})
             raise ToolError(BAD_REFERENCE, "no document is open; call document.create first", {"path": path, "options": []})
         return doc
     docs = App.listDocuments()

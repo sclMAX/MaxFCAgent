@@ -107,6 +107,19 @@ class DocumentToolsTest(DocTestCase):
             "message": "no document is open; create one with document.create",
         })
 
+    def test_inspect_with_documents_open_but_none_active_lists_them(self):
+        import FreeCAD as App
+
+        # Headless, closing the active document leaves the others open with none active.
+        App.newDocument("MaxFCAgentSecond")
+        App.closeDocument("MaxFCAgentSecond")
+        self.assertIsNone(App.ActiveDocument)
+        self.assertIn(self.doc_name, App.listDocuments())
+        err = self.call_error("document.inspect", {})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("no document is active", err.message)
+        self.assertIn(self.doc_name, err.details["options"])
+
     def test_inspect_naming_a_document_with_none_open_is_still_an_error(self):
         self.close_every_document()
         err = self.call_error("document.inspect", {"document": "Absent"})
