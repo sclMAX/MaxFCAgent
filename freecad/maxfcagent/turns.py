@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""Undo per chat turn (S7): count the undo steps an agent turn left, and undo them together.
+
+Every tool call stays its own undo step, so Ctrl+Z still undoes one call at a time, and the
+executor is not involved. While a turn runs, an observer counts per document the transactions
+the registry commits (a failed call is aborted and leaves none; a batch is one) and the steps
+the agent's ``document.undo`` removes. ``undo_turn()`` undoes the last finished turn in every
+document it touched, or refuses with ``TurnError`` and touches nothing.
+
+The chat calls this on FreeCAD's main thread, where the registry runs too.
+"""
+
+import FreeCAD as App
+
+from . import context
+
+
+class TurnError(Exception):
+    """The turn operation was refused; the message says why. No document was changed."""
+
+
+_running = None  # the running _Turn
+_last = None  # the last finished turn: {document name: entry}, see end()
+_observer = None
+
+
+class _Turn:
+    def __init__(self):
+        self.user_edits = {name: context.user_edits(doc) for name, doc in App.listDocuments().items()}
+        self.steps = {}  # document name -> titles of the steps the turn left, oldest first
+        self.undid_earlier = set()  # documents where the agent undid a step made before the turn
+        self.opening = {}  # document name -> title of the registry transaction being filled
+
+
+def begin():
+    """Start counting a turn's undo steps."""
+    global _running
+    if _running is not None:
+        raise TurnError("a turn is already running; end it first")
+    _install()
+    _running = _Turn()
+
+
+def end():
+    """Finish the running turn, which becomes the one ``undo_turn()`` undoes.
+
+    Returns ``{document name: undo steps the turn left}`` for every document it left steps in.
+    """
+    global _running, _last
+    if _running is None:
+        raise TurnError("no turn is running")
+    turn, _running = _running, None
+    docs = App.listDocuments()
+    _last = {}
+    for name in sorted(set(turn.steps) | turn.undid_earlier):
+        doc = docs.get(name)
+        steps = turn.steps.get(name, [])
+        if doc is None or not (steps or name in turn.undid_earlier):
+            continue
+        _last[name] = {
+            "steps": list(steps),
+            "user_edited": context.user_edits(doc) != turn.user_edits.get(name, 0),
+            "undid_earlier": name in turn.undid_earlier,
+            "revision": context.revision(doc),
+        }
+    return {name: len(entry["steps"]) for name, entry in _last.items()}
+
+
+def undo_turn():
+    """Undo every step the last finished turn left; returns ``{document name: steps undone}``.
+
+    Refuses when a turn is running, there is no finished turn, it left no steps, a document it
+    touched was closed, edited by hand during the turn, or changed in any way after it.
+    """
+    global _last
+    if _running is not None:
+        raise TurnError("a turn is running; wait for it to end before undoing it")
+    if _last is None:
+        raise TurnError("there is no finished turn to undo")
+    if not _last:
+        raise TurnError("the last turn left no undo steps; nothing to undo")
+    docs = App.listDocuments()
+    for name, entry in _last.items():
+        _check(name, docs.get(name), entry)
+    undone = {}
+    for name, entry in _last.items():
+        doc = docs[name]
+        for _ in entry["steps"]:
+            doc.undo()
+        undone[name] = len(entry["steps"])
+    _last = None
+    return undone
+
+
+def _check(name, doc, entry):
+    """Raise unless undoing ``entry``'s steps in ``doc`` brings it back to its state before the turn."""
+    redo = "; undo step by step with Ctrl+Z instead"
+    if doc is None:
+        raise TurnError("document %r was closed after the turn; its steps are gone" % name)
+    if entry["user_edited"]:
+        raise TurnError("you edited document %r by hand during the turn%s" % (name, redo))
+    if entry["undid_earlier"]:
+        raise TurnError("the turn undid steps of document %r made before the turn%s" % (name, redo))
+    if context.revision(doc) != entry["revision"]:
+        raise TurnError("document %r changed after the turn (an edit, undo, redo or tool call)%s" % (name, redo))
+    count = len(entry["steps"])
+    if count > doc.UndoCount:
+        raise TurnError(
+            "the turn left %d steps in document %r, but FreeCAD keeps only the last %d undo steps%s"
+            % (count, name, doc.UndoCount, redo)
+        )
+    if list(doc.UndoNames[:count]) != entry["steps"][::-1]:
+        raise TurnError("the last undo steps of document %r are not the turn's%s" % (name, redo))
+
+
+def _install():
+    global _observer
+    if _observer is None:
+        _observer = _Observer()
+        App.addDocumentObserver(_observer)
+
+
+def _agent_turn():
+    """The running turn while the registry runs a call, else None."""
+    return _running if context.in_registry_call() else None
+
+
+def _opened(doc, title):
+    turn = _agent_turn()
+    if turn is not None:
+        turn.opening[doc.Name] = title
+
+
+def _committed(doc):
+    turn = _agent_turn()
+    if turn is not None:
+        turn.steps.setdefault(doc.Name, []).append(turn.opening.pop(doc.Name, ""))
+
+
+def _undone(doc):
+    turn = _agent_turn()
+    if turn is not None:
+        steps = turn.steps.get(doc.Name)
+        if steps:
+            steps.pop()
+        else:
+            turn.undid_earlier.add(doc.Name)
+
+
+class _Observer:
+    """FreeCAD 26.3 opens a transaction (and fires slotOpenTransaction) at its first change, so an
+    empty transaction fires nothing and leaves no undo step; an aborted one fires no commit."""
+
+    def slotOpenTransaction(self, doc, title):
+        context._guard(_opened, doc, title)
+
+    def slotCommitTransaction(self, doc):
+        context._guard(_committed, doc)
+
+    def slotUndoDocument(self, doc):
+        context._guard(_undone, doc)
