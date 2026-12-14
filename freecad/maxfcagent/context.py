@@ -6,7 +6,9 @@ revision and logs the changes made outside the registry (by the user in the GUI
 or by other scripts). The registry marks its own calls with ``registry_call()``;
 FreeCAD runs them on the main thread, so every change seen during one is the
 registry's. ``report(doc)`` returns the revision and the user changes since the
-last report, and clears them.
+last report, and clears them. ``user_edits(doc)`` counts the same user changes,
+plus user undo and redo, without clearing anything, so undo per turn (turns.py)
+can watch them while an MCP client keeps its per-call log.
 
 FreeCAD 26.3 headless fires every slot used here (pinned by tests/freecad/test_context.py).
 """
@@ -15,6 +17,7 @@ import contextlib
 
 _revisions = {}  # document name -> revision
 _changes = {}  # document name -> {object name: change entry}, in order of first change
+_user_edits = {}  # document name -> user changes, undo and redo included; never cleared by report()
 _registry_depth = 0
 _observer = None
 
@@ -30,11 +33,26 @@ def registry_call():
         _registry_depth -= 1
 
 
+def in_registry_call():
+    """Whether a change seen now is the registry's."""
+    return _registry_depth > 0
+
+
+def revision(doc):
+    """Bumped by every object change, undo and redo of ``doc``, by the registry or the user."""
+    return _revisions.get(doc.Name, 0)
+
+
+def user_edits(doc):
+    """How many user changes, undos and redos ``doc`` has seen; reading it clears nothing."""
+    return _user_edits.get(doc.Name, 0)
+
+
 def report(doc):
     """``{revision, user_changes_since_last_call}`` of ``doc``; clears its user-change log."""
     changes = _changes.pop(doc.Name, {})
     return {
-        "revision": _revisions.get(doc.Name, 0),
+        "revision": revision(doc),
         "user_changes_since_last_call": [dict(c, properties=sorted(c["properties"])) for c in changes.values()],
     }
 
@@ -54,6 +72,7 @@ def _record(obj, change, prop=None):
     _revisions[doc_name] = _revisions.get(doc_name, 0) + 1
     if _registry_depth:
         return
+    _user_edits[doc_name] = _user_edits.get(doc_name, 0) + 1
     log = _changes.setdefault(doc_name, {})
     entry = log.setdefault(obj.Name, {"name": obj.Name, "label": obj.Label, "change": "changed", "properties": set()})
     entry["label"] = obj.Label
@@ -67,6 +86,8 @@ def _record(obj, change, prop=None):
 
 def _bump(doc):
     _revisions[doc.Name] = _revisions.get(doc.Name, 0) + 1
+    if not _registry_depth:
+        _user_edits[doc.Name] = _user_edits.get(doc.Name, 0) + 1
 
 
 class _Observer:
@@ -94,6 +115,7 @@ class _Observer:
 def _forget(doc):
     _revisions.pop(doc.Name, None)
     _changes.pop(doc.Name, None)
+    _user_edits.pop(doc.Name, None)
 
 
 def _guard(func, *args):

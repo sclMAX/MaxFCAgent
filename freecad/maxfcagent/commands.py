@@ -1,11 +1,28 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""GUI commands that start and stop the agent bridge."""
+"""GUI commands: open the agent chat, start and stop the agent bridge."""
 
 import FreeCADGui as Gui
 
 from . import gui_bridge
 
-COMMANDS = ["MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"]
+COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"]
+
+
+class OpenChat:
+    def GetResources(self):
+        return {
+            "MenuText": "Agent chat",
+            "ToolTip": "Open the chat dock: talk to an ACP agent (Claude by default) that drives this FreeCAD. "
+            "Starts the agent bridge if it is not running.",
+        }
+
+    def IsActive(self):
+        return True
+
+    def Activated(self):
+        from .chat import dock  # PySide widgets load only when the chat is opened
+
+        dock.open_chat()
 
 
 class StartBridge:
@@ -35,5 +52,6 @@ class StopBridge:
 
 
 def register():
+    Gui.addCommand("MaxFCAgent_OpenChat", OpenChat())
     Gui.addCommand("MaxFCAgent_StartBridge", StartBridge())
     Gui.addCommand("MaxFCAgent_StopBridge", StopBridge())

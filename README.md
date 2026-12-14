@@ -4,7 +4,7 @@
 
 AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD through one typed tool registry, exposed over MCP.
 
-Status: Phase 0 spike, which checks whether an external agent can model acceptable parts through the registry. See `odd/tasks/phase0-spike.md`.
+Status: Phases 0-2 (spike, core with AGENT_API v1, MaxProFrame pilot) are done and merged. Phase 3, a chat inside FreeCAD over ACP, is in progress; see `odd/tasks/phase3-acp-chat.md`.
 
 - Requires FreeCAD 26.3 or later.
 
@@ -32,6 +32,10 @@ claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <re
 
 Tests: `python3 -m unittest discover -s tests/host` (host side, including an end-to-end MCP run against headless FreeCAD 26.3) and `tools/freecadcmd-locked tests/freecad/run_tests.py` (inside FreeCAD).
 - License: LGPL-3.0-only (see `LICENSE`).
+
+## Chat inside FreeCAD
+
+**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn with **Deshacer turno**. See [docs/chat.md](docs/chat.md).
 
 ## CI
 

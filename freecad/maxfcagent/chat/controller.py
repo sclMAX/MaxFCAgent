@@ -1,0 +1,375 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""The chat's logic without Qt: agent process, ACP session, turn, permissions and transcript.
+
+A thin PySide dock (dock.py) is the ``view`` and supplies a transport that runs the agent process
+on the Qt main thread. Everything here runs on that thread too: the transport delivers the agent's
+output by calling back into the controller, never from another thread.
+
+The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` returns one per process):
+
+- ``start(program, args, cwd)`` launches the agent; ``write(bytes)`` feeds its stdin (raises
+  ``OSError`` on failure); ``terminate()`` stops it and returns once it is gone (no-op if it is),
+  except when called from inside one of the transport's own callbacks: then it may finish on the
+  next event-loop pass. The controller forgets the transport after ``terminate()``.
+- ``on_stdout(bytes)`` and ``on_stderr(bytes)`` deliver its output; ``on_exit(reason)`` reports that
+  it exited or could not start.
+
+The view is told what changed: ``transcript_changed()``, ``permissions_changed()`` and
+``state_changed()`` (re-read ``can_send``, ``can_stop`` and ``can_undo``).
+"""
+
+import html
+import json
+import os
+import shlex
+import shutil
+
+from ..acp.client import PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
+
+PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
+PREF_AGENT_COMMAND = "AgentCommand"
+DEFAULT_ADAPTER = "claude-agent-acp"
+DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
+STDERR_TAIL_LINES = 20
+STDERR_TAIL_CHARS = 2000
+
+
+class ChatError(Exception):
+    """The chat cannot start; the message says why and what to do."""
+
+
+def read_agent_preference():
+    """The user's agent launch command, or "" for the default."""
+    import FreeCAD as App
+
+    return App.ParamGet(PREF_GROUP).GetString(PREF_AGENT_COMMAND, "")
+
+
+def resolve_command(preference, which=shutil.which):
+    """The agent's argv with an absolute program: the ``preference`` command, else the Claude adapter."""
+    where = "%s/%s" % (PREF_GROUP, PREF_AGENT_COMMAND)
+    if preference.strip():
+        try:
+            argv = shlex.split(preference)
+        except ValueError as exc:
+            raise ChatError("Cannot parse the agent command preference %s: %s" % (where, exc)) from None
+        program = which(argv[0])
+        if program is None:
+            raise ChatError("Cannot find the agent command %r set in the preference %s." % (argv[0], where))
+        return [os.path.abspath(program), *argv[1:]]
+    program = which(DEFAULT_ADAPTER)
+    if program is not None:
+        return [os.path.abspath(program)]
+    npx = which("npx")
+    if npx is not None:
+        return [os.path.abspath(npx), "-y", DEFAULT_PACKAGE]
+    raise ChatError("Cannot find the agent: neither %s nor npx is on PATH. Install it with \"npm install -g %s\" "
+                    "or set the agent command in the preference %s." % (DEFAULT_ADAPTER, DEFAULT_PACKAGE, where))
+
+
+def session_cwd():
+    """The active document's folder if it was saved, else the home directory."""
+    import FreeCAD as App
+
+    doc = App.ActiveDocument
+    path = getattr(doc, "FileName", "") if doc is not None else ""
+    return os.path.dirname(os.path.abspath(path)) if path else os.path.expanduser("~")
+
+
+def selection_blocks(selection):
+    """The ACP text block describing ``Gui.Selection.getSelectionEx()`` items; none for no selection."""
+    lines = []
+    for item in selection:
+        line = "- document %s, object %s (label %s)" % (
+            json.dumps(item.DocumentName, ensure_ascii=False), json.dumps(item.ObjectName, ensure_ascii=False),
+            json.dumps(item.Object.Label, ensure_ascii=False))
+        subs = [s for s in item.SubElementNames if s]
+        if subs:
+            line += ", subelements: " + ", ".join(subs)
+        lines.append(line)
+    if not lines:
+        return []
+    return [{"type": "text", "text": "Current FreeCAD selection (context for this message):\n" + "\n".join(lines)}]
+
+
+def _escape(text):
+    return html.escape(text).replace("\n", "<br>")
+
+
+def render_html(transcript):
+    """The transcript as HTML for a QTextBrowser."""
+    parts = []
+    for entry in transcript:
+        kind = entry["kind"]
+        if kind == "user":
+            parts.append("<p><b>You:</b> %s</p>" % _escape(entry["text"]))
+        elif kind == "agent":
+            parts.append("<p>%s</p>" % _escape(entry["text"]))
+        elif kind == "tool":
+            parts.append("<p><i>Tool: %s [%s]</i></p>" % (_escape(entry["title"]), _escape(entry["status"])))
+        elif kind == "error":
+            parts.append("<p style=\"color:#c00\">%s</p>" % _escape(entry["text"]))
+        else:
+            parts.append("<p style=\"color:#666\">%s</p>" % _escape(entry["text"]))
+    return "\n".join(parts)
+
+
+class ChatController(AcpListener):
+    """One chat: at most one agent process and session at a time, and at most one running turn."""
+
+    def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns):
+        self._view = view
+        self._make_transport = make_transport
+        self._start_bridge = start_bridge
+        self._agent_command = agent_command
+        self._session_cwd = session_cwd
+        self._selection = selection
+        self._turns = turns
+        self.transcript = []  # entries: {"kind": user|agent|tool|error|info, ...}, oldest first
+        self.permissions = {}  # agent request id -> {"title": str, "options": [ACP permission options]}
+        self._tools = {}  # tool call id -> its transcript entry
+        self._generation = 0  # bumped whenever a process is dropped; stale callbacks carry an older one
+        self._transport = None
+        self._client = None
+        self._cwd = None
+        self._mcp_server = None
+        self._stderr = ""
+        self._turn_running = False
+        self._finished_turn = False
+
+    # State the view reads
+
+    @property
+    def running(self):
+        """An agent process is running (or starting)."""
+        return self._transport is not None
+
+    @property
+    def can_send(self):
+        client = self._client
+        return client is not None and not client.closed and client.session_id is not None and not self._turn_running
+
+    @property
+    def can_stop(self):
+        return self._turn_running
+
+    @property
+    def can_undo(self):
+        return self._finished_turn and not self._turn_running
+
+    # Actions
+
+    def start(self):
+        """Start a fresh agent process and session (New chat), dropping the current one."""
+        self._drop_process()
+        try:
+            bridge = self._start_bridge()
+            argv = self._agent_command()
+            cwd = self._session_cwd()
+            server = maxfcagent_mcp_server(bridge.bridge_file)
+        except Exception as exc:
+            self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
+                      "Cannot start the chat: %s: %s" % (type(exc).__name__, exc))
+            self._view.state_changed()
+            return
+        generation = self._generation
+        self._stderr = ""
+        self._cwd, self._mcp_server = cwd, server
+        self._transport = self._make_transport(
+            lambda data: self._on_stdout(generation, data),
+            lambda data: self._on_stderr(generation, data),
+            lambda reason: self._on_exit(generation, reason))
+        self._client = AcpClient(self._transport.write, self)
+        self._add("info", "Starting the agent: %s (in %s)" % (" ".join(argv), cwd))
+        self._transport.start(argv[0], argv[1:], cwd)
+        if generation == self._generation and not self._client.closed:
+            self._client.initialize()
+        self._view.state_changed()
+
+    def send(self, text):
+        """Send ``text`` as a prompt with the current selection attached. False if nothing was sent."""
+        if not self.can_send or not text.strip():
+            return False
+        blocks = selection_blocks(self._selection())
+        try:
+            self._turns.begin()
+        except self._turns.TurnError as exc:
+            self._add("error", str(exc))
+            return False
+        self._turn_running = True
+        self._add("user", text)
+        self._view.state_changed()
+        try:
+            self._client.prompt(text, blocks)
+        except AcpError as exc:
+            self._add("error", str(exc))
+            self._end_turn()
+        return self._turn_running
+
+    def stop(self):
+        """``session/cancel``; the client answers every pending permission request ``cancelled``."""
+        if not self._turn_running or self._client is None or self._client.closed:
+            return
+        self._client.cancel()
+        self._clear_permissions()
+
+    def choose_permission(self, request_id, option_id):
+        """The user clicked ``option_id`` of permission request ``request_id``: the only way one is approved."""
+        entry = self.permissions.get(request_id)
+        if entry is None:
+            return False
+        names = {o.get("optionId"): o.get("name") for o in entry["options"]}
+        if option_id not in names:
+            return False
+        del self.permissions[request_id]
+        sent = self._client is not None and self._client.respond_permission(request_id, option_id)
+        if sent:
+            self._add("info", "You chose: %s" % (names[option_id] or option_id))
+        self._view.permissions_changed()
+        return sent
+
+    def undo_turn(self):
+        """Deshacer turno: undo every step the last finished turn left, or show why not."""
+        if not self.can_undo:
+            return
+        try:
+            undone = self._turns.undo_turn()
+        except self._turns.TurnError as exc:
+            self._add("error", str(exc))
+            return
+        self._finished_turn = False
+        self._add("info", "Turn undone: " + ", ".join(
+            "%s: %d step%s" % (name, count, "" if count == 1 else "s") for name, count in sorted(undone.items())))
+        self._view.state_changed()
+
+    def close(self):
+        """Terminate the agent process (dock closed, FreeCAD quitting); a running turn ends."""
+        self._drop_process()
+        self._view.state_changed()
+
+    # Transport callbacks
+
+    def _on_stdout(self, generation, data):
+        if generation == self._generation:
+            self._client.feed(data)
+
+    def _on_stderr(self, generation, data):
+        if generation == self._generation:
+            self._stderr = (self._stderr + data.decode("utf-8", "replace"))[-STDERR_TAIL_CHARS:]
+
+    def _on_exit(self, generation, reason):
+        if generation != self._generation:
+            return
+        self._client.connection_closed(reason)  # reports it and fails the pending prompt, ending the turn
+        tail = "\n".join(self._stderr.strip().splitlines()[-STDERR_TAIL_LINES:])
+        if tail:
+            self._add("error", "Agent stderr (last lines):\n" + tail)
+        self._drop_process()
+        self._view.state_changed()
+
+    # AcpListener
+
+    def on_initialized(self, result):
+        self._client.new_session(self._cwd, [self._mcp_server])
+
+    def on_version_mismatch(self, version):
+        self._add("error", "The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. "
+                           "The agent was stopped." % (version, PROTOCOL_VERSION))
+        self._drop_process()
+        self._view.state_changed()
+
+    def on_session_created(self, session_id):
+        self._add("info", "Session ready.")
+        self._view.state_changed()
+
+    def on_session_update(self, session_id, update):
+        if session_id != self._client.session_id:
+            return
+        kind = update.get("sessionUpdate")
+        if kind == "agent_message_chunk":
+            content = update.get("content")
+            if isinstance(content, dict) and content.get("type") == "text":
+                self._add_agent_text(str(content.get("text", "")))
+        elif kind in ("tool_call", "tool_call_update"):
+            self._tool_call(update)
+
+    def on_permission_request(self, request_id, params):
+        tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
+        known = self._tools.get(tool_call.get("toolCallId"))
+        title = tool_call.get("title") or (known["title"] if known else "a tool call")
+        if not self._turn_running:  # nobody is there to approve it: no buttons
+            self._client.cancel_permission(request_id)
+            self._add("info", "The agent asked permission outside a turn; it was cancelled: %s" % title)
+            return
+        options = [o for o in params["options"] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
+        self.permissions[request_id] = {"title": str(title), "options": options}
+        self._view.permissions_changed()
+
+    def on_permission_cancelled(self, request_id):
+        if self.permissions.pop(request_id, None) is not None:
+            self._view.permissions_changed()
+
+    def on_prompt_finished(self, stop_reason):
+        if not self._turn_running:
+            return
+        self._end_turn()
+        if stop_reason != "end_turn":
+            self._add("info", "Turn ended: %s" % stop_reason)
+
+    def on_error(self, message, method=None):
+        self._add("error", message)
+        if method == "session/prompt" and self._turn_running:
+            self._end_turn()
+
+    # Internals
+
+    def _add(self, kind, text):
+        self.transcript.append({"kind": kind, "text": text})
+        self._view.transcript_changed()
+
+    def _add_agent_text(self, text):
+        last = self.transcript[-1] if self.transcript else None
+        if last is not None and last["kind"] == "agent":
+            last["text"] += text
+            self._view.transcript_changed()
+        else:
+            self._add("agent", text)
+
+    def _tool_call(self, update):
+        call_id = update.get("toolCallId")
+        entry = self._tools.get(call_id)
+        if entry is None:
+            entry = {"kind": "tool", "id": call_id, "title": "tool call", "status": "pending"}
+            self._tools[call_id] = entry
+            self.transcript.append(entry)
+        if update.get("title"):
+            entry["title"] = str(update["title"])
+        if update.get("status"):
+            entry["status"] = str(update["status"])
+        self._view.transcript_changed()
+
+    def _clear_permissions(self):
+        if self.permissions:
+            self.permissions.clear()
+            self._view.permissions_changed()
+
+    def _end_turn(self):
+        """Every way a turn ends comes here, so turns.end() pairs every turns.begin()."""
+        self._turn_running = False
+        self._finished_turn = True
+        if self._client is not None:  # requests left unanswered: the agent must not wait for a click
+            self._client.cancel_permissions()
+        self._clear_permissions()
+        self._turns.end()
+        self._view.state_changed()
+
+    def _drop_process(self):
+        """Forget the current process (its late callbacks are ignored) and terminate it."""
+        self._generation += 1
+        transport, self._transport, self._client = self._transport, None, None
+        if self._turn_running:
+            self._end_turn()
+        self._clear_permissions()
+        self._tools.clear()
+        if transport is not None:
+            transport.terminate()
