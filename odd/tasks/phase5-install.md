@@ -24,7 +24,7 @@ S4. **Research basis (L1):**
 | T1 | S1, S4 | Spike, writer: give each of Claude, Codex and Antigravity an HTTP MCP server through ACP `session/new` and observe that it calls a tool. Scratch code in /tmp; a report only. | `odd/spikes/phase5-http-mcp.md` | 870d664 |
 | T2 | S2 | Research, explorer: direct-API mode (providers, Ollama, the agent loop over the existing tool registry, credentials, how freecad-ai does it). The parent writes the note. | `odd/spikes/phase5-direct-api.md` | 59ab43a |
 | T3 | S1, S3 | After T1: serve MCP over HTTP from the in-FreeCAD bridge, with a per-session secret, and pass it to agents that advertise `mcpCapabilities.http`. Fall back to stdio and host `python3` otherwise. Risk item 2 (a local server executing tools). | defined after T1 | |
-| T3b | S1 | Parent, inline: the transcript `command` also for Codex (`mcp.maxfcagent.call_command`, `rawInput.arguments.command`) and Antigravity ("MCP Tool call_command", `rawInput.Arguments.command`) | `freecad/maxfcagent/chat/controller.py`, `tests/host/test_chat_controller.py` | |
+| T3b | S1 | Parent, inline: the transcript `command` also for Codex (`mcp.maxfcagent.call_command`, `rawInput.arguments.command`) and Antigravity ("MCP Tool call_command", `rawInput.Arguments.command`) | `freecad/maxfcagent/chat/controller.py`, `tests/host/test_chat_controller.py` | eb6fa8e |
 | T4 | S1, S3 | Install the agent from the panel through the ACP registry: a sha256-verified binary when the platform has one, else `npx` (needs Node). Risk items 2 and 5 (downloading and running binaries). | defined after T1 | |
 | T5 | S1, S3 | Docs, plus a GUI test with the user on a profile without host python3 | `docs/**`, `README.md` | |
 
@@ -59,3 +59,5 @@ L3: T1 spike passed (`odd/spikes/phase5-http-mcp.md`). Claude, Codex and Antigra
   - So the transcript's `command` extraction (controller, title equal to `mcp__maxfcagent__call_command`) misses Codex and Antigravity. That is a separate small fix, T3b.
 - **No ACP permission request before MCP calls:** Claude's session defaulted to bypassPermissions, and Codex auto-approved through its "Guardian Review".
 - **Cleanup:** the parent removed the /tmp scratch. A harmless schema cache that Antigravity created is left at `~/.gemini/antigravity-cli/mcp/spike/`, because a recursive delete in home is blocked by the safety policy; the user is told.
+
+L4: T3b is done (`eb6fa8e`). The transcript `command` is now read from Codex rawInput `{server, tool, arguments}` and Antigravity rawInput `{ServerName, ToolName, Arguments}`, server `maxfcagent` only, as well as from Claude's title. RED: the new test failed with commands None. GREEN: host suite OK.
