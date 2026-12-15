@@ -1,11 +1,14 @@
 """Fake ACP v1 agent over stdio (newline-delimited JSON-RPC 2.0), for host tests.
 
 Run as a script: ``python3 fake_acp_agent.py [--protocol-version N] [--exit-on-prompt] [--system-prompt]
-[--config-options]``.
+[--config-options] [--mcp-http] [--record FILE]``.
 
 - ``initialize`` answers ``--protocol-version`` (default 1); it rejects with -32602 a request that is
   not v1 or that advertises ``fs`` or ``terminal`` support.
-- ``session/new`` answers ``sess_fake_1`` and checks the MaxFCAgent stdio MCP server entry. It rejects with
+- ``session/new`` answers ``sess_fake_1`` and checks the MaxFCAgent MCP server entry: the stdio one, or with
+  ``--mcp-http`` (which advertises ``agentCapabilities.mcpCapabilities.http``) also the HTTP one, which it then
+  uses like Claude does: ``server/discover``, ``initialize``, ``notifications/initialized`` and a ``tools/call`` of
+  ``inspect_document``, whose text ends the MCP check ("maxfcagent ok over http: <text>"). It rejects with
   -32602 a ``systemPrompt`` it did not advertise or one that is not append mode with text blocks.
 - ``--system-prompt`` advertises ``agentCapabilities.sessionCapabilities.systemPrompt`` (``{}``); the prompt
   turn then starts with an ``agent_message_chunk`` "system prompt: <text>" echoing the one it received.
@@ -13,6 +16,7 @@ Run as a script: ``python3 fake_acp_agent.py [--protocol-version N] [--exit-on-p
   ``session/request_permission``, then sends a ``tool_call_update`` and an ``agent_message_chunk``
   with the MCP check ("mcp: maxfcagent ok" or the problem) and ends with ``end_turn``. A
   ``cancelled`` outcome (after ``session/cancel``) ends the turn with ``cancelled``.
+- ``--record FILE`` writes the ``session/new`` ``mcpServers`` to FILE as JSON.
 - ``--exit-on-prompt`` exits with code 3 when the prompt arrives, like a crashed agent.
 - ``--config-options``: ``session/new`` also returns ``configOptions`` (ACP session config options, shaped like
   claude-agent-acp's: a ``mode``, a ``model`` with category model and an ``effort`` with category thought_level
@@ -25,6 +29,8 @@ import copy
 import json
 import os
 import sys
+import urllib.error
+import urllib.request
 
 SESSION_ID = "sess_fake_1"
 PERMISSION_ID = 100
@@ -71,13 +77,52 @@ def check_initialize(params):
     return None
 
 
-def check_session_new(params):
+def mcp_post(server, msg):
+    """POST ``msg`` to the HTTP MCP ``server`` entry: (HTTP status, parsed JSON body or None)."""
+    headers = {h["name"]: h["value"] for h in server["headers"]}
+    headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+    request = urllib.request.Request(server["url"], json.dumps(msg).encode("utf-8"), headers, method="POST")
+    try:
+        with urllib.request.urlopen(request, timeout=30) as resp:
+            status, body = resp.status, resp.read()
+    except urllib.error.HTTPError as exc:
+        status, body = exc.code, exc.read()
+    return status, json.loads(body) if body else None
+
+
+def check_http_server(server):
+    if set(server) != {"type", "name", "url", "headers"} or server["name"] != "maxfcagent":
+        return "bad http entry keys: %s" % sorted(server)
+    if not server["url"].startswith("http://127.0.0.1:") or not server["url"].endswith("/mcp"):
+        return "url must be http://127.0.0.1:<port>/mcp"
+    if [h["name"] for h in server["headers"]] != ["Authorization"] or not \
+            server["headers"][0]["value"].startswith("Bearer "):
+        return "headers must be [Authorization: Bearer <secret>]"
+    steps = [({"jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": {}}, 200),
+             ({"jsonrpc": "2.0", "id": 2, "method": "initialize", "params": {
+                 "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "fake", "version": "0"}}},
+              200),
+             ({"jsonrpc": "2.0", "method": "notifications/initialized"}, 202),
+             ({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+               "params": {"name": "inspect_document", "arguments": {}}}, 200)]
+    for msg, expected in steps:
+        status, body = mcp_post(server, msg)
+        if status != expected:
+            return "%s answered HTTP %s" % (msg["method"], status)
+    if body.get("result", {}).get("isError") is not False:
+        return "inspect_document failed: %s" % body
+    return "maxfcagent ok over http: " + body["result"]["content"][0]["text"]
+
+
+def check_session_new(params, http=False):
     if not os.path.isabs(params.get("cwd", "")):
         return "cwd must be absolute"
     servers = params.get("mcpServers")
     if not isinstance(servers, list) or len(servers) != 1:
         return "expected one MCP server"
     server = servers[0]
+    if server.get("type") == "http":
+        return check_http_server(server) if http else "an http MCP server without mcpCapabilities.http"
     if set(server) != {"name", "command", "args", "env"} or server["name"] != "maxfcagent":
         return "bad stdio entry keys: %s" % sorted(server)
     if not os.path.isabs(server["command"]) or not server["args"] or not os.path.isabs(server["args"][-1]):
@@ -159,6 +204,8 @@ def main():
     parser.add_argument("--exit-on-prompt", action="store_true")
     parser.add_argument("--system-prompt", action="store_true")
     parser.add_argument("--config-options", action="store_true")
+    parser.add_argument("--mcp-http", action="store_true")
+    parser.add_argument("--record")
     args = parser.parse_args()
     config_options = copy.deepcopy(CONFIG_OPTIONS) if args.config_options else None
     mcp_status = "no session"
@@ -166,6 +213,8 @@ def main():
     agent_capabilities = {"loadSession": False}
     if args.system_prompt:
         agent_capabilities["sessionCapabilities"] = {"systemPrompt": {}}
+    if args.mcp_http:
+        agent_capabilities["mcpCapabilities"] = {"http": True, "sse": False}
     stream = messages()
     for msg in stream:
         method, msg_id = msg.get("method"), msg.get("id")
@@ -182,7 +231,10 @@ def main():
             if problem:
                 send({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32602, "message": problem}})
                 continue
-            mcp_status = check_session_new(msg.get("params", {})) or "maxfcagent ok"
+            if args.record:
+                with open(args.record, "w", encoding="utf-8") as fh:
+                    json.dump(msg.get("params", {}).get("mcpServers"), fh)
+            mcp_status = check_session_new(msg.get("params", {}), args.mcp_http) or "maxfcagent ok"
             result = {"sessionId": SESSION_ID}
             if config_options is not None:
                 result["configOptions"] = config_options

@@ -21,6 +21,7 @@ from freecad.maxfcagent.acp import (  # noqa: E402
     AcpListener,
     maxfcagent_mcp_server,
 )
+from freecad.maxfcagent.acp.client import maxfcagent_mcp_http_server  # noqa: E402
 
 CWD = "/home/user/project"
 OPTIONS = [
@@ -658,6 +659,15 @@ class McpServerEntryTests(unittest.TestCase):
         reply = json.loads(proc.stdout.splitlines()[0])
         self.assertEqual(reply["id"], 1)
         self.assertIn("result", reply)
+
+    def test_http_entry_carries_the_url_and_the_bearer_secret(self):
+        entry = maxfcagent_mcp_http_server("http://127.0.0.1:4321/mcp", "s3cret")
+        self.assertEqual(entry, {
+            "type": "http",
+            "name": "maxfcagent",
+            "url": "http://127.0.0.1:4321/mcp",
+            "headers": [{"name": "Authorization", "value": "Bearer s3cret"}],
+        })
 
     def test_relative_paths_are_rejected(self):
         for kwargs in ({"bridge_file": "bridge.json"},
