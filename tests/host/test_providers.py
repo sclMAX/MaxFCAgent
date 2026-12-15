@@ -18,7 +18,7 @@ from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
 
 GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 ALL = {"claude-agent-acp": "/usr/bin/claude-agent-acp", "codex-acp": "/usr/bin/codex-acp", "npx": "/usr/bin/npx",
-       "my-agent": "/opt/bin/my-agent"}
+       "agy": "/home/u/.local/bin/agy", "my-agent": "/opt/bin/my-agent"}
 
 
 def which(found):
@@ -64,6 +64,7 @@ class AvailableProvidersTests(unittest.TestCase):
         self.assertEqual(offered, [
             {"id": "claude", "name": "Claude", "argv": ["/usr/bin/claude-agent-acp"]},
             {"id": "codex", "name": "Codex", "argv": ["/usr/bin/codex-acp"]},
+            {"id": "antigravity", "name": "Antigravity", "argv": ["/home/u/.local/bin/agy", "acp"]},
             {"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent", "--x", "a b"]},
         ])
 
@@ -79,11 +80,17 @@ class AvailableProvidersTests(unittest.TestCase):
             "custom not found": ("missing-agent", {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
             "custom unparsable": ("agent 'open", {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
             "only custom": ("my-agent", {"my-agent": "/opt/bin/my-agent"}, ["custom"]),
+            "only antigravity": ("", {"agy": "/home/u/.local/bin/agy"}, ["antigravity"]),
         }
         for label, (custom, found, ids) in cases.items():
             with self.subTest(label):
                 offered = providers.available_providers(custom, which=which(found))
                 self.assertEqual([p["id"] for p in offered], ids)
+
+    def test_antigravity_runs_the_acp_subcommand_of_agy(self):
+        offered = providers.available_providers("", which=which({"agy": "bin/agy"}))
+        self.assertEqual(offered, [{"id": "antigravity", "name": "Antigravity",
+                                    "argv": [os.path.abspath("bin/agy"), "acp"]}])
 
     def test_programs_are_absolute(self):
         offered = providers.available_providers("", which=which({"codex-acp": "bin/codex-acp"}))

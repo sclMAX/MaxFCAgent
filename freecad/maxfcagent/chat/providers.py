@@ -15,6 +15,7 @@ PREF_PROVIDER = "Provider"
 DEFAULT_ADAPTER = "claude-agent-acp"
 DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
 CODEX_ADAPTER = "codex-acp"
+ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
 
 
 class ChatError(Exception):
@@ -78,18 +79,20 @@ def resolve_command(preference, which=shutil.which):
                     "or set the agent command in the preference %s." % (DEFAULT_ADAPTER, DEFAULT_PACKAGE, where))
 
 
-def _codex(which):
-    program = which(CODEX_ADAPTER)
+def _on_path(which, name, *args):
+    program = which(name)
     if program is None:
-        raise ChatError("Cannot find %s on PATH." % CODEX_ADAPTER)
-    return [os.path.abspath(program)]
+        raise ChatError("Cannot find %s on PATH." % name)
+    return [os.path.abspath(program), *args]
 
 
 def available_providers(custom_command, which=shutil.which):
-    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex`` and, when
+    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``antigravity`` and, when
     ``custom_command`` is not blank, ``custom``; each only when its command resolves. Raises ChatError when
     none does: the custom command's problem if one is set, else how to install the Claude adapter."""
-    candidates = [("claude", "Claude", lambda: resolve_command("", which)), ("codex", "Codex", lambda: _codex(which))]
+    candidates = [("claude", "Claude", lambda: resolve_command("", which)),
+                  ("codex", "Codex", lambda: _on_path(which, CODEX_ADAPTER)),
+                  ("antigravity", "Antigravity", lambda: _on_path(which, ANTIGRAVITY_CLI, "acp"))]
     if custom_command.strip():
         candidates.append(("custom", "Custom", lambda: resolve_command(custom_command, which)))
     offered, problems = [], {}
