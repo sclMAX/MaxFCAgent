@@ -21,7 +21,7 @@ S4. **Research basis (L1):**
 
 | Task | Specs | Route | Allowed edit surfaces | Commit |
 |---|---|---|---|---|
-| T1 | S1, S4 | Spike, writer: give each of Claude, Codex and Antigravity an HTTP MCP server through ACP `session/new` and observe that it calls a tool. Scratch code in /tmp; a report only. | `odd/spikes/phase5-http-mcp.md` | SPIKE_SHA |
+| T1 | S1, S4 | Spike, writer: give each of Claude, Codex and Antigravity an HTTP MCP server through ACP `session/new` and observe that it calls a tool. Scratch code in /tmp; a report only. | `odd/spikes/phase5-http-mcp.md` | 870d664 |
 | T2 | S2 | Research, explorer: direct-API mode (providers, Ollama, the agent loop over the existing tool registry, credentials, how freecad-ai does it). The parent writes the note. | `odd/spikes/phase5-direct-api.md` | 59ab43a |
 | T3 | S1, S3 | After T1: serve MCP over HTTP from the in-FreeCAD bridge, with a per-session secret, and pass it to agents that advertise `mcpCapabilities.http`. Fall back to stdio and host `python3` otherwise. Risk item 2 (a local server executing tools). | defined after T1 | |
 | T3b | S1 | Parent, inline: the transcript `command` also for Codex (`mcp.maxfcagent.call_command`, `rawInput.arguments.command`) and Antigravity ("MCP Tool call_command", `rawInput.Arguments.command`) | `freecad/maxfcagent/chat/controller.py`, `tests/host/test_chat_controller.py` | |
