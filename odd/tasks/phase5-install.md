@@ -61,3 +61,21 @@ L3: T1 spike passed (`odd/spikes/phase5-http-mcp.md`). Claude, Codex and Antigra
 - **Cleanup:** the parent removed the /tmp scratch. A harmless schema cache that Antigravity created is left at `~/.gemini/antigravity-cli/mcp/spike/`, because a recursive delete in home is blocked by the safety policy; the user is told.
 
 L4: T3b is done (`eb6fa8e`). The transcript `command` is now read from Codex rawInput `{server, tool, arguments}` and Antigravity rawInput `{ServerName, ToolName, Arguments}`, server `maxfcagent` only, as well as from Claude's title. RED: the new test failed with commands None. GREEN: host suite OK.
+
+L5: The T3 writer finished; the implementation is commit `7eb001d` (base `160ae1d`).
+- **Server:** `freecad/maxfcagent/mcp_http.py`, stdlib ThreadingHTTPServer on 127.0.0.1 and an ephemeral port, path /mcp.
+  - Responses: JSON; 202 for notifications; -32601 for `server/discover`.
+  - Refusals: 401 for a missing or wrong Bearer (hmac.compare_digest); 403 when an Origin is present or the Host is foreign; 413 above 4 MiB; 411 without Content-Length.
+  - The secret comes from `secrets.token_urlsafe(32)` and lives in memory only.
+  - It reuses `mcp/maxfcagent_mcp.py`'s handler and BridgeClient, so tool calls follow the same bridge path as stdio.
+- **Controller:** it chooses http in `on_initialized` when `mcpCapabilities.http is True`, and falls back to stdio on bind failure with an info line. It exposes `mcp_transport`, and `_drop_process` stops the server.
+- **RED to GREEN:**
+  - test_mcp_http and test_acp_client failed at import, then passed (19 and 58 OK);
+  - test_chat_controller had 9 errors and 1 failure, then passed (134 OK).
+- **Results:** host suite 533 OK; FreeCAD suite 240 OK. The parent re-ran both.
+- **Real Claude smoke run:** `mcp_transport=http`, `mcp__maxfcagent__inspect_document` completed, the secret was not in the transcript, and the port was released after close.
+- **Known gaps:**
+  - no socket timeout for idle connections;
+  - the BridgeClient's error text uses stdio wording;
+  - the python3 error now appears after `initialize`.
+- **Next:** independent verify (item 2), then escalated native review of `7eb001d`.
