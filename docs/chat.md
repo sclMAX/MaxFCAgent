@@ -28,6 +28,7 @@ The top bar's first selector picks the provider. It offers only the providers wh
 
 - **Claude**: `claude-agent-acp` if it is on `PATH`, else `npx -y @agentclientprotocol/claude-agent-acp`;
 - **Codex**: `codex-acp` on `PATH`;
+- **Antigravity**: `agy acp` (Antigravity's CLI, `agy`, on `PATH`);
 - **Custom**: the string preference `AgentCommand` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, offered only when it is set. The string is split like a shell command line (`shlex`); its first word must be a program on `PATH` or a path to one. You can set it in FreeCAD's Python console:
 
 ```python
