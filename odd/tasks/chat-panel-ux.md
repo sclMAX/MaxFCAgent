@@ -74,7 +74,7 @@ S7. **Interface contract** (parent design; S1, S2 and S5 make it necessary). It 
 | T2 | S1, S2, S5, S6 | Writer, parallel: `Composer` widget (input with Enter, Shift+Enter and Esc; Send/Stop inside; paste images; drop files; thumbnails and PDF chips with ✕, a click opens Mark up; selection chip; icon command bar; hint line) | `freecad/maxfcagent/chat/composer.py`, `freecad/maxfcagent/chat/icons/**`, `tests/host/test_composer.py` | f215786 |
 | T3 | S1, S2, S5, S6 | Writer, parallel: `Transcript` widget (bubbles, Markdown, tool groups, working indicator, permission card, "↶ deshacer", info and error lines) | `freecad/maxfcagent/chat/transcript.py`, `tests/host/test_transcript.py` | a305d58 |
 | T4 | S1-S7 | After T1-T3: top bar (provider, model, effort, New chat, Deshacer turno), dock wiring, selection observer, Mark up from a thumbnail, drop overlay, Add note, docs | `freecad/maxfcagent/chat/dock.py`, `freecad/maxfcagent/chat/topbar.py`, `tests/host/test_chat_dock.py`, `docs/chat.md`, `README.md` | 9ec5d24 |
-| T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | |
+| T5 | S1, S6 | Parent and user, on the GUI, including a theme switch | this file | Passed, L16 |
 
 ## Log
 
@@ -203,3 +203,11 @@ L14: Second GUI report. The user sent a screenshot: "mejor pero todavia le falta
 - **Real Qt check, scratch, offscreen:** FreeCAD Light's relevant rules on a dark palette gave is_dark False, window #f0f0f0, text #1a1a1a, muted #6a6a6a and button #e6e6e6.
 
 L15: The user reported item 1 of the T5 checklist (the panel with FreeCAD Light after a restart, then a live switch between Dark and Light) as "1. OK.". S6 is confirmed on the GUI.
+
+L16: The user passed the rest of the T5 checklist in the installed FreeCAD 26.3 with claude-agent-acp, answering each item with "ok":
+- 2: changing the model and effort, with the agent label following the model;
+- 3: Enter, Shift+Enter and Esc, including Esc with the focus outside the input;
+- 4: Ctrl+V paste, a PDF dropped on the panel, a thumbnail opening Mark up and being replaced, ✕ removing;
+- 5: the selection chip following the 3D selection, and the note icon opening Add note;
+- 6: "working… N s", tool groups showing the real command, Markdown answers, "↶ undo" undoing the turn.
+T5 is done; every task is done. Not checked on the GUI: Codex tool titles (codex-acp was not exercised).

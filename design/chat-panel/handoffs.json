@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "02-chat-bubbles.html",
+  "handoffs": {
+    "02-chat-bubbles.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-14T22:10:35.474Z",
+      "startedAt": "2026-12-14T22:11:31.199Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/chat-panel-ux.md",
+      "note": "Elegida. Planificando tareas de implementación (ACP config options, composer, transcript en burbujas)."
+    }
+  }
+}
