@@ -79,3 +79,14 @@ L5: The T3 writer finished; the implementation is commit `7eb001d` (base `160ae1
   - the BridgeClient's error text uses stdio wording;
   - the python3 error now appears after `initialize`.
 - **Next:** independent verify (item 2), then escalated native review of `7eb001d`.
+
+L6: The independent verify of `7eb001d` passed S1 and S3, and every auth, Origin, Host, body, path, method and bind rule it attacked.
+- **D1 (medium, security), fixed:** `stop()` left open keep-alive connections able to reach the bridge. Repro: POST, stop(), then POST on the same connection gave 200.
+- **D2 (advisory), fixed:** idle connections never timed out.
+- **D3 (advisory), fixed:** an early disconnect wrote a traceback to stderr, which is FreeCAD's report view.
+- **Fixes (`a9c3553`):**
+  - a `stopped` flag answers 503 before Host and auth;
+  - `_Handler.timeout = IDLE_TIMEOUT = 120` s, longer than the agents' keep-alive (Node undici 4 s, Go and hyper 90 s);
+  - `_Server.handle_error` is silent.
+- **RED:** the D1 test got 200; the D2 test found the timeout None; the D3 test caught a traceback on stderr. **GREEN:** test_mcp_http 23 OK, host suite OK, FreeCAD suite 240 OK.
+- **Next:** escalated native review of `160ae1d..a9c3553`.
