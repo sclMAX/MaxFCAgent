@@ -31,7 +31,7 @@ import os
 import pathlib
 import time
 
-from ..acp.client import PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
+from ..acp.client import MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
 from ..errors import ToolError
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
@@ -64,6 +64,22 @@ AGENT_CONTEXT = (
 # claude-agent-acp titles an MCP tool call with its tool name; this one runs a FreeCAD command named in its
 # "command" argument.
 CALL_COMMAND_TOOL = "mcp__maxfcagent__call_command"
+
+
+def _call_command_arguments(title, raw_input):
+    """The arguments of a call to MaxFCAgent's call_command tool, or None for any other tool call.
+
+    Each agent reports MCP calls its own way (odd/spikes/phase5-http-mcp.md): Claude titles them
+    ``mcp__<server>__<tool>`` with the arguments as rawInput, Codex sends rawInput
+    ``{server, tool, arguments}`` and Antigravity ``{ServerName, ToolName, Arguments}``.
+    """
+    if title == CALL_COMMAND_TOOL:
+        return raw_input
+    for server, tool, arguments in (("server", "tool", "arguments"), ("ServerName", "ToolName", "Arguments")):
+        if (raw_input.get(server) == MCP_SERVER_NAME and raw_input.get(tool) == "call_command"
+                and isinstance(raw_input.get(arguments), dict)):
+            return raw_input[arguments]
+    return None
 
 
 def session_cwd():
@@ -553,9 +569,11 @@ class ChatController(AcpListener):
         if update.get("kind"):
             entry["toolKind"] = str(update["kind"])
         raw_input = update.get("rawInput")  # complete only in a later update while the input streams
-        if entry["title"] == CALL_COMMAND_TOOL and isinstance(raw_input, dict):
-            command = raw_input.get("command")
-            entry["command"] = command if isinstance(command, str) else None
+        if isinstance(raw_input, dict):
+            arguments = _call_command_arguments(entry["title"], raw_input)
+            if arguments is not None:
+                command = arguments.get("command")
+                entry["command"] = command if isinstance(command, str) else None
         self._view.transcript_changed()
 
     def _clear_permissions(self):

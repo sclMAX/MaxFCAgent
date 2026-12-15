@@ -1086,6 +1086,23 @@ class TranscriptTests(Base):
             {"kind": "tool", "id": "c5", "title": call, "status": "pending", "toolKind": None, "command": None},
         ])
 
+    def test_the_called_command_is_read_from_codex_and_antigravity_tool_calls(self):
+        # Shapes observed in the phase 5 spike (odd/spikes/phase5-http-mcp.md).
+        t, _ = self.sent_prompt()
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "x1", "title": "mcp.maxfcagent.call_command",
+                        "rawInput": {"server": "maxfcagent", "tool": "call_command",
+                                     "arguments": {"command": "partdesign.pad", "params": {}}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "a1", "title": "MCP Tool call_command",
+                        "rawInput": {"ServerName": "maxfcagent", "ToolName": "call_command",
+                                     "Arguments": {"command": "sketch.create", "params": {}}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "o1", "title": "mcp.other.call_command",
+                        "rawInput": {"server": "other", "tool": "call_command", "arguments": {"command": "x"}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "o2", "title": "MCP Tool find_commands",
+                        "rawInput": {"ServerName": "maxfcagent", "ToolName": "find_commands",
+                                     "Arguments": {"command": "y"}}})
+        self.assertEqual([(e["id"], e["command"]) for e in self.entries("tool")],
+                         [("x1", "partdesign.pad"), ("a1", "sketch.create"), ("o1", None), ("o2", None)])
+
 
 class ConfigTests(Base):
     """S7 model and effort: the agent's session config options."""
