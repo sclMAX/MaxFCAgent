@@ -83,7 +83,10 @@ class ThemeTokensTest(unittest.TestCase):
         # FreeCAD themes are an application stylesheet; the QPalette stays the desktop's (here dark).
         qss_light = dict(LIGHT, base=(250, 250, 250), text=(30, 30, 30))
         probes = {
-            "widget": dict(qss_light, window=(240, 240, 240), window_text=(26, 26, 26)),
+            # FreeCAD.qss paints the main background on QMainWindow/QDockWidget, not on plain QWidgets:
+            # a plain widget keeps the desktop's dark window color and only gets the text color.
+            "widget": dict(qss_light, window=DARK["window"], window_text=(26, 26, 26)),
+            "dock": dict(qss_light, window=(240, 240, 240), window_text=(26, 26, 26)),
             "text_edit": dict(qss_light, base=(255, 255, 255), text=(26, 26, 26), highlight=(42, 130, 218),
                               highlighted_text=(255, 255, 255)),
             "button": dict(qss_light, button=(224, 224, 224), button_text=(17, 17, 17)),

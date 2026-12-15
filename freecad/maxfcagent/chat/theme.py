@@ -8,7 +8,7 @@ QEvent.PaletteChange / QEvent.StyleChange.
 
 FreeCAD themes (FreeCAD Light, FreeCAD Dark...) are an application stylesheet and leave the QPalette
 as the desktop set it, so a light theme can sit on a dark palette. When the application has a
-stylesheet, `palette_roles` reads the colors that stylesheet gives to plain probe widgets instead
+stylesheet, `palette_roles` reads the colors that stylesheet gives to probe widgets instead
 (`overlay_roles`).
 """
 
@@ -74,14 +74,15 @@ def tokens(roles):
 
 # Which probe widget's stylesheet colors replace which palette roles.
 _PROBE_ROLES = {
-    "widget": ("window", "window_text"),
+    "dock": ("window",),  # FreeCAD.qss paints the main background on QMainWindow and QDockWidget only
+    "widget": ("window_text",),
     "text_edit": ("base", "text", "highlight", "highlighted_text"),
     "button": ("button", "button_text"),
 }
 
 
 def overlay_roles(roles, probes):
-    """`roles` with the stylesheet colors read from probe widgets {"widget"|"text_edit"|"button": roles}.
+    """`roles` with the stylesheet colors read from probe widgets {"dock"|"widget"|"text_edit"|"button": roles}.
 
     When the stylesheet changes the base color, the palette's alternate base, mid and placeholder
     belong to another theme, so they are derived from the new base and text instead.
@@ -121,7 +122,7 @@ def palette_roles(palette):
     if app is None or not app.styleSheet():
         return roles
     probes = {}
-    for name, cls in (("widget", QtWidgets.QWidget), ("text_edit", QtWidgets.QTextEdit),
+    for name, cls in (("dock", QtWidgets.QDockWidget), ("widget", QtWidgets.QWidget), ("text_edit", QtWidgets.QTextEdit),
                       ("button", QtWidgets.QPushButton)):
         widget = cls()
         widget.ensurePolished()
