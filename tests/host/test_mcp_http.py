@@ -9,7 +9,9 @@ import shutil
 import socket
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -205,6 +207,43 @@ class LifecycleTests(Base):
         with self.assertRaises(ConnectionRefusedError):
             socket.create_connection(("127.0.0.1", port), timeout=5).close()
         self.server.stop()  # a second stop is a no-op
+
+    def test_stop_ends_open_keep_alive_connections_too(self):
+        # Verify D1: a connection opened before stop() must not reach the bridge after it.
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/mcp", json.dumps(INSPECT), self.headers())
+        conn.getresponse().read()
+        calls = len(self.bridge.requests)
+        self.server.stop()
+        try:
+            conn.request("POST", "/mcp", json.dumps(INSPECT), self.headers())
+            status = conn.getresponse().status
+        except (OSError, http.client.HTTPException):
+            status = None
+        self.assertNotEqual(status, 200)
+        self.assertEqual(len(self.bridge.requests), calls, "no tool call after stop()")
+
+    def test_an_idle_connection_is_closed_after_the_idle_timeout(self):
+        # Verify D2: an idle (unauthenticated) connection does not hold a server thread forever.
+        with mock.patch.object(mcp_http._Handler, "timeout", 0.3):
+            sock = socket.create_connection(("127.0.0.1", self.server.port), timeout=5)
+            self.addCleanup(sock.close)
+            self.assertEqual(sock.recv(1), b"", "the server closes the idle connection")
+
+    def test_the_idle_timeout_outlasts_the_agents_keep_alive(self):
+        # Node's undici closes idle sockets after 4 s; Go and hyper clients after 90 s.
+        self.assertGreaterEqual(mcp_http._Handler.timeout, 120)
+
+    def test_a_client_that_disconnects_early_writes_nothing_to_stderr(self):
+        # Verify D3: FreeCAD shows stderr in the Report view; unauthenticated clients must not fill it.
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            sock = socket.create_connection(("127.0.0.1", self.server.port), timeout=5)
+            sock.sendall(b"POST /mcp HTTP/1.1\r\n")
+            sock.close()
+            time.sleep(0.5)
+        self.assertEqual(err.getvalue(), "")
 
     def test_unreachable_bridge_is_a_tool_error_not_a_crash(self):
         self.bridge.stop()

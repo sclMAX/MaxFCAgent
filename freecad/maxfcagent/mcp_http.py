@@ -34,6 +34,7 @@ from .bridge import HOST
 PATH = "/mcp"
 MAX_BODY = 4 * 1024 * 1024  # bytes of one request body
 POLL_INTERVAL = 0.05  # seconds; how long stop() may wait for the serving loop
+IDLE_TIMEOUT = 120  # seconds an open connection may stay silent; longer than the agents' keep-alive
 
 _shared = {}
 _shared_lock = threading.Lock()
@@ -63,6 +64,7 @@ class McpHttpServer:
         self.mcp = mcp
         self.bridge = bridge
         self.secret = secret
+        self.stopped = False  # set by stop(): connections still open get 503, never the bridge
         self.calls = threading.Lock()
         self._httpd = _Server((HOST, 0), _Handler)
         self._httpd.owner = self
@@ -75,7 +77,9 @@ class McpHttpServer:
         self._thread.start()
 
     def stop(self):
-        """Stop serving and close the listening socket; a request already running ends on its own."""
+        """Stop serving and close the listening socket. A request already running ends on its own; any later
+        request on a connection that is still open is refused."""
+        self.stopped = True
         httpd, self._httpd = self._httpd, None
         if httpd is None:
             return
@@ -94,9 +98,13 @@ class McpHttpServer:
 class _Server(ThreadingHTTPServer):
     daemon_threads = True  # stop() never waits for a request that waits on the bridge
 
+    def handle_error(self, request, client_address):
+        pass  # a client that drops the connection is not an error worth writing to FreeCAD's report view
+
 
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = IDLE_TIMEOUT  # idle or slow connections are closed instead of holding a thread forever
     server_version = "MaxFCAgent-MCP"
     sys_version = ""
 
@@ -143,7 +151,9 @@ class _Handler(BaseHTTPRequestHandler):
     def _admitted(self):
         """The server if the request may proceed; else None, after answering it."""
         owner = self.server.owner
-        if (self.headers.get("Host") or "").lower() not in owner.hosts:
+        if owner.stopped:
+            self._refuse(503, "the chat that started this server is closed")
+        elif (self.headers.get("Host") or "").lower() not in owner.hosts:
             self._refuse(403, "Host not allowed")
         elif self.headers.get("Origin") is not None:
             self._refuse(403, "Origin not allowed")
