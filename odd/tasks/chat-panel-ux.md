@@ -195,3 +195,9 @@ L13: T5 first GUI report. The user sent a screenshot: "con FrecadLigth no se ve 
     - no stylesheet: the palette passes through;
     - a light stylesheet on a dark palette: is_dark False, base #ffffff, text #1a1a1a, gradient button #e6e6e6;
     - a dark stylesheet on a light palette: is_dark True.
+
+L14: Second GUI report. The user sent a screenshot: "mejor pero todavia le falta ;)". The transcript and composer were light, but the top bar was dark navy and its muted "/home/max" was hard to read.
+- **Cause:** FreeCAD.qss paints the main background only on `QMainWindow, QDockWidget` (`@PrimaryColor`). A plain QWidget probe kept the desktop's dark Window color.
+- **Fix (`ea00846`):** a QDockWidget probe supplies `window`; the QWidget probe now supplies only `window_text`.
+- **RED:** the updated host test failed on window (37, 42, 58) != (240, 240, 240). **GREEN:** host suite OK.
+- **Real Qt check, scratch, offscreen:** FreeCAD Light's relevant rules on a dark palette gave is_dark False, window #f0f0f0, text #1a1a1a, muted #6a6a6a and button #e6e6e6.
