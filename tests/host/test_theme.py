@@ -79,6 +79,32 @@ class ThemeTokensTest(unittest.TestCase):
             self.assertGreaterEqual(contrast(parse(t["muted"]), parse(t["base"])), 3.0)
             self.assertGreaterEqual(contrast(parse(t["accent_text"]), parse(t["accent"])), 3.0)
 
+    def test_stylesheet_probes_override_a_palette_the_theme_did_not_set(self):
+        # FreeCAD themes are an application stylesheet; the QPalette stays the desktop's (here dark).
+        qss_light = dict(LIGHT, base=(250, 250, 250), text=(30, 30, 30))
+        probes = {
+            "widget": dict(qss_light, window=(240, 240, 240), window_text=(26, 26, 26)),
+            "text_edit": dict(qss_light, base=(255, 255, 255), text=(26, 26, 26), highlight=(42, 130, 218),
+                              highlighted_text=(255, 255, 255)),
+            "button": dict(qss_light, button=(224, 224, 224), button_text=(17, 17, 17)),
+        }
+        roles = theme.overlay_roles(DARK, probes)
+        self.assertEqual((roles["window"], roles["window_text"]), ((240, 240, 240), (26, 26, 26)))
+        self.assertEqual((roles["base"], roles["text"]), ((255, 255, 255), (26, 26, 26)))
+        self.assertEqual((roles["highlight"], roles["highlighted_text"]), ((42, 130, 218), (255, 255, 255)))
+        self.assertEqual((roles["button"], roles["button_text"]), ((224, 224, 224), (17, 17, 17)))
+        # The palette's dark alternate base, mid and placeholder would clash with the light base: derived instead.
+        self.assertEqual(roles["alternate_base"], (255, 255, 255))
+        self.assertNotEqual(roles["placeholder_text"], DARK["placeholder_text"])
+        t = theme.tokens(roles)
+        self.assertFalse(t["is_dark"])
+        self.assertGreaterEqual(contrast(parse(t["text"]), parse(t["agent_bubble"])), 4.5)
+        self.assertGreaterEqual(contrast(parse(t["muted"]), parse(t["base"])), 3.0)
+
+    def test_without_probes_the_palette_passes_through(self):
+        self.assertEqual(theme.overlay_roles(DARK, None), DARK)
+        self.assertEqual(theme.overlay_roles(DARK, {}), DARK)
+
     def test_missing_roles_raise_instead_of_guessing(self):
         with self.assertRaises(KeyError):
             theme.tokens({"base": (0, 0, 0)})

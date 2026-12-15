@@ -5,6 +5,11 @@
 `palette_roles(palette)` reads those roles from a QPalette. Widgets call
 `tokens(palette_roles(self.palette()))` when they build their stylesheet, and again on
 QEvent.PaletteChange / QEvent.StyleChange.
+
+FreeCAD themes (FreeCAD Light, FreeCAD Dark...) are an application stylesheet and leave the QPalette
+as the desktop set it, so a light theme can sit on a dark palette. When the application has a
+stylesheet, `palette_roles` reads the colors that stylesheet gives to plain probe widgets instead
+(`overlay_roles`).
 """
 
 ROLES = (
@@ -67,12 +72,59 @@ def tokens(roles):
     return result
 
 
-def palette_roles(palette):
-    """Read ROLES from a QPalette as RGB tuples."""
+# Which probe widget's stylesheet colors replace which palette roles.
+_PROBE_ROLES = {
+    "widget": ("window", "window_text"),
+    "text_edit": ("base", "text", "highlight", "highlighted_text"),
+    "button": ("button", "button_text"),
+}
+
+
+def overlay_roles(roles, probes):
+    """`roles` with the stylesheet colors read from probe widgets {"widget"|"text_edit"|"button": roles}.
+
+    When the stylesheet changes the base color, the palette's alternate base, mid and placeholder
+    belong to another theme, so they are derived from the new base and text instead.
+    """
+    out = dict(roles)
+    for probe, names in _PROBE_ROLES.items():
+        if probes and probe in probes:
+            for name in names:
+                out[name] = tuple(probes[probe][name])
+    if out["base"] != tuple(roles["base"]):
+        out["alternate_base"] = out["base"]
+        out["mid"] = blend(out["base"], out["text"], 0.35)
+        out["placeholder_text"] = blend(out["base"], out["text"], 0.5)
+    return out
+
+
+def _rgb(brush):
+    """A brush's color; for a gradient (FreeCAD buttons use them), its middle stop."""
+    gradient = brush.gradient()
+    stops = gradient.stops() if gradient is not None else []
+    color = stops[len(stops) // 2][1] if stops else brush.color()
+    return (color.red(), color.green(), color.blue())
+
+
+def _read(palette):
     from PySide import QtGui
 
-    roles = {}
-    for name, qt_name in _QT_ROLES.items():
-        color = palette.color(getattr(QtGui.QPalette, qt_name))
-        roles[name] = (color.red(), color.green(), color.blue())
-    return roles
+    return {name: _rgb(palette.brush(getattr(QtGui.QPalette, qt_name))) for name, qt_name in _QT_ROLES.items()}
+
+
+def palette_roles(palette):
+    """ROLES as RGB tuples: from `palette`, overlaid with the application stylesheet's colors if it has one."""
+    from PySide import QtWidgets
+
+    roles = _read(palette)
+    app = QtWidgets.QApplication.instance()
+    if app is None or not app.styleSheet():
+        return roles
+    probes = {}
+    for name, cls in (("widget", QtWidgets.QWidget), ("text_edit", QtWidgets.QTextEdit),
+                      ("button", QtWidgets.QPushButton)):
+        widget = cls()
+        widget.ensurePolished()
+        probes[name] = _read(widget.palette())
+        widget.deleteLater()
+    return overlay_roles(roles, probes)
