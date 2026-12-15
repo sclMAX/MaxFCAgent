@@ -201,3 +201,5 @@ L14: Second GUI report. The user sent a screenshot: "mejor pero todavia le falta
 - **Fix (`ea00846`):** a QDockWidget probe supplies `window`; the QWidget probe now supplies only `window_text`.
 - **RED:** the updated host test failed on window (37, 42, 58) != (240, 240, 240). **GREEN:** host suite OK.
 - **Real Qt check, scratch, offscreen:** FreeCAD Light's relevant rules on a dark palette gave is_dark False, window #f0f0f0, text #1a1a1a, muted #6a6a6a and button #e6e6e6.
+
+L15: The user reported item 1 of the T5 checklist (the panel with FreeCAD Light after a restart, then a live switch between Dark and Light) as "1. OK.". S6 is confirmed on the GUI.
