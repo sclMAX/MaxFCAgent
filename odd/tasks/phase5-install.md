@@ -1,0 +1,38 @@
+# Phase 5, first pass: installation ready for users
+
+This pass is on branch `feat/phase5-install`, which starts from `main` at `806d10e`. It removes the host `python3` requirement and installs the chat agent from the panel. It also researches a direct-API mode; that part is research only.
+
+## Specs
+
+S1. **Phase 5 scope.** Asked "¿Qué entra en la primera tanda de "instalación lista para usuarios"?", the user selected:
+- "MCP por HTTP dentro de FreeCAD (sin python3)": "Servir las herramientas desde el bridge; el usuario no necesita Python del sistema. Primero una prueba con Claude, Codex y Antigravity."
+- "Instalar el agente desde el panel": "Usar el registro oficial ACP: binario verificado cuando existe, npx si no (requiere Node)."
+
+S2. **Direct API.** Asked "¿Sumamos también un modo de API directa con clave (incluido Ollama local), como la mayoría de los addons?", the user chose "Sí, investigarlo para la Fase 5": "Implica escribir un agente propio dentro del addon; es un bloque grande." This pass researches it and writes a design note. It writes no implementation.
+
+S3. **Background question, verbatim:** "un usuario instala MaxFCAgent en su freecad, debe instalar algo mas para poder usarlo?" Today the answer is: host `python3` >= 3.10 on PATH for the MCP server, an ACP agent (for Claude, Node >= 22 and `@agentclientprotocol/claude-agent-acp`), and the agent's login.
+
+S4. **Research basis (L1):**
+- freecad-ai serves MCP over HTTP from inside FreeCAD.
+- The ACP registry (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json, FORMAT.md) lists agents as `binary` (with sha256), `npx` or `uvx`. `claude-acp` has macOS and Linux binaries; `codex-acp` is npx only.
+- In the 2026-12-14/15 probes, the agents advertised these `mcpCapabilities`: claude-agent-acp `{http, sse}`, codex-acp `{http}`, agy `{http}`.
+
+## Tasks
+
+| Task | Specs | Route | Allowed edit surfaces | Commit |
+|---|---|---|---|---|
+| T1 | S1, S4 | Spike, writer: give each of Claude, Codex and Antigravity an HTTP MCP server through ACP `session/new` and observe that it calls a tool. Scratch code in /tmp; a report only. | `odd/spikes/phase5-http-mcp.md` | |
+| T2 | S2 | Research, explorer: direct-API mode (providers, Ollama, the agent loop over the existing tool registry, credentials, how freecad-ai does it). The parent writes the note. | `odd/spikes/phase5-direct-api.md` | |
+| T3 | S1, S3 | After T1: serve MCP over HTTP from the in-FreeCAD bridge, with a per-session secret, and pass it to agents that advertise `mcpCapabilities.http`. Fall back to stdio and host `python3` otherwise. Risk item 2 (a local server executing tools). | defined after T1 | |
+| T4 | S1, S3 | Install the agent from the panel through the ACP registry: a sha256-verified binary when the platform has one, else `npx` (needs Node). Risk items 2 and 5 (downloading and running binaries). | defined after T1 | |
+| T5 | S1, S3 | Docs, plus a GUI test with the user on a profile without host python3 | `docs/**`, `README.md` | |
+
+## Log
+
+L1: The user asked what else a user must install, how claude-agent-acp is installed, and then: "Primero investiga como hacen otros addons". An explorer researched other projects and the parent relayed the findings:
+- freecad-ai (stdlib, direct API to 27 providers, MCP over HTTP inside FreeCAD);
+- neka-nat/freecad-mcp (needs uv and Python 3.12);
+- gencad and freecad-agent (Addon Manager, direct API or Ollama);
+- Zed together with the ACP registry (binary or npx installs, with the agent owning its login);
+- the Addon Manager's pip and interpreter mechanics (it does not install Node or uv).
+Nobody has a diagnostic UI. The user then chose S1 and S2.
