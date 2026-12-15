@@ -24,43 +24,57 @@ Closing the dock or quitting FreeCAD stops the agent.
 
 ## Choose the agent
 
-The launch command is the string preference `AgentCommand` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`. You can set it in FreeCAD's Python console:
+The top bar's first selector picks the provider. It offers only the providers whose command is found on this machine:
+
+- **Claude**: `claude-agent-acp` if it is on `PATH`, else `npx -y @agentclientprotocol/claude-agent-acp`;
+- **Codex**: `codex-acp` on `PATH`;
+- **Custom**: the string preference `AgentCommand` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, offered only when it is set. The string is split like a shell command line (`shlex`); its first word must be a program on `PATH` or a path to one. You can set it in FreeCAD's Python console:
 
 ```python
 App.ParamGet("User parameter:BaseApp/Preferences/Mod/MaxFCAgent").SetString("AgentCommand", "claude-agent-acp")
 ```
 
-- Empty (the default): `claude-agent-acp` if it is on `PATH`, else `npx -y @agentclientprotocol/claude-agent-acp`.
-- Otherwise the string is split like a shell command line (`shlex`); its first word must be a program on `PATH` or a path to one.
+Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
-The preference is read each time an agent starts (opening the chat or **New chat**).
+The **model** and **effort** selectors show what the running agent offers (ACP session config options: the option with category `model`, and the one with category `thought_level`). A selector is hidden when the agent offers no such option. A pick is sent to the agent at once (`session/set_config_option`) and is applied again after **New chat** while the agent still offers it. The header above the agent's replies shows the provider and the model, for example "Claude · Opus".
 
-Only Claude through `claude-agent-acp` is tested. Other ACP agents can be configured this way, but they are not tested. The chat speaks ACP protocol version 1 only: if the agent answers with another version, the chat stops it and says so.
+Only Claude through `claude-agent-acp` is tested end to end. The chat speaks ACP protocol version 1 only: if the agent answers with another version, the chat stops it and says so.
 
 ## Use the chat
 
-The dock shows your messages, the agent's replies as they stream, each tool call with its status, and errors. If the agent exits, the last lines it wrote to stderr are shown.
+The panel has three parts:
 
-- **Send** sends what you typed. It is disabled until the session is ready and while a turn is running.
-- **Stop** asks the agent to cancel the running turn (`session/cancel`).
+- **Top bar**: the provider, model and effort selectors; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas"), **New chat** and **Deshacer turno**.
+- **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓"; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
+- **Composer**: the command bar (Screenshot, Mark up, Attach file, Add note) with the selection chip, then the message box with the pending attachments and one round button that sends, or stops while a turn runs, then a hint line.
+
+Keys and actions:
+
+- **Enter** sends what you typed; **Shift+Enter** starts a new line. Sending is possible once the session is ready and while no turn runs.
+- **Esc**, anywhere in the dock, or the round button while a turn runs, asks the agent to cancel the turn (`session/cancel`).
 - **New chat** stops the current agent and starts a fresh agent and session.
-- **Deshacer turno** undoes the last finished turn (see below).
+- **Deshacer turno**, or "↶ undo" under the last reply, undoes the last finished turn (see below).
+- **Add note** runs the MaxFCAgent **Add note** command on the current selection.
+
+The panel takes its colors from FreeCAD's theme and repaints when you switch themes (Preferences > General > Theme), without a restart.
 
 ### Selection
 
-Every message carries the current FreeCAD selection as context: each selected object's document, name and label, plus any selected subelements (faces, edges, vertices). So "make this face 5 mm thicker" works on the face you selected. Nothing is attached when nothing is selected.
+Every message carries the current FreeCAD selection as context: each selected object's document, name and label, plus any selected subelements (faces, edges, vertices). So "make this face 5 mm thicker" works on the face you selected. Nothing is attached when nothing is selected. The selection chip in the command bar shows what the next message carries, for example "Selection: Pad001 · Face6" (and "+2" for two more objects); it follows the selection as you change it, and your message bubble keeps the selection it was sent with.
 
 ### Permissions
 
-When the agent asks permission for a tool call, the dock shows "The agent asks permission for: ..." with one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. **Stop** answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its buttons disappear. The title is shown as plain text, exactly as the agent sent it.
+When the agent asks permission for a tool call, the conversation shows a card, "<agent> asks permission", with the tool call's title and one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. Stopping the turn (Esc or the round button) answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its card disappears. The title is shown as plain text, exactly as the agent sent it.
 
 ## Attachments
 
-Three buttons at the bottom of the dock attach images and files to your next message. They are enabled once the agent's session is ready, because the agent says then which content it accepts (`promptCapabilities` in ACP).
+The command bar attaches images and files to your next message. Its attach commands are enabled once the agent's session is ready, because the agent says then which content it accepts (`promptCapabilities` in ACP).
 
 - **Screenshot** attaches the active 3D view exactly as you see it (no refit, no camera change) as a PNG named `Screenshot`.
-- **Mark up…** lets you draw on a capture of the view first (see below).
-- **Attach file…** opens a file dialog; you can pick several PDF, PNG or JPEG files (`.pdf`, `.png`, `.jpg`, `.jpeg`).
+- **Mark up** lets you draw on a capture of the view first (see below).
+- **Attach file** opens a file dialog; you can pick several PDF, PNG or JPEG files (`.pdf`, `.png`, `.jpg`, `.jpeg`).
+- **Paste** (Ctrl+V in the message box) attaches a copied image as `pasted-1.png`, `pasted-2.png`, ..., or copied PDF, PNG and JPEG files.
+- **Drop** PDF, PNG or JPEG files anywhere on the panel; while you drag them over it, the composer shows where they go.
 
 | Kind | Size limit | Sent as | Agent must advertise |
 |---|---|---|---|
@@ -71,15 +85,15 @@ Three buttons at the bottom of the dock attach images and files to your next mes
 
 An attachment is refused, with the reason in the chat ("Cannot attach ..."), when the agent did not advertise the capability it needs, when it is over its size limit, when an image file is not really a PNG or JPEG, or when the file cannot be read. Claude through `claude-agent-acp` advertises both capabilities.
 
-Pending attachments are listed above the message box, each with a **Remove** button. They go with your next message and the list is then cleared; if the message could not be written to the agent, they stay for the next try. If an agent that does not accept a pending attachment is running when you send (for example after **New chat** with another agent), nothing is sent and the chat names the attachments to remove.
+Pending attachments show in the message box: images as thumbnails, PDFs as named chips with their size. Each has an ✕ that removes it. Click a thumbnail to open that image in **Mark up**: **Attach** there puts the marked image in its place. They go with your next message, which shows them as small thumbnails and chips, and the box is then cleared; if the message could not be written to the agent, they stay for the next try. If an agent that does not accept a pending attachment is running when you send (for example after **New chat** with another provider), nothing is sent and the chat names the attachments to remove.
 
 ### Screenshot
 
 The capture needs an open document with its 3D view active. If there is none, the chat says "Cannot capture the 3D view: ..." and attaches nothing.
 
-### Mark up…
+### Mark up
 
-**Mark up…** captures the view as **Screenshot** does and opens it in the **Mark up the 3D view** window:
+**Mark up** captures the view as **Screenshot** does and opens it in the **Mark up the 3D view** window:
 
 - drag with the left mouse button to draw red freehand strokes (circles, arrows, crosses);
 - **Undo stroke** removes the last stroke and **Clear** removes them all;

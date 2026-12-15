@@ -7,7 +7,7 @@ agent's stdin. When the process exits it calls ``AcpClient.connection_closed``. 
 does reaches an ``AcpListener``, on the thread that called ``feed``.
 
 Spec: https://agentclientprotocol.com/protocol/v1 (initialization, session-setup, prompt-turn,
-tool-calls, schema).
+tool-calls, schema) and https://agentclientprotocol.com/protocol/session-config-options.
 """
 
 import json
@@ -47,6 +47,11 @@ class AcpListener:
     def on_session_created(self, session_id):
         """``session/new`` succeeded; ``client.session_id`` is set."""
 
+    def on_config_options(self, options):
+        """The session's complete list of config options (each a dict with ``id``, ``name``, ``category``,
+        ``type``, ``currentValue`` and, for a select, ``options``, flat or grouped). It comes from the
+        ``session/new`` result (before ``on_session_created``), a ``session/set_config_option`` result or a
+        ``config_option_update`` of this session."""
     def on_session_update(self, session_id, update):
         """A ``session/update`` notification. ``update["sessionUpdate"]`` names the kind; unknown
         kinds arrive too."""
@@ -108,6 +113,11 @@ class AcpClient:
         """``session/prompt`` with ``leading_blocks``, a text block, then ``extra_blocks`` (ACP content blocks)."""
         self._request("session/prompt", {"sessionId": self._session(), "prompt": [
             *leading_blocks, {"type": "text", "text": text}, *extra_blocks]})
+
+    def set_config_option(self, config_id, value):
+        """``session/set_config_option``; the agent answers the complete list (``on_config_options``)."""
+        self._request("session/set_config_option", {"sessionId": self._session(), "configId": config_id,
+                                                    "value": value})
 
     def cancel(self):
         """``session/cancel``, then answer every pending permission request with ``cancelled``."""
@@ -244,7 +254,10 @@ class AcpClient:
                 self._error("session/new returned no sessionId", method)
                 return
             self.session_id = session_id
+            self._config_options(result)
             self._emit("on_session_created", session_id)
+        elif method == "session/set_config_option":
+            self._config_options(result)
         elif method == "session/prompt":
             stop_reason = result.get("stopReason")
             if not isinstance(stop_reason, str):
@@ -262,7 +275,17 @@ class AcpClient:
         if not isinstance(params, dict) or not isinstance(params.get("update"), dict):
             self._error("malformed session/update from the agent")
             return
+        if params["update"].get("sessionUpdate") == "config_option_update":
+            if params.get("sessionId") == self.session_id:  # not a subagent's child session
+                self._config_options(params["update"])
+            return
         self._emit("on_session_update", params.get("sessionId"), params["update"])
+
+    def _config_options(self, payload):
+        """Deliver ``payload["configOptions"]`` when it is a list; items that are not objects are dropped."""
+        options = payload.get("configOptions")
+        if isinstance(options, list):
+            self._emit("on_config_options", [o for o in options if isinstance(o, dict)])
 
     def _handle_cancel_request(self, params):
         """v1 ``$/cancel_request`` (https://agentclientprotocol.com/protocol/v1/cancellation): the agent

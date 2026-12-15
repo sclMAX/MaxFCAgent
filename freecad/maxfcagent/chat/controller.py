@@ -17,25 +17,25 @@ The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` retur
 ``capture()`` returns PNG bytes of the active 3D view as the user sees it, or raises (a ToolError says why).
 
 The view is told what changed: ``transcript_changed()``, ``permissions_changed()``, ``attachments_changed()``
-(re-read ``attachments``) and ``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo`` and
-``can_attach``).
+(re-read ``attachments``), ``config_changed()`` (re-read ``config_options`` or ``config_option(category)``) and
+``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo``, ``can_attach``, ``busy_since``,
+``providers`` and ``provider``).
+
+With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()`` and
+``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
 """
 
 import base64
-import html
 import json
 import os
 import pathlib
-import shlex
-import shutil
+import time
 
 from ..acp.client import PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
 from ..errors import ToolError
+from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
+    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
 
-PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
-PREF_AGENT_COMMAND = "AgentCommand"
-DEFAULT_ADAPTER = "claude-agent-acp"
-DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
 STDERR_TAIL_LINES = 20
 STDERR_TAIL_CHARS = 2000
 MB = 1024 * 1024
@@ -61,53 +61,9 @@ AGENT_CONTEXT = (
     "document.create only after the user agrees. Any other CAD tools or MCP servers you may have work outside "
     "this FreeCAD session and are not for the user's model. The user's FreeCAD selection and attachments come "
     "with each message.")
-
-
-class ChatError(Exception):
-    """The chat cannot start; the message says why and what to do."""
-
-
-def read_agent_preference():
-    """The user's agent launch command, or "" for the default."""
-    import FreeCAD as App
-
-    return App.ParamGet(PREF_GROUP).GetString(PREF_AGENT_COMMAND, "")
-
-
-def _split(command):
-    """``command`` as argv. On Windows backslashes are path separators, not escapes, so a path such as
-    ``"C:\\Program Files\\agent.exe"`` survives; as in Windows, only double quotes group words (also inside
-    an argument), and ``'`` and ``#`` are ordinary characters."""
-    if os.name != "nt":
-        return shlex.split(command)
-    lexer = shlex.shlex(command, posix=True)
-    lexer.whitespace_split = True
-    lexer.escape = ""
-    lexer.quotes = '"'
-    lexer.commenters = ""
-    return list(lexer)
-
-
-def resolve_command(preference, which=shutil.which):
-    """The agent's argv with an absolute program: the ``preference`` command, else the Claude adapter."""
-    where = "%s/%s" % (PREF_GROUP, PREF_AGENT_COMMAND)
-    if preference.strip():
-        try:
-            argv = _split(preference)
-        except ValueError as exc:
-            raise ChatError("Cannot parse the agent command preference %s: %s" % (where, exc)) from None
-        program = which(argv[0])
-        if program is None:
-            raise ChatError("Cannot find the agent command %r set in the preference %s." % (argv[0], where))
-        return [os.path.abspath(program), *argv[1:]]
-    program = which(DEFAULT_ADAPTER)
-    if program is not None:
-        return [os.path.abspath(program)]
-    npx = which("npx")
-    if npx is not None:
-        return [os.path.abspath(npx), "-y", DEFAULT_PACKAGE]
-    raise ChatError("Cannot find the agent: neither %s nor npx is on PATH. Install it with \"npm install -g %s\" "
-                    "or set the agent command in the preference %s." % (DEFAULT_ADAPTER, DEFAULT_PACKAGE, where))
+# claude-agent-acp titles an MCP tool call with its tool name; this one runs a FreeCAD command named in its
+# "command" argument.
+CALL_COMMAND_TOOL = "mcp__maxfcagent__call_command"
 
 
 def session_cwd():
@@ -135,38 +91,56 @@ def selection_blocks(selection):
     return [{"type": "text", "text": "Current FreeCAD selection (context for this message):\n" + "\n".join(lines)}]
 
 
+def summarize_selection(selection):
+    """The first selected object's name and subelements, and how many more objects: "Pad001 · Face6, Edge2 +1";
+    "" for no selection. Names, not labels: what ``selection_blocks`` gives the agent to address them."""
+    if not selection:
+        return ""
+    first = selection[0]
+    summary = first.ObjectName
+    subs = [s for s in first.SubElementNames if s]
+    if subs:
+        summary += " · " + ", ".join(subs)
+    if len(selection) > 1:
+        summary += " +%d" % (len(selection) - 1)
+    return summary
+
+
+def _flat_values(options):
+    """A select option's values, with grouped values flattened in order."""
+    values = []
+    for item in options if isinstance(options, list) else ():
+        if isinstance(item, dict) and isinstance(item.get("options"), list):
+            values += [value for value in item["options"] if isinstance(value, dict)]
+        elif isinstance(item, dict):
+            values.append(item)
+    return values
+
+
+def _offers(option, value):
+    """``value`` is one of the select ``option``'s values. Boolean options are not offered to the client:
+    it does not advertise ``sessionCapabilities.configOptions.boolean``."""
+    return (option.get("type") == "select" and isinstance(value, str)
+            and value in [v.get("value") for v in _flat_values(option.get("options"))])
+
+
 def _not_accepted(capability):
     return "the agent does not accept %s (it did not advertise promptCapabilities.%s)" % (
         CAPABILITY_NAMES[capability], capability)
 
 
-def _escape(text):
-    return html.escape(text).replace("\n", "<br>")
-
-
-def render_html(transcript):
-    """The transcript as HTML for a QTextBrowser."""
-    parts = []
-    for entry in transcript:
-        kind = entry["kind"]
-        if kind == "user":
-            parts.append("<p><b>You:</b> %s</p>" % _escape(entry["text"]))
-        elif kind == "agent":
-            parts.append("<p>%s</p>" % _escape(entry["text"]))
-        elif kind == "tool":
-            parts.append("<p><i>Tool: %s [%s]</i></p>" % (_escape(entry["title"]), _escape(entry["status"])))
-        elif kind == "error":
-            parts.append("<p style=\"color:#c00\">%s</p>" % _escape(entry["text"]))
-        else:
-            parts.append("<p style=\"color:#666\">%s</p>" % _escape(entry["text"]))
-    return "\n".join(parts)
-
-
 class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
-    def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture):
+    def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
+                 providers=None):
         self._view = view
+        self._provider_source = providers
+        self.providers = []  # offered providers, {"id", "name", "argv"}, as of the last start
+        self.provider = None  # the id of the provider in use
+        self.config_options = []  # the session's config options, as the agent last sent them
+        self.busy_since = None  # time.monotonic() when the running turn started
+        self._picks = {}  # provider id -> {config id: value the user picked}, for the dock's lifetime
         self._capture = capture
         self._make_transport = make_transport
         self._start_bridge = start_bridge
@@ -216,6 +190,18 @@ class ChatController(AcpListener):
         client = self._client
         return client is not None and not client.closed and client.session_id is not None
 
+    def config_option(self, category):
+        """The first config option of ``category`` ("model", "thought_level", ...), with a select's grouped
+        values flattened in order into ``options``; None when the agent offers none."""
+        for option in self.config_options:
+            if option.get("category") == category:
+                return dict(option, options=_flat_values(option["options"])) if "options" in option else dict(option)
+        return None
+
+    def selection_summary(self):
+        """The current FreeCAD selection in short, as the next message would carry it."""
+        return summarize_selection(self._selection())
+
     # Actions
 
     def start(self):
@@ -223,7 +209,7 @@ class ChatController(AcpListener):
         self._drop_process()
         try:
             bridge = self._start_bridge()
-            argv = self._agent_command()
+            argv = self._resolve_agent()
             cwd = self._session_cwd()
             server = maxfcagent_mcp_server(bridge.bridge_file)
         except Exception as exc:
@@ -258,14 +244,18 @@ class ChatController(AcpListener):
             self._add("error", "Cannot send: %s. Remove them to send." % "; ".join(
                 "%s: %s" % (_not_accepted(capability), ", ".join(names)) for capability, names in unaccepted.items()))
             return False
-        blocks = selection_blocks(self._selection()) + [attachment["block"] for attachment in self.attachments]
+        selection = self._selection()
+        blocks = selection_blocks(selection) + [attachment["block"] for attachment in self.attachments]
         try:
             self._turns.begin()
         except self._turns.TurnError as exc:
             self._add("error", str(exc))
             return False
         self._turn_running = True
-        self._add("user", text)
+        self.busy_since = time.monotonic()
+        self._add("user", text, selection=summarize_selection(selection), attachments=[
+            {"name": a["name"], "mimeType": a["mimeType"],
+             "data": a["block"]["data"] if a["block"]["type"] == "image" else None} for a in self.attachments])
         self._view.state_changed()
         leading = [{"type": "text", "text": AGENT_CONTEXT}] if self._context_pending else []
         self._context_pending = False
@@ -282,6 +272,18 @@ class ChatController(AcpListener):
     def add_image(self, name, data):
         """Attach PNG or JPEG bytes as ``name``. False, with the reason in the transcript, if refused."""
         return self._accepts(name, "image") and self._attach(name, "image", data)
+
+    def replace_image(self, index, name, data):
+        """Put PNG or JPEG bytes as ``name`` in place of pending attachment number ``index`` (a marked-up
+        thumbnail). False if there is no such attachment, or, with the reason in the transcript, if refused."""
+        if type(index) is not int or not 0 <= index < len(self.attachments):
+            return False
+        attachment = self._accepts(name, "image") and self._attachment(name, "image", data)
+        if not attachment:
+            return False
+        self.attachments[index] = attachment
+        self._view.attachments_changed()
+        return True
 
     def add_file(self, path):
         """Attach a PDF, PNG or JPEG file. False, with the reason in the transcript, if refused."""
@@ -319,6 +321,30 @@ class ChatController(AcpListener):
         """Screenshot: attach the current 3D view as a PNG. False, with the reason shown, if it failed."""
         data = self.capture_view()
         return data is not None and self.add_image("Screenshot", data)
+
+    def set_config(self, config_id, value):
+        """Ask the agent to set config option ``config_id`` to one of its offered ``value``s, and remember the
+        pick for this provider. The agent's answer updates ``config_options``. False if not offered or not sent."""
+        option = next((o for o in self.config_options if o.get("id") == config_id), None)
+        if option is None or not self.can_attach or not _offers(option, value):
+            return False
+        if option.get("currentValue") != value:
+            self._client.set_config_option(config_id, value)
+            if self._client.closed:  # the write failed; the error is in the transcript
+                return False
+        self._picks.setdefault(self.provider, {})[config_id] = value
+        return True
+
+    def set_provider(self, provider_id):
+        """Switch to offered provider ``provider_id``: save the choice and start a new chat with it. False if it
+        is not offered; choosing the current provider changes nothing."""
+        if provider_id not in [p["id"] for p in self.providers]:
+            return False
+        if provider_id != self.provider:
+            self._provider_source.save(provider_id)
+            self.provider = provider_id
+            self.start()
+        return True
 
     def stop(self):
         """``session/cancel``; the client answers every pending permission request ``cancelled``."""
@@ -400,7 +426,17 @@ class ChatController(AcpListener):
 
     def on_session_created(self, session_id):
         self._add("info", "Session ready.")
+        for config_id, value in self._picks.get(self.provider, {}).items():  # New chat keeps the user's picks
+            if self._client.closed:  # a write failed; it is in the transcript
+                break
+            option = next((o for o in self.config_options if o.get("id") == config_id), None)
+            if option is not None and _offers(option, value) and option.get("currentValue") != value:
+                self._client.set_config_option(config_id, value)
         self._view.state_changed()
+
+    def on_config_options(self, options):
+        self.config_options = options
+        self._view.config_changed()
 
     def on_session_update(self, session_id, update):
         if session_id != self._client.session_id:
@@ -443,9 +479,22 @@ class ChatController(AcpListener):
 
     # Internals
 
-    def _add(self, kind, text):
-        self.transcript.append({"kind": kind, "text": text})
+    def _add(self, kind, text, **extra):
+        self.transcript.append({"kind": kind, "text": text, **extra})
         self._view.transcript_changed()
+
+    def _resolve_agent(self):
+        """The agent's argv: the chosen provider's (offered providers are resolved again), else ``agent_command``."""
+        if self._provider_source is None:
+            return self._agent_command()
+        current = self.provider
+        self.providers, self.provider = [], None
+        offered = self._provider_source.available()  # raises ChatError when none is
+        self.providers = offered
+        if current not in [p["id"] for p in offered]:
+            current = choose_provider(offered, self._provider_source.saved())
+        self.provider = current
+        return next(p["argv"] for p in offered if p["id"] == current)
 
     def _refuse(self, name, reason):
         self._add("error", "Cannot attach %s: %s." % (name, reason))
@@ -456,6 +505,15 @@ class ChatController(AcpListener):
         return self.prompt_capabilities.get(capability) is True or self._refuse(name, _not_accepted(capability))
 
     def _attach(self, name, kind, data, path=None):
+        attachment = self._attachment(name, kind, data, path)
+        if not attachment:
+            return False
+        self.attachments.append(attachment)
+        self._view.attachments_changed()
+        return True
+
+    def _attachment(self, name, kind, data, path=None):
+        """The pending attachment for ``data``, or False with the reason in the transcript."""
         capability, limit, what = ATTACHMENT_KINDS[kind]
         if len(data) > limit:
             return self._refuse(name, "it is over the %g MB limit for %s" % (limit / MB, what))
@@ -470,9 +528,7 @@ class ChatController(AcpListener):
             mime = "application/pdf"
             block = {"type": "resource", "resource": {"uri": pathlib.Path(os.path.abspath(path)).as_uri(),
                                                     "mimeType": mime, "blob": encoded}}
-        self.attachments.append({"name": name, "mimeType": mime, "capability": capability, "block": block})
-        self._view.attachments_changed()
-        return True
+        return {"name": name, "mimeType": mime, "capability": capability, "block": block}
 
     def _add_agent_text(self, text):
         last = self.transcript[-1] if self.transcript else None
@@ -486,13 +542,20 @@ class ChatController(AcpListener):
         call_id = update.get("toolCallId")
         entry = self._tools.get(call_id)
         if entry is None:
-            entry = {"kind": "tool", "id": call_id, "title": "tool call", "status": "pending"}
+            entry = {"kind": "tool", "id": call_id, "title": "tool call", "status": "pending", "toolKind": None,
+                     "command": None}
             self._tools[call_id] = entry
             self.transcript.append(entry)
         if update.get("title"):
             entry["title"] = str(update["title"])
         if update.get("status"):
             entry["status"] = str(update["status"])
+        if update.get("kind"):
+            entry["toolKind"] = str(update["kind"])
+        raw_input = update.get("rawInput")  # complete only in a later update while the input streams
+        if entry["title"] == CALL_COMMAND_TOOL and isinstance(raw_input, dict):
+            command = raw_input.get("command")
+            entry["command"] = command if isinstance(command, str) else None
         self._view.transcript_changed()
 
     def _clear_permissions(self):
@@ -503,6 +566,7 @@ class ChatController(AcpListener):
     def _end_turn(self):
         """Every way a turn ends comes here, so turns.end() pairs every turns.begin()."""
         self._turn_running = False
+        self.busy_since = None
         self._finished_turn = True
         if self._client is not None:  # requests left unanswered: the agent must not wait for a click
             self._client.cancel_permissions()
@@ -521,5 +585,8 @@ class ChatController(AcpListener):
             self._end_turn()
         self._clear_permissions()
         self._tools.clear()
+        if self.config_options:  # the next session sends its own
+            self.config_options = []
+            self._view.config_changed()
         if transport is not None:
             transport.terminate()

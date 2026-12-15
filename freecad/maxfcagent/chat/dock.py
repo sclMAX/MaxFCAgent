@@ -1,21 +1,30 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The chat dock (S5): a thin PySide view over ChatController, with the agent run by a QProcess.
+"""The chat dock (S1, S5): a thin PySide view over ChatController, with the agent run by a QProcess.
 
-Everything runs on the Qt main thread: QProcess delivers the agent's output through signals there.
-Closing the dock or quitting FreeCAD terminates the agent process.
+Top bar (provider, model, effort, New chat, Deshacer turno), then the transcript, then the composer. Everything
+runs on the Qt main thread: QProcess delivers the agent's output through signals there. Closing the dock or
+quitting FreeCAD terminates the agent process.
 """
+
+import base64
+import os
 
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
 from .. import gui_bridge, turns
+from ..commands import NOTE_COMMAND
+from . import providers
+from .composer import Composer, FileDropFilter
+from .controller import ChatController, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
-from .controller import ChatController, read_agent_preference, render_html, resolve_command, session_cwd
+from .topbar import TopBar, agent_label, context_line
+from .transcript import Transcript
 
 TERMINATE_WAIT_MS = 3000
 START_WAIT_MS = 10000
-# Streamed chunks arrive many per second and each redraw re-renders the whole transcript on the main
-# thread, which also runs the agent's tool calls: redraw at most once per this interval.
+# Streamed chunks arrive many per second and each redraw diffs the whole transcript on the main thread, which
+# also runs the agent's tool calls: redraw at most once per this interval.
 REDRAW_DELAY_MS = 50
 
 _state = {"dock": None, "quit_hooked": False}
@@ -119,69 +128,112 @@ class QProcessTransport:
                           "could not start the agent %s: %s" % (self._program, self._proc.errorString()))
 
 
+def document_name():
+    """The active document's file name if it was saved, else its label; "" with no document."""
+    import FreeCAD as App
+
+    doc = App.ActiveDocument
+    if doc is None:
+        return ""
+    path = getattr(doc, "FileName", "")
+    return os.path.basename(path) if path else doc.Label
+
+
+def composer_attachment(attachment):
+    """A pending controller attachment as the composer shows it: {name, mimeType, png (images), size}."""
+    block = attachment["block"]
+    if block["type"] == "image":
+        png = base64.b64decode(block["data"])
+        return {"name": attachment["name"], "mimeType": attachment["mimeType"], "png": png, "size": len(png)}
+    encoded = block["resource"]["blob"]
+    size = len(encoded) * 3 // 4 - encoded[-2:].count("=")  # the file's size, without decoding it
+    return {"name": attachment["name"], "mimeType": attachment["mimeType"], "png": None, "size": size}
+
+
+class SelectionObserver:
+    """A FreeCAD selection observer that calls ``changed()`` on every selection change."""
+
+    def __init__(self, changed):
+        self._changed = changed
+
+    def addSelection(self, *args):
+        self._changed()
+
+    def removeSelection(self, *args):
+        self._changed()
+
+    def setSelection(self, *args):
+        self._changed()
+
+    def clearSelection(self, *args):
+        self._changed()
+
+
 class ChatDock(QtWidgets.QDockWidget):
-    """The chat panel. Its buttons call the controller; the controller tells it what to redraw."""
+    """The chat panel: TopBar, Transcript (it takes the stretch) and Composer. Their callbacks call the
+    controller; the controller tells the dock what to redraw."""
 
     def __init__(self, parent=None):
         super().__init__("MaxFCAgent chat", parent)
         self.setObjectName("MaxFCAgentChat")
         body = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(body)
-        self.view = QtWidgets.QTextBrowser()
-        layout.addWidget(self.view)
-        self.permission_box = QtWidgets.QWidget()
-        self.permission_layout = QtWidgets.QVBoxLayout(self.permission_box)
-        layout.addWidget(self.permission_box)
-        self.attachment_box = QtWidgets.QWidget()
-        self.attachment_layout = QtWidgets.QGridLayout(self.attachment_box)
-        layout.addWidget(self.attachment_box)
-        self.input = QtWidgets.QPlainTextEdit()
-        self.input.setPlaceholderText("Ask the agent…")
-        self.input.setMaximumHeight(100)
-        layout.addWidget(self.input)
-        row = QtWidgets.QHBoxLayout()
-        self.send_button = QtWidgets.QPushButton("Send")
-        self.stop_button = QtWidgets.QPushButton("Stop")
-        self.new_button = QtWidgets.QPushButton("New chat")
-        self.undo_button = QtWidgets.QPushButton("Deshacer turno")
-        self.undo_button.setToolTip("Undo every step the last agent turn left, together")
-        for button in (self.send_button, self.stop_button, self.new_button, self.undo_button):
-            row.addWidget(button)
-        layout.addLayout(row)
-        attach_row = QtWidgets.QHBoxLayout()
-        self.screenshot_button = QtWidgets.QPushButton("Screenshot")
-        self.screenshot_button.setToolTip("Attach the 3D view as you see it to the next message")
-        self.markup_button = QtWidgets.QPushButton("Mark up…")
-        self.markup_button.setToolTip("Draw on a capture of the 3D view and attach it to the next message")
-        self.attach_button = QtWidgets.QPushButton("Attach file…")
-        self.attach_button.setToolTip("Attach a PDF, PNG or JPEG file to the next message")
-        for button in (self.screenshot_button, self.markup_button, self.attach_button):
-            attach_row.addWidget(button)
-        layout.addLayout(attach_row)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
+                             lambda: self.controller.undo_turn())
+        self.transcript = Transcript(lambda: self.controller.undo_turn(),
+                                     lambda request_id, option_id: self.controller.choose_permission(
+                                         request_id, option_id))
+        self.composer = Composer(
+            on_send=self._send, on_stop=lambda: self.controller.stop(),
+            on_screenshot=lambda: self.controller.attach_screenshot(), on_markup=self._mark_up,
+            on_attach=self._attach_files, on_add_note=lambda: Gui.runCommand(NOTE_COMMAND),
+            on_paste_image=lambda name, png: self.controller.add_image(name, png), on_files=self._add_files,
+            on_open_attachment=self._open_attachment,
+            on_remove_attachment=lambda index: self.controller.remove_attachment(index))
+        layout.addWidget(self.topbar)
+        layout.addWidget(self.transcript, 1)
+        layout.addWidget(self.composer)
         self.setWidget(body)
-        self._permission_widgets = []
-        self._attachment_widgets = []
+        # Files dropped anywhere on the dock attach; the composer shows the drop overlay.
+        self.drop_filter = FileDropFilter(self._add_files, self.composer.set_drop_active,
+                                          lambda: self.controller.can_attach, self)
+        self.drop_filter.install(self)
+        self._selection_observer = None
         self._redraw_pending = False
         self._markups = 0  # markups attached so far: names them markup-1.png, markup-2.png, ...
         self.controller = ChatController(
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
-            agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=session_cwd,
-            selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view())
-        self.send_button.clicked.connect(self._send)
-        self.screenshot_button.clicked.connect(self.controller.attach_screenshot)
-        self.markup_button.clicked.connect(self._mark_up)
-        self.attach_button.clicked.connect(self._attach_files)
-        self.stop_button.clicked.connect(self.controller.stop)
-        self.new_button.clicked.connect(self.controller.start)
-        self.undo_button.clicked.connect(self.controller.undo_turn)
+            agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
+            selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view(),
+            providers=providers)
         self.state_changed()
+        self.config_changed()
 
-    def _send(self):
-        if self.controller.send(self.input.toPlainText()):
-            self.input.clear()
+    def _session_cwd(self):
+        """The new session's folder; the top bar's context line shows it with the active document."""
+        cwd = session_cwd()
+        self.topbar.set_context(context_line(document_name(), cwd))
+        return cwd
+
+    def _send(self, text):
+        sent = self.controller.send(text)
+        self._show_selection()
+        return sent
+
+    def _pick_provider(self, provider_id):
+        self.controller.set_provider(provider_id)
+
+    def _pick_config(self, config_id, value):
+        if not self.controller.set_config(config_id, value):
+            self.config_changed()  # show the agent's value again
 
     def _attach_files(self):
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Attach files", "", ATTACH_FILTER)
+        self._add_files(paths)
+
+    def _add_files(self, paths):
         for path in paths:
             self.controller.add_file(path)
 
@@ -195,6 +247,35 @@ class ChatDock(QtWidgets.QDockWidget):
         self._markups += 1
         self.controller.add_image("markup-%d.png" % self._markups, png)
 
+    def _open_attachment(self, index):
+        """A thumbnail was clicked: mark up that image; Attach puts the marked image in its place."""
+        attachments = self.controller.attachments
+        if not 0 <= index < len(attachments) or attachments[index]["block"]["type"] != "image":
+            return
+        name = attachments[index]["name"]
+        png = base64.b64decode(attachments[index]["block"]["data"])
+        MarkupEditor(png, lambda marked: self.controller.replace_image(index, name, marked), self).open()
+
+    def _show_selection(self):
+        self.composer.set_selection(self.controller.selection_summary())
+
+    def _show_agent(self):
+        controller = self.controller
+        self.transcript.set_agent_label(
+            agent_label(controller.providers, controller.provider, controller.config_option("model")))
+
+    def observe_selection(self):
+        """Keep the composer's selection chip current while the dock is open."""
+        if self._selection_observer is None:
+            self._selection_observer = SelectionObserver(self._show_selection)
+            Gui.Selection.addObserver(self._selection_observer)
+        self._show_selection()
+
+    def _forget_selection(self):
+        if self._selection_observer is not None:
+            Gui.Selection.removeObserver(self._selection_observer)
+            self._selection_observer = None
+
     # View interface (ChatController)
 
     def transcript_changed(self):
@@ -204,54 +285,42 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _redraw(self):
         self._redraw_pending = False
-        self.view.setHtml(render_html(self.controller.transcript))
-        bar = self.view.verticalScrollBar()
-        bar.setValue(bar.maximum())
+        self.transcript.set_entries(self.controller.transcript, self.controller.can_undo)
 
     def permissions_changed(self):
-        for widget in self._permission_widgets:
-            widget.hide()
-            widget.deleteLater()
-        self._permission_widgets = []
-        for request_id, entry in self.controller.permissions.items():
-            label = QtWidgets.QLabel("The agent asks permission for: %s" % entry["title"])
-            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # what the user approves is what they read
-            label.setWordWrap(True)
-            self.permission_layout.addWidget(label)
-            self._permission_widgets.append(label)
-            for option in entry["options"]:
-                # "&&": a lone "&" would be hidden as a keyboard mnemonic
-                button = QtWidgets.QPushButton(str(option.get("name") or option["optionId"]).replace("&", "&&"))
-                button.clicked.connect(
-                    lambda *_, r=request_id, o=option["optionId"]: self.controller.choose_permission(r, o))
-                self.permission_layout.addWidget(button)
-                self._permission_widgets.append(button)
+        self.transcript.set_permissions(self.controller.permissions)
 
     def attachments_changed(self):
-        for widget in self._attachment_widgets:
-            self.attachment_layout.removeWidget(widget)
-            widget.hide()
-            widget.deleteLater()
-        self._attachment_widgets = []
-        for index, attachment in enumerate(self.controller.attachments):
-            label = QtWidgets.QLabel(attachment["name"])
-            label.setTextFormat(QtCore.Qt.TextFormat.PlainText)  # a file name is not markup
-            button = QtWidgets.QPushButton("Remove")
-            button.clicked.connect(lambda *_, i=index: self.controller.remove_attachment(i))
-            self.attachment_layout.addWidget(label, index, 0)
-            self.attachment_layout.addWidget(button, index, 1)
-            self._attachment_widgets += [label, button]
+        self.composer.set_attachments([composer_attachment(a) for a in self.controller.attachments])
+
+    def config_changed(self):
+        controller = self.controller
+        self.topbar.set_options(controller.config_option("model"), controller.config_option("thought_level"))
+        self._show_agent()
 
     def state_changed(self):
         controller = self.controller
-        self.send_button.setEnabled(controller.can_send)
-        self.stop_button.setEnabled(controller.can_stop)
-        self.undo_button.setEnabled(controller.can_undo)
-        self.screenshot_button.setEnabled(controller.can_attach)
-        self.markup_button.setEnabled(controller.can_attach)
-        self.attach_button.setEnabled(controller.can_attach)
+        self.composer.set_busy(controller.can_stop)
+        self.composer.set_can_send(controller.can_send)
+        self.composer.set_can_attach(controller.can_attach)
+        self.transcript.set_busy_since(controller.busy_since)
+        self.topbar.set_providers(controller.providers, controller.provider)
+        self.topbar.set_can_undo(controller.can_undo)
+        self._show_agent()
+        self.transcript_changed()  # the transcript's "↶ undo" follows can_undo
+
+    # Qt events
+
+    def keyPressEvent(self, event):
+        """Esc anywhere in the dock stops the running turn."""
+        if event.key() == QtCore.Qt.Key.Key_Escape and self.controller.can_stop:
+            self.controller.stop()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def closeEvent(self, event):
+        self._forget_selection()
         self.controller.close()
         super().closeEvent(event)
 
@@ -268,6 +337,7 @@ def open_chat():
         _state["quit_hooked"] = True
     dock.show()
     dock.raise_()
+    dock.observe_selection()
     if not dock.controller.running:
         dock.controller.start()
     return dock
