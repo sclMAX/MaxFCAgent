@@ -185,3 +185,13 @@ L12: T4 is done (`9ec5d24`).
 - **Dock tests:** Composer and Transcript are recording fakes, because their real code needs real font and palette numbers; the real Qt check covers how they fit together.
 - **Parent cleanup:** removed `render_html`, used only by the old dock, with its test and the `html` import. Host suite 499 OK.
 - **For T5:** whether a child widget that handles Esc itself still lets Esc stop a turn.
+
+L13: T5 first GUI report. The user sent a screenshot: "con FrecadLigth no se ve bien". With FreeCAD Light the panel had a black transcript background and dark-gray bubbles with dark text.
+- **Root cause:** FreeCAD themes are one application stylesheet (`Gui/Stylesheets/FreeCAD.qss` with `@` tokens from `parameters/<theme>.yaml`), and they leave the QPalette as the desktop set it. The user's desktop is dark, so `palette_roles(self.palette())` returned dark roles while FreeCAD's stylesheet painted dark text.
+- **Fix (`b0b6279`):** when the application has a stylesheet, `theme.palette_roles` reads the colors it gives to polished probe widgets: QWidget for window, QTextEdit for base, text and highlight, QPushButton for button. `theme.overlay_roles` lays them over the palette. Alternate base, mid and placeholder are derived when the base changed. A gradient brush takes its middle stop.
+- **Tests:**
+  - RED: the two new host tests failed with "no attribute overlay_roles". GREEN: test_theme 9 OK; host suite OK.
+  - A scratch real-Qt check in FreeCAD, offscreen:
+    - no stylesheet: the palette passes through;
+    - a light stylesheet on a dark palette: is_dark False, base #ffffff, text #1a1a1a, gradient button #e6e6e6;
+    - a dark stylesheet on a light palette: is_dark True.
