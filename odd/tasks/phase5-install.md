@@ -150,3 +150,14 @@ L10: The independent verify of `ca79b2b` ran 73 crafted archive and registry cas
   - npm dist-tags pass the pin;
   - Claude counts as installed through unversioned npx, so the binary install is never offered while Node is present.
 - **Next:** a fix writer for D1-D5, the fullmatch patterns and refusing dist-tags.
+
+L11: Fixes for the T4 verify findings (`f093398`).
+- **D1:** segments containing `:` or ending in a dot or space are refused, and every file or folder must resolve inside the install tree before it is written.
+- **D2:** downloads use `read1`, so cancel is checked after each piece, with an overall deadline of 600 s plus 1 s per 32 KiB.
+- **D3:** the npx size comes from npm's `dist.unpackedSize` and is labelled as the package only.
+- **D4:** stale `.partial-*` folders are removed, and a version folder without a valid manifest is replaced; a valid install is never touched.
+- **D5:** an AgentError is raised for an invalid cmd.
+- **Advisories:** the patterns use `fullmatch`, and npx pins require a concrete semver.
+- **RED to GREEN:** test_agents went from 25 failures and 10 errors to 63 OK.
+- **Results:** host suite 619 OK; FreeCAD suite 240 OK. The parent re-ran both.
+- **Next:** escalated native review of `7a0be35..f093398` (items 2 and 5).
