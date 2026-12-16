@@ -212,13 +212,13 @@ class HlrWaitTest(DocTestCase):
         self.view = self.call("techdraw.view", {"page": self.page, "objects": [self.body]})["name"]
         self.edge = [e["name"] for e in self.call("shape.topology", {"object": self.body})["edges"]
                      if sorted([e["start"], e["end"]]) == [[0, 0, 0], [100, 0, 0]]][0]
-        self.waits, self.delivered, self.done = [], [], True
+        self.waits, self.delivered, self.done = [], [], [True, True]
         import time
 
         def wait_for_done(ms):  # each wait takes 0.2 s, so a shared budget shrinks between the two waits
             self.waits.append(ms)
             time.sleep(0.2)
-            return self.done
+            return self.done[len(self.waits) - 1]
 
         pool = types.SimpleNamespace(waitForDone=wait_for_done)
         qt_core = types.SimpleNamespace(
@@ -239,7 +239,11 @@ class HlrWaitTest(DocTestCase):
             else:
                 sys.modules["PySide"] = saved_module
 
-        self.addCleanup(restore)
+        self.restore_gui = restore
+
+    def tearDown(self):
+        self.restore_gui()  # the real GUI state and PySide before DocTestCase closes the document
+        super().tearDown()
 
     def dimension(self):
         return {"view": self.view, "type": "distance_x", "refs": [{"object": self.body, "sub": self.edge}]}
@@ -252,10 +256,49 @@ class HlrWaitTest(DocTestCase):
         self.assertLessEqual(self.waits[1], self.waits[0] - 150)  # one 60 s budget for the whole call
 
     def test_timeout_is_an_execution_error_and_changes_nothing(self):
-        self.done = False
+        self.done = [False, False]
         before = self.snapshot()
         err = self.call_error("techdraw.dimension", self.dimension())
         self.assertEqual(err.code, "execution_error")
         self.assertIn("background work", err.message)
         self.assertEqual(self.delivered, [])
         self.assertEqual(self.snapshot(), before)
+
+    def test_timeout_after_the_recompute_changes_nothing(self):
+        self.done = [True, False]  # the first wait succeeds, the view recomputes, the second wait times out
+        before = self.snapshot()
+        err = self.call_error("techdraw.dimension", self.dimension())
+        self.assertEqual(err.code, "execution_error")
+        self.assertEqual(len(self.waits), 2)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_spent_budget_never_waits_forever(self):
+        import time
+
+        from freecad.maxfcagent.tools import techdraw
+
+        techdraw._wait_for_hlr(time.monotonic() - 5)
+        self.assertEqual(self.waits, [0])  # 0 returns at once; a negative value would make Qt wait forever
+
+
+class GivenPositionTest(DocTestCase):
+    def test_x_and_y_skip_the_default_position(self):
+        from freecad.maxfcagent.tools import techdraw
+
+        body = self.make_plate()[0]
+        page = self.call("techdraw.page", {})["name"]
+        view = self.call("techdraw.view", {"page": page, "objects": [body]})["name"]
+        edge = [e["name"] for e in self.call("shape.topology", {"object": body})["edges"]
+                if sorted([e["start"], e["end"]]) == [[0, 0, 0], [100, 0, 0]]][0]
+        original = techdraw._text_position
+
+        def unused(*args):
+            raise AssertionError("the default position is computed although x and y are given")
+
+        techdraw._text_position = unused
+        try:
+            result = self.call("techdraw.dimension", {"view": view, "type": "distance_x",
+                                                      "refs": [{"object": body, "sub": edge}], "x": 3, "y": 4})
+        finally:
+            techdraw._text_position = original
+        self.assertEqual((result["x"], result["y"]), (3, 4))

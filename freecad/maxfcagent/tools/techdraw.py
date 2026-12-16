@@ -397,9 +397,12 @@ def dimension(params):
     dim.MeasureType = "Projected"
     dim.References2D = [(part_view, sub2d) for sub2d in view_refs]
     owner.addView(dim)
-    default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
-    dim.X = params.get("x", default_x)
-    dim.Y = params.get("y", default_y)
+    if "x" in params and "y" in params:
+        dim.X, dim.Y = params["x"], params["y"]
+    else:
+        default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
+        dim.X = params.get("x", default_x)
+        dim.Y = params.get("y", default_y)
     dim.recompute()
     value = dim.getRawValue()
     if kind in _ZERO_HINTS and abs(value) < _TOLERANCE:
