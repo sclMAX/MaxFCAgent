@@ -5,11 +5,9 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 ## Prerequisites
 
 - FreeCAD 26.3 or later, with the MaxFCAgent addon installed (or `python3 tools/freecad-dev.py`, see the README).
-- Host `python3` on `PATH`. The chat registers the MaxFCAgent MCP server (`mcp/maxfcagent_mcp.py`) with the agent, and that server runs on the host `python3`, not on FreeCAD's interpreter.
-- The agent. For the default, either:
-  - `claude-agent-acp` on `PATH`: `npm install -g @agentclientprotocol/claude-agent-acp`; or
-  - Node.js with `npx` on `PATH`, which runs `npx -y @agentclientprotocol/claude-agent-acp`.
-- The agent logged in to Claude.
+- An ACP agent. The panel can install Claude, Codex, Gemini and Antigravity for you (see [Install an agent](#install-an-agent)), or you install one yourself, for example `npm install -g @agentclientprotocol/claude-agent-acp`.
+- The agent signed in to its service. The agent itself asks for this on first use.
+- Host `python3` >= 3.10 on `PATH`, **only as a fallback**. The chat gives the agent the MaxFCAgent MCP tools. For agents that advertise MCP over HTTP (ACP `mcpCapabilities.http`; Claude, Codex and Antigravity do), MaxFCAgent serves them from inside FreeCAD on 127.0.0.1, an ephemeral port, with a secret made for that session, and no host Python is needed. Otherwise, or if that server cannot start, the chat registers the stdio MCP server (`mcp/maxfcagent_mcp.py`), which runs on the host `python3`, not on FreeCAD's interpreter; an info line in the chat says so: "The MCP server over HTTP could not start (...); using the stdio MCP server, which needs python3."
 
 ## Open the chat
 
@@ -24,22 +22,34 @@ Closing the dock or quitting FreeCAD stops the agent.
 
 ## Choose the agent
 
-The top bar's first selector picks the provider. It offers only the providers whose command is found on this machine:
+The top bar's first selector picks the provider. It offers the providers whose command is found on this machine, an agent on `PATH` first, then one MaxFCAgent installed:
 
-- **Claude**: `claude-agent-acp` if it is on `PATH`, else `npx -y @agentclientprotocol/claude-agent-acp`;
-- **Codex**: `codex-acp` on `PATH`;
-- **Antigravity**: `agy acp` (Antigravity's CLI, `agy`, on `PATH`);
+- **Claude**: `claude-agent-acp` on `PATH`, else the installed Claude, else `npx -y @agentclientprotocol/claude-agent-acp`;
+- **Codex**: `codex-acp` on `PATH`, else the installed Codex;
+- **Gemini**: the installed Gemini;
+- **Antigravity**: `agy acp` (Antigravity's CLI, `agy`, on `PATH`), else the installed Antigravity;
 - **Custom**: the string preference `AgentCommand` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, offered only when it is set. The string is split like a shell command line (`shlex`); its first word must be a program on `PATH` or a path to one. You can set it in FreeCAD's Python console:
 
 ```python
 App.ParamGet("User parameter:BaseApp/Preferences/Mod/MaxFCAgent").SetString("AgentCommand", "claude-agent-acp")
 ```
 
+Each of Claude, Codex, Gemini and Antigravity that is not found is listed after them as "<Agent> — install…", for example "Gemini — install…"; choosing it opens the Install dialog.
+
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
 The **model** and **effort** selectors show what the running agent offers (ACP session config options: the option with category `model`, and the one with category `thought_level`). A selector is hidden when the agent offers no such option. A pick is sent to the agent at once (`session/set_config_option`) and is applied again after **New chat** while the agent still offers it. The header above the agent's replies shows the provider and the model, for example "Claude · Opus".
 
-Only Claude through `claude-agent-acp` is tested end to end. The chat speaks ACP protocol version 1 only: if the agent answers with another version, the chat stops it and says so.
+Claude, Codex and Antigravity are tested end to end over HTTP MCP; for Gemini only the install dialog is tested. The chat speaks ACP protocol version 1 only: if the agent answers with another version, the chat stops it and says so.
+
+## Install an agent
+
+Choosing "<Agent> — install…" in the provider selector opens the **Install <Agent>** dialog. It reads the official ACP registry (https://agentclientprotocol.com, `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) and shows what Install will do. Nothing is downloaded until you click **Install**; **Cancel**, before or during the install, leaves nothing installed.
+
+- **A binary build** (Claude on macOS and Linux, Antigravity), preferred when the registry has one with a sha256 for your platform. The dialog shows the agent and version, the download URL, its size, the SHA-256, and where it goes: `<FreeCAD user data dir>/MaxFCAgent/agents/<id>/<version>`. The download is checked against the sha256 before anything is unpacked, and MaxFCAgent never runs what it downloads during the install.
+- **An npx package** (Codex, Gemini, and Claude where no binary fits). The dialog shows the npm package and its pinned version, the package's size when npm gives it (the package only, not its dependencies) and the Node.js version found. Install saves only the pinned command; npx downloads the package when the agent first starts. These agents need Node.js with `npx` and `node` on `PATH`, at least the version the package's npm `engines` field asks for. MaxFCAgent never installs Node.js: without it, or with one too old, the dialog says so and how to get it (nodejs.org, or your system's packages), then restart FreeCAD.
+
+After a successful install the dialog selects the agent. An agent already on `PATH` is used before an installed one. The agent handles its own sign-in the first time you use it.
 
 ## Use the chat
 
