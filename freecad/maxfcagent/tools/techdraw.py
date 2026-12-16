@@ -9,7 +9,7 @@ import FreeCAD as App
 import Part
 
 from .. import fmt, refs
-from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .describe import _global_shape
 from .document import DOCUMENT_PARAM
 
@@ -260,11 +260,29 @@ def _indexed(getter):
             return items
 
 
+_HLR_TIMEOUT_MS = 60000
+
+
+def _wait_for_hlr():
+    """With the GUI up, a part view computes its hidden-line removal in a Qt worker thread and swaps its geometry in
+    when the thread's QFutureWatcher delivers ``finished`` (DrawViewPart::onHlrFinished); until then the view has
+    no edges, or the previous ones. Wait for the worker threads, then deliver only those future call-out events, so
+    no other queued event (a user click, another tool call) runs inside this tool call. Headless, HLR runs inline."""
+    if not App.GuiUp:
+        return
+    from PySide import QtCore
+
+    if not QtCore.QThreadPool.globalInstance().waitForDone(_HLR_TIMEOUT_MS):
+        raise ToolError(EXECUTION_ERROR, "the TechDraw view is still computing after %d s; try again" % (_HLR_TIMEOUT_MS // 1000))
+    QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.FutureCallOut)
+
+
 class _Projection:
     """Maps 3D edges and vertices to a part view's visible 2D edges and vertices."""
 
     def __init__(self, part_view):
         part_view.recompute()
+        _wait_for_hlr()
         self.view = part_view
         self.origin = part_view.projectPoint(part_view.getGeometricCenter())
         self.edges = _indexed(part_view.getEdgeByIndex)
