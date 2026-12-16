@@ -333,7 +333,7 @@ class ChatController(AcpListener):
             return self._capture()
         except Exception as exc:
             reason = exc.message if isinstance(exc, ToolError) else "%s: %s" % (type(exc).__name__, exc)
-            self._add("error", "Cannot capture the 3D view: %s" % reason)
+            self._add("error", "Cannot capture the view: %s" % reason)
             return None
 
     def attach_screenshot(self):

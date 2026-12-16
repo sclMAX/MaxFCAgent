@@ -81,7 +81,7 @@ When the agent asks permission for a tool call, the conversation shows a card, "
 
 The command bar attaches images and files to your next message. Its attach commands are enabled once the agent's session is ready, because the agent says then which content it accepts (`promptCapabilities` in ACP).
 
-- **Screenshot** attaches the active 3D view exactly as you see it (no refit, no camera change) as a PNG named `Screenshot`.
+- **Screenshot** attaches the active tab exactly as you see it as a PNG named `Screenshot`: the 3D view (no refit, no camera change), or a TechDraw page's visible area at its current zoom.
 - **Mark up** lets you draw on a capture of the view first (see below).
 - **Attach file** opens a file dialog; you can pick several PDF, PNG or JPEG files (`.pdf`, `.png`, `.jpg`, `.jpeg`).
 - **Paste** (Ctrl+V in the message box) attaches a copied image as `pasted-1.png`, `pasted-2.png`, ..., or copied PDF, PNG and JPEG files.
@@ -100,7 +100,7 @@ Pending attachments show in the message box: images as thumbnails, PDFs as named
 
 ### Screenshot
 
-The capture needs an open document with its 3D view active. If there is none, the chat says "Cannot capture the 3D view: ..." and attaches nothing.
+The capture needs an open document with its 3D view or a TechDraw page active. If there is none, the chat says "Cannot capture the view: ..." and attaches nothing. The first screenshot of a page that was never opened opens its tab behind the one you are on.
 
 ### Mark up
 

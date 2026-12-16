@@ -749,9 +749,9 @@ class CaptureTests(Base):
         self.ready(ALL_CAPS)
         self.captures = [ToolError(GUI_REQUIRED, "there is no active 3D view to capture"), RuntimeError("boom")]
         self.assertFalse(self.ctl.attach_screenshot())
-        self.assertEqual(self.texts("error"), ["Cannot capture the 3D view: there is no active 3D view to capture"])
+        self.assertEqual(self.texts("error"), ["Cannot capture the view: there is no active 3D view to capture"])
         self.assertIsNone(self.ctl.capture_view())
-        self.assertEqual(self.texts("error")[-1], "Cannot capture the 3D view: RuntimeError: boom")
+        self.assertEqual(self.texts("error")[-1], "Cannot capture the view: RuntimeError: boom")
         self.assertEqual(self.ctl.attachments, [])
 
     def test_capture_view_returns_the_png_without_attaching_it(self):

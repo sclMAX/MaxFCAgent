@@ -888,7 +888,7 @@ class ChatDockTest(unittest.TestCase):
             dock, proc = self.ready({"image": True})
             dock.composer.on_screenshot()
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
-        self.assertEqual(errors, ["Cannot capture the 3D view: there is no active 3D view to capture"])
+        self.assertEqual(errors, ["Cannot capture the view: there is no active 3D view to capture"])
         self.assertEqual(self.shown(dock), [])
 
     def files(self, *named):
@@ -1357,7 +1357,7 @@ class ChatDockTest(unittest.TestCase):
             dock.composer.on_markup()
         self.assertEqual(self.editors(), [])
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
-        self.assertEqual(errors, ["Cannot capture the 3D view: there is no active 3D view to capture"])
+        self.assertEqual(errors, ["Cannot capture the view: there is no active 3D view to capture"])
         self.assertEqual(dock.controller.attachments, [])
 
     def test_markup_refused_by_the_agent_is_shown_and_not_attached(self):

@@ -37,7 +37,8 @@ ATTACH_FILTER = "PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JP
 
 
 def capture_current_view():
-    """PNG bytes of the active 3D view as the user sees it (tools.gui is imported only once the chat runs)."""
+    """PNG bytes of the active tab (3D view or TechDraw page) as the user sees it (tools.gui is imported only once
+    the chat runs)."""
     from ..tools.gui import capture_current_view as capture
 
     return capture()
