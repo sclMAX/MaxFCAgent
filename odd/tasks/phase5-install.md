@@ -90,3 +90,18 @@ L6: The independent verify of `7eb001d` passed S1 and S3, and every auth, Origin
   - `_Server.handle_error` is silent.
 - **RED:** the D1 test got 200; the D2 test found the timeout None; the D3 test caught a traceback on stderr. **GREEN:** test_mcp_http 23 OK, host suite OK, FreeCAD suite 240 OK.
 - **Next:** escalated native review of `160ae1d..a9c3553`.
+
+L7: The escalated native review of `160ae1d..d38c8c7` (lenses risk, resilience and reliability; 3 reviewer runs) **approved**; lineage `review-cadda32c74711cae`, authority burned. It left 6 non-blocking advisories:
+- **R1-001 (risk, WARNING):** stop() was checked only before the body read.
+- **R3-001 (reliability) and R4-001 (resilience), WARNING:** `handle_error` swallowed every exception, so an internal error was invisible on both sides.
+- **R3-002 (reliability, WARNING):** the python3 error comes after `initialize`. This is the known gap from L5, accepted.
+- **R3-003 (reliability, SUGGESTION):** no test for a non-OSError HTTP start failure.
+- **R4-002 (resilience, WARNING):** only an OSError fell back to stdio, against T3's "fall back otherwise".
+
+Follow-up `002899f` fixes R1-001, R3-001/R4-001, R4-002 and R3-003:
+- the stopped flag is checked again after the body is read (503);
+- an exception from `respond` returns JSON-RPC -32603 and writes one stderr line with its type and message, never the secret;
+- `handle_error` is silent only for ConnectionError and TimeoutError;
+- any exception from `mcp_http.start` falls back to stdio with the info line.
+
+RED: 1 failure and 2 errors in the three new tests. GREEN: host suite OK; FreeCAD suite 240 OK.
