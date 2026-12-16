@@ -228,9 +228,15 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _install_agent(self, provider_id):
         """An "install…" entry was picked: the Install dialog says what it would install; nothing starts yet."""
-        self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(), self._agent_installed,
-                                                           self)
-        self.install_dialog.open()  # window-modal; the dock is its parent
+        dialog = self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(),
+                                                                    self._agent_installed, self)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)  # each pick makes a new one; a closed one goes
+        dialog.finished.connect(lambda *_: self._install_dialog_closed(dialog))
+        dialog.open()  # window-modal; the dock is its parent
+
+    def _install_dialog_closed(self, dialog):
+        if self.install_dialog is dialog:
+            self.install_dialog = None
 
     def _agent_installed(self, provider_id):
         """Use the agent just installed: save it as the choice and start a new chat, which offers it."""

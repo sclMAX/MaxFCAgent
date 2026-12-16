@@ -1090,6 +1090,21 @@ class ChatDockTest(unittest.TestCase):
         dialog.install_button.setEnabled.assert_called_with(True)
         self.assertEqual(calls, [("plan", "gemini")], "nothing is installed without the Install click")
 
+    def test_a_closed_install_dialog_is_released(self):
+        # Review R3-003: each pick makes a new dialog; a closed one is deleted and the dock lets go of it.
+        dock, proc, first, calls = self.pick_install()
+        first.setAttribute.assert_called_once_with(self.qt.WidgetAttribute.WA_DeleteOnClose)
+        run_event_loop()
+        first.finished.connect.call_args[0][0](0)  # the user closed it
+        self.assertIsNone(dock.install_dialog)
+        combo = dock.topbar.provider_combo
+        combo.setCurrentIndex([data for _, data in combo.items].index("install:gemini"))
+        second = dock.install_dialog
+        self.assertIsNot(second, first)
+        second.setAttribute.assert_called_once_with(self.qt.WidgetAttribute.WA_DeleteOnClose)
+        first.finished.connect.call_args[0][0](0)  # a late signal of the first never drops the second
+        self.assertIs(dock.install_dialog, second)
+
     def test_install_selects_the_agent_and_starts_a_new_chat_with_it(self):
         dock, proc, dialog, calls = self.pick_install()
         run_event_loop()

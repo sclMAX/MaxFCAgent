@@ -575,11 +575,50 @@ class InstallTests(unittest.TestCase):
         agents_dir = os.path.join(self.root, "agents")
         old = os.path.join(agents_dir, ".partial-old")
         os.makedirs(os.path.join(old, "tree"))
-        past = time.time() - 3600
-        os.utime(old, (past, past))
+        with open(os.path.join(old, "download"), "wb") as f:
+            f.write(b"part")
+        past = time.time() - agents.STALE_PARTIAL_SECONDS - 60
+        for path in (os.path.join(old, "tree"), os.path.join(old, "download"), old):
+            os.utime(path, (past, past))
         data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
         self.install(binary_plan(self.serve(data), data))
         self.assertEqual(os.listdir(agents_dir), ["claude-acp"])
+
+    def test_a_live_staging_folder_of_another_install_is_kept(self):
+        # Review R3-001: another FreeCAD, or a cancelled worker still reading, may be using a fresh .partial-*.
+        agents_dir = os.path.join(self.root, "agents")
+        fresh = os.path.join(agents_dir, ".partial-fresh")
+        streaming = os.path.join(agents_dir, ".partial-streaming")
+        os.makedirs(os.path.join(fresh, "tree"))
+        os.makedirs(os.path.join(streaming, "tree"))
+        past = time.time() - agents.STALE_PARTIAL_SECONDS - 60
+        os.utime(os.path.join(streaming, "tree"), (past, past))
+        with open(os.path.join(streaming, "download"), "wb") as f:
+            f.write(b"arriving")
+        os.utime(streaming, (past, past))  # streaming into the download file leaves the folder's mtime old
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
+        self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(sorted(os.listdir(agents_dir)), [".partial-fresh", ".partial-streaming", "claude-acp"])
+        with open(os.path.join(streaming, "download"), "rb") as f:
+            self.assertEqual(f.read(), b"arriving")
+
+    def test_a_download_cut_short_is_reported_as_incomplete(self):
+        # Review R3-002: the server announces 1000 bytes and closes after 500.
+        def short(handler):
+            handler.send_response(200)
+            handler.send_header("Content-Length", "1000")
+            handler.end_headers()
+            handler.wfile.write(b"x" * 500)
+            handler.wfile.flush()
+            handler.close_connection = True
+
+        self.server.routes["/short"] = short
+        plan = binary_plan(self.server.url("/short"), b"x" * 1000)
+        with self.assertRaises(AgentError) as cm:
+            self.install(plan)
+        self.assertEqual(str(cm.exception), "The Claude download was incomplete (500 of 1000 bytes); nothing was "
+                                            "installed. Try again.")
+        self.assert_nothing_installed()
 
     def test_cancel_is_honoured_on_a_slow_download(self):
         stop = threading.Event()

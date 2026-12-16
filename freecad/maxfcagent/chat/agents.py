@@ -47,6 +47,9 @@ DOWNLOAD_MAX = 1024 * 1024 * 1024
 DOWNLOAD_MIN_SECONDS = 600
 DOWNLOAD_MIN_RATE = 32 * 1024
 EXTRACT_MAX = 3 * 1024 * 1024 * 1024
+# A .partial-* staging folder is a crash's leftover, removed by the next install, only when neither it nor its direct
+# entries changed for this long; a younger one may belong to another FreeCAD's install still running.
+STALE_PARTIAL_SECONDS = 24 * 3600
 CHUNK = 64 * 1024
 USER_AGENT = "MaxFCAgent"
 
@@ -322,13 +325,13 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
     """Install ``plan`` under ``root`` and return its manifest (with "dir"). An installed version is reused.
     ``progress(done, total)`` follows the download (total None when unknown); ``cancelled()`` is checked after each
     piece received and between archive entries. Raises AgentError (InstallCancelled when cancelled); then nothing is
-    left. Staging folders left by an earlier crash are removed first; a version folder without a valid manifest (a
-    damaged install) is replaced, a valid one is never touched."""
+    left. Staging folders left by an earlier crash (unchanged for STALE_PARTIAL_SECONDS) are removed first; a
+    version folder without a valid manifest (a damaged install) is replaced, a valid one is never touched."""
     if not plan.get("ready"):
         raise AgentError(plan.get("problem") or "%s cannot be installed here." % plan["name"])
     cancelled = cancelled or (lambda: False)
     agents_dir = os.path.join(root, "agents")
-    _remove_leftovers(agents_dir, time.time())
+    _remove_leftovers(agents_dir, time.time() - STALE_PARTIAL_SECONDS)
     final = install_dir(root, plan)
     existing = _read_manifest(final, plan["id"], plan["version"])
     if existing is not None:
@@ -383,7 +386,9 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
 
 
 def _remove_leftovers(agents_dir, before):
-    """Remove the ``.partial-*`` staging folders in ``agents_dir`` last changed before ``before`` (a crash's)."""
+    """Remove the ``.partial-*`` staging folders in ``agents_dir`` whose newest change, of the folder or of a direct
+    entry, is before ``before`` (a crash's). The entries count because streaming into the download file does not
+    change the folder's own mtime."""
     try:
         names = os.listdir(agents_dir)
     except OSError:
@@ -392,9 +397,13 @@ def _remove_leftovers(agents_dir, before):
         path = os.path.join(agents_dir, name)
         try:
             info = os.lstat(path)
+            if not (name.startswith(".partial-") and stat.S_ISDIR(info.st_mode)):
+                continue
+            newest = max([info.st_mtime] + [os.lstat(os.path.join(path, entry)).st_mtime
+                                             for entry in os.listdir(path)])
         except OSError:
-            continue
-        if name.startswith(".partial-") and stat.S_ISDIR(info.st_mode) and info.st_mtime < before:
+            continue  # changing under us: in use
+        if newest < before:
             shutil.rmtree(path, ignore_errors=True)
 
 
@@ -420,6 +429,9 @@ def _download(plan, path, progress, cancelled, allow_loopback_http, max_bytes, t
                     raise InstallCancelled("Install cancelled; nothing was installed.")
                 chunk = response.read1(CHUNK)  # returns what has arrived, so cancel is seen on a slow link
                 if not chunk:
+                    if total is not None and done < total:
+                        raise AgentError("The %s download was incomplete (%d of %d bytes); nothing was installed. "
+                                         "Try again." % (plan["name"], done, total))
                     break
                 done += len(chunk)
                 if done > max_bytes:
