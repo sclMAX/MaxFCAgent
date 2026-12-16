@@ -128,3 +128,14 @@ L11: The escalated native review of `1182dac..502e11e` was approved, and its aut
   - **R3-002 and R4-global-pool-wait:** the global pool wait covers unrelated tasks, so the GUI can freeze for up to about 120 s across the two drains, with a misleading message.
   - **R3-003:** the GUI timeout branch has no test.
   - **R3-004:** several placement branches have no position test.
+
+L12: The user chose "Sí, una pasada corta ahora (Recomendado)" for the advisories, and "Push + 1 PR, merge si el CI da verde" for delivery.
+
+The advisories pass was test-first. RED was observed for R3-001, the shared budget and the timeout message.
+- **R3-001:** a missing `x` or `y` keeps its computed default.
+- **R3-002 and R4:** Python cannot reach the view's own future, so the wait stays on the global pool.
+  - Now one 60 s budget covers the whole call, instead of 60 s per wait.
+  - The timeout message names background work in FreeCAD.
+- **R3-003:** a faked GUI (FreeCAD.GuiUp, PySide.QtCore) tests FutureCallOut-only delivery, the shared budget, and that a timeout gives `execution_error` with the snapshot unchanged.
+- **R3-004:** the placement branches have position tests: above, right, aligned, and the centred fallback.
+- **Results:** host 631 OK, FreeCAD 294 OK. The GUI macros still give 20, 24 and 36, and the A3 drawing.

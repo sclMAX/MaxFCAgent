@@ -22,9 +22,9 @@ Draw a modelled part on a TechDraw page: template, views, dimensions by the soli
    - `angle` between two straight edges.
    The result `value` is the true size in mm or degrees, whatever the scale. The text goes outside the drawing
    (below or above for `distance_x`, beside for `distance_y`, off the circle for radius and diameter); when two
-   dimensions would overlap, give `x`, `y` (page mm from the view centre, +y up). An edge hidden or seen end-on in that
-   view is an error whose `options` list the edges that view shows: dimension it in another view. A distance that
-   measures 0 means the wrong axis for that view: the error says which type to use.
+   dimensions would overlap, give `x` and/or `y` (page mm from the view centre, +y up). An edge hidden or seen
+   end-on in that view is an error whose `options` list the edges that view shows: dimension it in another view.
+   A distance that measures 0 means the wrong axis for that view: the error says which type to use.
 5. **Sections, texts and balloons.**
    - `techdraw.section` cuts a part view (`view`) through a 3D point (`origin`, default the centre of the part)
      and looks `right`, `left`, `up` or `down` from it (`direction`), with a `symbol` (default A). It takes the

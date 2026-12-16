@@ -163,9 +163,99 @@ class TechDrawDimensionTest(DocTestCase):
                 return getattr(view, name)
 
         original = techdraw._wait_for_hlr
-        techdraw._wait_for_hlr = lambda: calls.append("wait")
+        techdraw._wait_for_hlr = lambda deadline: calls.append("wait")
         try:
             techdraw._Projection(Spy())
         finally:
             techdraw._wait_for_hlr = original
         self.assertEqual(calls, ["wait", "recompute", "wait"])
+
+    def test_one_coordinate_keeps_the_computed_other(self):
+        only_x = self.call(
+            "techdraw.dimension",
+            {"view": self.front, "type": "distance_x", "refs": [self.edge([0, 0, 0], [100, 0, 0])], "x": 12},
+        )
+        self.assertEqual((only_x["x"], only_x["y"]), (12, -16))
+        only_y = self.call(
+            "techdraw.dimension",
+            {"view": self.front, "type": "distance_y", "refs": [self.edge([0, 0, 0], [0, 0, 8])], "y": 5},
+        )
+        self.assertEqual((only_y["x"], only_y["y"]), (-108, 5))
+
+    def test_text_placement_branches(self):
+        # Front view at scale 2 (plate x -50..50, y -4..4 unscaled): text 8 mm on the page beyond the drawing.
+        top, _ = self.dimension(self.front, "distance_x", [self.edge([0, 0, 8], [100, 0, 8])])
+        self.assertEqual((top["x"], top["y"]), (0, 16))
+        right, _ = self.dimension(self.front, "distance_y", [self.edge([100, 0, 0], [100, 0, 8])])
+        self.assertEqual((right["x"], right["y"]), (108, 0))
+        aligned, _ = self.dimension(self.front, "distance", [self.edge([0, 0, 0], [100, 0, 0])])
+        self.assertEqual((aligned["x"], aligned["y"]), (0, -16))  # away from the drawing centre: down
+        # Two edges meeting at a corner span the whole top view, so their centre is the drawing's: straight up.
+        angle, _ = self.dimension(
+            self.top, "angle", [self.edge([0, 0, 8], [100, 0, 8]), self.edge([0, 0, 8], [0, 60, 8])]
+        )
+        self.assertEqual((angle["x"], angle["y"]), (0, 8))
+
+
+class HlrWaitTest(DocTestCase):
+    """The GUI-only wait for TechDraw's hidden-line threads, with FreeCAD.GuiUp and PySide's QtCore faked."""
+
+    def setUp(self):
+        super().setUp()
+        import sys
+        import types
+
+        import FreeCAD as App
+
+        self.body = self.make_plate()[0]
+        self.page = self.call("techdraw.page", {})["name"]
+        self.view = self.call("techdraw.view", {"page": self.page, "objects": [self.body]})["name"]
+        self.edge = [e["name"] for e in self.call("shape.topology", {"object": self.body})["edges"]
+                     if sorted([e["start"], e["end"]]) == [[0, 0, 0], [100, 0, 0]]][0]
+        self.waits, self.delivered, self.done = [], [], True
+        import time
+
+        def wait_for_done(ms):  # each wait takes 0.2 s, so a shared budget shrinks between the two waits
+            self.waits.append(ms)
+            time.sleep(0.2)
+            return self.done
+
+        pool = types.SimpleNamespace(waitForDone=wait_for_done)
+        qt_core = types.SimpleNamespace(
+            QThreadPool=types.SimpleNamespace(globalInstance=lambda: pool),
+            QCoreApplication=types.SimpleNamespace(sendPostedEvents=lambda receiver, kind: self.delivered.append(kind)),
+            QEvent=types.SimpleNamespace(Type=types.SimpleNamespace(FutureCallOut="FutureCallOut")),
+        )
+        fake = types.ModuleType("PySide")
+        fake.QtCore = qt_core
+        saved_module, saved_gui = sys.modules.get("PySide"), App.GuiUp
+        sys.modules["PySide"] = fake
+        App.GuiUp = 1
+
+        def restore():
+            App.GuiUp = saved_gui
+            if saved_module is None:
+                sys.modules.pop("PySide", None)
+            else:
+                sys.modules["PySide"] = saved_module
+
+        self.addCleanup(restore)
+
+    def dimension(self):
+        return {"view": self.view, "type": "distance_x", "refs": [{"object": self.body, "sub": self.edge}]}
+
+    def test_waits_then_delivers_only_future_call_outs(self):
+        self.assertEqual(self.call("techdraw.dimension", self.dimension())["value"], 100)
+        self.assertEqual(self.delivered, ["FutureCallOut", "FutureCallOut"])  # before and after the recompute
+        self.assertEqual(len(self.waits), 2)
+        self.assertLessEqual(self.waits[0], 60000)
+        self.assertLessEqual(self.waits[1], self.waits[0] - 150)  # one 60 s budget for the whole call
+
+    def test_timeout_is_an_execution_error_and_changes_nothing(self):
+        self.done = False
+        before = self.snapshot()
+        err = self.call_error("techdraw.dimension", self.dimension())
+        self.assertEqual(err.code, "execution_error")
+        self.assertIn("background work", err.message)
+        self.assertEqual(self.delivered, [])
+        self.assertEqual(self.snapshot(), before)

@@ -4,6 +4,7 @@
 import glob
 import math
 import os
+import time
 
 import FreeCAD as App
 import Part
@@ -260,20 +261,28 @@ def _indexed(getter):
             return items
 
 
-_HLR_TIMEOUT_MS = 60000
+_HLR_TIMEOUT_MS = 60000  # one budget for every wait of a tool call
 
 
-def _wait_for_hlr():
+def _wait_for_hlr(deadline):
     """With the GUI up, a part view computes its hidden-line removal in a Qt worker thread and swaps its geometry in
     when the thread's QFutureWatcher delivers ``finished`` (DrawViewPart::onHlrFinished); until then the view has
     no edges, or the previous ones. Wait for the worker threads, then deliver only those future call-out events, so
-    no other queued event (a user click, another tool call) runs inside this tool call. Headless, HLR runs inline."""
+    no other queued event (a user click, another tool call) runs inside this tool call. Headless, HLR runs inline.
+
+    Python cannot reach the view's own future, so this waits for Qt's whole global pool, which other workbenches
+    can use too; ``deadline`` (time.monotonic()) bounds all the waits of one call together."""
     if not App.GuiUp:
         return
     from PySide import QtCore
 
-    if not QtCore.QThreadPool.globalInstance().waitForDone(_HLR_TIMEOUT_MS):
-        raise ToolError(EXECUTION_ERROR, "the TechDraw view is still computing after %d s; try again" % (_HLR_TIMEOUT_MS // 1000))
+    remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+    if not QtCore.QThreadPool.globalInstance().waitForDone(remaining_ms):
+        raise ToolError(
+            EXECUTION_ERROR,
+            "background work in FreeCAD (TechDraw hidden lines, or another workbench's task) is still running "
+            "after %d s, so the view's edges are not ready; try again when FreeCAD is idle" % (_HLR_TIMEOUT_MS // 1000),
+        )
     QtCore.QCoreApplication.sendPostedEvents(None, QtCore.QEvent.Type.FutureCallOut)
 
 
@@ -281,9 +290,10 @@ class _Projection:
     """Maps 3D edges and vertices to a part view's visible 2D edges and vertices."""
 
     def __init__(self, part_view):
-        _wait_for_hlr()  # DrawViewPart::execute skips a recompute while an earlier HLR result is pending
+        deadline = time.monotonic() + _HLR_TIMEOUT_MS / 1000
+        _wait_for_hlr(deadline)  # DrawViewPart::execute skips a recompute while an earlier HLR result is pending
         part_view.recompute()
-        _wait_for_hlr()
+        _wait_for_hlr(deadline)
         self.view = part_view
         self.origin = part_view.projectPoint(part_view.getGeometricCenter())
         self.edges = _indexed(part_view.getEdgeByIndex)
@@ -387,10 +397,7 @@ def dimension(params):
     dim.MeasureType = "Projected"
     dim.References2D = [(part_view, sub2d) for sub2d in view_refs]
     owner.addView(dim)
-    if "x" in params or "y" in params:
-        default_x, default_y = 0, 0
-    else:
-        default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
+    default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
     dim.X = params.get("x", default_x)
     dim.Y = params.get("y", default_y)
     dim.recompute()
@@ -644,7 +651,7 @@ def register(registry):
         "distance_x/distance_y/distance: one edge, or two refs (vertices, straight edges or circles; a circle "
         "paired with another ref is measured at its centre). radius/diameter: one circular edge. angle: two "
         "straight edges. value is the true size in mm (degrees for angle), whatever the view scale. The text goes "
-        "outside the drawing unless x, y place it.",
+        "outside the drawing; x and/or y move it.",
         {
             "type": "object",
             "additionalProperties": False,
