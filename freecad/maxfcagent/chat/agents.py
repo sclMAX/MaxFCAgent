@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -41,6 +42,10 @@ MANIFEST = "maxfcagent-install.json"
 TIMEOUT = 30  # seconds per network operation
 REGISTRY_MAX = 4 * 1024 * 1024
 DOWNLOAD_MAX = 1024 * 1024 * 1024
+# A whole download may take DOWNLOAD_MIN_SECONDS plus one second per DOWNLOAD_MIN_RATE bytes (of the announced size,
+# or of what arrived when larger or unannounced): 117 MB gets about an hour. A slower download is stopped.
+DOWNLOAD_MIN_SECONDS = 600
+DOWNLOAD_MIN_RATE = 32 * 1024
 EXTRACT_MAX = 3 * 1024 * 1024 * 1024
 CHUNK = 64 * 1024
 USER_AGENT = "MaxFCAgent"
@@ -48,9 +53,11 @@ USER_AGENT = "MaxFCAgent"
 _ARCHIVES = ((".tar.gz", "tar.gz"), (".tgz", "tar.gz"), (".tar.bz2", "tar.bz2"), (".tbz2", "tar.bz2"),
              (".zip", "zip"))
 _INSTALLERS = (".dmg", ".pkg", ".deb", ".rpm", ".msi", ".appimage")
-_SAFE_NAME = re.compile(r"^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$")
-_SHA256 = re.compile(r"^[0-9A-Fa-f]{64}$")
-_NPM_PACKAGE = re.compile(r"^(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@[0-9A-Za-z][0-9A-Za-z.+-]*$")
+# Used with fullmatch, so a trailing newline never passes. An npx package pins a concrete semver, never a dist-tag.
+_SAFE_NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._+-]{0,63}")
+_SHA256 = re.compile(r"[0-9A-Fa-f]{64}")
+_NPM_PACKAGE = re.compile(r"(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*@"
+                          r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?")
 _NODE_MIN = re.compile(r"^\s*>=\s*v?(\d+(?:\.\d+){0,2})\s*$")
 
 
@@ -183,12 +190,14 @@ def _strings(value):
 
 
 def _relative_parts(path):
-    """``path``'s parts when it is relative and stays inside its folder (no ``..``), else None."""
+    """``path``'s parts when it is relative and stays inside its folder, else None. Refused on every platform: ``..``,
+    any ``:`` (a Windows drive or stream, also in a later part: ``ntpath.join("C:\\t", "x", "D:e")`` is ``D:e``) and a
+    part ending in a dot or a space, which Windows drops (``".. "`` is ``..``)."""
     path = path.replace("\\", "/")
-    if not path or path.startswith("/") or re.match(r"^[A-Za-z]:", path):
+    if not path or path.startswith("/"):
         return None
     parts = [p for p in path.split("/") if p not in ("", ".")]
-    if not parts or ".." in parts:
+    if not parts or any(":" in p or p.endswith((".", " ")) for p in parts):
         return None
     return parts
 
@@ -208,7 +217,7 @@ def plan(registry, agent_id, key, which=shutil.which, node_version=node_version)
 
     Always {"id", "provider", "name", "title", "version", "kind", "ready", "problem"}; ``kind`` "binary" adds
     {"url", "sha256", "size", "archive", "cmd", "args", "platform"}, "npx" adds {"package", "args", "npx", "node",
-    "node_min"}; None means it cannot be installed here and ``problem`` says why. KeyError if not curated."""
+    "node_min", "size"}; None means it cannot be installed here and ``problem`` says why. KeyError if not curated."""
     entry = _by_id(agent_id)
     base = {"id": agent_id, "provider": entry["provider"], "name": entry["name"], "title": entry["name"],
             "version": None, "kind": None, "ready": False, "problem": None}
@@ -220,7 +229,7 @@ def plan(registry, agent_id, key, which=shutil.which, node_version=node_version)
         return dict(base, problem="The ACP registry entry for %s is not valid: %s." % (entry["name"], detail))
 
     version = agent.get("version")
-    if not isinstance(version, str) or not _SAFE_NAME.match(version) or ".." in version:
+    if not isinstance(version, str) or not _SAFE_NAME.fullmatch(version) or ".." in version:
         return invalid("version %r" % (version,))
     base.update(version=version, title=agent.get("name") if isinstance(agent.get("name"), str) else entry["name"])
     distribution = agent.get("distribution") if isinstance(agent.get("distribution"), dict) else {}
@@ -238,7 +247,7 @@ def plan(registry, agent_id, key, which=shutil.which, node_version=node_version)
                        % (entry["name"], key))
         elif not isinstance(url, str) or not url.lower().startswith("https://"):
             return invalid("archive %r" % (url,))
-        elif not isinstance(sha256, str) or not _SHA256.match(sha256):
+        elif not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
             return invalid("sha256 %r" % (sha256,))
         elif not isinstance(cmd, str) or _relative_parts(cmd) is None:
             return invalid("cmd %r" % (cmd,))
@@ -252,14 +261,14 @@ def plan(registry, agent_id, key, which=shutil.which, node_version=node_version)
     npx = distribution.get("npx")
     if isinstance(npx, dict):
         package, args = npx.get("package"), npx.get("args", [])
-        if not isinstance(package, str) or not _NPM_PACKAGE.match(package):
+        if not isinstance(package, str) or not _NPM_PACKAGE.fullmatch(package):
             return invalid("npx package %r" % (package,))
         if not _strings(args):
             return invalid("npx args %r" % (args,))
         npx_path, node = which("npx"), which("node")
         version_text = node_version(node) if npx_path and node else None
         result = dict(base, kind="npx", package=package, args=list(args), npx=npx_path, node=version_text,
-                      node_min=None)
+                      node_min=None, size=None)
         return _npx_ready(result)
     return dict(base, problem=problem)
 
@@ -276,7 +285,8 @@ def _npx_ready(result):
 
 def probe(plan, allow_loopback_http=False, npm_url=NPM_REGISTRY_URL, timeout=TIMEOUT):
     """``plan`` with what the network adds: a binary's download size (a HEAD request, None if it fails) or an npx
-    package's minimum Node.js version (npm's ``engines.node`` when it is ``>=N``). Downloads nothing."""
+    package's minimum Node.js version (npm's ``engines.node`` when it is ``>=N``) and its own unpacked size (npm's
+    ``dist.unpackedSize``, without its dependencies). Downloads nothing."""
     plan = dict(plan)
     try:
         if plan["kind"] == "binary":
@@ -286,7 +296,11 @@ def probe(plan, allow_loopback_http=False, npm_url=NPM_REGISTRY_URL, timeout=TIM
         elif plan["kind"] == "npx":
             name, _, version = plan["package"].rpartition("@")
             data = _read_capped("%s/%s/%s" % (npm_url, name, version), allow_loopback_http, timeout, REGISTRY_MAX)
-            engines = json.loads(data.decode("utf-8")).get("engines") if data else None
+            meta = json.loads(data.decode("utf-8")) if data else {}
+            dist = meta.get("dist") if isinstance(meta.get("dist"), dict) else {}
+            size = dist.get("unpackedSize")
+            plan["size"] = size if type(size) is int and size >= 0 else None
+            engines = meta.get("engines")
             wanted = engines.get("node") if isinstance(engines, dict) else None
             match = _NODE_MIN.match(wanted) if isinstance(wanted, str) else None
             plan = _npx_ready(dict(plan, node_min=match.group(1) if match else None))
@@ -306,18 +320,25 @@ def install_dir(root, plan):
 def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False, max_bytes=DOWNLOAD_MAX,
             timeout=TIMEOUT):
     """Install ``plan`` under ``root`` and return its manifest (with "dir"). An installed version is reused.
-    ``progress(done, total)`` follows the download (total None when unknown); ``cancelled()`` is checked between
-    chunks and archive entries. Raises AgentError (InstallCancelled when cancelled); then nothing is left."""
+    ``progress(done, total)`` follows the download (total None when unknown); ``cancelled()`` is checked after each
+    piece received and between archive entries. Raises AgentError (InstallCancelled when cancelled); then nothing is
+    left. Staging folders left by an earlier crash are removed first; a version folder without a valid manifest (a
+    damaged install) is replaced, a valid one is never touched."""
     if not plan.get("ready"):
         raise AgentError(plan.get("problem") or "%s cannot be installed here." % plan["name"])
     cancelled = cancelled or (lambda: False)
+    agents_dir = os.path.join(root, "agents")
+    _remove_leftovers(agents_dir, time.time())
     final = install_dir(root, plan)
     existing = _read_manifest(final, plan["id"], plan["version"])
     if existing is not None:
         return existing
     if plan["kind"] == "binary":
+        cmd_parts = _relative_parts(plan["cmd"]) if isinstance(plan.get("cmd"), str) else None
+        if cmd_parts is None:
+            raise AgentError("The %s plan's cmd %r is not valid; nothing was installed."
+                             % (plan["name"], plan.get("cmd")))
         _check_url(plan["url"], allow_loopback_http)
-    agents_dir = os.path.join(root, "agents")
     try:
         os.makedirs(agents_dir, exist_ok=True)
         staging = tempfile.mkdtemp(prefix=".partial-", dir=agents_dir)
@@ -329,7 +350,7 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
         if plan["kind"] == "binary":
             manifest = {"id": plan["id"], "version": plan["version"], "kind": "binary",
                         "sha256": plan["sha256"].lower(),
-                        "url": plan["url"], "cmd": "/".join(_relative_parts(plan["cmd"])), "args": plan["args"]}
+                        "url": plan["url"], "cmd": "/".join(cmd_parts), "args": plan["args"]}
             download = os.path.join(staging, "download")
             digest = _download(plan, download, progress, cancelled, allow_loopback_http, max_bytes, timeout)
             if digest != plan["sha256"].lower():
@@ -346,6 +367,8 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
             raise InstallCancelled("Install cancelled; nothing was installed.")
         parent = os.path.dirname(final)
         os.makedirs(parent, exist_ok=True)
+        if os.path.lexists(final) and _read_manifest(final, plan["id"], plan["version"]) is None:
+            os.rename(final, os.path.join(staging, "damaged"))  # removed with the staging folder below
         try:
             os.rename(tree, final)
         except OSError:
@@ -359,6 +382,22 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
     return dict(manifest, dir=final)
 
 
+def _remove_leftovers(agents_dir, before):
+    """Remove the ``.partial-*`` staging folders in ``agents_dir`` last changed before ``before`` (a crash's)."""
+    try:
+        names = os.listdir(agents_dir)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(agents_dir, name)
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if name.startswith(".partial-") and stat.S_ISDIR(info.st_mode) and info.st_mtime < before:
+            shutil.rmtree(path, ignore_errors=True)
+
+
 def _remove_empty(folder):
     try:
         os.rmdir(folder)
@@ -369,7 +408,7 @@ def _remove_empty(folder):
 def _download(plan, path, progress, cancelled, allow_loopback_http, max_bytes, timeout):
     """Stream ``plan["url"]`` to ``path``; the hex sha256 of what arrived."""
     too_big = "The %s download is larger than %d bytes; nothing was installed." % (plan["name"], max_bytes)
-    digest, done = hashlib.sha256(), 0
+    digest, done, started = hashlib.sha256(), 0, time.monotonic()
     try:
         with _open(plan["url"], allow_loopback_http, timeout) as response, open(path, "xb") as out:
             length = response.headers.get("Content-Length")
@@ -379,12 +418,16 @@ def _download(plan, path, progress, cancelled, allow_loopback_http, max_bytes, t
             while True:
                 if cancelled():
                     raise InstallCancelled("Install cancelled; nothing was installed.")
-                chunk = response.read(CHUNK)
+                chunk = response.read1(CHUNK)  # returns what has arrived, so cancel is seen on a slow link
                 if not chunk:
                     break
                 done += len(chunk)
                 if done > max_bytes:
                     raise AgentError(too_big)
+                allowed = DOWNLOAD_MIN_SECONDS + max(total or 0, done) // DOWNLOAD_MIN_RATE
+                if time.monotonic() - started > allowed:
+                    raise AgentError("The %s download is too slow: it did not finish in %d seconds; nothing was "
+                                     "installed." % (plan["name"], allowed))
                 digest.update(chunk)
                 out.write(chunk)
                 if progress is not None:
@@ -425,6 +468,8 @@ class _Unpacker:
     def folder(self, name):
         found = self.target(name)
         if found:
+            if not self.inside(found[1]):
+                raise _refuse(self.plan, name, "it leaves the install directory")
             os.makedirs(found[1], exist_ok=True)
 
     def file(self, name, source, executable):
@@ -435,6 +480,8 @@ class _Unpacker:
         if key in self.seen:
             raise _refuse(self.plan, name, "it appears twice")
         self.seen.add(key)
+        if not self.inside(path):  # its final path, checked before anything is created
+            raise _refuse(self.plan, name, "it leaves the install directory")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "xb") as out:
             while True:
@@ -567,7 +614,7 @@ def _read_manifest(folder, agent_id, version):
                 or not os.access(cmd, os.X_OK):
             return None
     elif manifest.get("kind") == "npx":
-        if not isinstance(manifest.get("package"), str) or not _NPM_PACKAGE.match(manifest["package"]):
+        if not isinstance(manifest.get("package"), str) or not _NPM_PACKAGE.fullmatch(manifest["package"]):
             return None
     else:
         return None
@@ -584,7 +631,7 @@ def installed(root):
             versions = os.listdir(folder)
         except OSError:
             continue
-        for version in sorted((v for v in versions if _SAFE_NAME.match(v)), key=_version_tuple, reverse=True):
+        for version in sorted((v for v in versions if _SAFE_NAME.fullmatch(v)), key=_version_tuple, reverse=True):
             manifest = _read_manifest(os.path.join(folder, version), entry["id"], version)
             if manifest is not None:
                 found[entry["id"]] = manifest

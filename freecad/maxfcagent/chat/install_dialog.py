@@ -52,8 +52,12 @@ def rows(plan, root):
                   ("SHA-256", plan["sha256"] + " (checked before anything is unpacked)"),
                   ("Installs to", agents.install_dir(root, plan))]
     elif plan["kind"] == "npx":
-        shown += [("From", "npm package %s, run with npx (it downloads the package on first start)" % plan["package"]),
-                  ("Node.js", plan["node"] or "not found")]
+        shown.append(("From", "npm package %s, run with npx (it downloads the package on first start)"
+                      % plan["package"]))
+        if plan.get("size") is not None:  # unknown, or a plan made without probe
+            shown.append(("Size", "%s (the npm package only; its dependencies are not included)"
+                          % size_text(plan["size"])))
+        shown.append(("Node.js", plan["node"] or "not found"))
     return shown
 
 

@@ -52,6 +52,9 @@ class Server:
             def _reply(self, body_too):
                 server.requests.append((self.command, self.path))
                 route = server.routes.get(self.path)
+                if callable(route):
+                    route(self)  # the route writes its own response
+                    return
                 if route is None:
                     route = (404, {}, b"")
                 elif isinstance(route, bytes):
@@ -193,7 +196,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.plan("gemini"), {
             "id": "gemini", "provider": "gemini", "name": "Gemini", "title": "Gemini CLI", "version": "0.73.0",
             "kind": "npx", "ready": True, "problem": None, "package": "@google/gemini-cli@0.73.0",
-            "args": ["--acp"], "npx": "/usr/bin/npx", "node": "v24.21.0", "node_min": None})
+            "args": ["--acp"], "npx": "/usr/bin/npx", "node": "v24.21.0", "node_min": None, "size": None})
         codex = self.plan("codex-acp")
         self.assertEqual((codex["kind"], codex["package"], codex["args"], codex["ready"]),
                          ("npx", "@agentclientprotocol/codex-acp@2.16.0", [], True))
@@ -227,8 +230,10 @@ class PlanTests(unittest.TestCase):
                                 "so it cannot be verified."))
 
     def test_unsafe_registry_values_are_refused(self):
+        sha256 = "a" * 64
         cases = {"version": ("version", "../../x"), "cmd": ("cmd", "/bin/sh"), "parent cmd": ("cmd", "../sh"),
-                 "args": ("args", "acp"), "sha256": ("sha256", "abc")}
+                 "args": ("args", "acp"), "sha256": ("sha256", "abc"), "drive cmd": ("cmd", "a/D:x"),
+                 "version newline": ("version", "1.0.0\n"), "sha256 newline": ("sha256", sha256 + "\n")}
         for label, (field, value) in cases.items():
             with self.subTest(label):
                 registry = copy.deepcopy(REGISTRY)
@@ -240,6 +245,22 @@ class PlanTests(unittest.TestCase):
                 plan = self.plan("antigravity-acp", registry=registry)
                 self.assertEqual((plan["kind"], plan["ready"]), (None, False))
                 self.assertIn("The ACP registry entry for Antigravity is not valid", plan["problem"])
+
+    def test_an_npx_package_must_pin_a_concrete_version(self):
+        for package in ("@google/gemini-cli@latest", "@google/gemini-cli@next", "@google/gemini-cli@^0.73.0",
+                        "@google/gemini-cli@0.73.0\n", "@google/gemini-cli"):
+            with self.subTest(package=package):
+                registry = copy.deepcopy(REGISTRY)
+                agent = next(a for a in registry["agents"] if a["id"] == "gemini")
+                agent["distribution"]["npx"]["package"] = package
+                plan = self.plan("gemini", registry=registry)
+                self.assertEqual((plan["kind"], plan["ready"]), (None, False))
+                self.assertEqual(plan["problem"], "The ACP registry entry for Gemini is not valid: npx package %r."
+                                 % package)
+        prerelease = copy.deepcopy(REGISTRY)
+        agent = next(a for a in prerelease["agents"] if a["id"] == "gemini")
+        agent["distribution"]["npx"]["package"] = "@google/gemini-cli@0.74.0-preview.1+b2"
+        self.assertTrue(self.plan("gemini", registry=prerelease)["ready"])
 
     def test_an_agent_missing_from_the_registry_is_unavailable(self):
         registry = {"version": "1.0.0", "agents": []}
@@ -277,6 +298,16 @@ class ProbeTests(unittest.TestCase):
                                    node_version=lambda path, node=node: node)
                 probed = agents.probe(plan, allow_loopback_http=True, npm_url=self.server.url(""))
                 self.assertEqual((probed["node_min"], probed["ready"], probed["problem"]), ("20", ready, problem))
+
+    def test_probe_adds_the_npm_package_size(self):
+        path = "/@google/gemini-cli/0.73.0"
+        plan = agents.plan(REGISTRY, "gemini", "linux-x86_64", which=which(NODE), node_version=lambda p: "v24.0.0")
+        for unpacked, size in ((12345, 12345), ("12345", None), (True, None), (-1, None), (None, None)):
+            with self.subTest(unpacked=unpacked):
+                dist = {} if unpacked is None else {"unpackedSize": unpacked}
+                self.server.routes[path] = json.dumps({"engines": {"node": ">=20"}, "dist": dist}).encode()
+                probed = agents.probe(plan, allow_loopback_http=True, npm_url=self.server.url(""))
+                self.assertEqual((probed["size"], probed["node_min"]), (size, "20"))
 
     def test_unreadable_engines_are_not_enforced(self):
         self.server.routes["/@agentclientprotocol/codex-acp/2.16.0"] = json.dumps({"engines": {"node": "^18 || >=20"}}).encode()
@@ -450,6 +481,12 @@ class InstallTests(unittest.TestCase):
             "zip symlink": (zip_bytes([("claude-agent-acp", "file", b"x"), ("l", "symlink", outside)]),
                             "'l': it links outside the install directory"),
             "zip drive": (zip_bytes([("C:/evil", "file", b"x")]), "'C:/evil': it leaves the install directory"),
+            "later drive": (tar_bytes([("claude-agent-acp", "file", b"x"), ("x/D:evil", "file", b"x")]),
+                            "'x/D:evil': it leaves the install directory"),
+            "zip later drive": (zip_bytes([("claude-agent-acp", "file", b"x"), ("x/D:evil", "file", b"x")]),
+                                "'x/D:evil': it leaves the install directory"),
+            "windows dot dot": (tar_bytes([("claude-agent-acp", "file", b"x"), ("a/.. /evil", "file", b"x")]),
+                                "'a/.. /evil': it leaves the install directory"),
         }
         for label, (data, reason) in cases.items():
             with self.subTest(label):
@@ -460,6 +497,127 @@ class InstallTests(unittest.TestCase):
                 self.assertEqual(str(cm.exception), "Refusing the Claude archive entry %s; nothing was installed."
                                  % reason)
                 self.assert_nothing_installed()
+
+    def test_a_file_whose_final_path_leaves_the_tree_is_never_written(self):
+        # Defense in depth: even if a name got past _relative_parts, the file is not written outside.
+        real = agents._relative_parts
+        escape = lambda path: ["..", "..", "..", "evil"] if path == "evil" else real(path)  # noqa: E731
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY), ("evil", "file", b"x")])
+        with mock.patch.object(agents, "_relative_parts", escape):
+            with self.assertRaises(AgentError) as cm:
+                self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(str(cm.exception), "Refusing the Claude archive entry 'evil': it leaves the install "
+                                            "directory; nothing was installed.")
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "evil")))
+        self.assert_nothing_installed()
+
+    def test_a_hand_built_plan_with_an_escaping_cmd_is_an_agent_error(self):
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
+        for cmd in ("../sh", "/bin/sh", "x/D:evil", None):
+            with self.subTest(cmd=cmd):
+                with self.assertRaises(AgentError) as cm:
+                    self.install(binary_plan(self.serve(data), data, cmd=cmd))
+                self.assertEqual(str(cm.exception), "The Claude plan's cmd %r is not valid; nothing was installed."
+                                 % (cmd,))
+        self.assertEqual(self.server.requests, [])
+        self.assert_nothing_installed()
+
+    def test_a_version_folder_without_a_manifest_is_replaced(self):
+        final = os.path.join(self.root, "agents", "claude-acp", "0.118.0")
+        os.makedirs(os.path.join(final, "junk"))
+        with open(os.path.join(final, "junk", "file"), "wb") as f:
+            f.write(b"junk")
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
+        manifest = self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(manifest["dir"], final)
+        self.assertEqual(sorted(os.listdir(final)), sorted(["claude-agent-acp", agents.MANIFEST]))
+        self.assertEqual(os.listdir(os.path.join(self.root, "agents")), ["claude-acp"], "nothing set aside remains")
+        self.assertEqual(agents.installed(self.root), {"claude-acp": manifest})
+
+    def test_a_valid_install_is_left_untouched(self):
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
+        plan = binary_plan(self.serve(data), data)
+        first = self.install(plan)
+        extra = os.path.join(first["dir"], "user-file")
+        with open(extra, "wb") as f:
+            f.write(b"keep")
+        before = sorted(os.listdir(first["dir"]))
+        self.assertEqual(self.install(plan), first)
+        self.assertEqual(sorted(os.listdir(first["dir"])), before)
+        with open(extra, "rb") as f:
+            self.assertEqual(f.read(), b"keep")
+
+    def test_old_staging_leftovers_are_removed(self):
+        agents_dir = os.path.join(self.root, "agents")
+        old = os.path.join(agents_dir, ".partial-old")
+        os.makedirs(os.path.join(old, "tree"))
+        past = time.time() - 3600
+        os.utime(old, (past, past))
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY)])
+        self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(os.listdir(agents_dir), ["claude-acp"])
+
+    def test_cancel_is_honoured_on_a_slow_download(self):
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def drip(handler):  # 100 bytes every 0.5 s of an announced 10 MB
+            handler.send_response(200)
+            handler.send_header("Content-Length", str(10 * 1024 * 1024))
+            handler.end_headers()
+            try:
+                while not stop.is_set():
+                    handler.wfile.write(b"x" * 100)
+                    handler.wfile.flush()
+                    stop.wait(0.5)
+            except OSError:
+                pass
+
+        self.server.routes["/slow"] = drip
+        plan = binary_plan(self.server.url("/slow"), b"never")
+        started = time.monotonic()
+        outcome = []
+
+        def run():
+            try:
+                self.install(plan, cancelled=lambda: time.monotonic() > started + 1)
+            except Exception as exc:
+                outcome.append(exc)
+
+        worker = threading.Thread(target=run, daemon=True)
+        worker.start()
+        worker.join(5)
+        self.assertFalse(worker.is_alive(), "the install ignored cancel for 5 s")
+        self.assertIsInstance(outcome[0], InstallCancelled)
+        self.assert_nothing_installed()
+
+    def test_a_download_slower_than_the_deadline_is_stopped(self):
+        stop = threading.Event()
+        self.addCleanup(stop.set)
+
+        def drip(handler):
+            handler.send_response(200)
+            handler.send_header("Content-Length", "1000000")
+            handler.end_headers()
+            try:
+                while not stop.is_set():
+                    handler.wfile.write(b"x" * 100)
+                    handler.wfile.flush()
+                    stop.wait(0.2)
+            except OSError:
+                pass
+
+        self.server.routes["/slow"] = drip
+        plan = binary_plan(self.server.url("/slow"), b"never")
+        with mock.patch.object(agents, "DOWNLOAD_MIN_SECONDS", 1), \
+                mock.patch.object(agents, "DOWNLOAD_MIN_RATE", 10 * 1024 * 1024):
+            started = time.monotonic()
+            with self.assertRaises(AgentError) as cm:
+                self.install(plan)
+        self.assertLess(time.monotonic() - started, 4)
+        self.assertEqual(str(cm.exception), "The Claude download is too slow: it did not finish in 1 seconds; "
+                                            "nothing was installed.")
+        self.assert_nothing_installed()
 
     def test_a_missing_cmd_is_refused(self):
         data = tar_bytes([("other", "file", b"x")])
@@ -547,6 +705,18 @@ class InstallTests(unittest.TestCase):
         self.assertIsNone(agents.launch_argv(manifest, which({})), "without npx it cannot start")
 
 
+class RelativePartsTests(unittest.TestCase):
+    def test_drives_and_names_windows_turns_into_dots_are_refused(self):
+        for path in ("x/D:evil", "a/c:x", "D:x", "a\\D:x", "a/x:", "a/.. ", "a/. ", "a/...", "a/x.", "a/x ", "..",
+                     "a/../b", "/a", "\\a", "", "."):
+            with self.subTest(path=path):
+                self.assertIsNone(agents._relative_parts(path))
+
+    def test_relative_paths_keep_their_parts(self):
+        self.assertEqual(agents._relative_parts("./bin//agent.exe"), ["bin", "agent.exe"])
+        self.assertEqual(agents._relative_parts("lib\\x.so"), ["lib", "x.so"])
+
+
 class InstalledTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="maxfcagent-agents-test-")
@@ -632,6 +802,11 @@ class InstallDialogLogicTests(unittest.TestCase):
                      "start)"),
             ("Node.js", "v24.1.0"),
         ])
+
+    def test_rows_for_npx_show_the_package_size(self):
+        plan = agents.plan(REGISTRY, "gemini", "linux-x86_64", which=which(NODE), node_version=lambda p: "v24.1.0")
+        self.assertEqual(self.dialog.rows(dict(plan, size=2048), "/r")[2],
+                         ("Size", "2.0 KB (the npm package only; its dependencies are not included)"))
 
     def test_node_help_names_the_minimum_the_link_and_a_hint_per_os(self):
         plan = dict(agents.plan(REGISTRY, "gemini", "linux-x86_64", which=which({})), node_min="20")
