@@ -82,13 +82,16 @@ def step_symbol(status):
 
 
 def group_summary(steps):
-    """(text, symbol, state) of a tool group: running while any step runs, else failed if any failed."""
-    states = {step_symbol(status)[1] for _, status in steps}
+    """(text, symbol, state) of a tool group: running while any step runs, else failed if any failed, with how
+    many steps passed and failed ("38 ✓ 6 ✗")."""
+    states = [step_symbol(status)[1] for _, status in steps]
     text = "⚙ %d step%s" % (len(steps), "" if len(steps) == 1 else "s")
     if RUNNING in states:
         return text, "◌ running", RUNNING
     if FAILED in states:
-        return text, "✗", FAILED
+        done = states.count(DONE)
+        failed = "%d ✗" % states.count(FAILED)
+        return text, ("%d ✓ %s" % (done, failed)) if done else failed, FAILED
     return text, "✓", DONE
 
 

@@ -127,9 +127,13 @@ class GroupSummaryTest(unittest.TestCase):
             steps = (("a", "completed"), ("b", status))
             self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", "◌ running", "running"), status)
 
-    def test_a_failed_step_shows_a_cross(self):
-        steps = (("a", "completed"), ("b", "failed"))
-        self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", "✗", "failed"))
+    def test_failed_steps_show_how_many_passed_and_failed(self):
+        steps = (("a", "completed"),) * 38 + (("b", "failed"),) * 6
+        self.assertEqual(transcript.group_summary(steps), ("⚙ 44 steps", "38 ✓ 6 ✗", "failed"))
+
+    def test_all_failed_shows_only_the_failures(self):
+        steps = (("a", "failed"), ("b", "failed"))
+        self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", "2 ✗", "failed"))
 
     def test_running_wins_over_failed_while_the_group_is_still_going(self):
         steps = (("a", "failed"), ("b", "in_progress"))
