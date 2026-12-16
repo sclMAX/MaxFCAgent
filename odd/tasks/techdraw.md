@@ -48,9 +48,9 @@ S5. **Skill, as the user chose it.** "Agregar una skill techdraw.md con el flujo
 |---|---|---|---|
 | T1 | S1, S2 (page, view, projection group) | Inline, test-first | 20cabe8 |
 | T2 | S2 (dimensions), S3 | Worker, test-first (tests written by the parent) | see L6 |
-| T3 | S2 (section, texts, balloons), S3 | Test-first | |
+| T3 | S2 (section, texts, balloons), S3 | Worker, test-first | 1182dac |
 | T4 | S2 (export), S4 | Worker, test-first; PDF checked in the GUI | c09b1cc |
-| T5 | S5 | Skill and docs | |
+| T5 | S5 | Skill and docs | see L9 |
 
 ## Log
 
@@ -88,3 +88,25 @@ L6: T4 is committed as `c09b1cc`. The parent added an mtime check: an overwritte
 T2 is done by its worker. All 11 parent-written tests pass unchanged. Suites: host 631 OK, FreeCAD 273 OK.
 - **Matching:** lines match by endpoints, with the midpoint on the 2D edge. Circles and arcs match by centre and radius. The tolerance is 1e-4 mm.
 - **Known gap:** curves that are not lines or circles (B-splines, and circles seen at an angle, which project as ellipses) are not covered by any test. Closed non-circular edges never match.
+
+L7: T3 was done by a worker and committed as `1182dac`.
+- 12 tests were added; their RED was observed as unknown tool.
+- The worker found that left and right views left XDirection along the view direction. The parent fixed it test-first (RED: 3 failures). XDirection is now Z × direction, so Z stays up.
+- Suites: host 631 OK, FreeCAD 287 OK.
+
+L8: The GUI check ran `/tmp/td2/gui_check.FCMacro` through `tools/freecad-dev.py`.
+- **First run:** `techdraw.dimension` failed with "visible edges of Body: none". With the GUI up, HLR runs in a Qt worker thread.
+  - Fixed in `6602027`, which waits for the thread pool and then delivers only the FutureCallOut events. Risk items 4 and 6 apply, so it gets an independent verify plus an escalated native review.
+- **Second run:** all tools worked and the PDF (30 KB) and DXF were written. The rendered PDF showed every dimension text at the view centre, overlapping.
+  - Dimension text now goes outside the drawing by default (8 mm on the page), and new `x`/`y` params let the agent place it.
+  - Dimension X/Y are page mm from the view centre, with +Y up: the unscaled 2D point times the scale. Source: QGIViewDimension `setPosFromCenter(x, -y)` without scaling.
+  - Two tests were added. They were written after the code, so no RED was observed.
+- **Third run:** the PDF reads correctly.
+  - The texts 100, 8, Ø8 and 20 sit outside the views.
+  - The balloon arrow lands on the top edge.
+  - Section A-A is hatched, with the hole cut.
+  - The right view sits to the left of the front view, as first angle projection places it.
+
+L9: Dimension placement is committed as `fbc31e8`, and T5 (skill `techdraw.md` and the `skill_reference` hint) as `7f0e6ae`. Suites: host 631 OK, FreeCAD 289 OK.
+- The verify of `6602027` (items 4 and 6) is running.
+- The escalated native review of `6602027` is pending.
