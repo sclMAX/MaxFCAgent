@@ -34,14 +34,14 @@ READING = "Reading the ACP registry…"
 
 
 def size_text(size):
-    """"199.2 MB", "2.0 KB", "512 bytes", or "unknown" for None."""
+    """"208.9 MB", "2.0 KB" (1000-based), "512 bytes", or "unknown" for None."""
     if size is None:
         return "unknown"
-    if size < 1024:
+    if size < 1000:
         return "%d bytes" % size
-    if size < 1024 * 1024:
-        return "%.1f KB" % (size / 1024)
-    return "%.1f MB" % (size / (1024 * 1024))
+    if size < 1000 * 1000:
+        return "%.1f KB" % (size / 1000)
+    return "%.1f MB" % (size / (1000 * 1000))
 
 
 def rows(plan, root):
@@ -102,6 +102,15 @@ def build_plan(provider_id):
 
 def run_install(plan, root, progress, cancelled):
     return agents.install(plan, root, progress=progress, cancelled=cancelled)
+
+
+def _finish_after_cancel(job, provider_id, on_installed):
+    """Poll a cancelled install job to its end, without its dialog; one that finished anyway (the cancel came
+    after its last check) is reported, so the agent installed is used."""
+    if any(event[0] == "done" for event in job.poll()):
+        on_installed(provider_id)
+    if job.running:
+        QtCore.QTimer.singleShot(POLL_MS, lambda: _finish_after_cancel(job, provider_id, on_installed))
 
 
 class Job:
@@ -299,9 +308,11 @@ class InstallDialog(QtWidgets.QDialog):
         self._run(lambda progress, cancelled: run_install(plan, root, progress, cancelled), "install")
 
     def _stop_job(self):
-        if self._job is not None:
-            self._job.cancel()
-            self._job = None
+        job, self._job = self._job, None
+        if job is not None:
+            job.cancel()
+            if self._phase == "install":
+                _finish_after_cancel(job, self._provider_id, self._on_installed)
 
     def _cancel(self):
         self._stop_job()

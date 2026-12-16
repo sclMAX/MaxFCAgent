@@ -10,6 +10,7 @@ import importlib
 import io
 import json
 import os
+import platform
 import shutil
 import stat
 import sys
@@ -134,6 +135,23 @@ def zip_bytes(entries):
 AGENT_BINARY = b"#!/bin/sh\necho agent\n"
 
 
+def truncated_chunked(handler):
+    """A chunked body cut off inside its first chunk: http.client raises IncompleteRead."""
+    handler.send_response(200)
+    handler.send_header("Transfer-Encoding", "chunked")
+    handler.end_headers()
+    handler.wfile.write(b"100\r\n{\"agents\"")
+    handler.wfile.flush()
+    handler.close_connection = True
+
+
+def bad_status_line(handler):
+    """A reply that is not HTTP: http.client raises BadStatusLine."""
+    handler.wfile.write(b"garbage\r\n\r\n")
+    handler.wfile.flush()
+    handler.close_connection = True
+
+
 def binary_plan(url, data, cmd="./claude-agent-acp", args=(), archive="tar.gz", agent_id="claude-acp",
                 version="0.118.0"):
     entry = next(e for e in agents.CURATED if e["id"] == agent_id)
@@ -160,6 +178,9 @@ class PlatformKeyTests(unittest.TestCase):
             with self.subTest(system=system, machine=machine):
                 self.assertIsNone(agents.platform_key(system, machine, False))
 
+    @unittest.skipUnless(sys.platform.startswith(("linux", "darwin", "win32"))
+                         and platform.machine().lower() in ("x86_64", "amd64", "x64", "arm64", "aarch64"),
+                         "the ACP registry has no target for this machine")
     def test_this_machine_has_a_key(self):
         self.assertTrue(agents.platform_key())
 
@@ -315,6 +336,14 @@ class ProbeTests(unittest.TestCase):
         probed = agents.probe(plan, allow_loopback_http=True, npm_url=self.server.url(""))
         self.assertEqual((probed["node_min"], probed["ready"]), (None, True))
 
+    def test_a_truncated_or_malformed_response_leaves_the_plan_unprobed(self):
+        # Review R3-001 advisory: http.client errors (IncompleteRead, BadStatusLine) are not OSError.
+        self.server.routes["/garbage"] = bad_status_line
+        self.server.routes["/@google/gemini-cli/0.73.0"] = truncated_chunked
+        self.assertIsNone(agents.probe(binary_plan(self.server.url("/garbage"), b"x"), allow_loopback_http=True)["size"])
+        plan = agents.plan(REGISTRY, "gemini", "linux-x86_64", which=which(NODE), node_version=lambda p: "v24.0.0")
+        self.assertEqual(agents.probe(plan, allow_loopback_http=True, npm_url=self.server.url("")), plan)
+
     def test_probe_refuses_plain_http_outside_tests(self):
         plan = binary_plan(self.server.url("/a.tar.gz"), b"x")
         self.assertIsNone(agents.probe(plan)["size"])
@@ -363,6 +392,16 @@ class FetchRegistryTests(unittest.TestCase):
                 with self.assertRaises(AgentError) as cm:
                     agents.fetch_registry(self.server.url(path), allow_loopback_http=True)
                 self.assertTrue(str(cm.exception).startswith("The ACP registry is not valid"), str(cm.exception))
+
+    def test_a_truncated_or_malformed_response_is_an_agent_error(self):
+        # Review R3-001 advisory.
+        for path, route in (("/truncated", truncated_chunked), ("/garbage", bad_status_line)):
+            with self.subTest(path=path):
+                self.server.routes[path] = route
+                with self.assertRaises(AgentError) as cm:
+                    agents.fetch_registry(self.server.url(path), allow_loopback_http=True)
+                self.assertTrue(str(cm.exception).startswith("Cannot read the ACP registry %s: "
+                                                             % self.server.url(path)), str(cm.exception))
 
     def test_an_http_error_is_an_agent_error(self):
         with self.assertRaises(AgentError) as cm:
@@ -710,6 +749,54 @@ class InstallTests(unittest.TestCase):
                                             "nothing was installed.")
         self.assert_nothing_installed()
 
+    def test_hard_link_copies_count_toward_the_unpacked_size_cap(self):
+        # Review R1-001 advisory: each hard link is unpacked as a full copy.
+        data = tar_bytes([("claude-agent-acp", "file", b"\0" * (60 * 1024), 0o755),
+                          ("copy", "hardlink", "claude-agent-acp")])
+        with mock.patch.object(agents, "EXTRACT_MAX", 100 * 1024):
+            with self.assertRaises(AgentError) as cm:
+                self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(str(cm.exception), "The Claude archive unpacks to more than 102400 bytes; "
+                                            "nothing was installed.")
+        self.assert_nothing_installed()
+
+    def test_a_zip_symlink_target_is_read_with_a_cap(self):
+        # Review R1-002 advisory: archive.read() has no cap; a target over 4 KiB is refused.
+        data = zip_bytes([("claude-agent-acp", "file", AGENT_BINARY, 0o755), ("l", "symlink", "a" * 5000)])
+        with mock.patch.object(zipfile.ZipFile, "read", side_effect=AssertionError("read without a cap")):
+            with self.assertRaises(AgentError) as cm:
+                self.install(binary_plan(self.serve(data), data, archive="zip"))
+        self.assertEqual(str(cm.exception), "Refusing the Claude archive entry 'l': its link target is longer than "
+                                            "4096 bytes; nothing was installed.")
+        self.assert_nothing_installed()
+
+    def test_a_cancel_just_before_the_final_rename_leaves_nothing(self):
+        # Review R3-002 advisory: cancel is checked right before the rename, after its folder is made.
+        plan = agents.plan(REGISTRY, "gemini", "linux-x86_64", which=which(NODE), node_version=lambda p: "v24.0.0")
+        parent = os.path.join(self.root, "agents", "gemini")
+        with self.assertRaises(InstallCancelled) as cm:
+            self.install(plan, cancelled=lambda: os.path.isdir(parent))
+        self.assertEqual(str(cm.exception), "Install cancelled; nothing was installed.")
+        self.assert_nothing_installed()
+
+    def test_a_concurrent_install_of_the_same_version_is_used(self):
+        # Review R4-001 advisory: another FreeCAD installs the same version first; the rename then fails.
+        data = tar_bytes([("claude-agent-acp", "file", AGENT_BINARY, 0o755)])
+        plan = binary_plan(self.serve(data), data)
+        final = os.path.join(self.root, "agents", "claude-acp", "0.118.0")
+        rename = os.rename
+
+        def racing(src, dst):
+            if dst == final and not os.path.lexists(final):
+                shutil.copytree(src, final)  # the other install finishes first
+            return rename(src, dst)
+
+        with mock.patch.object(agents.os, "rename", racing):
+            manifest = self.install(plan)
+        self.assertEqual(manifest["dir"], final)
+        self.assertEqual(agents.installed(self.root), {"claude-acp": manifest})
+        self.assertEqual(os.listdir(os.path.join(self.root, "agents")), ["claude-acp"], "no staging folder remains")
+
     def test_cancel_during_the_download_leaves_nothing(self):
         data = tar_bytes([("claude-agent-acp", "file", os.urandom(512 * 1024), 0o755)])
         plan = binary_plan(self.serve(data), data)
@@ -851,7 +938,7 @@ class InstallDialogLogicTests(unittest.TestCase):
         self.assertEqual(rows, [
             ("Agent", "Google Antigravity 1.5.29"),
             ("From", plan["url"]),
-            ("Size", "112.0 MB"),
+            ("Size", "117.4 MB"),
             ("SHA-256", plan["sha256"] + " (checked before anything is unpacked)"),
             ("Installs to", "/home/u/.local/share/FreeCAD/MaxFCAgent/agents/antigravity-acp/1.5.29"),
         ])
@@ -888,8 +975,9 @@ class InstallDialogLogicTests(unittest.TestCase):
         self.assertEqual(self.dialog.SIGN_IN_NOTE, "The agent may ask you to sign in on first use.")
 
     def test_sizes(self):
-        self.assertEqual([self.dialog.size_text(n) for n in (None, 512, 2048, 208881638)],
-                         ["unknown", "512 bytes", "2.0 KB", "199.2 MB"])
+        # Review R3-004 advisory: KB and MB are 1000 and 1000000 bytes.
+        self.assertEqual([self.dialog.size_text(n) for n in (None, 512, 999, 1000, 2048, 208881638)],
+                         ["unknown", "512 bytes", "999 bytes", "1.0 KB", "2.0 KB", "208.9 MB"])
 
     def wait(self, job):
         events, deadline = [], time.monotonic() + 5
