@@ -386,6 +386,12 @@ def dimension(params):
     dim.MeasureType = "Projected"
     dim.References2D = [(part_view, sub2d) for sub2d in view_refs]
     owner.addView(dim)
+    if "x" in params or "y" in params:
+        default_x, default_y = 0, 0
+    else:
+        default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
+    dim.X = params.get("x", default_x)
+    dim.Y = params.get("y", default_y)
     dim.recompute()
     value = dim.getRawValue()
     if kind in _ZERO_HINTS and abs(value) < _TOLERANCE:
@@ -397,7 +403,41 @@ def dimension(params):
         "type": kind,
         "value": fmt.num(value),
         "view_refs": view_refs,
+        "x": fmt.num(dim.X.Value),
+        "y": fmt.num(dim.Y.Value),
     }
+
+
+_DIM_GAP = 8.0  # mm on the page between the drawing and a dimension's text
+
+
+def _text_position(kind, projection, view_refs, scale):
+    """Where a dimension's text goes, outside the drawing, so dimensions do not all sit on the view centre.
+
+    Dimension X/Y are mm on the page from the view centre, +Y up: the view's unscaled 2D coordinates times the
+    scale (QGIViewDimension draws them with no further scaling).
+    """
+    shapes = [
+        projection.edges[int(s[4:])] if s.startswith("Edge") else Part.Vertex(projection.vertices[int(s[6:])].Point)
+        for s in view_refs
+    ]
+    drawing = Part.Compound(projection.edges).BoundBox
+    gap = _DIM_GAP / scale
+    if kind in ("radius", "diameter"):
+        circle = shapes[0].Curve
+        reach = (circle.Radius + gap) * math.sqrt(0.5)
+        return (circle.Center.x + reach) * scale, (circle.Center.y + reach) * scale
+    measured = Part.Compound(shapes).BoundBox
+    x, y = measured.Center.x, measured.Center.y
+    if kind == "distance_x":
+        y = drawing.YMin - gap if y <= drawing.Center.y else drawing.YMax + gap
+    elif kind == "distance_y":
+        x = drawing.XMin - gap if x <= drawing.Center.x else drawing.XMax + gap
+    else:  # distance or angle: beside the measured geometry, away from the drawing's centre
+        away = App.Vector(x - drawing.Center.x, y - drawing.Center.y, 0)
+        away = away.normalize() if away.Length > _TOLERANCE else App.Vector(0, 1, 0)
+        x, y = x + away.x * gap, y + away.y * gap
+    return x * scale, y * scale
 
 
 SECTION_DIRECTIONS = ("right", "left", "up", "down")
@@ -602,7 +642,8 @@ def register(registry):
         "of the model (names from shape.topology); the tool maps them to the view's visible 2D geometry. "
         "distance_x/distance_y/distance: one edge, or two refs (vertices, straight edges or circles; a circle "
         "paired with another ref is measured at its centre). radius/diameter: one circular edge. angle: two "
-        "straight edges. value is the true size in mm (degrees for angle), whatever the view scale.",
+        "straight edges. value is the true size in mm (degrees for angle), whatever the view scale. The text goes "
+        "outside the drawing unless x, y place it.",
         {
             "type": "object",
             "additionalProperties": False,
@@ -616,6 +657,8 @@ def register(registry):
                     "items": _REF_SCHEMA,
                     "description": "3D edges/vertices to dimension, e.g. [{\"object\": \"Body\", \"sub\": \"Edge7\"}].",
                 },
+                "x": {"type": "number", "description": "Text position, mm on the page right of the view centre."},
+                "y": {"type": "number", "description": "Text position, mm on the page above the view centre."},
             },
         },
         dimension,

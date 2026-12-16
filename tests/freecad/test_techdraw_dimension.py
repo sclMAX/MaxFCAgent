@@ -124,3 +124,24 @@ class TechDrawDimensionTest(DocTestCase):
         err = self.call_error("techdraw.dimension", {"view": self.page, "type": "distance", "refs": [self.hole_edge(8)]})
         self.assertEqual((err.code, err.details["path"]), ("bad_reference", "params.view"))
         self.assertIn(self.front, err.details["options"])
+
+    def test_text_goes_outside_the_drawing(self):
+        # Front view at scale 2: the plate spans x -50..50 and y -4..4 around the view centre (unscaled); the text
+        # sits 8 mm on the page beyond it, in page mm from the view centre.
+        bottom, _ = self.dimension(self.front, "distance_x", [self.edge([0, 0, 0], [100, 0, 0])])
+        self.assertEqual((bottom["x"], bottom["y"]), (0, -16))
+        left, _ = self.dimension(self.front, "distance_y", [self.edge([0, 0, 0], [0, 0, 8])])
+        self.assertEqual((left["x"], left["y"]), (-108, 0))
+        scale = self.doc.getObject(self.top).getScale()
+        hole, dim = self.dimension(self.top, "diameter", [self.hole_edge(8)])
+        reach = (4 + 8 / scale) * 0.5 ** 0.5  # the hole centre is at (-30, -10) from the top view's centre
+        self.assertAlmostEqual(dim.X.Value, (-30 + reach) * scale, places=6)
+        self.assertAlmostEqual(dim.Y.Value, (-10 + reach) * scale, places=6)
+
+    def test_x_and_y_place_the_text(self):
+        result = self.call(
+            "techdraw.dimension",
+            {"view": self.front, "type": "distance_x", "refs": [self.edge([0, 0, 0], [100, 0, 0])], "x": 12, "y": -30},
+        )
+        dim = self.doc.getObject(result["name"])
+        self.assertEqual((dim.X.Value, dim.Y.Value, result["x"], result["y"]), (12, -30, 12, -30))
