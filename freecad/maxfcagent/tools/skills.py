@@ -64,7 +64,8 @@ def register(registry, adapters):
         "skill_reference",
         "Modelling guides (skills) for agents, with worked examples: without name, list every skill with a "
         "one-line summary (core skills such as partdesign, and workbench skills under the workbench name); with "
-        "name, return its markdown. Read the partdesign skill before modelling parts.",
+        "name, return its markdown. Read the partdesign skill before modelling parts and the techdraw skill before "
+        "drawing them.",
         {
             "type": "object",
             "additionalProperties": False,
