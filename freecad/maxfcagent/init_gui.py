@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""FreeCAD GUI entry point: the chat, bridge and Add note commands on a global toolbar and in a minimal workbench's
-menu.
+"""FreeCAD GUI entry point: the chat command on a global toolbar, and every MaxFCAgent command (chat, bridge, Add
+note) in a minimal workbench's menu.
 
 Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
@@ -12,27 +12,46 @@ from freecad.maxfcagent import commands
 
 GLOBAL_TOOLBARS = "User parameter:BaseApp/Workbench/Global/Toolbar"
 TOOLBAR = "MaxFCAgent"
-CHAT_COMMAND = "MaxFCAgent_OpenChat"
+# Set once the toolbar has been created or migrated; from then on the toolbar is the user's.
+PREFERENCES = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
+TOOLBAR_SET_UP = "ToolbarSetUp"
+CHAT_COMMAND, START_BRIDGE, STOP_BRIDGE, NOTE_COMMAND = commands.COMMANDS
+TOOLBAR_COMMANDS = [CHAT_COMMAND]
+# The toolbar's command sets in earlier releases: the bridge only, then the chat, then Add note.
+OLD_DEFAULTS = [
+    {START_BRIDGE, STOP_BRIDGE},
+    {START_BRIDGE, STOP_BRIDGE, CHAT_COMMAND},
+    {CHAT_COMMAND, START_BRIDGE, STOP_BRIDGE, NOTE_COMMAND},
+]
 
 commands.register()
 
 
 def _ensure_global_toolbar():
-    """A toolbar shown in every workbench, created once (the user may customize it afterwards).
+    """A toolbar shown in every workbench, created once with the chat command (the user may customize it afterwards).
 
-    A toolbar made before the chat or the Add note command existed gains the missing one at its end; nothing else in
-    it changes."""
+    On the first start of this release, a toolbar that still holds exactly an earlier release's default commands is
+    reduced to the chat command, keeping its name and visibility; any other toolbar is left alone. This runs once:
+    afterwards the toolbar is the user's, so nothing is re-added, reduced or recreated on a later start."""
+    preferences = App.ParamGet(PREFERENCES)
+    if preferences.GetBool(TOOLBAR_SET_UP, False):
+        return
+    preferences.SetBool(TOOLBAR_SET_UP, True)
     toolbars = App.ParamGet(GLOBAL_TOOLBARS)
     if TOOLBAR in toolbars.GetGroups():
         group = toolbars.GetGroup(TOOLBAR)
-        for name in (CHAT_COMMAND, commands.NOTE_COMMAND):
-            if name not in group.GetStrings():
-                group.SetString(name, "FreeCAD")
+        entries = set(group.GetStrings()) - {"Name"}
+        if entries in OLD_DEFAULTS:
+            for name in entries - set(TOOLBAR_COMMANDS):
+                group.RemString(name)
+            for name in TOOLBAR_COMMANDS:
+                if name not in entries:
+                    group.SetString(name, "FreeCAD")
         return
     group = toolbars.GetGroup(TOOLBAR)
     group.SetString("Name", TOOLBAR)
     group.SetBool("Active", True)
-    for name in commands.COMMANDS:
+    for name in TOOLBAR_COMMANDS:
         group.SetString(name, "FreeCAD")
 
 

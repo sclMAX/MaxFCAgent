@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """GUI commands: open the agent chat, start and stop the agent bridge, add a note to the selection."""
 
+import os
+
 import FreeCAD as App
 import FreeCADGui as Gui
 
@@ -8,11 +10,18 @@ from . import annotations, gui_bridge  # annotations: imported at GUI start-up, 
 
 NOTE_COMMAND = "MaxFCAgent_AddNote"
 COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", NOTE_COMMAND]
+ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
+
+
+def icon(name):
+    """The absolute path of icons/<name>.svg, for a command's Pixmap."""
+    return os.path.join(ICON_DIR, name + ".svg")
 
 
 class OpenChat:
     def GetResources(self):
         return {
+            "Pixmap": icon("chat"),
             "MenuText": "Agent chat",
             "ToolTip": "Open the chat dock: talk to an ACP agent (Claude by default) that drives this FreeCAD. "
             "Starts the agent bridge if it is not running.",
@@ -30,6 +39,7 @@ class OpenChat:
 class StartBridge:
     def GetResources(self):
         return {
+            "Pixmap": icon("start_bridge"),
             "MenuText": "Start agent bridge",
             "ToolTip": "Let an MCP agent (python3 mcp/maxfcagent_mcp.py) drive this FreeCAD over 127.0.0.1. "
             "The bridge file path is printed in the report view.",
@@ -44,7 +54,11 @@ class StartBridge:
 
 class StopBridge:
     def GetResources(self):
-        return {"MenuText": "Stop agent bridge", "ToolTip": "Stop the agent bridge and remove its bridge file."}
+        return {
+            "Pixmap": icon("stop_bridge"),
+            "MenuText": "Stop agent bridge",
+            "ToolTip": "Stop the agent bridge and remove its bridge file.",
+        }
 
     def IsActive(self):
         return gui_bridge.is_running()
@@ -87,6 +101,7 @@ def add_note(doc, selection, text):
 class AddNote:
     def GetResources(self):
         return {
+            "Pixmap": icon("add_note"),
             "MenuText": "Add note",
             "ToolTip": "Add a note to the selected object or face, saved in the document. The agent reads notes "
             "with annotation.list.",
