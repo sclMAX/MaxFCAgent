@@ -187,3 +187,9 @@ L13: Follow-up `bf14f5e` fixes the T4 review advisories.
 - T3b `eb6fa8e`;
 - T3 `7eb001d`, `a9c3553` and `002899f`;
 - T4 `ca79b2b`, `f093398`, `dca0346` and `bf14f5e`.
+
+L14: T5 GUI test. The parent asked the user to check three things in the installed FreeCAD 26.3:
+- (1) the chat with Claude, Codex and Antigravity, now over HTTP MCP;
+- (2) "Gemini — install…" opening the dialog (what, from where, size, destination; the Node.js hint or Install) and the dialog's theme;
+- (3) Cancel leaving nothing installed.
+The user answered "Todo ok". The parent's attempt at a branch-wide native review (`806d10e..56de043`, 3.9k lines) stopped with `lens_context_budget_exceeded`; no authority was created. The high-risk slices are already reviewed (L7 T3, L12 T4). Delivery will be as chained PRs matching those slices. Docs are next.
