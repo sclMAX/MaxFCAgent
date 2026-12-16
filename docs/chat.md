@@ -12,7 +12,7 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 ## Open the chat
 
 - Switch to the **MaxFCAgent** workbench and choose **MaxFCAgent > Agent chat**.
-- The MaxFCAgent toolbar, shown in every workbench, has an **Agent chat** button; a toolbar from an earlier version gains it at the next start.
+- The MaxFCAgent toolbar, shown in every workbench, has the **Agent chat** button and nothing else; the bridge and Add note commands are in the workbench menu. A toolbar from an earlier version that still holds the old default buttons is reduced to Agent chat at the next start; a toolbar you customized is left as it is, and a button you remove stays removed.
 
 Opening the chat starts the agent bridge if it is not running, then starts the agent and a session. The session's working directory is the folder of the active document if it was saved, else your home directory. The agent uses its own file and terminal tools there.
 

@@ -15,7 +15,7 @@ To use MaxFCAgent from an agent you run outside FreeCAD (Claude Code, Codex, ...
 With the FreeCAD GUI:
 
 1. Install the addon (or run `python3 tools/freecad-dev.py`, which starts FreeCAD 26.3 from `.freecad-test/26.3/` in an isolated profile with this checkout linked as an addon).
-2. Click **Start agent bridge** on the MaxFCAgent toolbar. The bridge never starts on its own; the report view prints the bridge file path. **Stop agent bridge** stops it.
+2. Choose **MaxFCAgent > Start agent bridge** in the **MaxFCAgent** workbench. The bridge never starts on its own; the report view prints the bridge file path. **Stop agent bridge** stops it.
 3. Register the MCP server in Claude Code:
 
    ```sh

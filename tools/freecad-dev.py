@@ -12,7 +12,7 @@ directories with the same name, or one directory under two names (an alias and i
 already linked under another name, MaxFCAgent included), is refused, and nothing is linked or launched.
 FreeCAD runs under the shared lock (S10): flock -w 1800 <lock> nice -n 10 <AppRun ...>, with the lock path of
 tools/freecadcmd-locked.
-Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent toolbar (MaxFCAgent_StartBridge).
+Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent workbench menu (MaxFCAgent_StartBridge).
 """
 
 import argparse

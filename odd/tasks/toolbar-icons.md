@@ -28,3 +28,10 @@ S3. **Icons, as the user chose them:** "Sí, iconos con tooltip (Recomendado)".
 L1: The user asked "seria mejor usar iconos? necesitamos todos esos comandos o solo el del chat?".
 - The parent explained that the bridge is only for agents outside FreeCAD. Since PR #11 the chat uses its own MCP server over HTTP.
 - The parent asked two questions. The user chose "Solo Agent chat" and "Sí, iconos con tooltip (Recomendado)".
+
+L2: T1 was done by a worker, test-first.
+- **RED:** 10 failures and 4 errors. **GREEN.**
+- **Toolbar:** a new profile gets only the chat. These old default sets are reduced to the chat once: the four-command set, {StartBridge, StopBridge}, and {StartBridge, StopBridge, OpenChat}. Customized toolbars are left alone, and nothing is re-added.
+- **Icons:** four SVGs in `freecad/maxfcagent/icons/`. The parent looked at them rendered on light and dark backgrounds and found them legible.
+- **Docs:** README, `docs/chat.md` and `docs/notes.md` updated. The parent also fixed `docs/notes.md` and the `tools/freecad-dev.py` docstring, which still pointed at the toolbar.
+- **Suites:** host 634 OK, FreeCAD 311 OK.
