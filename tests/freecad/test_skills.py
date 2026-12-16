@@ -55,6 +55,8 @@ class SkillExamplesTest(unittest.TestCase):
         paths = glob.glob(os.path.join(SKILLS_DIR, "*.md"))
         self.assertIn(os.path.join(SKILLS_DIR, "partdesign.md"), paths)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "partdesign.md"))), 2)
+        self.assertIn(os.path.join(SKILLS_DIR, "techdraw.md"), paths)
+        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "techdraw.md"))), 1)
 
     def test_every_example_runs_and_gives_a_valid_model(self):
         reg = build_registry()
