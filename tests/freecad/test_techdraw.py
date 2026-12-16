@@ -78,6 +78,17 @@ class TechDrawViewTest(DocTestCase):
         result = self.call("techdraw.view", {"page": self.page, "objects": [self.body], "direction": [0, 0, 1]})
         self.assertVectorAlmostEqual(list(self.doc.getObject(result["name"]).Direction), [0, 0, 1])
 
+    def test_side_views_keep_z_up(self):
+        # XDirection is the view's horizontal axis; it must not stay (1, 0, 0) along a left or right Direction.
+        for direction, x_axis in (("right", [0, 1, 0]), ("left", [0, -1, 0]), ("front", [1, 0, 0]), ("top", [1, 0, 0])):
+            with self.subTest(direction=direction):
+                result = self.call("techdraw.view", {"page": self.page, "objects": [self.body], "direction": direction})
+                self.assertVectorAlmostEqual(list(self.doc.getObject(result["name"]).XDirection), x_axis)
+
+    def test_projection_group_from_the_right_keeps_z_up(self):
+        group = self.call("techdraw.projection_group", {"page": self.page, "objects": [self.body], "direction": "right"})
+        self.assertVectorAlmostEqual(list(self.doc.getObject(group["name"]).Anchor.XDirection), [0, 1, 0])
+
     def test_unknown_direction_lists_the_directions(self):
         err = self.call_error("techdraw.view", {"page": self.page, "objects": [self.body], "direction": "up"})
         self.assertEqual((err.code, err.details["path"]), ("invalid_params", "params.direction"))

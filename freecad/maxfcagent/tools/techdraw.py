@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""techdraw.page, techdraw.view, techdraw.projection_group and techdraw.dimension: drawings of the model on template pages."""
+"""techdraw.page, view, projection_group, dimension, section, text and balloon: drawings of the model on template pages."""
 
 import glob
 import math
@@ -145,6 +145,12 @@ def _placed(view, owner):
     }
 
 
+def _x_direction(direction):
+    """The view's horizontal axis that keeps global Z up (Z x direction); along Z, the global X."""
+    x_axis = App.Vector(0, 0, 1).cross(direction)
+    return App.Vector(1, 0, 0) if x_axis.Length < 1e-9 else x_axis.normalize()
+
+
 def view(params):
     doc = refs.find_document(params.get("document"))
     owner = find_page(doc, params["page"])
@@ -154,6 +160,7 @@ def view(params):
     owner.addView(new_view)
     new_view.Source = sources
     new_view.Direction = direction
+    new_view.XDirection = _x_direction(direction)
     _place(new_view, owner, params)
     return dict(_placed(new_view, owner), direction=fmt.vec(direction))
 
@@ -180,6 +187,7 @@ def projection_group(params):
     ordered = ["Front"] + [p for p in projections if p != "Front"]
     items = [(name, group.addProjection(name)) for name in ordered]
     group.Anchor.Direction = direction
+    group.Anchor.XDirection = _x_direction(direction)
     _place(group, owner, params)
     result = _placed(group, owner)
     result["projection_type"] = group.ProjectionType
@@ -230,12 +238,7 @@ def _dimension_refs(doc, kind, given):
     resolved = []
     for index, ref in enumerate(given):
         path = "params.refs[%d]" % index
-        obj = refs.find_object(doc, ref["object"], path + ".object")
-        shape = _global_shape(obj)
-        if shape is None:
-            raise ToolError(BAD_REFERENCE, "%s: %s has no shape" % (path, obj.Name), {"path": path + ".object"})
-        sub = refs.subelement(obj, ref["sub"], path + ".sub", ("Edge", "Vertex"))
-        element = shape.getElement(sub)
+        obj, sub, element = _element(doc, ref, path)
         element_kind = _kind(element)
         if element_kind not in allowed:
             raise ToolError(
@@ -320,6 +323,26 @@ class _Projection:
         shape = _global_shape(obj)
         return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if self.edge(e) is not None]
 
+    def not_visible(self, path, obj, sub):
+        """The bad_reference error for ``obj.sub``, naming the view and the visible edges of ``obj``."""
+        options = self.visible_edges(obj)
+        return ToolError(
+            BAD_REFERENCE,
+            "%s: %s.%s is not visible in view %s (hidden, or seen end-on); visible edges of %s: %s"
+            % (path, obj.Name, sub, self.view.Name, obj.Name, ", ".join(options) or "none"),
+            {"path": path, "options": options},
+        )
+
+
+def _element(doc, ref, path):
+    """(object, sub, 3D edge or vertex in global coordinates) for a {object, sub} reference."""
+    obj = refs.find_object(doc, ref["object"], path + ".object")
+    shape = _global_shape(obj)
+    if shape is None:
+        raise ToolError(BAD_REFERENCE, "%s: %s has no shape" % (path, obj.Name), {"path": path + ".object"})
+    sub = refs.subelement(obj, ref["sub"], path + ".sub", ("Edge", "Vertex"))
+    return obj, sub, shape.getElement(sub)
+
 
 def dimension(params):
     doc = refs.find_document(params.get("document"))
@@ -337,14 +360,7 @@ def dimension(params):
         else:
             sub2d = projection.edge(element)
         if sub2d is None:
-            path = "params.refs[%d]" % index
-            options = projection.visible_edges(obj)
-            raise ToolError(
-                BAD_REFERENCE,
-                "%s: %s.%s is not visible in view %s (hidden, or seen end-on); visible edges of %s: %s"
-                % (path, obj.Name, sub, part_view.Name, obj.Name, ", ".join(options) or "none"),
-                {"path": path, "options": options},
-            )
+            raise projection.not_visible("params.refs[%d]" % index, obj, sub)
         view_refs.append(sub2d)
     owner = part_view.findParentPage()
     dim = doc.addObject("TechDraw::DrawViewDimension", "Dimension")
@@ -364,6 +380,117 @@ def dimension(params):
         "value": fmt.num(value),
         "view_refs": view_refs,
     }
+
+
+SECTION_DIRECTIONS = ("right", "left", "up", "down")
+
+
+def section(params):
+    doc = refs.find_document(params.get("document"))
+    base = refs.find_object(doc, params["view"], "params.view", PART_VIEW, "part view")
+    origin = params.get("origin")
+    if origin is not None and len(origin) != 3:
+        raise ToolError(INVALID_PARAMS, "params.origin: give [x, y, z], got %r" % (origin,), {"path": "params.origin"})
+    base.recompute()
+    origin = App.Vector(*origin) if origin is not None else base.getGeometricCenter()
+    # The section's axes as TechDraw's DrawViewSection::getCSFromBase for a named SectionDirection, which the
+    # section command applies with setCSFromBase (not exposed to Python): "right" looks towards the base view's
+    # right, so the section's Direction (towards the viewer) is the base's left; up = Direction x XDirection.
+    toward = App.Vector(base.Direction).normalize()
+    right = App.Vector(base.XDirection).normalize()
+    up = toward.cross(right)
+    name = params["direction"].capitalize()
+    normal, x_direction = {
+        "Right": (-right, toward), "Left": (right, -toward), "Up": (-up, right), "Down": (up, right)
+    }[name]
+    owner = base.findParentPage()
+    cut = doc.addObject("TechDraw::DrawViewSection", "Section")
+    owner.addView(cut)
+    cut.BaseView = base
+    cut.Source = base.Source
+    cut.SectionOrigin = origin
+    cut.SectionDirection = name
+    cut.Direction = normal
+    cut.SectionNormal = normal
+    cut.XDirection = x_direction
+    cut.SectionSymbol = params.get("symbol", "A")
+    if "scale" not in params:  # as the section command: the base view's scale
+        cut.ScaleType = base.ScaleType
+        cut.Scale = base.Scale
+    _place(cut, owner, params)
+    result = _placed(cut, owner)
+    result.update(base=base.Name, symbol=cut.SectionSymbol, normal=fmt.vec(normal), origin=fmt.vec(origin))
+    return result
+
+
+def text(params):
+    doc = refs.find_document(params.get("document"))
+    owner = find_page(doc, params["page"])
+    note = doc.addObject("TechDraw::DrawViewAnnotation", "Text")
+    owner.addView(note)
+    note.Text = params["text"].split("\n")
+    if "size" in params:
+        note.TextSize = params["size"]
+    _place(note, owner, params)
+    result = _placed(note, owner)
+    del result["scale"]
+    result["lines"] = list(note.Text)
+    return result
+
+
+_BALLOON_OFFSET = 20.0  # mm on the page between the anchor and the default bubble, as the balloon command
+
+
+def balloon(params):
+    doc = refs.find_document(params.get("document"))
+    part_view = refs.find_object(doc, params["view"], "params.view", PART_VIEW, "part view")
+    obj, sub, element = _element(doc, params["anchor"], "params.anchor")
+    projection = _Projection(part_view)
+    if _kind(element) == "vertex":
+        point, visible = element.Point, projection.vertex(element.Point)
+    else:  # a line at its midpoint, a circle at a point on it
+        point = element.valueAt((element.FirstParameter + element.LastParameter) / 2)
+        visible = projection.edge(element)
+    if visible is None:
+        raise projection.not_visible("params.anchor", obj, sub)
+    # OriginX/OriginY and X/Y are view coordinates: mm from the view centre, unscaled, +Y up (QGSPage::createBalloon
+    # maps the click to the view, divides by its scale and inverts Y), the same as _Projection.point.
+    origin = projection.point(point)
+    offset = _BALLOON_OFFSET / part_view.getScale()
+    owner = part_view.findParentPage()
+    bubble = doc.addObject("TechDraw::DrawViewBalloon", "Balloon")
+    bubble.SourceView = part_view
+    bubble.OriginX = origin.x
+    bubble.OriginY = origin.y
+    bubble.X = params.get("x", origin.x + offset)
+    bubble.Y = params.get("y", origin.y + offset)
+    if "text" in params:
+        bubble.Text = params["text"]
+    else:  # the page's next balloon number, as DrawPage::getNextBalloonIndex
+        bubble.Text = str(owner.NextBalloonIndex)
+        owner.NextBalloonIndex = owner.NextBalloonIndex + 1
+    owner.addView(bubble)
+    return {
+        "name": bubble.Name,
+        "label": bubble.Label,
+        "page": owner.Name,
+        "view": part_view.Name,
+        "text": bubble.Text,
+        "origin": [fmt.num(origin.x), fmt.num(origin.y)],
+        "x": fmt.num(bubble.X.Value),
+        "y": fmt.num(bubble.Y.Value),
+    }
+
+
+_REF_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["object", "sub"],
+    "properties": {
+        "object": {"type": "string", "description": "Object with a shape, e.g. a Body."},
+        "sub": {"type": "string", "description": "3D element: EdgeN or VertexN."},
+    },
+}
 
 
 def _placement_schema():
@@ -468,19 +595,78 @@ def register(registry):
                 "type": {"type": "string", "enum": list(_DIMENSION_TYPES)},
                 "refs": {
                     "type": "array",
-                    "items": {
-                        "type": "object",
-                        "additionalProperties": False,
-                        "required": ["object", "sub"],
-                        "properties": {
-                            "object": {"type": "string", "description": "Object with a shape, e.g. a Body."},
-                            "sub": {"type": "string", "description": "3D element: EdgeN or VertexN."},
-                        },
-                    },
+                    "items": _REF_SCHEMA,
                     "description": "3D edges/vertices to dimension, e.g. [{\"object\": \"Body\", \"sub\": \"Edge7\"}].",
                 },
             },
         },
         dimension,
+        mutating=True,
+    )
+    section_properties = {
+        "document": DOCUMENT_PARAM,
+        "view": {"type": "string", "description": "Part view to cut, name or label (a section can be cut again)."},
+        "direction": {
+            "type": "string",
+            "enum": list(SECTION_DIRECTIONS),
+            "description": "Which way the cut looks, relative to the base view: right looks towards the view's right "
+            "(the cut plane is vertical in the view), up towards its top (horizontal plane).",
+        },
+        "origin": {
+            "type": "array",
+            "items": {"type": "number"},
+            "description": "3D point [x, y, z] the cut plane passes through; default the centre of the view's objects.",
+        },
+        "symbol": {"type": "string", "description": "Section letter on the cut line and the view, default A."},
+    }
+    section_properties.update(_placement_schema())
+    section_properties["scale"] = dict(section_properties["scale"], description="Drawing scale, > 0; default the base view's.")
+    registry.register(
+        "techdraw.section",
+        "Cut a TechDraw part view with a plane and draw the section as a new view (A-A) on the same page. The plane "
+        "passes through origin, square to direction; normal is the section view's direction (towards the viewer).",
+        {"type": "object", "additionalProperties": False, "required": ["view", "direction"], "properties": section_properties},
+        section,
+        mutating=True,
+    )
+    registry.register(
+        "techdraw.text",
+        "Put free text (a note) on a TechDraw page; each line of text is a line of the note.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["page", "text"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "page": {"type": "string", "description": "Page name or label."},
+                "text": {"type": "string", "description": "The text; newlines separate lines."},
+                "x": _placement_schema()["x"],
+                "y": _placement_schema()["y"],
+                "size": {"type": "number", "minimum": 0, "description": "Font size in mm; default the preference."},
+            },
+        },
+        text,
+        mutating=True,
+    )
+    registry.register(
+        "techdraw.balloon",
+        "Add an item balloon to a TechDraw part view, its arrow on a 3D edge or vertex of the model (names from "
+        "shape.topology) mapped to the view: a straight edge at its midpoint, a circle at a point on it. text "
+        "defaults to the page's next balloon number (1, 2, ...). x, y and the result's origin are view "
+        "coordinates: mm from the view centre, true size (not scaled), +y up.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["view", "anchor"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "view": {"type": "string", "description": "Part view name or label."},
+                "anchor": dict(_REF_SCHEMA, description="3D edge/vertex the arrow points at, e.g. {\"object\": \"Body\", \"sub\": \"Edge7\"}."),
+                "text": {"type": "string", "description": "Balloon text; default the next number."},
+                "x": {"type": "number", "description": "Bubble centre, view x; default 20 mm on the page right of the anchor."},
+                "y": {"type": "number", "description": "Bubble centre, view y; default 20 mm on the page above the anchor."},
+            },
+        },
+        balloon,
         mutating=True,
     )
