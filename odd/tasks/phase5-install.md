@@ -169,3 +169,21 @@ L12: Escalated native review of `7a0be35..dca0346`, items 2 and 5, lineage `revi
 - **GREEN:** test_agents 65 OK; host suite OK; FreeCAD suite 240 OK.
 - **Validation:** a targeted validator confirmed the fix and the review approved; authority burned.
 - **Non-blocking advisories:** R3-001 and R4-002 (the staging sweep removes live installs), R3-002 and R4-001 (a truncated download is reported as a sha256 mismatch), R3-003 (install dialogs are never released). A follow-up writer is fixing them.
+
+L13: Follow-up `bf14f5e` fixes the T4 review advisories.
+- **R3-001 / R4-002:** a `.partial-*` folder is removed only when the newest mtime of the folder and its direct entries is older than `STALE_PARTIAL_SECONDS` (24 h).
+- **R3-002 / R4-001:** a stream shorter than the announced Content-Length raises "download was incomplete (… of … bytes) … Try again."
+- **R3-003:** install dialogs get `WA_DeleteOnClose`, and the dock drops its reference on `finished`.
+- **RED to GREEN:**
+  - live staging folders were deleted, then kept;
+  - a truncated download gave a sha256 mismatch message, then the incomplete message;
+  - setAttribute was called 0 times, then once.
+- **Results:** host suite 624 OK; FreeCAD suite 240 OK. Assessed medium; review not due.
+- **T4 is done.**
+- **Remaining:** T5 (docs, plus a GUI test with the user: install from the panel and the chat over HTTP), then the user's delivery decision.
+
+**Branch state:** feat/phase5-install, local, not pushed, about 3.9k authored lines. The work units:
+- T1 and T2 notes;
+- T3b `eb6fa8e`;
+- T3 `7eb001d`, `a9c3553` and `002899f`;
+- T4 `ca79b2b`, `f093398`, `dca0346` and `bf14f5e`.
