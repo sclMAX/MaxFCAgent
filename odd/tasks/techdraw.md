@@ -173,3 +173,15 @@ L16: T7 was done by a worker. Spike in `/tmp/td7`.
 - **RED:** 4 failures, the false not-visible error among them.
 - **GREEN:** the focused file passes, 25 OK. Suites: host 631 OK, FreeCAD 301 OK.
 - **Parent GUI re-run:** the stale macro still gives 20, 24 and 36, and the A3 drawing gives 100, 8, Ø8 and 20.
+
+L17: Real use from the FreeCAD chat (the Antigravity agent, part Body001 at x 40..120 with a 2 mm fillet). `techdraw.dimension` failed in every view but Front with "visible edges of Body001: none", so the drawing got only 2 of its dimensions.
+- **Root cause, found by a worker:**
+  - TechDraw centres a view on the exact, mesh-free optimal bounding box of its sources, in the view's axes.
+  - `getGeometricCenter()` measures the live shape, which in the GUI carries its display mesh. On curved faces it is off by about 0.006 mm, beyond the 1e-4 mm tolerance.
+- **Fix:** `_Projection` computes TechDraw's centre itself.
+- **Error messages:**
+  - A view with no edges now says it has no drawn geometry yet.
+  - When nothing maps, the error says how many edges the view draws.
+- **RED:** 3 failures on a tessellated plate with a fillet. **GREEN:** 28 OK.
+- **Suites:** host 631 OK, FreeCAD 304 OK.
+- **GUI macros:** stale gives 20, 24 and 36. gui_check gives 100, 8, Ø8 and 20. The fillet macro gives Front 80, Top 80 and Ø10, Left 50, and iso 65.32.
