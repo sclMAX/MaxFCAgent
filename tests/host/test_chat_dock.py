@@ -1413,6 +1413,9 @@ class ParamGroup:
     def SetBool(self, name, value):
         self.bools[name] = value
 
+    def GetBool(self, name, default=False):
+        return self.bools.get(name, default)
+
 
 class GlobalToolbarTest(unittest.TestCase):
     """init_gui's MaxFCAgent toolbar in the user's global toolbars, with stubbed FreeCAD and FreeCADGui."""
@@ -1489,7 +1492,11 @@ class GlobalToolbarTest(unittest.TestCase):
                 self.assertEqual(list(group.strings.items()), list(strings.items()))
                 self.assertEqual(group.bools, {"Active": False})
 
-    def test_a_second_start_changes_nothing(self):
+    def restart(self):
+        sys.modules.pop("freecad.maxfcagent.init_gui")
+        return self.load()
+
+    def test_a_removed_chat_button_is_not_re_added(self):
         for old in ((), ("MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge",
                          "MaxFCAgent_AddNote")):
             with self.subTest(old=old):
@@ -1497,12 +1504,30 @@ class GlobalToolbarTest(unittest.TestCase):
                 if old:
                     self.old_toolbar(*old)
                 group = self.load()
-                first = (list(group.strings.items()), dict(group.bools), self.toolbars().GetGroups())
                 group.RemString("MaxFCAgent_OpenChat")  # the user removes the chat button
-                sys.modules.pop("freecad.maxfcagent.init_gui")
-                group = self.load()
-                self.assertEqual((list(group.strings.items()), dict(group.bools), self.toolbars().GetGroups()),
-                                 (first[0][:1], first[1], first[2]))
+                group = self.restart()
+                self.assertEqual(list(group.strings.items()), [("Name", "MaxFCAgent")])
+                self.assertEqual(self.toolbars().GetGroups(), ["MaxFCAgent"])
+
+    def test_the_migration_runs_once(self):
+        # After the first start, a toolbar the user rebuilds into an earlier default set is theirs to keep.
+        for rebuilt in (("MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"),
+                        ("MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge")):
+            with self.subTest(rebuilt=rebuilt):
+                self.setUp()
+                self.load()
+                group = self.old_toolbar(*rebuilt, active=True)
+                group = self.restart()
+                self.assertEqual(list(group.strings.items()),
+                                 [("Name", "MaxFCAgent")] + [(name, "FreeCAD") for name in rebuilt])
+
+    def test_a_deleted_toolbar_is_not_recreated(self):
+        self.load()
+        del self.toolbars().groups["MaxFCAgent"]  # the user deletes the toolbar
+        sys.modules.pop("freecad.maxfcagent.init_gui")
+        importlib.import_module("freecad.maxfcagent.init_gui")
+        self.assertEqual(self.toolbars().GetGroups(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

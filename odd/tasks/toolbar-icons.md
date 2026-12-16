@@ -35,3 +35,11 @@ L2: T1 was done by a worker, test-first.
 - **Icons:** four SVGs in `freecad/maxfcagent/icons/`. The parent looked at them rendered on light and dark backgrounds and found them legible.
 - **Docs:** README, `docs/chat.md` and `docs/notes.md` updated. The parent also fixed `docs/notes.md` and the `tools/freecad-dev.py` docstring, which still pointed at the toolbar.
 - **Suites:** host 634 OK, FreeCAD 311 OK.
+
+L3: The native review of `ad1c7f0..a5c9252` was approved, and its authority burned. Lineage: `review-ada5c73bdaed6610`. Lenses: risk, readability and reliability.
+- **R3-toolbar-migration-not-one-shot** was valid against S2: the migration ran on every start.
+  - The parent added a once-only marker, `ToolbarSetUp` in `BaseApp/Preferences/Mod/MaxFCAgent`.
+  - Tests: a user who rebuilds an old set keeps it, and a deleted toolbar is not recreated. RED: 3 failures, then GREEN.
+- **R2-001:** the second-start test is renamed and asserts a literal list.
+- **R2-002:** the old-default sets are built from `commands.COMMANDS`.
+- **Suites:** host 634 OK.
