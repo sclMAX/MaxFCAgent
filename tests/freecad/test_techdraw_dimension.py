@@ -145,3 +145,27 @@ class TechDrawDimensionTest(DocTestCase):
         )
         dim = self.doc.getObject(result["name"])
         self.assertEqual((dim.X.Value, dim.Y.Value, result["x"], result["y"]), (12, -30, 12, -30))
+
+    def test_projection_drains_hlr_before_and_after_the_recompute(self):
+        # DrawViewPart::execute skips a recompute while an earlier GUI hidden-line result is pending, so the
+        # mapper delivers that one first, recomputes, then waits for the new one (the GUI-only wait is a spy here).
+        from freecad.maxfcagent.tools import techdraw
+
+        calls = []
+        view = self.doc.getObject(self.front)
+
+        class Spy:
+            def recompute(self):
+                calls.append("recompute")
+                return view.recompute()
+
+            def __getattr__(self, name):
+                return getattr(view, name)
+
+        original = techdraw._wait_for_hlr
+        techdraw._wait_for_hlr = lambda: calls.append("wait")
+        try:
+            techdraw._Projection(Spy())
+        finally:
+            techdraw._wait_for_hlr = original
+        self.assertEqual(calls, ["wait", "recompute", "wait"])

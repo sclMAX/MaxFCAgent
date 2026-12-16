@@ -281,6 +281,7 @@ class _Projection:
     """Maps 3D edges and vertices to a part view's visible 2D edges and vertices."""
 
     def __init__(self, part_view):
+        _wait_for_hlr()  # DrawViewPart::execute skips a recompute while an earlier HLR result is pending
         part_view.recompute()
         _wait_for_hlr()
         self.view = part_view

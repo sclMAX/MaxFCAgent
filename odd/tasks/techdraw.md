@@ -110,3 +110,12 @@ L8: The GUI check ran `/tmp/td2/gui_check.FCMacro` through `tools/freecad-dev.py
 L9: Dimension placement is committed as `fbc31e8`, and T5 (skill `techdraw.md` and the `skill_reference` hint) as `7f0e6ae`. Suites: host 631 OK, FreeCAD 289 OK.
 - The verify of `6602027` (items 4 and 6) is running.
 - The escalated native review of `6602027` is pending.
+
+L10: The independent verify of `6602027` checked four items.
+- **Pass:** re-entrancy (only FutureCallOut events are delivered, and the bridge dispatches through QTimer events) and hang (the wait is bounded at 60 s, and the timeout aborts the transaction).
+- **Fail: stale geometry.** `DrawViewPart::execute` skips a recompute while an earlier HLR result is pending. Two recomputes before delivery therefore mapped the older geometry.
+- **Advisory:** other views' pending HLR results now land inside the tool's transaction.
+- **Fix:** drain before and after the recompute.
+  - The spy test went RED, then GREEN.
+  - A GUI macro (`/tmp/td2/stale.FCMacro`) changed the pad length twice before dimensioning, giving 20, 24 and 36 as expected.
+  - Suites: host 631 OK, FreeCAD 290 OK.
