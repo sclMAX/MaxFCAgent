@@ -4,13 +4,13 @@
 
 AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD through one typed tool registry, exposed over MCP.
 
-Status: Phases 0-3 (spike, core with AGENT_API v1, MaxProFrame pilot, chat inside FreeCAD over ACP) are done and merged. Phase 4, annotations, PDFs and markups, is in progress; see `odd/tasks/phase4-context.md`.
+Status: Phases 0-4 (spike, core with AGENT_API v1, MaxProFrame pilot, chat inside FreeCAD over ACP, annotations, PDFs and markups) are done and merged. Phase 5, ecosystem, is in progress: MCP over HTTP from inside FreeCAD and installing the agent from the panel; see `odd/tasks/phase5-install.md`.
 
 - Requires FreeCAD 26.3 or later.
 
 ## Try it
 
-The MCP server (`mcp/maxfcagent_mcp.py`) needs only host `python3` >= 3.10. It talks to a bridge that runs inside FreeCAD on 127.0.0.1, found through a bridge file (`$XDG_RUNTIME_DIR/maxfcagent/bridge.json`, or `MAXFCAGENT_BRIDGE_FILE`).
+To use MaxFCAgent from an agent you run outside FreeCAD (Claude Code, Codex, ...), register the MCP server `mcp/maxfcagent_mcp.py`. It needs host `python3` >= 3.10; the chat inside FreeCAD usually does not (see below). It talks to a bridge that runs inside FreeCAD on 127.0.0.1, found through a bridge file (`$XDG_RUNTIME_DIR/maxfcagent/bridge.json`, or `MAXFCAGENT_BRIDGE_FILE`).
 
 With the FreeCAD GUI:
 
@@ -35,7 +35,7 @@ Tests: `python3 -m unittest discover -s tests/host` (host side, including an end
 
 ## Chat inside FreeCAD
 
-**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. Its top bar picks the provider (Claude, Codex, Antigravity or your own command) and the model and effort the agent offers. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn with **Deshacer turno**. You can attach screenshots, marked-up captures, PDFs and images to a message, also by pasting or dropping them. See [docs/chat.md](docs/chat.md).
+**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. Its top bar picks the provider (Claude, Codex, Gemini, Antigravity or your own command) and the model and effort the agent offers. An agent that is not found can be installed from the panel through the official ACP registry (https://agentclientprotocol.com): the dialog shows what, from where, its size and where it goes, and downloads nothing until you click **Install**; Codex and Gemini need Node.js. For agents that advertise MCP over HTTP, the chat serves the tools from inside FreeCAD on 127.0.0.1 with a per-session secret, so it needs no host `python3`; that is only the fallback for other agents. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn with **Deshacer turno**. You can attach screenshots, marked-up captures, PDFs and images to a message, also by pasting or dropping them. See [docs/chat.md](docs/chat.md).
 
 Notes saved in the document, which you and the agent leave on objects and faces: see [docs/notes.md](docs/notes.md).
 

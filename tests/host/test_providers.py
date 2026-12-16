@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """Chat providers (freecad/maxfcagent/chat/providers.py): host python, no FreeCAD, no Qt."""
 
+import json
 import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -41,16 +44,18 @@ class FakeParams:
 
 
 class FreeCADStub:
-    def __init__(self, values=None):
+    def __init__(self, values=None, user_data="/nonexistent/FreeCAD/"):
         self.params = FakeParams(values)
         self.groups = []
+        self.user_data = user_data
 
     def __enter__(self):
         def param_get(path):
             self.groups.append(path)
             return self.params
 
-        self._patch = mock.patch.dict(sys.modules, {"FreeCAD": types.SimpleNamespace(ParamGet=param_get)})
+        freecad = types.SimpleNamespace(ParamGet=param_get, getUserAppDataDir=lambda: self.user_data)
+        self._patch = mock.patch.dict(sys.modules, {"FreeCAD": freecad})
         self._patch.start()
         return self
 
@@ -110,6 +115,99 @@ class AvailableProvidersTests(unittest.TestCase):
         self.assertEqual(str(cm.exception),
                          "Cannot find the agent command 'missing-agent' set in the preference "
                          "User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
+
+
+def binary(agent_id, cmd, *args):
+    """An installed binary agent's manifest as agents.installed returns it."""
+    folder = "/data/MaxFCAgent/agents/%s/1.0.0" % agent_id
+    return {"id": agent_id, "version": "1.0.0", "kind": "binary", "sha256": "a" * 64, "url": "https://x/y",
+            "cmd": cmd, "args": list(args), "dir": folder}
+
+
+def npx(agent_id, package, *args):
+    return {"id": agent_id, "version": "1.0.0", "kind": "npx", "package": package, "args": list(args),
+            "dir": "/data/MaxFCAgent/agents/%s/1.0.0" % agent_id}
+
+
+INSTALLED = {
+    "claude-acp": binary("claude-acp", "claude-agent-acp"),
+    "codex-acp": npx("codex-acp", "@agentclientprotocol/codex-acp@2.16.0"),
+    "gemini": npx("gemini", "@google/gemini-cli@0.73.0", "--acp"),
+    "antigravity-acp": binary("antigravity-acp", "antigravity", "acp", "--process-per-session"),
+}
+
+
+class CuratedAgentTests(unittest.TestCase):
+    """S5: Claude, Codex, Gemini and Antigravity: on PATH, else installed by MaxFCAgent, else npx (Claude's
+    unpinned fallback), else not offered."""
+
+    def argv(self, provider_id, found, installed):
+        offered = providers.available_providers("", which=which(found), installed=installed)
+        return next((p["argv"] for p in offered if p["id"] == provider_id), None)
+
+    def test_all_four_installed_are_offered_in_order_with_absolute_argv(self):
+        offered = providers.available_providers("my-agent", which=which({"npx": "/usr/bin/npx",
+                                                                         "my-agent": "/opt/bin/my-agent"}),
+                                                installed=INSTALLED)
+        self.assertEqual(offered, [
+            {"id": "claude", "name": "Claude", "argv": ["/data/MaxFCAgent/agents/claude-acp/1.0.0/claude-agent-acp"]},
+            {"id": "codex", "name": "Codex", "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/codex-acp@2.16.0"]},
+            {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"]},
+            {"id": "antigravity", "name": "Antigravity",
+             "argv": ["/data/MaxFCAgent/agents/antigravity-acp/1.0.0/antigravity", "acp", "--process-per-session"]},
+            {"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent"]},
+        ])
+
+    def test_on_path_wins_over_installed(self):
+        for provider_id, argv in (("claude", ["/usr/bin/claude-agent-acp"]), ("codex", ["/usr/bin/codex-acp"]),
+                                  ("antigravity", ["/home/u/.local/bin/agy", "acp"])):
+            with self.subTest(provider_id):
+                self.assertEqual(self.argv(provider_id, ALL, INSTALLED), argv)
+
+    def test_installed_wins_over_claude_unpinned_npx(self):
+        self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, INSTALLED),
+                         ["/data/MaxFCAgent/agents/claude-acp/1.0.0/claude-agent-acp"])
+        pinned = {"claude-acp": npx("claude-acp", "@agentclientprotocol/claude-agent-acp@0.118.0")}
+        self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, pinned),
+                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.118.0"])
+        self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, {}),
+                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"])
+
+    def test_an_npx_install_without_npx_is_not_offered(self):
+        offered = providers.available_providers("", which=which({"claude-agent-acp": "/usr/bin/claude-agent-acp"}),
+                                                installed=INSTALLED)
+        self.assertEqual([p["id"] for p in offered], ["claude", "antigravity"])
+
+    def test_gemini_is_offered_only_when_installed(self):
+        self.assertIsNone(self.argv("gemini", ALL, {}))
+        self.assertEqual(self.argv("gemini", ALL, {"gemini": binary("gemini", "bin/gemini", "--acp")}),
+                         ["/data/MaxFCAgent/agents/gemini/1.0.0/bin/gemini", "--acp"])
+
+    def test_not_installed_lists_the_curated_agents_not_offered(self):
+        offered = [{"id": "claude"}, {"id": "custom"}]
+        self.assertEqual(providers.not_installed(offered), [
+            {"id": "codex", "name": "Codex"}, {"id": "gemini", "name": "Gemini"},
+            {"id": "antigravity", "name": "Antigravity"}])
+        self.assertEqual([p["id"] for p in providers.not_installed([])],
+                         ["claude", "codex", "gemini", "antigravity"])
+
+    def test_install_root_is_in_the_freecad_user_data_dir(self):
+        with FreeCADStub(user_data="/home/u/.local/share/FreeCAD/"):
+            self.assertEqual(providers.install_root(), "/home/u/.local/share/FreeCAD/MaxFCAgent")
+
+    def test_available_reads_what_maxfcagent_installed(self):
+        data = tempfile.mkdtemp(prefix="maxfcagent-providers-test-")
+        self.addCleanup(shutil.rmtree, data, True)
+        folder = os.path.join(data, "MaxFCAgent", "agents", "gemini", "0.73.0")
+        os.makedirs(folder)
+        with open(os.path.join(folder, "maxfcagent-install.json"), "w", encoding="utf-8") as f:
+            json.dump({"id": "gemini", "version": "0.73.0", "kind": "npx", "package": "@google/gemini-cli@0.73.0",
+                       "args": ["--acp"]}, f)
+        with FreeCADStub(user_data=data + os.sep):
+            offered = providers.available(which=which({"npx": "/usr/bin/npx"}))
+        self.assertEqual(offered, [
+            {"id": "claude", "name": "Claude", "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"]},
+            {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"]}])
 
 
 class ChooseProviderTests(unittest.TestCase):
