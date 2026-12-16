@@ -510,21 +510,31 @@ class _Unpacker:
         return real == self.real_tree or real.startswith(self.real_tree + os.sep)
 
     def finish(self):
-        """Make the links: a hard link as a copy of a file already unpacked, a symlink only when it resolves inside;
-        then check every symlink again, now that all exist."""
+        """Make the links. Hard links first, as copies of files already unpacked, while no symlink exists yet, so no
+        copy is written through one; then symlinks, each only when it resolves inside, and after each one every
+        symlink made so far is checked again: a later symlink can turn an earlier one into an escape."""
         for name, path, target, hard in self.links:
-            self.check()
-            if hard:
-                parts = _relative_parts(target)
-                source = os.path.join(self.tree, *parts) if parts else None
-                if source is None or not self.inside(source):
-                    raise _refuse(self.plan, name, "it links outside the install directory")
-                if not os.path.isfile(source) or os.path.islink(source):
-                    raise _refuse(self.plan, name, "it links to a file the archive does not have")
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                shutil.copyfile(source, path)
-                os.chmod(path, stat.S_IMODE(os.stat(source).st_mode))
+            if not hard:
                 continue
+            self.check()
+            parts = _relative_parts(target)
+            source = os.path.join(self.tree, *parts) if parts else None
+            if source is None or not self.inside(source):
+                raise _refuse(self.plan, name, "it links outside the install directory")
+            if not os.path.isfile(source) or os.path.islink(source):
+                raise _refuse(self.plan, name, "it links to a file the archive does not have")
+            if os.path.lexists(path):
+                raise _refuse(self.plan, name, "it clashes with another entry")
+            if not self.inside(path):
+                raise _refuse(self.plan, name, "it leaves the install directory")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.copyfile(source, path)
+            os.chmod(path, stat.S_IMODE(os.stat(source).st_mode))
+        made = []
+        for name, path, target, hard in self.links:
+            if hard:
+                continue
+            self.check()
             if os.path.isabs(target) or target.startswith("\\") or re.match(r"^[A-Za-z]:", target) \
                     or not self.inside(os.path.join(os.path.dirname(path), target)):
                 raise _refuse(self.plan, name, "it links outside the install directory")
@@ -534,9 +544,10 @@ class _Unpacker:
                 raise _refuse(self.plan, name, "it links outside the install directory")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             os.symlink(target, path)
-        for name, path, target, hard in self.links:
-            if not hard and not self.inside(path):
-                raise _refuse(self.plan, name, "it links outside the install directory")
+            made.append((name, path))
+            for made_name, made_path in made:
+                if not self.inside(made_path):
+                    raise _refuse(self.plan, made_name, "it links outside the install directory")
 
 
 def _extract(plan, download, tree, cancelled):

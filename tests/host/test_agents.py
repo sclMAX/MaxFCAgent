@@ -392,6 +392,30 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(agents.installed(self.root), {})
         self.assertEqual(os.listdir(self.outside), [])
 
+    def test_a_symlink_chain_made_to_escape_later_cannot_carry_a_hard_link_outside(self):
+        # Review R1-001: 'l' -> 'p/q/r/../../..' resolves to the tree when it is made (p, q, r do not exist yet);
+        # the symlinks p, q and r -> '.' made after it turn it into <tree>/../../.., the install root here
+        # (<root>/agents/.partial-*/tree); a hard link written through 'l' would then land outside the tree.
+        victim = os.path.join(self.root, "victim")
+        with open(victim, "wb") as f:
+            f.write(b"keep")
+        data = tar_bytes([("claude-agent-acp", "file", b"evil"), ("l", "symlink", "p/q/r/../../.."),
+                          ("p", "symlink", "."), ("q", "symlink", "."), ("r", "symlink", "."),
+                          ("l/victim", "hardlink", "claude-agent-acp")])
+        with self.assertRaises(agents.AgentError):
+            self.install(binary_plan(self.serve(data), data))
+        with open(victim, "rb") as f:
+            self.assertEqual(f.read(), b"keep", "nothing was written outside the install directory")
+        self.assertEqual(agents.installed(self.root), {})
+
+    def test_hard_links_are_copied_before_any_symlink_exists(self):
+        # Review R1-001: a hard link whose path runs through a symlink in the archive is refused.
+        data = tar_bytes([("claude-agent-acp", "file", b"x"), ("d", "symlink", "."),
+                          ("d/copy", "hardlink", "claude-agent-acp")])
+        with self.assertRaises(agents.AgentError):
+            self.install(binary_plan(self.serve(data), data))
+        self.assertEqual(agents.installed(self.root), {})
+
     def test_a_tar_gz_install_is_verified_extracted_executable_and_discoverable(self):
         data = tar_bytes([("./", "dir"), ("./claude-agent-acp", "file", AGENT_BINARY, 0o644),
                           ("./lib/", "dir"), ("./lib/x.so", "file", b"lib"), ("./lib/y.so", "symlink", "x.so")])
