@@ -1,17 +1,20 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""techdraw.page, techdraw.view and techdraw.projection_group: drawings of the model on template pages."""
+"""techdraw.page, techdraw.view, techdraw.projection_group and techdraw.dimension: drawings of the model on template pages."""
 
 import glob
 import math
 import os
 
 import FreeCAD as App
+import Part
 
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
+from .describe import _global_shape
 from .document import DOCUMENT_PARAM
 
 PAGE = "TechDraw::DrawPage"
+PART_VIEW = "TechDraw::DrawViewPart"
 
 # Template file names under Mod/TechDraw/Templates, by standard: {size} and {orientation} are filled in.
 _TEMPLATES = {"iso": "ISO/{size}_{orientation}_ISO5457_minimal.svg", "asme": "ASME/{size}_{orientation}.svg"}
@@ -184,6 +187,185 @@ def projection_group(params):
     return result
 
 
+_DIMENSION_TYPES = {
+    "distance_x": "DistanceX",
+    "distance_y": "DistanceY",
+    "distance": "Distance",
+    "radius": "Radius",
+    "diameter": "Diameter",
+    "angle": "Angle",
+}
+# Other distance types to suggest when a distance measures zero.
+_ZERO_HINTS = {
+    "distance_x": "nothing to measure along X in this view (e.g. a vertical edge); use distance_y or distance",
+    "distance_y": "nothing to measure along Y in this view (e.g. a horizontal edge); use distance_x or distance",
+    "distance": "the references coincide in this view; use distance_x or distance_y, or other references",
+}
+_TOLERANCE = 1e-4  # mm, between projected 3D points and the view's 2D geometry
+
+
+def _kind(element):
+    """vertex, line, circle (or arc) or other, for a 3D edge or vertex."""
+    if not hasattr(element, "Curve"):
+        return "vertex"
+    return {"Part::GeomLine": "line", "Part::GeomCircle": "circle"}.get(element.Curve.TypeId, "other")
+
+
+def _dimension_refs(doc, kind, given):
+    """(object, sub, 3D element in global coordinates) per ref, checked against the dimension type."""
+    need = "one edge, or two vertices, straight edges or circles"
+    if kind in ("radius", "diameter"):
+        count, allowed, need = 1, ("circle",), "one circular edge"
+    elif kind == "angle":
+        count, allowed, need = 2, ("line",), "two straight edges"
+    elif len(given) == 1:
+        count, allowed = 1, ("line", "circle", "other")
+    else:
+        count, allowed = 2, ("vertex", "line", "circle")
+    if len(given) != count:
+        raise ToolError(
+            INVALID_PARAMS, "params.refs: a %s dimension needs %s, got %d refs" % (kind, need, len(given)),
+            {"path": "params.refs"},
+        )
+    resolved = []
+    for index, ref in enumerate(given):
+        path = "params.refs[%d]" % index
+        obj = refs.find_object(doc, ref["object"], path + ".object")
+        shape = _global_shape(obj)
+        if shape is None:
+            raise ToolError(BAD_REFERENCE, "%s: %s has no shape" % (path, obj.Name), {"path": path + ".object"})
+        sub = refs.subelement(obj, ref["sub"], path + ".sub", ("Edge", "Vertex"))
+        element = shape.getElement(sub)
+        element_kind = _kind(element)
+        if element_kind not in allowed:
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: %s.%s is a %s; a %s dimension needs %s" % (path, obj.Name, sub, element_kind, kind, need),
+                {"path": path},
+            )
+        resolved.append((obj, sub, element))
+    return resolved
+
+
+def _indexed(getter):
+    """The view's visible 2D edges or vertices, by index, until the getter raises."""
+    items = []
+    while True:
+        try:
+            items.append(getter(len(items)))
+        except Exception:
+            return items
+
+
+class _Projection:
+    """Maps 3D edges and vertices to a part view's visible 2D edges and vertices."""
+
+    def __init__(self, part_view):
+        part_view.recompute()
+        self.view = part_view
+        self.origin = part_view.projectPoint(part_view.getGeometricCenter())
+        self.edges = _indexed(part_view.getEdgeByIndex)
+        self.vertices = _indexed(part_view.getVertexByIndex)
+
+    def point(self, p):
+        q = self.view.projectPoint(p) - self.origin
+        return App.Vector(q.x, q.y, 0)
+
+    @staticmethod
+    def _same(a, b):
+        return (a - b).Length < _TOLERANCE
+
+    def vertex(self, p):
+        target = self.point(p)
+        for index, vertex in enumerate(self.vertices):
+            if self._same(App.Vector(vertex.Point.x, vertex.Point.y, 0), target):
+                return "Vertex%d" % index
+        return None
+
+    def _ends(self, edge):
+        return [App.Vector(v.Point.x, v.Point.y, 0) for v in edge.Vertexes]
+
+    def edge(self, element):
+        ends = [self.point(v.Point) for v in element.Vertexes]
+        closed = len(ends) < 2 or self._same(ends[0], ends[-1])
+        if _kind(element) == "circle":
+            centre = self.point(element.Curve.Center)
+            for index, edge in enumerate(self.edges):
+                curve = edge.Curve
+                if curve.TypeId != "Part::GeomCircle" or abs(curve.Radius - element.Curve.Radius) > _TOLERANCE:
+                    continue
+                if not self._same(App.Vector(curve.Center.x, curve.Center.y, 0), centre):
+                    continue
+                if closed or self._ends_match(ends, self._ends(edge)):
+                    return "Edge%d" % index
+            return None
+        if closed:
+            return None
+        middle = self.point(element.valueAt((element.FirstParameter + element.LastParameter) / 2))
+        for index, edge in enumerate(self.edges):
+            if self._ends_match(ends, self._ends(edge)) and edge.distToShape(Part.Vertex(middle))[0] < _TOLERANCE:
+                return "Edge%d" % index
+        return None
+
+    def _ends_match(self, ends, other):
+        if len(other) != 2:
+            return False
+        a, b = ends[0], ends[-1]
+        return (self._same(a, other[0]) and self._same(b, other[1])) or (
+            self._same(a, other[1]) and self._same(b, other[0])
+        )
+
+    def visible_edges(self, obj):
+        """Names of the 3D edges of ``obj`` that map to a visible edge of the view."""
+        shape = _global_shape(obj)
+        return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if self.edge(e) is not None]
+
+
+def dimension(params):
+    doc = refs.find_document(params.get("document"))
+    part_view = refs.find_object(doc, params["view"], "params.view", PART_VIEW, "part view")
+    kind = params["type"]
+    resolved = _dimension_refs(doc, kind, params["refs"])
+    projection = _Projection(part_view)
+    view_refs = []
+    for index, (obj, sub, element) in enumerate(resolved):
+        if _kind(element) == "vertex":
+            sub2d = projection.vertex(element.Point)
+        elif _kind(element) == "circle" and len(resolved) > 1 and kind != "angle":
+            # paired with another ref, a circle is measured at its centre, which TechDraw adds as a vertex
+            sub2d = projection.vertex(element.Curve.Center) if projection.edge(element) else None
+        else:
+            sub2d = projection.edge(element)
+        if sub2d is None:
+            path = "params.refs[%d]" % index
+            options = projection.visible_edges(obj)
+            raise ToolError(
+                BAD_REFERENCE,
+                "%s: %s.%s is not visible in view %s (hidden, or seen end-on); visible edges of %s: %s"
+                % (path, obj.Name, sub, part_view.Name, obj.Name, ", ".join(options) or "none"),
+                {"path": path, "options": options},
+            )
+        view_refs.append(sub2d)
+    owner = part_view.findParentPage()
+    dim = doc.addObject("TechDraw::DrawViewDimension", "Dimension")
+    dim.Type = _DIMENSION_TYPES[kind]
+    dim.MeasureType = "Projected"
+    dim.References2D = [(part_view, sub2d) for sub2d in view_refs]
+    owner.addView(dim)
+    dim.recompute()
+    value = dim.getRawValue()
+    if kind in _ZERO_HINTS and abs(value) < _TOLERANCE:
+        raise ToolError(INVALID_PARAMS, "params.type: %s measures 0: %s" % (kind, _ZERO_HINTS[kind]), {"path": "params.type"})
+    return {
+        "name": dim.Name,
+        "label": dim.Label,
+        "view": part_view.Name,
+        "type": kind,
+        "value": fmt.num(value),
+        "view_refs": view_refs,
+    }
+
+
 def _placement_schema():
     return {
         "scale": {"type": "number", "minimum": 0, "description": "Drawing scale, > 0 (2 draws twice the size)."},
@@ -267,5 +449,38 @@ def register(registry):
             }
         ),
         projection_group,
+        mutating=True,
+    )
+    registry.register(
+        "techdraw.dimension",
+        "Dimension a TechDraw part view (techdraw.view, or a projection group view). refs are 3D edges/vertices "
+        "of the model (names from shape.topology); the tool maps them to the view's visible 2D geometry. "
+        "distance_x/distance_y/distance: one edge, or two refs (vertices, straight edges or circles; a circle "
+        "paired with another ref is measured at its centre). radius/diameter: one circular edge. angle: two "
+        "straight edges. value is the true size in mm (degrees for angle), whatever the view scale.",
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["view", "type", "refs"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "view": {"type": "string", "description": "Part view name or label."},
+                "type": {"type": "string", "enum": list(_DIMENSION_TYPES)},
+                "refs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["object", "sub"],
+                        "properties": {
+                            "object": {"type": "string", "description": "Object with a shape, e.g. a Body."},
+                            "sub": {"type": "string", "description": "3D element: EdgeN or VertexN."},
+                        },
+                    },
+                    "description": "3D edges/vertices to dimension, e.g. [{\"object\": \"Body\", \"sub\": \"Edge7\"}].",
+                },
+            },
+        },
+        dimension,
         mutating=True,
     )

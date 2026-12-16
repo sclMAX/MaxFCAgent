@@ -46,10 +46,10 @@ S5. **Skill, as the user chose it.** "Agregar una skill techdraw.md con el flujo
 
 | Task | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2 (page, view, projection group) | Inline, test-first | |
-| T2 | S2 (dimensions), S3 | Test-first | |
+| T1 | S1, S2 (page, view, projection group) | Inline, test-first | 20cabe8 |
+| T2 | S2 (dimensions), S3 | Worker, test-first (tests written by the parent) | see L6 |
 | T3 | S2 (section, texts, balloons), S3 | Test-first | |
-| T4 | S2 (export), S4 | Test-first; PDF checked in the GUI | |
+| T4 | S2 (export), S4 | Worker, test-first; PDF checked in the GUI | c09b1cc |
 | T5 | S5 | Skill and docs | |
 
 ## Log
@@ -76,3 +76,15 @@ L4: The T2 design comes from spikes `/tmp/td2/spike3.py` and `/tmp/td2/spike4.py
   - Line-to-circle DistanceX gives 26, the nearest point, so a circle paired with another ref is mapped to its centre vertex instead.
 - **Value:** `getRawValue()`, after `dim.recompute()` inside the tool.
 - **Default dimension X/Y:** 0, the view centre.
+
+L5: T1 committed as `20cabe8`.
+- Host suite: 631 OK.
+- FreeCAD suite: 265 tests. The only errors were the 10 RED T2 tests, now moved to `tests/freecad/test_techdraw_dimension.py`.
+- The context backstop fired, so T2 and T4 went to two parallel workers with disjoint surfaces. T4 is in a new module, `tools/techdraw_export.py`.
+- T4 refuses to overwrite an existing file unless `overwrite` is true. This keeps an export from silently replacing a user's file.
+
+L6: T4 is committed as `c09b1cc`. The parent added an mtime check: an overwritten file left unchanged is an error. The 7 export tests pass. The PDF branch is still to be checked in the GUI.
+
+T2 is done by its worker. All 11 parent-written tests pass unchanged. Suites: host 631 OK, FreeCAD 273 OK.
+- **Matching:** lines match by endpoints, with the midpoint on the 2D edge. Circles and arcs match by centre and radius. The tolerance is 1e-4 mm.
+- **Known gap:** curves that are not lines or circles (B-splines, and circles seen at an angle, which project as ellipses) are not covered by any test. Closed non-circular edges never match.
