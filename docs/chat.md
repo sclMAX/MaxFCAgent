@@ -56,7 +56,7 @@ After a successful install the dialog selects the agent. An agent already on `PA
 The panel has three parts:
 
 - **Top bar**: the provider, model and effort selectors; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas"), **New chat** and **Deshacer turno**.
-- **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓"; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
+- **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓", or "⚙ 44 steps 38 ✓ 6 ✗" when some failed; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
 - **Composer**: the command bar (Screenshot, Mark up, Attach file, Add note) with the selection chip, then the message box with the pending attachments and one round button that sends, or stops while a turn runs, then a hint line.
 
 Keys and actions:
