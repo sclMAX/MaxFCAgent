@@ -136,3 +136,17 @@ L9: The T4 writer finished; the implementation is commit `ca79b2b` (base `7a0be3
   - `.partial-*` folders can remain after a crash;
   - sizes show MiB labelled "MB".
 - **Next:** independent verify (items 2 and 5).
+
+L10: The independent verify of `ca79b2b` ran 73 crafted archive and registry cases.
+- **Passed:** S1, S3, S5a and S6. It found no escape on Linux. The sha256 is checked before any unpacking (0 unpack calls on a mismatch). Nothing executes before Install.
+- **Defects:**
+  - **D1 (medium, security, Windows):** a drive in a later path segment (`x/D:evil`) escapes through `ntpath.join`.
+  - **D2 (medium):** cancel is ignored on a slow download, because each read blocks for 64 KiB with a per-read timeout only.
+  - **D3 (S5b gap):** npx agents show no size.
+  - **D4 (low):** a version folder without a manifest blocks reinstall.
+  - **D5 (low):** a TypeError instead of an AgentError for an escaping cmd in a hand-built plan.
+- **Advisories:**
+  - a trailing "\n" is accepted by the `^…$` patterns;
+  - npm dist-tags pass the pin;
+  - Claude counts as installed through unversioned npx, so the binary install is never offered while Node is present.
+- **Next:** a fix writer for D1-D5, the fullmatch patterns and refusing dist-tags.
