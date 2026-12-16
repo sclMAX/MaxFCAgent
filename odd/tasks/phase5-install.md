@@ -17,6 +17,16 @@ S4. **Research basis (L1):**
 - The ACP registry (https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json, FORMAT.md) lists agents as `binary` (with sha256), `npx` or `uvx`. `claude-acp` has macOS and Linux binaries; `codex-acp` is npx only.
 - In the 2026-12-14/15 probes, the agents advertised these `mcpCapabilities`: claude-agent-acp `{http, sse}`, codex-acp `{http}`, agy `{http}`.
 
+S5. **T4 decisions, verbatim.**
+- Asked "¿Qué agentes ofrece el panel para instalar?", the user chose "Una lista corta (Recomendado)": "Claude, Codex, Gemini y Antigravity, más tu comando propio. Menos opciones para probar y documentar."
+- Asked "¿Cuándo descarga el panel un agente?", the user chose "Solo cuando aprieto "Instalar" (Recomendado)": "Muestra qué va a bajar, de dónde y cuánto pesa; verifica el sha256 antes de ejecutar."
+
+S6. **ACP registry facts.** Read 2026-12-15 from https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json (version 1.0.0, 46 agents):
+- `claude-acp` 0.118.0: binary for darwin and linux (aarch64 and x86_64, plus musl), and npx.
+- `codex-acp` 2.16.0: npx only.
+- `gemini` 0.73.0: npx only.
+- `antigravity-acp` 1.5.29: binary for darwin, linux and windows (aarch64 and x86_64).
+
 ## Tasks
 
 | Task | Specs | Route | Allowed edit surfaces | Commit |
@@ -25,7 +35,7 @@ S4. **Research basis (L1):**
 | T2 | S2 | Research, explorer: direct-API mode (providers, Ollama, the agent loop over the existing tool registry, credentials, how freecad-ai does it). The parent writes the note. | `odd/spikes/phase5-direct-api.md` | 59ab43a |
 | T3 | S1, S3 | Writer: serve MCP over HTTP from the in-FreeCAD bridge, with a per-session secret, and pass it to agents that advertise `mcpCapabilities.http`. Fall back to stdio and host `python3` otherwise. Follows the L3 and spike recommendation. Risk item 2 (a local server executing tools): independent verify plus escalated native review. | `freecad/maxfcagent/mcp_http.py`, `mcp/maxfcagent_mcp.py`, `freecad/maxfcagent/bridge.py`, `freecad/maxfcagent/bridge_core.py`, `freecad/maxfcagent/gui_bridge.py`, `freecad/maxfcagent/acp/client.py`, `freecad/maxfcagent/chat/controller.py`, `tests/host/test_mcp_http.py`, `tests/host/test_mcp_server.py`, `tests/host/test_acp_client.py`, `tests/host/test_chat_controller.py`, `tests/host/test_gui_bridge.py`, `tests/host/test_bridge_core.py`, `tests/host/fake_acp_agent.py`, `tests/host/chat_test_support.py`, `tests/freecad/test_mcp_http.py` | |
 | T3b | S1 | Parent, inline: the transcript `command` also for Codex (`mcp.maxfcagent.call_command`, `rawInput.arguments.command`) and Antigravity ("MCP Tool call_command", `rawInput.Arguments.command`) | `freecad/maxfcagent/chat/controller.py`, `tests/host/test_chat_controller.py` | eb6fa8e |
-| T4 | S1, S3 | Install the agent from the panel through the ACP registry: a sha256-verified binary when the platform has one, else `npx` (needs Node). Risk items 2 and 5 (downloading and running binaries). | defined after T1 | |
+| T4 | S1, S3, S5, S6 | Writer: install the four agents from the panel through the ACP registry, only on an explicit Install with what, where and size shown. A binary is sha256-verified and safely extracted into FreeCAD's user data dir; npx needs Node, and its absence is explained, never installed. Risk items 2 and 5: independent verify plus escalated native review. | `freecad/maxfcagent/chat/agents.py`, `freecad/maxfcagent/chat/install_dialog.py`, `freecad/maxfcagent/chat/providers.py`, `freecad/maxfcagent/chat/topbar.py`, `freecad/maxfcagent/chat/dock.py`, `tests/host/test_agents.py`, `tests/host/test_providers.py`, `tests/host/test_topbar.py`, `tests/host/test_chat_dock.py`, `tests/host/fixtures/acp_registry/**` | |
 | T5 | S1, S3 | Docs, plus a GUI test with the user on a profile without host python3 | `docs/**`, `README.md` | |
 
 ## Log
@@ -105,3 +115,5 @@ Follow-up `002899f` fixes R1-001, R3-001/R4-001, R4-002 and R3-003:
 - any exception from `mcp_http.start` falls back to stdio with the info line.
 
 RED: 1 failure and 2 errors in the three new tests. GREEN: host suite OK; FreeCAD suite 240 OK.
+
+L8: The user chose S5 (a short list; install only on an explicit Install). The parent read the registry (S6). T4 was planned with the surfaces above.
