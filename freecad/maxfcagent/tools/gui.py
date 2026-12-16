@@ -3,6 +3,7 @@
 only when the GUI is up."""
 
 import base64
+import math
 import os
 import tempfile
 import time
@@ -10,12 +11,13 @@ import time
 import FreeCAD as App
 
 from .. import fmt, refs
-from ..errors import GUI_REQUIRED, INVALID_PARAMS, ToolError
+from ..errors import EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
 from .techdraw import _HLR_TIMEOUT_MS, _wait_for_hlr, find_page
 
 DEFAULT_WIDTH = 800
 MAX_SIZE = 4096
+_SUPERSAMPLE_WIDTH = 1600  # page renders are drawn at least this wide, then scaled down
 VIEWS = {
     "iso": "viewIsometric",
     "front": "viewFront",
@@ -61,7 +63,15 @@ def screenshot(params):
 
     doc = refs.find_document(params.get("document"))
     if "page" in params:
-        return _page_screenshot(find_page(doc, params["page"]), params.get("width"), params.get("height"))
+        page = find_page(doc, params["page"])
+        if page.Template is None:
+            raise ToolError(
+                INVALID_PARAMS,
+                "params.page: %s has no template, so it has no sheet to draw; give it one (techdraw.page makes pages "
+                "with a template)" % page.Name,
+                {"path": "params.page"},
+            )
+        return _page_screenshot(page, params.get("width"), params.get("height"))
     view = Gui.getDocument(doc.Name).ActiveView
     if not hasattr(view, "saveImage"):
         raise ToolError(GUI_REQUIRED, "the active view of %r is not a 3D view" % doc.Name)
@@ -77,7 +87,7 @@ def capture_current_view():
     """PNG bytes of the active tab as the user sees it. A 3D view: no refit, no camera change, the view's own size
     (saveImage's -1 width and height). A TechDraw page: its view's visible area, zoom and selection included."""
     if not App.GuiUp:
-        raise ToolError(GUI_REQUIRED, "capturing the 3D view needs the FreeCAD GUI")
+        raise ToolError(GUI_REQUIRED, "capturing a view needs the FreeCAD GUI")
     import FreeCADGui as Gui
 
     gui_doc = Gui.ActiveDocument
@@ -140,19 +150,30 @@ def _page_screenshot(page, width, height):
     try:
         TechDrawGui.exportPageAsSvg(page, path)  # clears the selection, restored below
         renderer = QtSvg.QSvgRenderer(path)
+        if not renderer.isValid():
+            raise ToolError(EXECUTION_ERROR, "TechDraw's SVG export of %s could not be read" % page.Name)
     finally:
         os.remove(path)
         for doc_name, obj_name, subs in selected:
             for sub in subs or [""]:
                 Gui.Selection.addSelection(doc_name, obj_name, sub)
-    image = QtGui.QImage(width, height, QtGui.QImage.Format.Format_RGB32)
+    # Thin lines such as section hatching drop out when the SVG is drawn small, so draw it at least 1600 px wide
+    # and scale down smoothly.
+    factor = max(1, math.ceil(_SUPERSAMPLE_WIDTH / width))
+    big_w, big_h = width * factor, height * factor
+    image = QtGui.QImage(big_w, big_h, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor("white"))
-    scale = min(width / sheet_w, height / sheet_h)
-    target = QtCore.QRectF((width - sheet_w * scale) / 2, (height - sheet_h * scale) / 2, sheet_w * scale, sheet_h * scale)
+    scale = min(big_w / sheet_w, big_h / sheet_h)
+    target = QtCore.QRectF((big_w - sheet_w * scale) / 2, (big_h - sheet_h * scale) / 2, sheet_w * scale, sheet_h * scale)
     painter = QtGui.QPainter(image)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    renderer.render(painter, target)
-    painter.end()
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        renderer.render(painter, target)
+    finally:
+        painter.end()
+    if factor > 1:
+        image = image.scaled(width, height, QtCore.Qt.AspectRatioMode.IgnoreAspectRatio,
+                             QtCore.Qt.TransformationMode.SmoothTransformation)
     data = base64.b64encode(_png_bytes(image)).decode("ascii")
     return {"mime": "image/png", "data": data, "width": width, "height": height}
 

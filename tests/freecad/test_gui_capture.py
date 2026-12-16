@@ -104,3 +104,21 @@ class GuiCaptureTest(DocTestCase):
         self.assertEqual((err.code, err.details["path"]), ("bad_reference", "params.page"))
         self.assertEqual(err.details["options"], [page])
         self.assertEqual(view.calls, [], "nothing is captured")
+
+    def test_page_screenshot_of_a_page_without_template_says_so(self):
+        page = self.doc.addObject("TechDraw::DrawPage", "Bare").Name
+        view = RecordingView()
+        self.with_gui(view)
+        err = self.call_error("view.screenshot", {"page": page})
+        self.assertEqual((err.code, err.details["path"]), ("invalid_params", "params.page"))
+        self.assertIn("has no template", err.message)
+        self.assertEqual(view.calls, [], "nothing is captured")
+
+    def test_page_screenshot_size_limits_are_in_the_schema(self):
+        page = self.call("techdraw.page", {})["name"]
+        for size in ({"width": 15}, {"height": 4097}):
+            with self.subTest(size):
+                self.assertEqual(self.call_error("view.screenshot", dict(page=page, **size)).code, "invalid_params")
+
+    def test_headless_capture_message_names_no_view_kind(self):
+        self.assertGuiRequired("capturing a view needs the FreeCAD GUI")

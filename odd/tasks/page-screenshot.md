@@ -36,3 +36,16 @@ L2: T1 was done by a worker.
   - `docs/chat.md` now notes that the page's tab opens behind the active one.
 - **Suites:** host 632 OK, FreeCAD 307 OK.
 - **Known:** at 800 px the section hatch looks partly drawn (it is complete at 1200 px). A camera-preset quirk on the first call also happens on main.
+
+L3: The independent verify (Risk item 6) passed S1 and S2.
+- **Evidence:** 11 GUI macros. The tab, selection and temp files were kept clean on every path, failures included. The camera works on a page, a 3D view and the Start tab.
+- **Advisories, applied by the parent:**
+  - Page renders are drawn at least 1600 px wide and scaled down smoothly, because the section hatch dropped out at 800 px. GUI re-check: the hatch is complete at 800 px.
+  - An invalid SVG gives `execution_error`.
+  - `painter.end()` runs in a `finally`.
+  - A page with no template gives a clear `invalid_params`.
+  - The headless capture message says "a view".
+  - The size limits now have a test.
+- The new tests were written after the code, so no RED was observed.
+- **Not reachable through the tools:** a FreeCAD segfault in `exportPageAsSvg` when a document is reopened and captured in the same event-loop slice. No tool reopens documents.
+- **Suites:** host 632 OK, FreeCAD 310 OK.
