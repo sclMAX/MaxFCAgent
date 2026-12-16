@@ -161,3 +161,11 @@ L11: Fixes for the T4 verify findings (`f093398`).
 - **RED to GREEN:** test_agents went from 25 failures and 10 errors to 63 OK.
 - **Results:** host suite 619 OK; FreeCAD suite 240 OK. The parent re-ran both.
 - **Next:** escalated native review of `7a0be35..f093398` (items 2 and 5).
+
+L12: Escalated native review of `7a0be35..dca0346`, items 2 and 5, lineage `review-271718dfa799ba96`, lenses risk, resilience and reliability, plus a refuter.
+- **R1-001 (risk, CRITICAL, introduced):** a tar archive could chain symlinks that resolve inside when each is made (`l` -> `p/q/r/../../..` before p, q and r exist) but escape once later symlinks `p`, `q` and `r` -> `.` exist. A hard-link entry `l/<file>` was then copied through `l` outside the tree, before the final check.
+- **RED:** the parent's regression test reproduced the write: the victim file outside the tree held `evil`.
+- **Correction plan:** 90 lines. The correction commit is `dca0346` (63 diff lines). It copies hard links first, while no symlink exists, with destination checks (not existing, inside the tree). It then checks every symlink made so far after each new symlink.
+- **GREEN:** test_agents 65 OK; host suite OK; FreeCAD suite 240 OK.
+- **Validation:** a targeted validator confirmed the fix and the review approved; authority burned.
+- **Non-blocking advisories:** R3-001 and R4-002 (the staging sweep removes live installs), R3-002 and R4-001 (a truncated download is reported as a sha256 mismatch), R3-003 (install dialogs are never released). A follow-up writer is fixing them.
