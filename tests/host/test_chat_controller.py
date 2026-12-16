@@ -5,6 +5,7 @@ import json
 import os
 import pathlib
 import queue
+import socket
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
         sys.path.insert(0, path)
 
 from chat_test_support import FakeProviders, FakeTurns  # noqa: E402
+from fake_bridge import DEFAULT_RESULTS, FakeBridge  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
 
@@ -265,6 +267,108 @@ class StartTests(Base):
                      "params": {"sessionId": "sess_1", "update": {"sessionUpdate": "agent_message_chunk",
                                                                   "content": {"type": "text", "text": "late"}}}})
         self.assertEqual(self.ctl.transcript, before)
+
+
+def refused(port):
+    """True if nothing listens on 127.0.0.1:``port`` any more."""
+    try:
+        socket.create_connection(("127.0.0.1", port), timeout=5).close()
+    except ConnectionRefusedError:
+        return True
+    return False
+
+
+class McpTransportTests(Base):
+    """S1/S3: HTTP MCP from inside FreeCAD when the agent advertises mcpCapabilities.http, else stdio."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(self.ctl.close)
+
+    def session_new(self, agent_capabilities):
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1, "agentCapabilities": agent_capabilities}})
+        return t.last()
+
+    def test_http_capability_gets_the_in_freecad_server_with_a_bearer_secret(self):
+        new = self.session_new({"mcpCapabilities": {"http": True, "sse": True}})
+        self.assertEqual(new["method"], "session/new")
+        server = self.ctl._mcp_http
+        self.assertEqual(new["params"]["mcpServers"], [{
+            "type": "http", "name": "maxfcagent", "url": "http://127.0.0.1:%d/mcp" % server.port,
+            "headers": [{"name": "Authorization", "value": "Bearer " + server.secret}]}])
+        self.assertEqual(self.ctl.mcp_transport, "http")
+        self.assertFalse(refused(server.port), "the server listens")
+
+    def test_http_works_without_host_python3(self):
+        with mock.patch("shutil.which", return_value=None):
+            new = self.session_new({"mcpCapabilities": {"http": True}})
+        self.assertEqual(new["params"]["mcpServers"][0]["type"], "http")
+        self.assertEqual(self.texts("error"), [])
+
+    def test_no_http_capability_keeps_the_stdio_entry_and_starts_no_server(self):
+        for caps in ({}, {"mcpCapabilities": {"sse": True}}, {"mcpCapabilities": {"http": False}},
+                     {"mcpCapabilities": {"http": "yes"}}, {"mcpCapabilities": True}):
+            with mock.patch.object(chat.mcp_http, "start") as start:
+                new = self.session_new(caps)
+            start.assert_not_called()
+            [server] = new["params"]["mcpServers"]
+            self.assertEqual(server["env"], [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": BRIDGE_FILE}], caps)
+            self.assertEqual(self.ctl.mcp_transport, "stdio")
+
+    def test_bind_failure_falls_back_to_stdio_and_says_so(self):
+        with mock.patch.object(chat.mcp_http, "start", side_effect=OSError(98, "Address already in use")):
+            new = self.session_new({"mcpCapabilities": {"http": True}})
+        [server] = new["params"]["mcpServers"]
+        self.assertEqual(server["env"], [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": BRIDGE_FILE}])
+        self.assertEqual(self.ctl.mcp_transport, "stdio")
+        self.assertIn("The MCP server over HTTP could not start ([Errno 98] Address already in use); "
+                      "using the stdio MCP server, which needs python3.", self.texts("info"))
+
+    def test_any_http_start_failure_falls_back_to_stdio(self):
+        # Review R4-002/R3-003: not only OSError, e.g. the MCP script failing to load inside FreeCAD.
+        with mock.patch.object(chat.mcp_http, "start", side_effect=ImportError("no module named x")):
+            new = self.session_new({"mcpCapabilities": {"http": True}})
+        [server] = new["params"]["mcpServers"]
+        self.assertEqual(server["env"], [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": BRIDGE_FILE}])
+        self.assertEqual(self.ctl.mcp_transport, "stdio")
+        self.assertIn("The MCP server over HTTP could not start (ImportError: no module named x); "
+                      "using the stdio MCP server, which needs python3.", self.texts("info"))
+
+    def test_stdio_without_python3_is_the_existing_error_and_stops_the_agent(self):
+        with mock.patch("shutil.which", return_value=None):
+            new = self.session_new({})
+        self.assertEqual(new["method"], "initialize", "no session/new")
+        self.assertEqual(self.texts("error"), ["python3 was not found on PATH; the MaxFCAgent MCP server needs it"])
+        self.assertEqual(self.transport.terminated, 1)
+        self.assertFalse(self.ctl.can_send)
+        self.assertIsNone(self.ctl.mcp_transport)
+
+    def test_close_stops_the_server_and_frees_its_port(self):
+        self.session_new({"mcpCapabilities": {"http": True}})
+        port = self.ctl._mcp_http.port
+        self.ctl.close()
+        self.assertTrue(refused(port))
+        self.assertIsNone(self.ctl._mcp_http)
+        self.assertIsNone(self.ctl.mcp_transport)
+
+    def test_new_chat_and_agent_exit_stop_the_old_server(self):
+        self.session_new({"mcpCapabilities": {"http": True}})
+        first = self.ctl._mcp_http
+        self.session_new({"mcpCapabilities": {"http": True}})  # New chat (also what a provider switch does)
+        second = self.ctl._mcp_http
+        self.assertTrue(refused(first.port))
+        self.assertNotEqual(first.secret, second.secret)
+        self.transport.on_exit("agent exited with code 1")
+        self.assertTrue(refused(second.port))
+
+    def test_secret_is_not_in_the_transcript(self):
+        t = self.session_new({"mcpCapabilities": {"http": True}, "sessionCapabilities": {"systemPrompt": {}}})
+        secret = self.ctl._mcp_http.secret
+        self.transport.reply({"id": t["id"], "result": {"sessionId": "sess_1"}})
+        self.assertTrue(self.ctl.can_send)
+        self.assertNotIn(secret, json.dumps(self.ctl.transcript))
 
 
 class SelectionTests(Base):
@@ -1086,6 +1190,23 @@ class TranscriptTests(Base):
             {"kind": "tool", "id": "c5", "title": call, "status": "pending", "toolKind": None, "command": None},
         ])
 
+    def test_the_called_command_is_read_from_codex_and_antigravity_tool_calls(self):
+        # Shapes observed in the phase 5 spike (odd/spikes/phase5-http-mcp.md).
+        t, _ = self.sent_prompt()
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "x1", "title": "mcp.maxfcagent.call_command",
+                        "rawInput": {"server": "maxfcagent", "tool": "call_command",
+                                     "arguments": {"command": "partdesign.pad", "params": {}}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "a1", "title": "MCP Tool call_command",
+                        "rawInput": {"ServerName": "maxfcagent", "ToolName": "call_command",
+                                     "Arguments": {"command": "sketch.create", "params": {}}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "o1", "title": "mcp.other.call_command",
+                        "rawInput": {"server": "other", "tool": "call_command", "arguments": {"command": "x"}}})
+        self.update(t, {"sessionUpdate": "tool_call", "toolCallId": "o2", "title": "MCP Tool find_commands",
+                        "rawInput": {"ServerName": "maxfcagent", "ToolName": "find_commands",
+                                     "Arguments": {"command": "y"}}})
+        self.assertEqual([(e["id"], e["command"]) for e in self.entries("tool")],
+                         [("x1", "partdesign.pad"), ("a1", "sketch.create"), ("o1", None), ("o2", None)])
+
 
 class ConfigTests(Base):
     """S7 model and effort: the agent's session config options."""
@@ -1568,7 +1689,7 @@ class PopenTransport:
 class EndToEndTests(unittest.TestCase):
     """The controller against tests/host/fake_acp_agent.py as a real process."""
 
-    def start(self, *agent_args):
+    def start(self, *agent_args, bridge_file=BRIDGE_FILE):
         self.view = RecordingView()
         self.turns = FakeTurns()
         self.transports = []
@@ -1580,7 +1701,7 @@ class EndToEndTests(unittest.TestCase):
             return transport
 
         self.ctl = ChatController(
-            self.view, make, start_bridge=lambda: types.SimpleNamespace(bridge_file=BRIDGE_FILE),
+            self.view, make, start_bridge=lambda: types.SimpleNamespace(bridge_file=bridge_file),
             agent_command=lambda: [sys.executable, FAKE_AGENT, *agent_args], session_cwd=lambda: REPO,
             selection=lambda: [picked("Unnamed", "Pad", "Pad", ["Face6"])], turns=self.turns, capture=no_capture)
         self.ctl.start()
@@ -1660,6 +1781,39 @@ class EndToEndTests(unittest.TestCase):
         self.agent = self.transports[-1]
         self.agent.pump(lambda: (self.ctl.config_option("thought_level") or {}).get("currentValue") == "high")
         self.assertEqual([e for e in self.ctl.transcript if e["kind"] == "error"], [])
+
+    def test_http_mcp_round_trip_from_the_agent_to_the_bridge(self):
+        # The fake agent advertises mcpCapabilities.http and calls inspect_document over the HTTP entry it gets.
+        tmp = tempfile.mkdtemp(prefix="maxfcagent-e2e-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        bridge = FakeBridge(os.path.join(tmp, "bridge.json")).start()
+        self.addCleanup(bridge.stop)
+        record = os.path.join(tmp, "servers.json")
+        self.start("--mcp-http", "--record", record, bridge_file=bridge.bridge_file)
+        self.addCleanup(self.ctl.close)
+        said = self.finish_turn("hola")
+        self.assertIn("mcp: maxfcagent ok over http: " + json.dumps(DEFAULT_RESULTS["inspect"]), said)
+        self.assertEqual([r["method"] for r in bridge.requests], ["inspect"])
+        with open(record, encoding="utf-8") as fh:
+            [server] = json.load(fh)
+        self.assertEqual(server["type"], "http")
+        self.assertEqual(self.ctl.mcp_transport, "http")
+        secret = server["headers"][0]["value"][len("Bearer "):]
+        self.assertNotIn(secret, json.dumps(self.ctl.transcript))
+        port = self.ctl._mcp_http.port
+        self.ctl.close()
+        self.assertTrue(refused(port))
+
+    def test_agent_without_http_capability_still_gets_stdio(self):
+        tmp = tempfile.mkdtemp(prefix="maxfcagent-e2e-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        record = os.path.join(tmp, "servers.json")
+        self.start("--record", record)
+        self.assertIn("mcp: maxfcagent ok", self.finish_turn("hola"))
+        with open(record, encoding="utf-8") as fh:
+            [server] = json.load(fh)
+        self.assertEqual(set(server), {"name", "command", "args", "env"})
+        self.assertEqual(self.ctl.mcp_transport, "stdio")
 
     def test_close_terminates_the_agent_process(self):
         self.start()

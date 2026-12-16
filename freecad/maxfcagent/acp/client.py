@@ -334,3 +334,10 @@ def maxfcagent_mcp_server(bridge_file, python=None, script=None):
     # passes it on, and the host python3 cannot start with it.
     return {"name": MCP_SERVER_NAME, "command": python, "args": ["-E", script],
             "env": [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": bridge_file}]}
+
+
+def maxfcagent_mcp_http_server(url, secret):
+    """The ``session/new`` HTTP MCP server entry for MaxFCAgent's in-FreeCAD server (``mcp_http.py``), for an
+    agent that advertises ``agentCapabilities.mcpCapabilities.http``."""
+    return {"type": "http", "name": MCP_SERVER_NAME, "url": url,
+            "headers": [{"name": "Authorization", "value": "Bearer " + secret}]}

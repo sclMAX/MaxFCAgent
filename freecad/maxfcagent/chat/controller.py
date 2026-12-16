@@ -31,7 +31,9 @@ import os
 import pathlib
 import time
 
-from ..acp.client import PROTOCOL_VERSION, AcpError, AcpListener, AcpClient, maxfcagent_mcp_server
+from .. import mcp_http
+from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient,
+                          maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
@@ -64,6 +66,22 @@ AGENT_CONTEXT = (
 # claude-agent-acp titles an MCP tool call with its tool name; this one runs a FreeCAD command named in its
 # "command" argument.
 CALL_COMMAND_TOOL = "mcp__maxfcagent__call_command"
+
+
+def _call_command_arguments(title, raw_input):
+    """The arguments of a call to MaxFCAgent's call_command tool, or None for any other tool call.
+
+    Each agent reports MCP calls its own way (odd/spikes/phase5-http-mcp.md): Claude titles them
+    ``mcp__<server>__<tool>`` with the arguments as rawInput, Codex sends rawInput
+    ``{server, tool, arguments}`` and Antigravity ``{ServerName, ToolName, Arguments}``.
+    """
+    if title == CALL_COMMAND_TOOL:
+        return raw_input
+    for server, tool, arguments in (("server", "tool", "arguments"), ("ServerName", "ToolName", "Arguments")):
+        if (raw_input.get(server) == MCP_SERVER_NAME and raw_input.get(tool) == "call_command"
+                and isinstance(raw_input.get(arguments), dict)):
+            return raw_input[arguments]
+    return None
 
 
 def session_cwd():
@@ -158,7 +176,9 @@ class ChatController(AcpListener):
         self._transport = None
         self._client = None
         self._cwd = None
-        self._mcp_server = None
+        self._bridge_file = None
+        self._mcp_http = None  # the in-FreeCAD MCP server over HTTP while this session uses it
+        self.mcp_transport = None  # "http" or "stdio": how this session's agent reaches the MaxFCAgent tools
         self._stderr = ""
         self._turn_running = False
         self._finished_turn = False
@@ -211,7 +231,6 @@ class ChatController(AcpListener):
             bridge = self._start_bridge()
             argv = self._resolve_agent()
             cwd = self._session_cwd()
-            server = maxfcagent_mcp_server(bridge.bridge_file)
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
                       "Cannot start the chat: %s: %s" % (type(exc).__name__, exc))
@@ -219,7 +238,7 @@ class ChatController(AcpListener):
             return
         generation = self._generation
         self._stderr = ""
-        self._cwd, self._mcp_server = cwd, server
+        self._cwd, self._bridge_file = cwd, bridge.bridge_file
         self._transport = self._make_transport(
             lambda data: self._on_stdout(generation, data),
             lambda data: self._on_stderr(generation, data),
@@ -416,7 +435,16 @@ class ChatController(AcpListener):
         session = agent.get("sessionCapabilities") if isinstance(agent, dict) else None
         system_prompt = isinstance(session, dict) and isinstance(session.get("systemPrompt"), dict)
         self._context_pending = not system_prompt
-        self._client.new_session(self._cwd, [self._mcp_server], AGENT_CONTEXT if system_prompt else None)
+        mcp = agent.get("mcpCapabilities") if isinstance(agent, dict) else None
+        try:
+            server = self._mcp_server(isinstance(mcp, dict) and mcp.get("http") is True)
+        except Exception as exc:
+            self._add("error", str(exc) if isinstance(exc, AcpError) else
+                      "Cannot start the chat: %s: %s" % (type(exc).__name__, exc))
+            self._drop_process()
+            self._view.state_changed()
+            return
+        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None)
 
     def on_version_mismatch(self, version):
         self._add("error", "The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. "
@@ -478,6 +506,23 @@ class ChatController(AcpListener):
             self._end_turn()
 
     # Internals
+
+    def _mcp_server(self, http):
+        """The session/new MCP server entry: the in-FreeCAD HTTP server if the agent takes ``http`` and it
+        starts, else the stdio server, which needs host python3."""
+        if http:
+            try:
+                self._mcp_http = mcp_http.start(self._bridge_file)
+            except Exception as exc:  # any failure here still leaves the stdio server
+                reason = str(exc) if isinstance(exc, OSError) else "%s: %s" % (type(exc).__name__, exc)
+                self._add("info", "The MCP server over HTTP could not start (%s); using the stdio MCP server, "
+                                  "which needs python3." % reason)
+            else:
+                self.mcp_transport = "http"
+                return maxfcagent_mcp_http_server(self._mcp_http.url, self._mcp_http.secret)
+        server = maxfcagent_mcp_server(self._bridge_file)
+        self.mcp_transport = "stdio"
+        return server
 
     def _add(self, kind, text, **extra):
         self.transcript.append({"kind": kind, "text": text, **extra})
@@ -553,9 +598,11 @@ class ChatController(AcpListener):
         if update.get("kind"):
             entry["toolKind"] = str(update["kind"])
         raw_input = update.get("rawInput")  # complete only in a later update while the input streams
-        if entry["title"] == CALL_COMMAND_TOOL and isinstance(raw_input, dict):
-            command = raw_input.get("command")
-            entry["command"] = command if isinstance(command, str) else None
+        if isinstance(raw_input, dict):
+            arguments = _call_command_arguments(entry["title"], raw_input)
+            if arguments is not None:
+                command = arguments.get("command")
+                entry["command"] = command if isinstance(command, str) else None
         self._view.transcript_changed()
 
     def _clear_permissions(self):
@@ -590,3 +637,6 @@ class ChatController(AcpListener):
             self._view.config_changed()
         if transport is not None:
             transport.terminate()
+        server, self._mcp_http, self.mcp_transport = self._mcp_http, None, None
+        if server is not None:  # after the agent that talks to it; this frees its port
+            server.stop()
