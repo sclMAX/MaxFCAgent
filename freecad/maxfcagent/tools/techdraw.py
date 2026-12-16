@@ -230,7 +230,7 @@ def _dimension_refs(doc, kind, given):
     elif len(given) == 1:
         count, allowed = 1, ("line", "circle", "other")
     else:
-        count, allowed = 2, ("vertex", "line", "circle")
+        count, allowed = 2, ("vertex", "line", "circle", "other")
     if len(given) != count:
         raise ToolError(
             INVALID_PARAMS, "params.refs: a %s dimension needs %s, got %d refs" % (kind, need, len(given)),
@@ -298,6 +298,12 @@ class _Projection:
         self.origin = part_view.projectPoint(part_view.getGeometricCenter())
         self.edges = _indexed(part_view.getEdgeByIndex)
         self.vertices = _indexed(part_view.getVertexByIndex)
+        # The projection is orthographic: 2D = (p . x_axis, p . y_axis) + offset; read the axes off projectPoint.
+        base = part_view.projectPoint(App.Vector())
+        columns = [part_view.projectPoint(u) - base for u in (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))]
+        self.x_axis = App.Vector(*[c.x for c in columns])
+        self.y_axis = App.Vector(*[c.y for c in columns])
+        self.offset = base - self.origin
 
     def point(self, p):
         q = self.view.projectPoint(p) - self.origin
@@ -318,6 +324,15 @@ class _Projection:
         return [App.Vector(v.Point.x, v.Point.y, 0) for v in edge.Vertexes]
 
     def edge(self, element):
+        """The view's 2D edge for a 3D edge (for one the view splits, the piece at its midpoint), or None."""
+        pieces = self.pieces(element)
+        if not pieces:
+            return None
+        middle = Part.Vertex(self.point(element.valueAt((element.FirstParameter + element.LastParameter) / 2)))
+        return "Edge%d" % next((i for i in pieces if self.edges[i].distToShape(middle)[0] < _TOLERANCE), pieces[0])
+
+    def pieces(self, element):
+        """Indexes of the 2D edges that draw the whole 3D edge, or [] when it is hidden (even partly) or end-on."""
         ends = [self.point(v.Point) for v in element.Vertexes]
         closed = len(ends) < 2 or self._same(ends[0], ends[-1])
         if _kind(element) == "circle":
@@ -329,15 +344,59 @@ class _Projection:
                 if not self._same(App.Vector(curve.Center.x, curve.Center.y, 0), centre):
                     continue
                 if closed or self._ends_match(ends, self._ends(edge)):
-                    return "Edge%d" % index
-            return None
+                    return [index]
+            return self._curve_pieces(element, ends, closed)  # not face-on: an ellipse, or a line seen edge-on
+        if _kind(element) != "line":
+            return self._curve_pieces(element, ends, closed)
         if closed:
-            return None
+            return []
         middle = self.point(element.valueAt((element.FirstParameter + element.LastParameter) / 2))
         for index, edge in enumerate(self.edges):
             if self._ends_match(ends, self._ends(edge)) and edge.distToShape(Part.Vertex(middle))[0] < _TOLERANCE:
-                return "Edge%d" % index
-        return None
+                return [index]
+        return []
+
+    def _on_projection(self, element, point):
+        """Whether a 2D point lies on the projection of a 3D edge: the 3D edge meets the line of sight through it."""
+        sight = self.x_axis.cross(self.y_axis)
+        lifted = self.x_axis * (point.x - self.offset.x) + self.y_axis * (point.y - self.offset.y)
+        box = element.BoundBox
+        lifted = lifted + sight * (box.Center - lifted).dot(sight)
+        reach = sight * (box.DiagonalLength + 1)
+        return element.distToShape(Part.LineSegment(lifted - reach, lifted + reach).toShape())[0] < _TOLERANCE
+
+    def _curve_pieces(self, element, ends, closed, samples=7):
+        """The 2D edges lying on the projection of a curved 3D edge, when together they draw all of it.
+
+        HLR splits a projected curve where its visibility could change (a circle seen at an angle comes back as two
+        or three arcs of an ellipse), so each piece must lie on the projection, every piece end must be an end of the
+        projected edge or shared with another piece (no hidden gap), and every projected sample must be drawn.
+        Projected geometry is exact here (spike: pieces lie within 1e-14 mm), so the tolerance stays _TOLERANCE."""
+        span = element.LastParameter - element.FirstParameter
+        projected = [self.point(element.valueAt(element.FirstParameter + span * i / (samples - 1))) for i in range(samples)]
+        corners = [self.point(App.Vector(x, y, z)) for x in (element.BoundBox.XMin, element.BoundBox.XMax)
+                   for y in (element.BoundBox.YMin, element.BoundBox.YMax) for z in (element.BoundBox.ZMin, element.BoundBox.ZMax)]
+        reach = Part.Compound([Part.Vertex(c) for c in corners]).BoundBox
+        reach.enlarge(_TOLERANCE)
+        pieces = []
+        for index, edge in enumerate(self.edges):
+            if not reach.isInside(edge.BoundBox):
+                continue
+            step = (edge.LastParameter - edge.FirstParameter) / 4
+            if all(self._on_projection(element, edge.valueAt(edge.FirstParameter + step * i)) for i in range(5)):
+                pieces.append(index)
+        if not pieces:
+            return []
+        loose = [] if closed else [ends[0], ends[-1]]
+        piece_ends = [end for i in pieces for end in self._ends(self.edges[i])]
+        for end in piece_ends:
+            shared = sum(self._same(end, other) for other in piece_ends) > 1
+            if not shared and not any(self._same(end, free) for free in loose):
+                return []
+        drawn = Part.Compound([self.edges[i] for i in pieces])
+        if any(drawn.distToShape(Part.Vertex(p))[0] > _TOLERANCE for p in projected):
+            return []
+        return pieces
 
     def _ends_match(self, ends, other):
         if len(other) != 2:
@@ -379,27 +438,49 @@ def dimension(params):
     kind = params["type"]
     resolved = _dimension_refs(doc, kind, params["refs"])
     projection = _Projection(part_view)
-    view_refs = []
+    view_refs, curves = [], []
     for index, (obj, sub, element) in enumerate(resolved):
+        path = "params.refs[%d]" % index
         if _kind(element) == "vertex":
             sub2d = projection.vertex(element.Point)
-        elif _kind(element) == "circle" and len(resolved) > 1 and kind != "angle":
+            if sub2d is None:
+                raise projection.not_visible(path, obj, sub)
+            view_refs.append(sub2d)
+            continue
+        pieces = projection.pieces(element)
+        if not pieces:
+            raise projection.not_visible(path, obj, sub)
+        drawn = projection.edges[pieces[0]].Curve.TypeId
+        if drawn == "Part::GeomCircle" and len(resolved) > 1 and kind != "angle":
             # paired with another ref, a circle is measured at its centre, which TechDraw adds as a vertex
-            sub2d = projection.vertex(element.Curve.Center) if projection.edge(element) else None
-        else:
+            sub2d = projection.vertex(element.Curve.Center)
+            if sub2d is None:
+                raise projection.not_visible(path, obj, sub)
+        elif drawn == "Part::GeomCircle" or (drawn == "Part::GeomLine" and kind not in ("radius", "diameter")):
             sub2d = projection.edge(element)
-        if sub2d is None:
-            raise projection.not_visible("params.refs[%d]" % index, obj, sub)
+        else:
+            _refuse_curve(path, obj, sub, kind, drawn, part_view.Name, len(resolved) - len(curves))
+            sub2d = None  # paired: the piece nearest the other ref, once that one is mapped
+            curves.append((index, pieces))
         view_refs.append(sub2d)
+    for index, pieces in curves:
+        # TechDraw measures a curve to its nearest point, so pick the piece of a split curve nearest the other ref
+        other = view_refs[1 - index]
+        target = projection.edges[int(other[4:])] if other.startswith("Edge") else Part.Vertex(
+            projection.vertices[int(other[6:])].Point)
+        view_refs[index] = "Edge%d" % min(pieces, key=lambda i: projection.edges[i].distToShape(target)[0])
     owner = part_view.findParentPage()
     dim = doc.addObject("TechDraw::DrawViewDimension", "Dimension")
     dim.Type = _DIMENSION_TYPES[kind]
     dim.MeasureType = "Projected"
     dim.References2D = [(part_view, sub2d) for sub2d in view_refs]
     owner.addView(dim)
-    default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
-    dim.X = params.get("x", default_x)
-    dim.Y = params.get("y", default_y)
+    if "x" in params and "y" in params:
+        dim.X, dim.Y = params["x"], params["y"]
+    else:
+        default_x, default_y = _text_position(kind, projection, view_refs, part_view.getScale())
+        dim.X = params.get("x", default_x)
+        dim.Y = params.get("y", default_y)
     dim.recompute()
     value = dim.getRawValue()
     if kind in _ZERO_HINTS and abs(value) < _TOLERANCE:
@@ -414,6 +495,26 @@ def dimension(params):
         "x": fmt.num(dim.X.Value),
         "y": fmt.num(dim.Y.Value),
     }
+
+
+def _refuse_curve(path, obj, sub, kind, drawn, view_name, count):
+    """An edge not drawn as a line or circle (an ellipse, a B-spline), or not as a circle for radius and diameter.
+
+    TechDraw measures such a curve only paired with a vertex, straight edge or circle, to its nearest point (the T7
+    spike: alone it is invalid, and an ellipse's radius is not the circle's). ``count`` is the number of refs
+    that are not such curves: 1 means it is alone or paired with another such curve, which was not checked."""
+    shape = {"Part::GeomLine": "a straight line"}.get(drawn, "an ellipse" if "Ellipse" in drawn else "a curve")
+    if kind in ("radius", "diameter"):
+        reason = "TechDraw cannot measure its %s there; use a view that sees it face-on (along its axis)" % kind
+    elif count == 1:
+        reason = "TechDraw cannot measure a %s along it; pair it with another ref (a vertex, a straight edge or a " \
+                 "circle) to measure to its nearest point" % kind
+    else:
+        return
+    raise ToolError(
+        INVALID_PARAMS, "%s: %s.%s is drawn as %s in view %s; %s" % (path, obj.Name, sub, shape, view_name, reason),
+        {"path": path},
+    )
 
 
 _DIM_GAP = 8.0  # mm on the page between the drawing and a dimension's text
@@ -649,9 +750,10 @@ def register(registry):
         "Dimension a TechDraw part view (techdraw.view, or a projection group view). refs are 3D edges/vertices "
         "of the model (names from shape.topology); the tool maps them to the view's visible 2D geometry. "
         "distance_x/distance_y/distance: one edge, or two refs (vertices, straight edges or circles; a circle "
-        "paired with another ref is measured at its centre). radius/diameter: one circular edge. angle: two "
-        "straight edges. value is the true size in mm (degrees for angle), whatever the view scale. The text goes "
-        "outside the drawing; x and/or y move it.",
+        "paired with another ref is measured at its centre). An edge the view draws as an ellipse (a circle seen "
+        "at an angle) or a B-spline is measured only paired with another ref, to its nearest point. "
+        "radius/diameter: one circular edge. angle: two straight edges. value is the true size in mm (degrees for "
+        "angle), whatever the view scale. The text goes outside the drawing; x and/or y move it.",
         {
             "type": "object",
             "additionalProperties": False,

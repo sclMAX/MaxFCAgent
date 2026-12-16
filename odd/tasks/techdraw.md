@@ -51,6 +51,8 @@ S5. **Skill, as the user chose it.** "Agregar una skill techdraw.md con el flujo
 | T3 | S2 (section, texts, balloons), S3 | Worker, test-first | 1182dac |
 | T4 | S2 (export), S4 | Worker, test-first; PDF checked in the GUI | c09b1cc |
 | T5 | S5 | Skill and docs | see L9 |
+| T6 | L13 advisories | Inline, test-first | bd6011e |
+| T7 | S3 (curves) | Worker, spike then test-first | see L16 |
 
 ## Log
 
@@ -149,3 +151,25 @@ L13: The escalated native review of `8247805..97b1dd0` was approved, and its aut
   - **R3-004:** `_text_position` now runs even when both `x` and `y` are given.
 
 The user's delivery decision: push, one PR, merge if CI is green.
+
+L14: User, verbatim: "vamos con los pendiente y additions". This covers two pending items: the four L13 advisories (T6), and dimensioning edges that are neither lines nor circles (T7: B-splines, and circles seen at an angle, which project as ellipses). The two additions, `overwrite` on export and `x`/`y` on dimensions, already shipped.
+
+L15: T6 is on branch `fix/techdraw-followups`.
+- **R3-004:** `_text_position` is skipped when both `x` and `y` are given. RED, then GREEN.
+- **R3-001:** a test times out the second wait, after the recompute, and checks the snapshot is unchanged.
+- **R3-003:** a test drives a spent budget and asserts `waitForDone` gets 0.
+- **R3-002:** the fake GUI is restored in `tearDown`, before `DocTestCase` closes the document.
+- R3-001 and R3-003 add coverage only; their code already behaved.
+- The focused file passes, 21 OK.
+
+L16: T7 was done by a worker. Spike in `/tmp/td7`.
+- **How curves come out:** HLR draws a circle seen at an angle as 2-3 ellipse arcs, and a B-spline as one or more 2D B-spline pieces. Projections are exact (≤1e-14 mm).
+- **Fallback for curves:** the existing line and circle rules run first. A curved 3D edge then maps when a set of 2D pieces lies on its projection, chains end to end, and covers 7 projected samples.
+- **What TechDraw measures:**
+  - Paired with a vertex, line or circle, a curved edge is measured to its nearest point.
+  - Alone, a curved edge measures 0 or gives Invalid.
+  - Radius and diameter of an ellipse are wrong (3.155 for a true 4), so these are refused with `invalid_params` and a hint.
+  - Curve-to-curve pairs were not spiked, so they are refused.
+- **RED:** 4 failures, the false not-visible error among them.
+- **GREEN:** the focused file passes, 25 OK. Suites: host 631 OK, FreeCAD 301 OK.
+- **Parent GUI re-run:** the stale macro still gives 20, 24 and 36, and the A3 drawing gives 100, 8, Ø8 and 20.

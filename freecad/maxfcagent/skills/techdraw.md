@@ -17,7 +17,8 @@ Draw a modelled part on a TechDraw page: template, views, dimensions by the soli
 4. **Dimensions by 3D edges.** `techdraw.dimension` takes `refs` as the solid's own edges and vertices
    (`{object, sub}` from `shape.topology`), and maps them to the view's visible edges:
    - `distance_x` / `distance_y` / `distance` of one edge, or between two refs (vertex, straight edge or circle);
-     a circle paired with another ref measures to its centre, which places a hole;
+     a circle paired with another ref measures to its centre, which places a hole; an edge the view draws as an
+     ellipse (a hole seen at an angle) or a B-spline measures only paired with another ref, to its nearest point;
    - `radius` / `diameter` of one circular edge, seen face-on (a hole in the top view);
    - `angle` between two straight edges.
    The result `value` is the true size in mm or degrees, whatever the scale. The text goes outside the drawing
