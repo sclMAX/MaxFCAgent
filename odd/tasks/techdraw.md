@@ -139,3 +139,13 @@ The advisories pass was test-first. RED was observed for R3-001, the shared budg
 - **R3-003:** a faked GUI (FreeCAD.GuiUp, PySide.QtCore) tests FutureCallOut-only delivery, the shared budget, and that a timeout gives `execution_error` with the snapshot unchanged.
 - **R3-004:** the placement branches have position tests: above, right, aligned, and the centred fallback.
 - **Results:** host 631 OK, FreeCAD 294 OK. The GUI macros still give 20, 24 and 36, and the A3 drawing.
+
+L13: The escalated native review of `8247805..97b1dd0` was approved, and its authority burned.
+- **Lineage:** `review-b949fad7e5381414`.
+- **Advisories:** four non-blocking findings, kept for later work.
+  - **R3-001:** a timeout on the second wait, after the recompute, has no test.
+  - **R3-002:** the fake GUI is restored through `addCleanup`, which runs after `DocTestCase.tearDown`.
+  - **R3-003:** the `max(0, ...)` clamp, which keeps a negative wait from becoming infinite, has no test.
+  - **R3-004:** `_text_position` now runs even when both `x` and `y` are given.
+
+The user's delivery decision: push, one PR, merge if CI is green.
