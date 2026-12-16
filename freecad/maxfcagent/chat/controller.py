@@ -388,7 +388,7 @@ class ChatController(AcpListener):
         return sent
 
     def undo_turn(self):
-        """Deshacer turno: undo every step the last finished turn left, or show why not."""
+        """Undo turn: undo every step the last finished turn left, or show why not."""
         if not self.can_undo:
             return
         try:

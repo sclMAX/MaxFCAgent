@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat's top bar (S1, S5): provider, model and effort selectors, then the session's context line with
-New chat and Deshacer turno.
+New chat and Undo turn.
 
 Controller-agnostic: the dock passes callbacks in and calls the setters. The decisions (combo contents, the
 agent label, the context line, the stylesheet) are the Qt-free functions below, tested on the host. Every color
@@ -13,7 +13,7 @@ from PySide import QtCore, QtWidgets
 from . import theme
 
 NEW_CHAT = "New chat"
-UNDO_TURN = "Deshacer turno"
+UNDO_TURN = "Undo turn"
 PROVIDER_TOOLTIP = "The agent provider. Changing the provider starts a new chat."
 MODEL_TOOLTIP = "The model the agent offers"
 EFFORT_TOOLTIP = "The reasoning effort the agent offers"
@@ -92,7 +92,7 @@ QLabel#context {{ color: {muted}; background: transparent; }}
 
 
 class TopBar(QtWidgets.QWidget):
-    """Provider, model and effort combos; context line, New chat and Deshacer turno.
+    """Provider, model and effort combos; context line, New chat and Undo turn.
 
     Callbacks in: on_provider(provider_id), on_config(config_id, value), on_new_chat(), on_undo(),
     on_install(provider_id) for an "install…" entry (the combo then shows the current provider again).

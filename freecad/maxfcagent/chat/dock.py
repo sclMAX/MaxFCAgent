@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat dock (S1, S5): a thin PySide view over ChatController, with the agent run by a QProcess.
 
-Top bar (provider, model, effort, New chat, Deshacer turno), then the transcript, then the composer. Everything
+Top bar (provider, model, effort, New chat, Undo turn), then the transcript, then the composer. Everything
 runs on the Qt main thread: QProcess delivers the agent's output through signals there. Closing the dock or
 quitting FreeCAD terminates the agent process.
 """

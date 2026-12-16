@@ -544,7 +544,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual([c.args for c in layout.addWidget.call_args_list],
                          [(dock.topbar,), (dock.transcript, 1), (dock.composer,)])
         self.assertEqual((dock.topbar.new_button.args[0], dock.topbar.undo_button.args[0]),
-                         ("New chat", "Deshacer turno"))
+                         ("New chat", "Undo turn"))
 
     def test_context_line_shows_the_document_and_the_session_folder(self):
         self.freecad.ActiveDocument = types.SimpleNamespace(FileName="/home/max/placas/Placa.FCStd", Label="Placa")

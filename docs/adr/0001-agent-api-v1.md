@@ -229,7 +229,7 @@ It can then call `describe {object: "Profile", sub: "Face3"}`, and MaxProFrame's
 - The core owns the transaction, so a whole agent turn (`batch`) is one undo step even when it mixes core and adapter
   tools. A workbench function that opens its own transaction breaks this, and the contract forbids it.
   In the chat (Phase 3, S7 in `odd/tasks/phase3-acp-chat.md`), a whole chat turn is undone together by the
-  "Deshacer turno" button (`turns.py`), which counts the turn's undo steps without changing the executor.
+  "Undo turn" button (`turns.py`), which counts the turn's undo steps without changing the executor.
 - `ValueError` gives one error code for both bad values and bad references. Agents read the message, which names the
   param and the valid options. A workbench that needs `bad_reference` needs a v2 contract.
 - Discovery runs adapter code (the `agent_tools` import and `fn` modules) when the registry is built, in FreeCAD's
