@@ -66,7 +66,7 @@ class GuiCaptureTest(DocTestCase):
         for name, view, active in (("no document", None, False), ("not a 3D view", object(), True)):
             with self.subTest(name):
                 self.with_gui(view, active)
-                self.assertGuiRequired("there is no active 3D view to capture")
+                self.assertGuiRequired("there is no active 3D view or TechDraw page to capture")
                 self.doCleanups()
 
     def test_view_screenshot_still_orients_fits_and_sizes(self):
@@ -80,3 +80,27 @@ class GuiCaptureTest(DocTestCase):
         self.call("view.screenshot", {"width": 320, "height": 200})
         self.assertEqual(view.calls, [("fitAll",), ("saveImage", 320, 200, "Current")])
         self.assertFalse(any(os.path.exists(path) for path in view.paths))
+
+    def test_page_screenshot_headless_is_gui_required(self):
+        page = self.call("techdraw.page", {})["name"]
+        err = self.call_error("view.screenshot", {"page": page})
+        self.assertEqual(err.code, "gui_required")
+        self.assertIn("needs the FreeCAD GUI", err.message)
+
+    def test_page_screenshot_takes_no_camera_view(self):
+        page = self.call("techdraw.page", {})["name"]
+        view = RecordingView()
+        self.with_gui(view)
+        err = self.call_error("view.screenshot", {"page": page, "view": "iso"})
+        self.assertEqual((err.code, err.details["path"]), ("invalid_params", "params.view"))
+        self.assertIn("a page has no camera", err.message)
+        self.assertEqual(view.calls, [], "nothing is captured")
+
+    def test_page_screenshot_of_an_unknown_page_lists_the_pages(self):
+        page = self.call("techdraw.page", {})["name"]
+        view = RecordingView()
+        self.with_gui(view)
+        err = self.call_error("view.screenshot", {"page": "Pgae"})
+        self.assertEqual((err.code, err.details["path"]), ("bad_reference", "params.page"))
+        self.assertEqual(err.details["options"], [page])
+        self.assertEqual(view.calls, [], "nothing is captured")

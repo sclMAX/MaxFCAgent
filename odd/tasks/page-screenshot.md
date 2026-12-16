@@ -15,8 +15,24 @@ S2. **User choice, verbatim:** "Sí: tool + botón de cámara". That option read
 
 | Task | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2 | Worker: GUI spike, then test-first | |
+| T1 | S1, S2 | Worker: GUI spike, then test-first | see L2 |
 
 ## Log
 
 L1: The user asked "ScreenShots solo funciona en la vista 3D?". The parent answered that it does today, through `saveImage` on the 3D view (`freecad/maxfcagent/tools/gui.py:45`), and the camera button through `capture_current_view`. The user then chose "Sí: tool + botón de cámara".
+
+L2: T1 was done by a worker.
+- **Spike:**
+  - A page draws its template and views only after its tab has been opened once. `exportPageAsPdf` on a never-opened page crashed FreeCAD.
+  - The tool therefore calls `page.ViewObject.show()`, puts the user's tab back on top, and waits twice for the hidden-line threads (hidden lines, then face fills).
+  - It renders with `TechDrawGui.exportPageAsSvg` and `QSvgRenderer`, and restores the selection that the export clears.
+- **Camera button:** an active page tab is grabbed as shown.
+- **RED:** the schema rejected `page`. **GREEN:** 7 OK.
+- **GUI macro `/tmp/pgshot/verify4`:** the first call gave the full A3 sheet with its title block, and the parent read the PNG. Sizes, tab restore and selection restore were checked.
+- **Parent fix:** the capture error no longer says "3D view" only.
+  - Chat: "Cannot capture the view: ...".
+  - Tool: "there is no active 3D view or TechDraw page to capture".
+  - Tests went RED, then GREEN.
+  - `docs/chat.md` now notes that the page's tab opens behind the active one.
+- **Suites:** host 632 OK, FreeCAD 307 OK.
+- **Known:** at 800 px the section hatch looks partly drawn (it is complete at 1200 px). A camera-preset quirk on the first call also happens on main.

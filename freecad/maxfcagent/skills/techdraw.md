@@ -35,6 +35,9 @@ Draw a modelled part on a TechDraw page: template, views, dimensions by the soli
    - `techdraw.balloon` points an item number at a 3D edge or vertex (`anchor`, mapped like dimension refs);
      without `text` it takes the page's next number (1, 2, ...).
 6. **Verify.** Every result has `verification`: `recompute` must be `"ok"` and `invalid_objects` empty.
+   To look at the drawing, call `view.screenshot` with `page` (GUI only): it returns the whole sheet as printed,
+   template and title block included, as a PNG; `width` sets the size (default 800 px wide). Check overlaps,
+   placement and missing dimensions this way instead of exporting a PDF.
 7. **Export.** `techdraw.export` writes `dxf` (always) or `pdf` (needs the FreeCAD GUI) to an absolute path. It
    never replaces an existing file unless `overwrite` is true: ask the user before overwriting.
 
