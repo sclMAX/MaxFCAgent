@@ -122,3 +122,13 @@ class GuiCaptureTest(DocTestCase):
 
     def test_headless_capture_message_names_no_view_kind(self):
         self.assertGuiRequired("capturing a view needs the FreeCAD GUI")
+
+    def test_page_supersampling_stays_bounded(self):
+        # Drawn at least 1600 px wide for thin hatching, but never past MAX_SIZE x MAX_SIZE pixels in all.
+        self.assertEqual(gui._supersample(800, 566), 2)
+        self.assertEqual(gui._supersample(2000, 1414), 1)
+        for width, height in ((16, 4096), (50, 4096), (4096, 16), (16, 16)):
+            with self.subTest(width=width, height=height):
+                factor = gui._supersample(width, height)
+                self.assertGreaterEqual(factor, 1)
+                self.assertLessEqual(width * factor * height * factor, gui.MAX_SIZE * gui.MAX_SIZE)

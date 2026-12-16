@@ -159,7 +159,7 @@ def _page_screenshot(page, width, height):
                 Gui.Selection.addSelection(doc_name, obj_name, sub)
     # Thin lines such as section hatching drop out when the SVG is drawn small, so draw it at least 1600 px wide
     # and scale down smoothly.
-    factor = max(1, math.ceil(_SUPERSAMPLE_WIDTH / width))
+    factor = _supersample(width, height)
     big_w, big_h = width * factor, height * factor
     image = QtGui.QImage(big_w, big_h, QtGui.QImage.Format.Format_RGB32)
     image.fill(QtGui.QColor("white"))
@@ -178,6 +178,15 @@ def _page_screenshot(page, width, height):
     return {"mime": "image/png", "data": data, "width": width, "height": height}
 
 
+def _supersample(width, height):
+    """How many times larger to draw a page before scaling it down: enough to reach _SUPERSAMPLE_WIDTH, but the
+    drawn image never exceeds MAX_SIZE x MAX_SIZE pixels in all (a tall, narrow request would otherwise need
+    gigabytes)."""
+    wanted = math.ceil(_SUPERSAMPLE_WIDTH / width)
+    allowed = math.isqrt(MAX_SIZE * MAX_SIZE // (width * height))
+    return max(1, min(wanted, allowed))
+
+
 def _clamp(size):
     return min(MAX_SIZE, max(16, int(round(size))))
 
@@ -187,7 +196,8 @@ def _png_bytes(image):
 
     buffer = QtCore.QBuffer()
     buffer.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")
+    if not image.save(buffer, "PNG"):
+        raise ToolError(EXECUTION_ERROR, "the capture could not be encoded as PNG")
     return bytes(buffer.data())
 
 

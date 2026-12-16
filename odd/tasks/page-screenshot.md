@@ -49,3 +49,15 @@ L3: The independent verify (Risk item 6) passed S1 and S2.
 - The new tests were written after the code, so no RED was observed.
 - **Not reachable through the tools:** a FreeCAD segfault in `exportPageAsSvg` when a document is reopened and captured in the same event-loop slice. No tool reopens documents.
 - **Suites:** host 632 OK, FreeCAD 310 OK.
+
+L4: The escalated native review of `52a3658..b583f00` (Risk item 6) was approved, and its authority burned.
+- **Lineage:** `review-420a7f447abe8cda`.
+- **Advisories:** seven non-blocking findings.
+- **Fixed before merge:**
+  - **R3-001 and R4-supersample-memory:** the supersample factor was taken from the width only, so 16×4096 asked for about 2.4 GB. `_supersample` now caps the drawn image at MAX_SIZE² pixels; RED, then GREEN.
+  - **R3-002:** a failed PNG encode gives `execution_error` instead of empty data.
+- **Left for later:**
+  - **R3-003:** the camera's page branch has no automated test.
+  - **R3-004:** the successful page render has no automated test; its size rules could be extracted and unit-tested.
+  - **R3-005 and R4-camera-wrong-widget:** the camera grabs the current MDI subwindow without checking that it is the active page view, so an undocked or fullscreen page view could capture the wrong widget.
+- **Suites:** host 632 OK, FreeCAD 311 OK. The GUI macro still gives an 800×566 sheet and the camera messages.
