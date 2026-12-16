@@ -245,6 +245,33 @@ class LifecycleTests(Base):
             time.sleep(0.5)
         self.assertEqual(err.getvalue(), "")
 
+    def test_a_body_sent_after_stop_does_not_reach_the_bridge(self):
+        # Review R1-001: a request admitted before stop() whose body arrives after it.
+        body = json.dumps(INSPECT).encode("utf-8")
+        sock = socket.create_connection(("127.0.0.1", self.server.port), timeout=10)
+        self.addCleanup(sock.close)
+        head = ("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\n"
+                "Content-Type: application/json\r\nContent-Length: %d\r\n\r\n"
+                % (self.server.port, self.server.secret, len(body)))
+        sock.sendall(head.encode("ascii"))
+        time.sleep(0.3)  # the handler is admitted and waits for the body
+        self.server.stop()
+        sock.sendall(body)
+        status_line = sock.makefile("rb").readline()
+        self.assertNotIn(b" 200 ", status_line)
+        self.assertEqual(self.bridge.requests, [], "no tool call after stop()")
+
+    def test_an_internal_error_is_a_json_rpc_error_not_a_dropped_connection(self):
+        # Review R3-001/R4-001: a failure while answering reaches the agent as JSON-RPC -32603.
+        err = io.StringIO()
+        with mock.patch.object(self.server.mcp, "_respond", side_effect=RuntimeError("boom")), \
+                contextlib.redirect_stderr(err):
+            _, called = self.rpc(INSPECT)
+        self.assertEqual(called["id"], 3)
+        self.assertEqual(called["error"]["code"], -32603)
+        self.assertIn("RuntimeError: boom", err.getvalue(), "the failure is diagnosable in FreeCAD's report view")
+        self.assertNotIn(self.server.secret, err.getvalue())
+
     def test_unreachable_bridge_is_a_tool_error_not_a_crash(self):
         self.bridge.stop()
         os.unlink(self.bridge.bridge_file)

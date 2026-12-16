@@ -513,9 +513,10 @@ class ChatController(AcpListener):
         if http:
             try:
                 self._mcp_http = mcp_http.start(self._bridge_file)
-            except OSError as exc:
+            except Exception as exc:  # any failure here still leaves the stdio server
+                reason = str(exc) if isinstance(exc, OSError) else "%s: %s" % (type(exc).__name__, exc)
                 self._add("info", "The MCP server over HTTP could not start (%s); using the stdio MCP server, "
-                                  "which needs python3." % exc)
+                                  "which needs python3." % reason)
             else:
                 self.mcp_transport = "http"
                 return maxfcagent_mcp_http_server(self._mcp_http.url, self._mcp_http.secret)

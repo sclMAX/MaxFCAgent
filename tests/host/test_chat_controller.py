@@ -326,6 +326,16 @@ class McpTransportTests(Base):
         self.assertIn("The MCP server over HTTP could not start ([Errno 98] Address already in use); "
                       "using the stdio MCP server, which needs python3.", self.texts("info"))
 
+    def test_any_http_start_failure_falls_back_to_stdio(self):
+        # Review R4-002/R3-003: not only OSError, e.g. the MCP script failing to load inside FreeCAD.
+        with mock.patch.object(chat.mcp_http, "start", side_effect=ImportError("no module named x")):
+            new = self.session_new({"mcpCapabilities": {"http": True}})
+        [server] = new["params"]["mcpServers"]
+        self.assertEqual(server["env"], [{"name": "MAXFCAGENT_BRIDGE_FILE", "value": BRIDGE_FILE}])
+        self.assertEqual(self.ctl.mcp_transport, "stdio")
+        self.assertIn("The MCP server over HTTP could not start (ImportError: no module named x); "
+                      "using the stdio MCP server, which needs python3.", self.texts("info"))
+
     def test_stdio_without_python3_is_the_existing_error_and_stops_the_agent(self):
         with mock.patch("shutil.which", return_value=None):
             new = self.session_new({})

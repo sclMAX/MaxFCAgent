@@ -18,13 +18,14 @@ The server binds 127.0.0.1 on an ephemeral port, path ``/mcp``, in daemon thread
   most ``MAX_BODY`` bytes with a ``Content-Length`` (413, 411).
 
 The secret (``secrets.token_urlsafe(32)``) is per server; it lives only in memory and in the
-``session/new`` entry given to the agent. Requests are not logged.
+``session/new`` entry given to the agent. Requests are not logged; only an internal error writes one line (its type and message) to stderr.
 """
 
 import hmac
 import importlib.util
 import json
 import secrets
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -99,7 +100,9 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True  # stop() never waits for a request that waits on the bridge
 
     def handle_error(self, request, client_address):
-        pass  # a client that drops the connection is not an error worth writing to FreeCAD's report view
+        # A client that drops or stalls the connection is not worth a traceback in FreeCAD's report view.
+        if not isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            super().handle_error(request, client_address)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -108,7 +111,7 @@ class _Handler(BaseHTTPRequestHandler):
     server_version = "MaxFCAgent-MCP"
     sys_version = ""
 
-    def log_message(self, format, *args):  # no access or error log: nothing about requests is written
+    def log_message(self, format, *args):  # no access or error log: requests and their headers are never written
         pass
 
     def do_POST(self):
@@ -126,12 +129,21 @@ class _Handler(BaseHTTPRequestHandler):
             self._refuse(413, "the request body is over %d bytes" % MAX_BODY)
             return
         raw = self.rfile.read(size)
+        if owner.stopped:  # the body may arrive after stop(): still no tool call
+            self._refuse(503, "the chat that started this server is closed")
+            return
         try:
             msg = json.loads(raw.decode("utf-8"))
         except (ValueError, RecursionError):
             self._send(400, owner.mcp._error(None, -32700, "Parse error"))
             return
-        resp = owner.respond(msg)
+        try:
+            resp = owner.respond(msg)
+        except Exception as exc:  # the agent gets an answer, and FreeCAD's report view the reason
+            print("MaxFCAgent MCP over HTTP: internal error: %s: %s" % (type(exc).__name__, exc), file=sys.stderr)
+            msg_id = msg.get("id") if isinstance(msg, dict) else None
+            self._send(200, owner.mcp._error(msg_id, -32603, "Internal error"))
+            return
         if resp is None:
             self._send(202)
             return
