@@ -119,3 +119,12 @@ L10: The independent verify of `6602027` checked four items.
   - The spy test went RED, then GREEN.
   - A GUI macro (`/tmp/td2/stale.FCMacro`) changed the pad length twice before dimensioning, giving 20, 24 and 36 as expected.
   - Suites: host 631 OK, FreeCAD 290 OK.
+
+L11: The escalated native review of `1182dac..502e11e` was approved, and its authority burned.
+- **Lineage:** `review-e2dc71e38caf923a`.
+- **Lenses:** resilience and reliability.
+- **Advisories:** five non-blocking findings.
+  - **R3-001:** a partial `x` or `y` puts the other coordinate at 0 instead of the computed default.
+  - **R3-002 and R4-global-pool-wait:** the global pool wait covers unrelated tasks, so the GUI can freeze for up to about 120 s across the two drains, with a misleading message.
+  - **R3-003:** the GUI timeout branch has no test.
+  - **R3-004:** several placement branches have no position test.
