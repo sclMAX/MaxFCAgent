@@ -1146,6 +1146,28 @@ class ChatDockTest(unittest.TestCase):
         dialog.accept.assert_not_called()
         self.assertEqual((dock.controller.provider, len(QProcess.instances), self.saved_params), ("custom", 1, {}))
 
+    def test_an_install_that_completes_despite_a_late_cancel_is_selected(self):
+        # Review R3-002 advisory: a cancel after the install's last check; the agent is installed, so it is used.
+        started = threading.Event()
+
+        def install(progress, cancelled):
+            started.set()
+            while not cancelled():
+                time.sleep(0.005)
+            self.installed["gemini"] = self.GEMINI
+            return self.GEMINI
+
+        dock, proc, dialog, calls = self.pick_install(install=install)
+        run_event_loop()
+        dialog.install_button.clicked.emit()
+        self.assertTrue(started.wait(5))
+        dialog.cancel_button.clicked.emit()
+        run_event_loop()
+        dialog.reject.assert_called_once_with()
+        dialog.accept.assert_not_called()
+        self.assertEqual(self.saved_params, {"Provider": "gemini"})
+        self.assertEqual(dock.controller.provider, "gemini")
+
     def test_a_failed_install_is_shown_plainly_and_can_be_tried_again(self):
         def install(progress, cancelled):
             raise self.dock_module.install_dialog.agents.AgentError("The Gemini download does not match its sha256.")

@@ -14,6 +14,7 @@ install leaves nothing behind. ``installed`` reads the manifests back.
 """
 
 import hashlib
+import http.client
 import json
 import os
 import platform
@@ -47,6 +48,7 @@ DOWNLOAD_MAX = 1024 * 1024 * 1024
 DOWNLOAD_MIN_SECONDS = 600
 DOWNLOAD_MIN_RATE = 32 * 1024
 EXTRACT_MAX = 3 * 1024 * 1024 * 1024
+LINK_MAX = 4 * 1024  # a zip symlink's target, stored as the entry's data
 # A .partial-* staging folder is a crash's leftover, removed by the next install, only when neither it nor its direct
 # entries changed for this long; a younger one may belong to another FreeCAD's install still running.
 STALE_PARTIAL_SECONDS = 24 * 3600
@@ -158,7 +160,7 @@ def fetch_registry(url=REGISTRY_URL, allow_loopback_http=False, timeout=TIMEOUT,
         data = _read_capped(url, allow_loopback_http, timeout, max_bytes)
     except AgentError:
         raise
-    except (OSError, urllib.error.URLError, ValueError) as exc:
+    except (OSError, urllib.error.URLError, ValueError, http.client.HTTPException) as exc:
         raise AgentError("Cannot read the ACP registry %s: %s" % (url, exc)) from None
     if data is None:
         raise AgentError("The ACP registry is larger than %d bytes; refusing it." % max_bytes)
@@ -307,7 +309,7 @@ def probe(plan, allow_loopback_http=False, npm_url=NPM_REGISTRY_URL, timeout=TIM
             wanted = engines.get("node") if isinstance(engines, dict) else None
             match = _NODE_MIN.match(wanted) if isinstance(wanted, str) else None
             plan = _npx_ready(dict(plan, node_min=match.group(1) if match else None))
-    except (AgentError, OSError, urllib.error.URLError, ValueError, AttributeError):
+    except (AgentError, OSError, urllib.error.URLError, ValueError, AttributeError, http.client.HTTPException):
         pass
     return plan
 
@@ -366,15 +368,19 @@ def install(plan, root, progress=None, cancelled=None, allow_loopback_http=False
                         "args": plan["args"]}
         with open(os.path.join(tree, MANIFEST), "x", encoding="utf-8") as f:
             json.dump(manifest, f, indent=2)
-        if cancelled():
-            raise InstallCancelled("Install cancelled; nothing was installed.")
         parent = os.path.dirname(final)
         os.makedirs(parent, exist_ok=True)
         if os.path.lexists(final) and _read_manifest(final, plan["id"], plan["version"]) is None:
             os.rename(final, os.path.join(staging, "damaged"))  # removed with the staging folder below
+        if cancelled():
+            _remove_empty(parent)
+            raise InstallCancelled("Install cancelled; nothing was installed.")
         try:
             os.rename(tree, final)
         except OSError:
+            existing = _read_manifest(final, plan["id"], plan["version"])
+            if existing is not None:  # another install of this version finished first
+                return existing
             _remove_empty(parent)
             raise
     except OSError as exc:
@@ -501,12 +507,15 @@ class _Unpacker:
                 chunk = source.read(CHUNK)
                 if not chunk:
                     break
-                self.written += len(chunk)
-                if self.written > EXTRACT_MAX:
-                    raise AgentError("The %s archive unpacks to more than %d bytes; nothing was installed."
-                                     % (self.plan["name"], EXTRACT_MAX))
+                self.count(len(chunk))
                 out.write(chunk)
         os.chmod(path, 0o755 if executable else 0o644)
+
+    def count(self, size):
+        self.written += size
+        if self.written > EXTRACT_MAX:
+            raise AgentError("The %s archive unpacks to more than %d bytes; nothing was installed."
+                             % (self.plan["name"], EXTRACT_MAX))
 
     def link(self, name, target, hard=False):
         found = self.target(name)
@@ -539,6 +548,7 @@ class _Unpacker:
                 raise _refuse(self.plan, name, "it clashes with another entry")
             if not self.inside(path):
                 raise _refuse(self.plan, name, "it leaves the install directory")
+            self.count(os.path.getsize(source))
             os.makedirs(os.path.dirname(path), exist_ok=True)
             shutil.copyfile(source, path)
             os.chmod(path, stat.S_IMODE(os.stat(source).st_mode))
@@ -577,7 +587,11 @@ def _extract(plan, download, tree, cancelled):
                     if info.is_dir():
                         unpacker.folder(info.filename)
                     elif stat.S_ISLNK(mode):
-                        unpacker.link(info.filename, archive.read(info).decode("utf-8"))
+                        with archive.open(info) as source:
+                            target = source.read(LINK_MAX + 1)
+                        if len(target) > LINK_MAX:
+                            raise _refuse(plan, info.filename, "its link target is longer than %d bytes" % LINK_MAX)
+                        unpacker.link(info.filename, target.decode("utf-8"))
                     elif stat.S_IFMT(mode) in (0, stat.S_IFREG):
                         with archive.open(info) as source:
                             unpacker.file(info.filename, source, bool(mode & 0o111))
