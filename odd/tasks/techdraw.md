@@ -1,0 +1,78 @@
+# TechDraw tools
+
+This feature adds core `techdraw.*` tools so an agent can draw a part: pages, views, projection groups, dimensions, sections, texts, balloons and export. It is on branch `feat/techdraw`, which starts from `main` at `801b02f`. TechDraw ships with FreeCAD, so the tools are core (`freecad/maxfcagent/tools/`), not an adapter.
+
+## Specs
+
+S1. **User request, verbatim:** "Empecemo por Techdraw".
+
+S2. **Scope, from the form the user submitted.** The answer to "¿Qué herramientas entran en la primera pasada?" chose all seven options:
+- "Página con plantilla (A4/A3, ISO/ASME, orientación)"
+- "Vista simple de un objeto (dirección, escala, posición)"
+- "Grupo de proyección (frente/planta/lateral, 1er/3er diedro)"
+- "Cotas (distancia X/Y/total, radio, diámetro, ángulo)"
+- "Vista de corte"
+- "Textos y globos"
+- "Exportar la página"
+
+S3. **Edge references, as the user chose them.** For "¿Cómo referencia el agente las aristas al acotar?" the answer was: "Por arista del sólido 3D (Edge7 del Body); la herramienta la mapea a la arista proyectada — recomendado, el agente ya conoce esas aristas".
+- A reference to a 3D edge or vertex that is not visible in the view is an error. The error names the view and the edges that are visible.
+
+S4. **Export formats, as the user chose them.** "PDF (solo con GUI; el chat corre dentro de FreeCAD, así que normalmente está)" and "DXF (anda también headless)". SVG is out of scope.
+- PDF without the GUI is a `gui_required` error, like `view.screenshot`.
+
+S5. **Skill, as the user chose it.** "Agregar una skill techdraw.md con el flujo de trabajo (como partdesign.md)": yes.
+
+## Spike evidence (FreeCAD 26.3, headless, `/tmp/td2`)
+
+- Templates live under `Mod/TechDraw/Templates/`.
+  - `ISO/`: A0-A4, Landscape and Portrait. The variants are `ISO5457_advanced`, `ISO5457_minimal`, `ISO5457_notitleblock` and `blank`.
+  - `ASME/`: ANSI A-E and Arch.
+  - The root has `Default_Template_A4_Landscape.svg`.
+  - `Template.EditableTexts` holds the title-block fields (title, creator, scale, ...).
+- `DrawViewPart`, `DrawProjGroup` (`ProjectionType` is `First angle` / `Third angle` / `Default`), `DrawViewSection`, `DrawViewAnnotation`, `DrawViewBalloon` and `DrawViewDimension` all recompute cleanly headless.
+- Dimensions:
+  - `References3D` with `MeasureType="Projected"` works for distances.
+  - It fails for radius and diameter ("can not get arc points") and gives NaN for angle.
+  - So a 3D edge is mapped to the view's 2D edge (`getEdgeByIndex`), and `References2D` is used.
+  - View 2D coordinates are unscaled and centred.
+  - `projectPoint(p)` gives the unscaled projection, and the centring offset is the projected source centre.
+- The dimension text uses the locale's decimal comma, so read `getRawValue()` instead.
+- `TechDraw.writeDXFPage(page, path)` works headless.
+  - PDF needs `TechDrawGui.exportPageAsPdf` (GUI only).
+  - There is no `writeSVGPage`.
+
+## Tasks
+
+| Task | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S1, S2 (page, view, projection group) | Inline, test-first | |
+| T2 | S2 (dimensions), S3 | Test-first | |
+| T3 | S2 (section, texts, balloons), S3 | Test-first | |
+| T4 | S2 (export), S4 | Test-first; PDF checked in the GUI | |
+| T5 | S5 | Skill and docs | |
+
+## Log
+
+L1: The user's original request, verbatim: "Empecemo por Techdraw".
+
+L2: The user submitted the scope form. `tools` = page, view, projgroup, dims, section, annot, export; `dimref` = 3d; `export` = pdf, dxf; `skill` = true; `notes` = empty.
+
+L3: T1 implemented test-first (RED: 10 errors, unknown tool). `techdraw.page`, `techdraw.view` and `techdraw.projection_group` are in `freecad/maxfcagent/tools/techdraw.py`, with tests in `tests/freecad/test_techdraw.py`. FreeCAD 26.3 ships ISO portrait only in A4.
+
+L4: The T2 design comes from spikes `/tmp/td2/spike3.py` and `/tmp/td2/spike4.py`.
+- **Edge mapping:**
+  - Recompute the view first.
+  - View 2D coordinates follow `view.projectPoint(p) - view.projectPoint(view.getGeometricCenter())`. They are unscaled, even at `Scale` 2, and Y is not inverted.
+  - `getEdgeByIndex(i)` and `getVertexByIndex(j)` index only visible geometry; hidden edges are not computed.
+  - A circle's centre appears as a 2D vertex.
+  - Match a 3D edge by its projected endpoints and midpoint, or by centre and radius for circles.
+  - A 3D vertex matches a 2D vertex by its point.
+- **Native measurements on 2D references:**
+  - Diameter on a circle gives 8.
+  - Angle between two lines gives 90.
+  - Distance between two vertices gives 20.
+  - Line-to-line DistanceX gives 40.
+  - Line-to-circle DistanceX gives 26, the nearest point, so a circle paired with another ref is mapped to its centre vertex instead.
+- **Value:** `getRawValue()`, after `dim.recompute()` inside the tool.
+- **Default dimension X/Y:** 0, the view centre.
