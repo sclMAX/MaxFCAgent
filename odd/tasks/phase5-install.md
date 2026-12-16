@@ -117,3 +117,22 @@ Follow-up `002899f` fixes R1-001, R3-001/R4-001, R4-002 and R3-003:
 RED: 1 failure and 2 errors in the three new tests. GREEN: host suite OK; FreeCAD suite 240 OK.
 
 L8: The user chose S5 (a short list; install only on an explicit Install). The parent read the registry (S6). T4 was planned with the surfaces above.
+
+L9: The T4 writer finished; the implementation is commit `ca79b2b` (base `7a0be35`).
+- **`chat/agents.py`:** the curated registry client. It fetches the registry over HTTPS only, with size and timeout caps.
+  - Choosing the platform and plan: musl-aware platform detection; a plan with no network I/O that prefers a binary with a sha256 and falls back to npx.
+  - Probe: a HEAD request for the size, and npm's `engines.node`.
+  - Download and unpack: streaming sha256 and a size cap; the sha256 is verified before unpacking. The unpack refuses absolute paths, `..`, drive letters, devices and duplicates, re-checks every link with realpath, copies hard links, and caps the unpacked size.
+  - Finish: it writes a manifest and moves the folder into place with an atomic rename. No partial folder is left on failure or cancel, and the installer never runs what it downloads.
+- **`chat/install_dialog.py`:** shows what, from where, the size, the sha256 and the destination. Install and Cancel, with a worker thread and a queue polled from the GUI. Node guidance for npx agents.
+- **`providers.py`:** resolves PATH first, then the MaxFCAgent install, then Claude's npx fallback. Gemini is offered once installed.
+- **Top bar and dock:** "<Agent> — install…" entries open the dialog, which selects the agent after success.
+- **Design note:** for npx agents (Codex, Gemini), Install writes only a manifest pinning `package@version`.
+- **RED to GREEN:** the provider, topbar and dock tests failed (missing parameters and modules) and test_agents had 3 failures, then all passed.
+- **Results:** host suite 607 OK; FreeCAD suite 240 OK. The parent re-ran both.
+- **Real check:** antigravity-acp 1.5.29 for linux-x86_64 (117 MB tar.gz, 7.9 s, sha256 verified, 339 MB unpacked) answered an ACP `initialize`. Scratch removed.
+- **Known gaps:**
+  - opening the dialog fetches metadata (registry, HEAD, npm) and runs the user's `node --version`;
+  - `.partial-*` folders can remain after a crash;
+  - sizes show MiB labelled "MB".
+- **Next:** independent verify (items 2 and 5).
