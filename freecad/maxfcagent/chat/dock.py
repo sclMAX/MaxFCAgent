@@ -14,7 +14,7 @@ from PySide import QtCore, QtWidgets
 
 from .. import gui_bridge, turns
 from ..commands import NOTE_COMMAND
-from . import providers
+from . import install_dialog, providers
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
@@ -181,7 +181,8 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
-                             lambda: self.controller.undo_turn())
+                             lambda: self.controller.undo_turn(), on_install=self._install_agent)
+        self.install_dialog = None
         self.transcript = Transcript(lambda: self.controller.undo_turn(),
                                      lambda request_id, option_id: self.controller.choose_permission(
                                          request_id, option_id))
@@ -224,6 +225,18 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _pick_provider(self, provider_id):
         self.controller.set_provider(provider_id)
+
+    def _install_agent(self, provider_id):
+        """An "install…" entry was picked: the Install dialog says what it would install; nothing starts yet."""
+        self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(), self._agent_installed,
+                                                           self)
+        self.install_dialog.open()  # window-modal; the dock is its parent
+
+    def _agent_installed(self, provider_id):
+        """Use the agent just installed: save it as the choice and start a new chat, which offers it."""
+        providers.save(provider_id)
+        self.controller.provider = None  # start() then takes the saved choice from the refreshed providers
+        self.controller.start()
 
     def _pick_config(self, config_id, value):
         if not self.controller.set_config(config_id, value):
@@ -304,7 +317,8 @@ class ChatDock(QtWidgets.QDockWidget):
         self.composer.set_can_send(controller.can_send)
         self.composer.set_can_attach(controller.can_attach)
         self.transcript.set_busy_since(controller.busy_since)
-        self.topbar.set_providers(controller.providers, controller.provider)
+        self.topbar.set_providers(controller.providers, controller.provider,
+                                  providers.not_installed(controller.providers))
         self.topbar.set_can_undo(controller.can_undo)
         self._show_agent()
         self.transcript_changed()  # the transcript's "↶ undo" follows can_undo

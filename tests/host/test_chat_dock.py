@@ -11,6 +11,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import types
 import unittest
 import weakref
@@ -442,16 +444,18 @@ class ChatDockTest(unittest.TestCase):
         qtwidgets = types.SimpleNamespace(
             QPushButton=QPushButton, QComboBox=QComboBox, QFileDialog=QFileDialog, QDialog=QDialog,
             QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
-                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel")})
+                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar")})
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
         self.observers = []
         self.saved_params = {}
         self.run_command = mock.MagicMock(name="runCommand")
-        params = types.SimpleNamespace(GetString=lambda key, default="": sys.executable + " fake-agent.py",
+        params = types.SimpleNamespace(GetString=lambda key, default="": self.saved_params.get(
+                                           key, sys.executable + " fake-agent.py"),
                                        SetString=lambda key, value: self.saved_params.update({key: value}))
+        self.user_data = "/home/u/.local/share/FreeCAD/"
         self.freecad = types.SimpleNamespace(ParamGet=lambda path: params, ActiveDocument=None,
-                                             Console=mock.MagicMock())
+                                             Console=mock.MagicMock(), getUserAppDataDir=lambda: self.user_data)
         modules = {
             "FreeCAD": self.freecad,
             "FreeCADGui": types.SimpleNamespace(
@@ -471,7 +475,8 @@ class ChatDockTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         for name in ("freecad.maxfcagent.chat.dock", "freecad.maxfcagent.chat.markup_editor",
-                     "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.commands",
+                     "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.chat.install_dialog",
+                     "freecad.maxfcagent.commands",
                      "freecad.maxfcagent.gui_bridge", "freecad.maxfcagent.turns"):
             forget(name)
             self.addCleanup(forget, name)
@@ -479,11 +484,12 @@ class ChatDockTest(unittest.TestCase):
         self.bridge_starts = 0
         self.turns = FakeTurns()
         providers = self.dock_module.providers
+        self.installed = {}  # what agents.installed() finds
         for target, value in (
                 (self.dock_module.gui_bridge, ("start", self.start_bridge)),
                 (self.dock_module, ("turns", self.turns)),
                 (providers, ("available", lambda: providers.available_providers(
-                    sys.executable + " fake-agent.py", fake_which))),
+                    sys.executable + " fake-agent.py", fake_which, self.installed))),
                 (importlib.import_module("freecad.maxfcagent.chat.theme"),
                  ("palette_roles", lambda palette: DARK_ROLES))):
             patch = mock.patch.object(target, *value)
@@ -977,7 +983,9 @@ class ChatDockTest(unittest.TestCase):
     def test_providers_fill_the_top_bar_and_a_pick_starts_a_new_chat_with_it(self):
         dock, proc = self.ready()
         combo = dock.topbar.provider_combo
-        self.assertEqual(combo.items, [("Claude", "claude"), ("Codex", "codex"), ("Custom", "custom")])
+        self.assertEqual(combo.items, [("Claude", "claude"), ("Codex", "codex"), ("Custom", "custom"),
+                                       ("Gemini — install…", "install:gemini"),
+                                       ("Antigravity — install…", "install:antigravity")])
         self.assertEqual(combo.current(), "Custom")
         dock.transcript.set_agent_label.assert_called_with("Custom")
         self.assertEqual(len(QProcess.instances), 1, "showing the providers starts nothing")
@@ -1029,6 +1037,143 @@ class ChatDockTest(unittest.TestCase):
         self.assertFalse(dock.topbar.effort_combo.visible)
         dock.topbar.new_button.clicked.emit()
         self.assertEqual((dock.topbar.model_combo.items, dock.topbar.effort_combo.items), ([], []))
+
+    # S5 installing an agent from the panel
+
+    GEMINI_PLAN = {"id": "gemini", "provider": "gemini", "name": "Gemini", "title": "Gemini CLI", "version": "0.73.0",
+                   "kind": "npx", "ready": True, "problem": None, "package": "@google/gemini-cli@0.73.0",
+                   "args": ["--acp"], "npx": "/usr/bin/npx", "node": "v24.1.0", "node_min": "20"}
+    GEMINI = {"id": "gemini", "version": "0.73.0", "kind": "binary", "sha256": "a" * 64, "url": "https://x/y",
+              "cmd": "gemini", "args": ["--acp"], "dir": "/data/MaxFCAgent/agents/gemini/0.73.0"}
+
+    def pick_install(self, plan=None, install=None):
+        """A ready dock whose provider combo's "Gemini — install…" was picked, with the registry plan
+        ``plan`` and ``install`` as the installer; returns (dock, proc, dialog, calls)."""
+        calls = []
+        dialog_module = importlib.import_module("freecad.maxfcagent.chat.install_dialog")
+
+        def build_plan(provider_id):
+            calls.append(("plan", provider_id))
+            return dict(plan or self.GEMINI_PLAN)
+
+        def run_install(plan, root, progress, cancelled):
+            calls.append(("install", plan["id"], root))
+            if install is not None:
+                return install(progress, cancelled)
+            progress(5, 10)
+            self.installed["gemini"] = self.GEMINI
+            return self.GEMINI
+
+        for name, value in (("build_plan", build_plan), ("run_install", run_install)):
+            patch = mock.patch.object(dialog_module, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        dock, proc = self.ready()
+        combo = dock.topbar.provider_combo
+        combo.setCurrentIndex([data for _, data in combo.items].index("install:gemini"))
+        return dock, proc, dock.install_dialog, calls
+
+    def test_an_install_entry_opens_the_dialog_and_nothing_downloads_before_install(self):
+        dock, proc, dialog, calls = self.pick_install()
+        self.assertEqual(dock.topbar.provider_combo.current(), "Custom", "the combo shows the provider in use")
+        self.assertEqual((len(QProcess.instances), dock.controller.provider), (1, "custom"), "no new chat")
+        self.assertIs(dialog.args[-1], dock)
+        dialog.open.assert_called_once_with()
+        dialog.setWindowTitle.assert_called_with("Install Gemini")
+        dialog.install_button.setEnabled.assert_called_with(False)
+        run_event_loop()  # the registry is read off the GUI thread
+        self.assertEqual(calls, [("plan", "gemini")])
+        dialog.details.setText.assert_called_with(
+            "Agent: Gemini CLI 0.73.0\nFrom: npm package @google/gemini-cli@0.73.0, run with npx (it downloads the "
+            "package on first start)\nNode.js: v24.1.0")
+        dialog.note.setText.assert_called_with("The agent may ask you to sign in on first use.")
+        dialog.install_button.setEnabled.assert_called_with(True)
+        self.assertEqual(calls, [("plan", "gemini")], "nothing is installed without the Install click")
+
+    def test_install_selects_the_agent_and_starts_a_new_chat_with_it(self):
+        dock, proc, dialog, calls = self.pick_install()
+        run_event_loop()
+        dialog.install_button.clicked.emit()
+        run_event_loop()
+        self.assertEqual(calls, [("plan", "gemini"), ("install", "gemini", "/home/u/.local/share/FreeCAD/MaxFCAgent")])
+        dialog.progress.setValue.assert_any_call(500)
+        dialog.accept.assert_called_once_with()
+        self.assertEqual(self.saved_params, {"Provider": "gemini"})
+        self.assertIn("terminate", proc.calls)
+        self.assertEqual((QProcess.instances[-1].program, QProcess.instances[-1].arguments),
+                         ("/data/MaxFCAgent/agents/gemini/0.73.0/gemini", ["--acp"]))
+        self.assertEqual(dock.controller.provider, "gemini")
+        combo = dock.topbar.provider_combo
+        self.assertEqual(combo.current(), "Gemini")
+        self.assertEqual([data for _, data in combo.items], ["claude", "codex", "gemini", "custom",
+                                                             "install:antigravity"])
+
+    def test_cancel_during_install_stops_it_and_selects_nothing(self):
+        started, finished = threading.Event(), threading.Event()
+
+        def install(progress, cancelled):
+            started.set()
+            try:
+                while not cancelled():
+                    time.sleep(0.005)
+                raise self.dock_module.install_dialog.agents.InstallCancelled("Install cancelled; nothing was installed.")
+            finally:
+                finished.set()
+
+        dock, proc, dialog, calls = self.pick_install(install=install)
+        run_event_loop()
+        dialog.install_button.clicked.emit()
+        self.assertTrue(started.wait(5))
+        dialog.cancel_button.clicked.emit()
+        self.assertTrue(finished.wait(5), "the worker saw the cancel")
+        run_event_loop()
+        dialog.reject.assert_called_once_with()
+        dialog.accept.assert_not_called()
+        self.assertEqual((dock.controller.provider, len(QProcess.instances), self.saved_params), ("custom", 1, {}))
+
+    def test_a_failed_install_is_shown_plainly_and_can_be_tried_again(self):
+        def install(progress, cancelled):
+            raise self.dock_module.install_dialog.agents.AgentError("The Gemini download does not match its sha256.")
+
+        dock, proc, dialog, calls = self.pick_install(install=install)
+        run_event_loop()
+        dialog.install_button.clicked.emit()
+        run_event_loop()
+        dialog.error.setText.assert_called_with("The Gemini download does not match its sha256.")
+        dialog.error.show.assert_called_with()
+        dialog.install_button.setEnabled.assert_called_with(True)
+        dialog.install_button.setText.assert_called_with("Try again")
+        dialog.accept.assert_not_called()
+        self.assertEqual((dock.controller.provider, len(QProcess.instances)), ("custom", 1))
+
+    def test_an_npx_agent_without_node_explains_node_and_installs_nothing(self):
+        plan = dict(self.GEMINI_PLAN, npx=None, node=None, ready=False,
+                    problem="Node.js is not installed: npx and node must be on PATH.")
+        dock, proc, dialog, calls = self.pick_install(plan=plan)
+        run_event_loop()
+        text = dialog.help.setText.call_args[0][0]
+        self.assertIn("Gemini runs with npx, which comes with Node.js 20 or newer.", text)
+        self.assertIn('<a href="https://nodejs.org/">https://nodejs.org/</a>', text)
+        dialog.help.show.assert_called_with()
+        dialog.install_button.setEnabled.assert_called_with(False)
+        dialog.install_button.hide.assert_called_with()
+        dialog.install_button.clicked.emit()  # even if the click got through
+        run_event_loop()
+        self.assertEqual(calls, [("plan", "gemini")])
+
+    def test_a_registry_error_is_shown(self):
+        dialog_module = importlib.import_module("freecad.maxfcagent.chat.install_dialog")
+
+        def build_plan(provider_id):
+            raise dialog_module.agents.AgentError("Cannot read the ACP registry: timed out")
+
+        with mock.patch.object(dialog_module, "build_plan", build_plan):
+            dock, proc = self.ready()
+            combo = dock.topbar.provider_combo
+            combo.setCurrentIndex([data for _, data in combo.items].index("install:antigravity"))
+            run_event_loop()
+        dock.install_dialog.error.setText.assert_called_with("Cannot read the ACP registry: timed out")
+        dock.install_dialog.install_button.setEnabled.assert_called_with(False)
 
     # S4 markups
 

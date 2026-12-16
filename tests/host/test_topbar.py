@@ -64,6 +64,18 @@ class ProviderItemsTest(unittest.TestCase):
     def test_none_offered_is_empty_with_nothing_selected(self):
         self.assertEqual(topbar.provider_items([], None), ([], -1))
 
+    def test_not_installed_agents_follow_as_install_entries(self):
+        missing = [{"id": "gemini", "name": "Gemini"}, {"id": "antigravity", "name": "Antigravity"}]
+        self.assertEqual(topbar.provider_items(PROVIDERS, "codex", missing), (
+            [("Claude", "claude"), ("Codex", "codex"), ("Gemini — install…", "install:gemini"),
+             ("Antigravity — install…", "install:antigravity")], 1))
+        self.assertEqual(topbar.provider_items([], None, missing[:1]), ([("Gemini — install…", "install:gemini")], -1))
+
+    def test_an_install_entry_names_the_agent_to_install(self):
+        self.assertEqual(topbar.install_target("install:gemini"), "gemini")
+        self.assertIsNone(topbar.install_target("gemini"))
+        self.assertIsNone(topbar.install_target(None))
+
 
 class OptionItemsTest(unittest.TestCase):
     def test_an_option_the_agent_does_not_offer_hides_the_combo(self):

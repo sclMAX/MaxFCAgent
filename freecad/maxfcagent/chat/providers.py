@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The chat's agent providers (Claude, Codex, a custom command): their launch commands and the saved choice.
+"""The chat's agent providers (Claude, Codex, Gemini, Antigravity, a custom command): their launch commands and
+the saved choice.
 
-Only providers whose command resolves on this machine are offered. The user's last choice is the ``Provider``
-string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
+Only providers whose command resolves on this machine are offered. A curated agent (``agents.CURATED``) resolves
+from PATH first, then from what MaxFCAgent installed in ``install_root()``, then (Claude only) from ``npx``; the
+others are listed by ``not_installed`` so the panel can offer to install them. The user's last choice is the
+``Provider`` string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
 """
 
 import os
 import shlex
 import shutil
+
+from . import agents
 
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
@@ -86,13 +91,47 @@ def _on_path(which, name, *args):
     return [os.path.abspath(program), *args]
 
 
-def available_providers(custom_command, which=shutil.which):
-    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``antigravity`` and, when
-    ``custom_command`` is not blank, ``custom``; each only when its command resolves. Raises ChatError when
-    none does: the custom command's problem if one is set, else how to install the Claude adapter."""
-    candidates = [("claude", "Claude", lambda: resolve_command("", which)),
-                  ("codex", "Codex", lambda: _on_path(which, CODEX_ADAPTER)),
-                  ("antigravity", "Antigravity", lambda: _on_path(which, ANTIGRAVITY_CLI, "acp"))]
+def install_root():
+    """Where MaxFCAgent installs agents: ``<FreeCAD user data dir>/MaxFCAgent``."""
+    import FreeCAD as App
+
+    return os.path.join(App.getUserAppDataDir(), "MaxFCAgent")
+
+
+def _installed(installed, agent_id, which):
+    manifest = installed.get(agent_id)
+    argv = agents.launch_argv(manifest, which) if manifest else None
+    if argv is None:
+        raise ChatError("%s is not installed." % agent_id)
+    return argv
+
+
+def _first(*resolvers):
+    """The first resolver's argv that does not raise ChatError; else the last one's error."""
+    for resolve in resolvers[:-1]:
+        try:
+            return resolve()
+        except ChatError:
+            pass
+    return resolvers[-1]()
+
+
+def available_providers(custom_command, which=shutil.which, installed=None):
+    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``gemini``,
+    ``antigravity`` and, when ``custom_command`` is not blank, ``custom``; each only when its command resolves.
+    ``installed`` is ``agents.installed()``. Raises ChatError when none does: the custom command's problem if one
+    is set, else how to install the Claude adapter."""
+    installed = installed or {}
+
+    def mine(agent_id):
+        return lambda: _installed(installed, agent_id, which)
+
+    candidates = [("claude", "Claude", lambda: _first(lambda: _on_path(which, DEFAULT_ADAPTER), mine("claude-acp"),
+                                                      lambda: resolve_command("", which))),
+                  ("codex", "Codex", lambda: _first(lambda: _on_path(which, CODEX_ADAPTER), mine("codex-acp"))),
+                  ("gemini", "Gemini", mine("gemini")),
+                  ("antigravity", "Antigravity", lambda: _first(lambda: _on_path(which, ANTIGRAVITY_CLI, "acp"),
+                                                                mine("antigravity-acp")))]
     if custom_command.strip():
         candidates.append(("custom", "Custom", lambda: resolve_command(custom_command, which)))
     offered, problems = [], {}
@@ -107,8 +146,15 @@ def available_providers(custom_command, which=shutil.which):
 
 
 def available(which=shutil.which):
-    """``available_providers`` with the ``AgentCommand`` preference as the custom command."""
-    return available_providers(read_agent_preference(), which)
+    """``available_providers`` with the ``AgentCommand`` preference as the custom command and the agents
+    MaxFCAgent installed."""
+    return available_providers(read_agent_preference(), which, agents.installed(install_root()))
+
+
+def not_installed(offered):
+    """The curated agents ``offered`` lacks, as ``{"id", "name"}``: the panel offers to install them."""
+    ids = {p["id"] for p in offered}
+    return [{"id": entry["provider"], "name": entry["name"]} for entry in agents.CURATED if entry["provider"] not in ids]
 
 
 def choose_provider(offered, saved_id):
