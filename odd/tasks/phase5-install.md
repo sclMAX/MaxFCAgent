@@ -193,3 +193,13 @@ L14: T5 GUI test. The parent asked the user to check three things in the install
 - (2) "Gemini — install…" opening the dialog (what, from where, size, destination; the Node.js hint or Install) and the dialog's theme;
 - (3) Cancel leaving nothing installed.
 The user answered "Todo ok". The parent's attempt at a branch-wide native review (`806d10e..56de043`, 3.9k lines) stopped with `lens_context_budget_exceeded`; no authority was created. The high-risk slices are already reviewed (L7 T3, L12 T4). Delivery will be as chained PRs matching those slices. Docs are next.
+
+L15: T5 docs (`e0de129`).
+- **`docs/chat.md`:**
+  - prerequisites: python3 only as the fallback, with the info-line text;
+  - "Choose the agent": order PATH, then installed, then npx, and Gemini added;
+  - a new "Install an agent" section: registry, binary with sha256 and destination, npx with Node.js guidance.
+- **README:** Try it (python3 still needed for external MCP setups), the chat paragraph, and the status line now saying Phase 5 is in progress.
+- **Parent correction:** "Claude, Codex and Antigravity do" advertise HTTP MCP. Gemini is unverified (S4 probed only the three).
+- **T5 is done.**
+- **Delivery:** chained PRs. PR #11 holds T1-T3 (`806d10e..76bf5a9`; assessed medium, review not due). PR 2 holds T4-T5 on top of it.
