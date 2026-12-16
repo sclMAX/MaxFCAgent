@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """techdraw.dimension: 3D edges and vertices mapped to the view's 2D geometry, through the public registry API."""
 
-from _support import DocTestCase
+from _support import DocTestCase, rectangle_sketch
 
 
 class HolePlateCase(DocTestCase):
@@ -279,6 +279,83 @@ class CurvedEdgeTest(HolePlateCase):
         self.assertEqual((err.code, err.details["path"]), ("bad_reference", "params.refs[0]"))
         self.assertIn(self.hole_edge(8)["sub"], err.details["options"])
         self.assertNotIn(hidden["sub"], err.details["options"])
+
+
+class MeshedSourceTest(DocTestCase):
+    """An 80x50x10 plate at x 40..120 with a 2 mm fillet on one vertical edge only, its shape tessellated as the GUI
+    does to display it. TechDraw centres a view on the exact bounding box of the source in the view's axes
+    (makeGeometryForShape copies the shape without its mesh), while getGeometricCenter measures the meshed source,
+    whose box differs where the fillet is curved: every view that sees the fillet's arc was shifted."""
+
+    def setUp(self):
+        super().setUp()
+        self.body = self.call("partdesign.body", {})["name"]
+        params = {"body": self.body, "plane": "XY"}
+        params.update(rectangle_sketch(80, 50, corner=(40, 0)))
+        self.call("partdesign.pad", {"sketch": self.call("sketch.create", params)["name"], "length": 10})
+        corner = self.edge_between([120, 50, 0], [120, 50, 10])
+        self.call("partdesign.fillet", {"object": self.doc.getObject(self.body).Tip.Name, "edges": [corner], "radius": 2})
+        page = self.call("techdraw.page", {})["name"]
+        group = self.call("techdraw.projection_group", {"page": page, "objects": [self.body],
+                                                        "projections": ["Front", "Top", "Left"]})
+        self.views = {v["projection"]: v["name"] for v in group["views"]}
+        self.views["iso"] = self.call("techdraw.view", {"page": page, "objects": [self.body], "direction": [1, -1, 1]})["name"]
+        self.doc.recompute()
+        self.shape(self.body).tessellate(1.0)  # the GUI's display mesh, kept on the shape TechDraw reads
+
+    def edge_between(self, start, end):
+        for edge in self.call("shape.topology", {"object": self.body})["edges"]:
+            if sorted([edge["start"], edge["end"]]) == sorted([start, end]):
+                return edge["name"]
+        self.fail("no edge from %s to %s" % (start, end))
+
+    def measure(self, view, kind, *subs):
+        refs = [{"object": self.body, "sub": sub} for sub in subs]
+        return self.call("techdraw.dimension", {"view": self.views[view], "type": kind, "refs": refs})["value"]
+
+    def test_views_of_a_meshed_asymmetric_part_map_its_edges(self):
+        long_edge = self.edge_between([40, 0, 10], [120, 0, 10])
+        self.assertEqual(self.measure("Front", "distance_x", long_edge), 80)
+        self.assertEqual(self.measure("Top", "distance_x", long_edge), 80)
+        self.assertEqual(self.measure("Left", "distance_x", self.edge_between([40, 0, 10], [40, 50, 10])), 50)
+        self.assertAlmostEqual(self.measure("iso", "distance", long_edge), 80 * (2 / 3) ** 0.5, places=4)
+        ends = self.shape(self.body).getElement(long_edge).Vertexes
+        vertices = ["Vertex%d" % (i + 1) for i, v in enumerate(self.shape(self.body).Vertexes)
+                    if any(v.Point.isEqual(end.Point, 1e-9) for end in ends)]
+        self.assertEqual(self.measure("Top", "distance_x", *vertices), 80)
+
+
+class EmptyViewTest(HolePlateCase):
+    """The error when nothing of the referenced object maps: the view draws nothing, or draws only other objects."""
+
+    def test_a_view_with_no_drawn_geometry_says_so(self):
+        empty = self.doc.addObject("TechDraw::DrawViewPart", "Empty")  # a part view with nothing to draw
+        self.doc.getObject(self.page).addView(empty)
+        self.doc.recompute()
+        before = self.snapshot()
+        err = self.call_error("techdraw.dimension", {"view": empty.Name, "type": "distance_x",
+                                                     "refs": [self.edge([0, 0, 0], [100, 0, 0])]})
+        self.assertEqual((err.code, err.details["path"]), ("execution_error", "params.view"))
+        self.assertIn("view %s has no drawn geometry yet (0 edges)" % empty.Name, err.message)
+        self.assertIn("recompute", err.message)
+        self.assertNotIn("visible edges", err.message)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_view_of_other_objects_counts_its_edges(self):
+        import Part
+
+        box = self.doc.addObject("Part::Feature", "Box")
+        box.Shape = Part.makeBox(5, 5, 5)
+        self.doc.recompute()
+        other = box.Name
+        view = self.call("techdraw.view", {"page": self.page, "objects": [other], "direction": "top"})["name"]
+        before = self.snapshot()
+        err = self.call_error("techdraw.dimension", {"view": view, "type": "distance_x",
+                                                     "refs": [self.edge([0, 0, 8], [100, 0, 8])]})
+        self.assertEqual((err.code, err.details["path"], err.details["options"]), ("bad_reference", "params.refs[0]", []))
+        self.assertIn("visible edges of %s: none (view %s draws 4 edges, none of them %s's)" % (self.body, view, self.body),
+                      err.message)
+        self.assertEqual(self.snapshot(), before)
 
 
 class HlrWaitTest(DocTestCase):

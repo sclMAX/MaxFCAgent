@@ -295,7 +295,6 @@ class _Projection:
         part_view.recompute()
         _wait_for_hlr(deadline)
         self.view = part_view
-        self.origin = part_view.projectPoint(part_view.getGeometricCenter())
         self.edges = _indexed(part_view.getEdgeByIndex)
         self.vertices = _indexed(part_view.getVertexByIndex)
         # The projection is orthographic: 2D = (p . x_axis, p . y_axis) + offset; read the axes off projectPoint.
@@ -303,7 +302,23 @@ class _Projection:
         columns = [part_view.projectPoint(u) - base for u in (App.Vector(1, 0, 0), App.Vector(0, 1, 0), App.Vector(0, 0, 1))]
         self.x_axis = App.Vector(*[c.x for c in columns])
         self.y_axis = App.Vector(*[c.y for c in columns])
+        self.origin = base + self._centre(part_view)
         self.offset = base - self.origin
+
+    def _centre(self, part_view):
+        """The view's centre in its own axes, as TechDraw centres the drawing (DrawViewPart::makeGeometryForShape):
+        the middle of the sources' exact bounding box in the view's axes. TechDraw measures a copy without the mesh;
+        getGeometricCenter measures the sources with the mesh the GUI makes to display them, so on a curved face
+        (a fillet) its centre is off by thousandths to hundredths of a mm and nothing would map."""
+        shapes = [_global_shape(o) for o in list(part_view.Source) + list(part_view.XSource)]
+        shapes = [s for s in shapes if s is not None and not s.isNull()]
+        if not shapes:
+            return App.Vector()
+        sight = self.x_axis.cross(self.y_axis)
+        rows = [self.x_axis, self.y_axis, sight]
+        to_view = App.Matrix(*[c for row in rows for c in (row.x, row.y, row.z, 0)], 0, 0, 0, 1)
+        box = Part.Compound(shapes).transformed(to_view).optimalBoundingBox(False, False)
+        return App.Vector(box.Center.x, box.Center.y, 0)
 
     def point(self, p):
         q = self.view.projectPoint(p) - self.origin
@@ -412,12 +427,23 @@ class _Projection:
         return ["Edge%d" % (i + 1) for i, e in enumerate(shape.Edges) if self.edge(e) is not None]
 
     def not_visible(self, path, obj, sub):
-        """The bad_reference error for ``obj.sub``, naming the view and the visible edges of ``obj``."""
+        """The bad_reference error for ``obj.sub``, naming the view and the visible edges of ``obj``; an
+        execution_error when the view draws no edges at all (not computed yet, or nothing to draw)."""
+        if not self.edges:
+            return ToolError(
+                EXECUTION_ERROR,
+                "params.view: view %s has no drawn geometry yet (0 edges); check that its objects (Source) have a "
+                "shape, recompute the document and, with the GUI, let FreeCAD finish drawing the view, then try again"
+                % self.view.Name,
+                {"path": "params.view"},
+            )
         options = self.visible_edges(obj)
+        listed = ", ".join(options) or "none (view %s draws %d edges, none of them %s's)" % (
+            self.view.Name, len(self.edges), obj.Name)
         return ToolError(
             BAD_REFERENCE,
             "%s: %s.%s is not visible in view %s (hidden, or seen end-on); visible edges of %s: %s"
-            % (path, obj.Name, sub, self.view.Name, obj.Name, ", ".join(options) or "none"),
+            % (path, obj.Name, sub, self.view.Name, obj.Name, listed),
             {"path": path, "options": options},
         )
 
