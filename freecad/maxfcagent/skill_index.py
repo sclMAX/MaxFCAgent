@@ -62,7 +62,12 @@ def index_text(skills=None):
     """The index told to agents: the rule, then one line per skill. ``skills`` is ``{name: summary}``; by default
     the core skills (workbench adapters' skills are listed by skill_reference at runtime)."""
     if skills is None:
-        skills = {name: summary(read(path)) for name, path in core_skills().items()}
+        skills = {}
+        for name, path in core_skills().items():
+            try:
+                skills[name] = summary(read(path))
+            except (OSError, UnicodeError):  # advisory text: a bad skill file is left out, never fatal
+                continue
     lines = [
         "Skills are modelling guides with worked examples. Before you work on a task, read the skill whose trigger "
         'matches it: call_command {"command": "skill_reference", "params": {"name": "<name>"}}. skill_reference '

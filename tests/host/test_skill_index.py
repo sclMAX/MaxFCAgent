@@ -5,6 +5,7 @@ import glob
 import os
 import sys
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -40,6 +41,15 @@ class SkillFrontmatterTests(unittest.TestCase):
         self.assertEqual(skill_index.summary("# Widgets\n\nMake and read widgets.\n"), "Make and read widgets.")
         self.assertEqual(skill_index.summary('---\nname: w\ndescription: "Trigger: x. Y."\n---\n# W\nBody.\n'),
                          "Trigger: x. Y.")
+
+
+    def test_an_unreadable_skill_is_left_out_of_the_index_instead_of_failing(self):
+        # The index is advisory text in the agent context and the MCP instructions: a bad file must not stop either.
+        skills = dict(skill_index.core_skills(), broken=os.path.join(os.path.dirname(__file__), "no-such-skill.md"))
+        with unittest.mock.patch.object(skill_index, "core_skills", return_value=skills):
+            text = skill_index.index_text()
+        self.assertIn("\n- partdesign: Trigger: ", text)
+        self.assertNotIn("broken", text)
 
 
 class AgentContextIndexTests(unittest.TestCase):

@@ -50,15 +50,33 @@ HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py
 SKILL_INDEX_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "skill_index.py")
 
 
+TOOL_INSTRUCTIONS = (
+    "Drive FreeCAD through its command registry: find_commands to discover commands and their "
+    "params schema, call_command to run them, inspect_document and screenshot to check results."
+)
+
+
 def _load_skill_index():
-    """``freecad/maxfcagent/skill_index.py`` by path (stdlib only): the chat's AGENT_CONTEXT uses the same index."""
-    spec = importlib.util.spec_from_file_location("maxfcagent_skill_index", SKILL_INDEX_SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    """``freecad/maxfcagent/skill_index.py`` by path (stdlib only): the chat's AGENT_CONTEXT uses the same index.
+    None when it cannot be loaded: the index is advisory, so the server still starts without it."""
+    try:
+        spec = importlib.util.spec_from_file_location("maxfcagent_skill_index", SKILL_INDEX_SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except (OSError, ImportError, SyntaxError) as exc:
+        sys.stderr.write("maxfcagent_mcp: no skill index (%s)\n" % exc)
+        return None
 
 
 skill_index = _load_skill_index()
+
+
+def _instructions():
+    """The initialize instructions: how to use the tools, then the skill index when it loaded."""
+    if skill_index is None:
+        return TOOL_INSTRUCTIONS
+    return TOOL_INSTRUCTIONS + "\n\n" + skill_index.index_text()
 
 
 def log(msg):
@@ -434,11 +452,7 @@ def handle_message(bridge, msg):
             "protocolVersion": version,
             "capabilities": {"tools": {}},
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-            "instructions": (
-                "Drive FreeCAD through its command registry: find_commands to discover commands and their "
-                "params schema, call_command to run them, inspect_document and screenshot to check results.\n\n"
-                + skill_index.index_text()
-            ),
+            "instructions": _instructions(),
         }
     elif method == "ping":
         result = {}
