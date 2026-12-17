@@ -101,6 +101,13 @@ def _ellipse(item, center, path):
     return Part.Ellipse(center + axis * major, center + normal * minor, center)
 
 
+def _parameter(polar, major, minor):
+    """The ellipse parameter of the point at polar angle ``polar`` (radians from the major axis), on the same turn."""
+    turn = 2 * math.pi * round(polar / (2 * math.pi))
+    rest = polar - turn
+    return turn + math.atan2(major * math.sin(rest), minor * math.cos(rest))
+
+
 def _bspline(item, path):
     if ("poles" in item) == ("through" in item):
         raise _invalid(path, "give exactly one of poles or through")
@@ -175,7 +182,8 @@ def build_geometry(items):
             geometry_map.append(source)
         elif kind == "ellipse_arc":
             ellipse = _ellipse(item, points["center"], path)
-            geometry.append(Part.ArcOfEllipse(ellipse, *_span(item, path, "an ellipse")))
+            span = [_parameter(a, item["major_radius"], item["minor_radius"]) for a in _span(item, path, "an ellipse")]
+            geometry.append(Part.ArcOfEllipse(ellipse, *span))
             geometry_map.append(source)
         elif kind == "point":
             geometry.append(Part.Point(points["at"]))
@@ -420,11 +428,11 @@ INPUT = {
                     "height": {"type": "number", "minimum": 0},
                     "start_angle": {
                         "type": "number",
-                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: from the major axis).",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: polar, from the major axis).",
                     },
                     "end_angle": {
                         "type": "number",
-                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: from the major axis).",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: polar, from the major axis).",
                     },
                     "poles": {"type": "array", "items": _POINT, "description": "bspline control points."},
                     "through": {"type": "array", "items": _POINT, "description": "Points a cubic bspline passes through."},
@@ -479,10 +487,12 @@ DOC = (
     "poles [[x, y], ...] (control points, at least degree + 1; optional degree, default 3, and weights) or through "
     "[[x, y], ...] (a smooth cubic curve through the points), both optionally periodic (closed); ellipse {center, "
     "major_radius, minor_radius, angle} (angle: major axis from +X, degrees, default 0); ellipse_arc {center, "
-    "major_radius, minor_radius, angle, start_angle, end_angle} (angles from the major axis); point {at}. Any "
-    "geometry takes construction: true to be a helper that constraints use but the profile leaves out. "
+    "major_radius, minor_radius, angle, start_angle, end_angle} (start and end angles are polar: degrees "
+    "counter-clockwise from the major axis, the direction of the arc's end points seen from the center); point "
+    "{at}. Any geometry takes construction: true to be a helper that constraints use but the profile leaves out. "
     "Example of a smooth closed profile: {type: bspline, through: [[0, 0], [20, 5], [30, 20], [10, 25]], periodic: "
-    "true}. Positions: start and end of a line, arc, ellipse_arc or open bspline; center of a circle, arc, ellipse "
+    "true}. Positions: start and end of a line, arc, ellipse_arc or bspline (on a periodic bspline both are the "
+    "same point, where the curve starts); center of a circle, arc, ellipse "
     "or ellipse_arc; a point is start. The bspline control points are not separate geometry (show them with "
     "Sketcher's internal geometry command to drag them). Geometry indices "
     "count those lines in order; -1 is the X axis, -2 the Y axis, and geo -1 pos start is the origin. "

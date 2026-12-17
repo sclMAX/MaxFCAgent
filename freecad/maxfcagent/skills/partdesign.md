@@ -65,8 +65,9 @@ Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
 - **Smooth curves.** A `bspline` with `through` passes through the points; with `poles` it only approaches them,
   except the first and last, and the first two poles set the start direction. `periodic: true` closes it smoothly
   into one closed profile. Close an open B-spline with lines joined to its ends by `coincident`. `fix` (geo1 only)
-  holds a whole B-spline or ellipse at DoF 0. List the points in order around the outline: out of order, the curve
-  crosses itself.
+  holds a whole B-spline or ellipse at DoF 0. `ellipse_arc` start and end angles are polar: the directions of
+  its end points from the center, counter-clockwise from the major axis. List the points in order around the
+  outline: out of order, the curve crosses itself.
 - **Construction geometry.** `construction: true` makes a helper (centre line, guide circle, point) that constraints
   use and the profile leaves out.
 - **Revolution and groove** (vases, shafts, knobs, turned recesses). Draw half the section on `XZ` (sketch x is the
@@ -90,12 +91,13 @@ Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
 - **Organic workflow.** 1) Base: periodic B-spline sections on offset sketches, then `partdesign.loft`; or a B-spline
   half profile, then `partdesign.revolution`; or a B-spline path, then `partdesign.pipe`. 2) Cuts: grooves,
   pockets, subtractive lofts and pipes. 3) Fillets last, on edges of pads, revolutions and grooves (e.g. a vase's
-  rim circle, picked with `shape.topology`). Do not fillet loft edges: in 26.3 that fillet gives no valid
+  rim circle, picked with `shape.topology`). Do not fillet or chamfer loft edges: in 26.3 that gives no valid
   solid, so the call fails. Round a loft in its sections instead.
 - **Check the volume.** Pad, pocket, revolution, groove, loft, pipe, fillet and chamfer reject a feature with no
   valid solid or a volume of 0 or less, and roll it back. Some wrong inputs still give a solid: compare
   `document.inspect`'s volume with an estimate (a pipe is about profile area x path length). The bbox of
-  B-spline shapes is loose (a radius 4 tube reports about 7.6).
+  B-spline shapes is loose: for the radius 4 B-spline tube below it reports Y from -7.6 to 7.6 (YLength 15.2,
+  not 8), so judge the size by the volume, not the bbox.
 
 Common failures and fixes:
 

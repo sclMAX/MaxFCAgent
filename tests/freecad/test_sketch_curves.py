@@ -125,6 +125,40 @@ class SketchCurvesTest(DocTestCase):
         self.assertVectorAlmostEqual(list(curve.StartPoint), [10, 0, 0])
         self.assertVectorAlmostEqual(list(curve.EndPoint), [0, 4, 0])
 
+    def test_ellipse_arc_angles_are_polar_from_the_major_axis(self):
+        for angle in (0, 30):
+            with self.subTest(angle=angle):
+                arc = {
+                    "type": "ellipse_arc", "center": [1, 2], "major_radius": 10, "minor_radius": 4,
+                    "angle": angle, "start_angle": 0, "end_angle": 45,
+                }
+                result = self.sketch([arc])
+                self.solver(result)
+                curve = self.doc.getObject(result["name"]).Geometry[0]
+                for point, polar in ((curve.StartPoint, 0), (curve.EndPoint, 45)):
+                    x, y = point.x - 1, point.y - 2
+                    self.assertAlmostEqual(math.degrees(math.atan2(y, x)) - angle, polar, delta=45e-9)
+
+    def test_mixed_geometry_maps_and_construction_indices(self):
+        r = self.sketch(
+            [
+                {"type": "point", "at": [1, 1], "construction": True},
+                {"type": "rectangle", "corner": [0, 0], "width": 30, "height": 20},
+                {"type": "bspline", "through": [[5, 5], [10, 12], [15, 5]], "construction": True},
+                {"type": "ellipse", "center": [20, 10], "major_radius": 4, "minor_radius": 2},
+            ],
+            [
+                {"type": "coincident", "geo1": 0, "pos1": "start", "geo2": 5, "pos2": "start"},
+                {"type": "lock", "geo1": 6, "pos1": "center"},
+            ],
+        )
+        self.solver(r)
+        sk = self.doc.getObject(r["name"])
+        self.assertEqual([sk.getConstruction(i) for i in range(7)], [True, False, False, False, False, True, False])
+        self.assertEqual(r["geometry_map"][5:], ["geometry[2]", "geometry[3]"])
+        self.assertEqual(r["constraint_map"][8:], ["constraints[0]", "constraints[1]", "constraints[1]"])
+        self.assertAlmostEqual(self.pad(r["name"]).Volume, 5 * (600 - math.pi * 8), places=3)
+
     def test_construction_geometry_is_not_part_of_the_profile(self):
         params = rectangle_sketch(100, 60)
         params["geometry"].append({"type": "circle", "center": [50, 30], "radius": 10, "construction": True})

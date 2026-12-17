@@ -43,9 +43,16 @@ def _extrude(kind, params):
     if params.get("midplane", False):
         # Midplane is deprecated in 26.3 in favour of SideType.
         feature.SideType = "Symmetric"
-    _checked_solid("partdesign." + kind.lower(), feature, "The profile must be closed and not self-intersecting.")
+    _checked_solid("partdesign." + kind.lower(), feature, _EXTRUDE_HINTS[kind])
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+_PROFILE_HINT = "The profile must be closed and not self-intersecting"
+_EXTRUDE_HINTS = {
+    "Pad": _PROFILE_HINT + ".",
+    "Pocket": _PROFILE_HINT + ", or it removes all the material; make it smaller or shallower.",
+}
 
 
 def pad(params):
@@ -65,17 +72,20 @@ def _checked_solid(tool, feature, hint):
     """Recompute ``feature`` now; a missing, invalid or empty solid raises, so the call's transaction rolls back."""
     feature.recompute()
     shape = feature.Shape
-    if (
-        "Invalid" in feature.State
-        or not feature.isValid()
-        or shape.isNull()
-        or not shape.isValid()
-        or not shape.Solids
-        or shape.Volume <= _MIN_VOLUME
-    ):
-        status = feature.getStatusString()
+    status = feature.getStatusString()
+    reasons = []
+    if "Invalid" in feature.State or "Error" in feature.State or not feature.isValid():
+        reasons.append(status)
+    volume = 0 if shape.isNull() or not shape.Solids else shape.Volume
+    if volume <= _MIN_VOLUME:
+        reasons.append("leaves no material (volume %g mm³)" % volume)
+    elif not shape.isValid():
+        reasons.append("gives an invalid shape")
+    if reasons:
         raise ToolError(
-            EXECUTION_ERROR, "%s: gives no valid solid (%s). %s" % (tool, status, hint), {"status": status}
+            EXECUTION_ERROR,
+            "%s: gives no valid solid: %s. %s" % (tool, "; ".join(reasons), hint),
+            {"status": status},
         )
 
 
