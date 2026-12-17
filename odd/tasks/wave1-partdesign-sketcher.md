@@ -200,3 +200,12 @@ L11: T6P was done by two workers in parallel.
 **Follow-up T6P2:**
 - `suppressed` means 1..count-1 on linear, polar, mirrored and scaled, but any index ≥ 0 on path, point and circular.
 - multi_transform steps only take the original linear and polar fields.
+
+L12: The escalated review `review-312954eda25cb66a` approved T6P part 1 (`10dc2fe..6e6241e`, item 3). It left 8 advisories, which go into T6P2:
+- **R2-001:** linear writes both SuppressedIndices and SuppressedPositions. Write only the one that works, or document why both.
+- **R2-002/R3-002:** `scaled` uses the default pattern hint ("reduce occurrences or spacing"), but it has no spacing. Give it its own hint and a test of a failing scaled call.
+- **R2-003:** the tool name in the error is rebuilt with a regex. Pass the tool id explicitly.
+- **R2-004:** mirrored passes a bare `2` as the count. Use a keyword with a comment.
+- **R3-001:** no test drives linear or polar through the new `_checked_solid` failure path.
+- **R3-003:** a polar spacing sum above 360° wraps silently. Reject it or document it, and test it.
+- **R3-004:** the `spacings2` count check has no test.
