@@ -47,7 +47,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | Task | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S2, S4 | Read-only explorer: inventory the PartDesign and Sketcher commands of 26.3; the result goes into the Log | |
-| T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | |
+| T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
 | T3 | S3 (sketch curves) | Worker B, test-first | |
 | T4 | S5 | Inline: skill, GUI check, chat try | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
@@ -96,3 +96,10 @@ L3: The user: "Faltan los patrones".
   - PointPattern: PointObject, OriginPointIndex, RelativeToFirst.
   - CircularPattern (new): Axis, NumberCircles, RadialDistance, TangentialDistance, Symmetry, StartAtShape, BinormalAxis.
 - Added S6 and task T6P.
+
+L4: T2 was done by worker A.
+- **Tools:** `partdesign.revolution` and `partdesign.groove` (axis: V_Axis/H_Axis, X/Y/Z or an edge; angle, symmetric, reversed). `partdesign.loft` and `partdesign.pipe` each take a `subtractive` flag. Pipe also takes `transition` (transformed, right_corner, round_corner) and `orientation` (standard, fixed, frenet).
+- **New `_checked_solid`:** an invalid, null or solid-less result raises `execution_error` with a hint, and the call rolls back.
+- **Examples:** each new tool's doc ends with `Example: {json}`, and a test checks it against the schema.
+- **Tests:** RED with unknown_tool, then GREEN with 19 tests. A PRESERVE test checks that `polar_pattern`'s axis error is unchanged.
+- **Open:** a feature that yields 2+ solids is not rejected.
