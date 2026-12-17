@@ -42,6 +42,13 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 - **Every pattern:** suppressed occurrences (`SuppressedIndices`), and `TransformMode` (repeat the features or the whole body shape).
 - **Sketcher:** the rectangular array of geometry is covered in T10.
 
+S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como lo hace gentle-ai?". The user chose "Sí, junto con la skill del Sketcher". Done gentle-ai style:
+- Every skill gets frontmatter: `name`, and a `description` that starts with `Trigger:`.
+- An index is generated from that frontmatter. It covers the core skills and the adapter skills.
+- The index is injected into the chat's `AGENT_CONTEXT` and into the MCP `initialize` `instructions`.
+- `skill_reference` without a name returns the same index.
+- A test checks that every skill has frontmatter and appears in the index.
+
 ## Tasks
 
 | Task | Specs | Route | Commit |
@@ -52,6 +59,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
 | T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
+| SKX | S5, S7 | Split skills/sketcher.md out of partdesign.md, and add the skill index (S7) | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | e7a9c21, e7ab260 |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | b211ba6 |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
@@ -63,7 +71,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
-| T11 | S4 | Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
+| T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
 
 ## Log
@@ -303,3 +311,14 @@ L21: T12, the skill and T9 were done by three workers in parallel.
 - Solver conflicts roll back and name each constraint's source.
 - **Follow-up:** `sketch.create` should accept angle and snell through one shared path.
 - 15 tests. Full suite 539 OK, host 636 OK.
+
+L22: T11 was done by a worker: `sketch.bspline`, in the new module `sketch_bspline.py`.
+- **Ops:** degree, increase_degree, decrease_degree, knot_multiplicity, insert_knot, weight, show_poles, hide_poles, convert.
+- **Shape check:** raising the degree, inserting a knot or raising a multiplicity must keep the shape within 1e-6 mm, or the call rolls back.
+- **26.3 behaviour:**
+  - show_poles adds pole circles and knot points: 5+3 geometries for 5 poles.
+  - decrease_degree deletes the curve and re-adds it last, approximated with a deviation of about 0.2 mm, and drops its constraints. The tool finds the new index by geometry id.
+  - weight with the poles hidden: setWeight on a copy of the curve, then reassign it.
+  - weight with the poles shown: a Weight constraint, which removes the Equal ties and moves the Weight on pole 0.
+  - convert is exact, but OCC reads the volume of rational faces about 0.2% high.
+- **Tests:** RED, then GREEN, 9 tests. Full suite 560 OK, host 636 OK.
