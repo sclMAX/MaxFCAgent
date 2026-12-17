@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat dock (S1, S5): a thin PySide view over ChatController, with the agent run by a QProcess.
 
-Top bar (provider, model, effort, New chat, Deshacer turno), then the transcript, then the composer. Everything
-runs on the Qt main thread: QProcess delivers the agent's output through signals there. Closing the dock or
-quitting FreeCAD terminates the agent process.
+Top bar (provider, model, effort, New chat), then the transcript (its "↶ undo" link undoes the last turn),
+then the composer. Everything runs on the Qt main thread: QProcess delivers the agent's output through signals
+there. Closing the dock or quitting FreeCAD terminates the agent process.
 """
 
 import base64
@@ -182,7 +182,7 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
-                             lambda: self.controller.undo_turn(), on_install=self._install_agent)
+                             on_install=self._install_agent)
         self.install_dialog = None
         self.transcript = Transcript(lambda: self.controller.undo_turn(),
                                      lambda request_id, option_id: self.controller.choose_permission(
@@ -326,7 +326,6 @@ class ChatDock(QtWidgets.QDockWidget):
         self.transcript.set_busy_since(controller.busy_since)
         self.topbar.set_providers(controller.providers, controller.provider,
                                   providers.not_installed(controller.providers))
-        self.topbar.set_can_undo(controller.can_undo)
         self._show_agent()
         self.transcript_changed()  # the transcript's "↶ undo" follows can_undo
 

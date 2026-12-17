@@ -28,7 +28,7 @@ The agent reads and changes notes with the `annotation.list`, `annotation.create
 - delete only notes you asked it to remove;
 - write its notes in the language you write to it in.
 
-Each note the agent creates, resolves or deletes is one undo step, and part of its turn for **Deshacer turno** (see [chat.md](chat.md)).
+Each note the agent creates, resolves or deletes is one undo step, and part of its turn for **↶ undo** (see [chat.md](chat.md)).
 
 ## Missing anchors
 

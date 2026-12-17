@@ -55,7 +55,7 @@ After a successful install the dialog selects the agent. An agent already on `PA
 
 The panel has three parts:
 
-- **Top bar**: the provider, model and effort selectors; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas"), **New chat** and **Deshacer turno**.
+- **Top bar**: the provider, model and effort selectors; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas") and **New chat**.
 - **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓", or "⚙ 44 steps 38 ✓ 6 ✗" when some failed; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
 - **Composer**: the command bar (Screenshot, Mark up, Attach file, Add note) with the selection chip, then the message box with the pending attachments and one round button that sends, or stops while a turn runs, then a hint line.
 
@@ -64,7 +64,7 @@ Keys and actions:
 - **Enter** sends what you typed; **Shift+Enter** starts a new line. Sending is possible once the session is ready and while no turn runs.
 - **Esc**, anywhere in the dock, or the round button while a turn runs, asks the agent to cancel the turn (`session/cancel`).
 - **New chat** stops the current agent and starts a fresh agent and session.
-- **Deshacer turno**, or "↶ undo" under the last reply, undoes the last finished turn (see below).
+- **↶ undo**, under the last reply, undoes the last finished turn (see below).
 - **Add note** runs the MaxFCAgent **Add note** command on the current selection.
 
 The panel takes its colors from FreeCAD's theme and repaints when you switch themes (Preferences > General > Theme), without a restart.
@@ -115,7 +115,9 @@ The capture needs an open document with its 3D view or a TechDraw page active. I
 
 ## Undo a turn
 
-A turn is everything the agent did for one message. Each tool call is still its own undo step, so Ctrl+Z still undoes one call at a time. **Deshacer turno** undoes, together, every undo step the last finished turn left, in every document it touched. The transcript then lists how many steps it undid in each document.
+A turn is everything the agent did for one message. Each tool call is still its own undo step, so Ctrl+Z still undoes one call at a time. The **↶ undo** link under the last reply undoes, together, every undo step the last finished turn left, in every document it touched, however many there are. The transcript then lists how many steps it undid in each document.
+
+FreeCAD keeps only the last 20 undo steps of a document by default (Preferences > General > Document, "Maximum Undo/Redo steps"). While a turn runs, MaxFCAgent raises that limit in each document the turn changes by the turn's steps, so a long turn is undone whole, and your own earlier steps are kept too when the stack is within your limit at the start of the turn. When the turn ends, the limit goes back to your setting; the preference itself is never changed.
 
 It refuses, changes nothing and says why when:
 
@@ -123,6 +125,6 @@ It refuses, changes nothing and says why when:
 - a document changed after the turn (your edit, an undo or redo, or another tool call);
 - the turn undid steps you had made before it;
 - a document the turn touched was closed;
-- the turn left more steps than FreeCAD keeps. FreeCAD keeps 20 undo steps by default (Preferences > General > Document, "Maximum Undo/Redo steps").
+- the turn left more steps than FreeCAD kept. This happens only where MaxFCAgent cannot raise FreeCAD's undo limit (it reaches it through the FreeCAD library's exported symbols).
 
 When it refuses, undo step by step with Ctrl+Z instead.

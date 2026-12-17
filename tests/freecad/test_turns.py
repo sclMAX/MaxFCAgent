@@ -347,11 +347,39 @@ class TurnTest(DocTestCase):
             if index > 10000:
                 self.fail("the undo stack kept growing past 10000 steps")
 
-    def test_refuses_a_turn_longer_than_the_undo_stack(self):
+    def test_without_the_undo_limit_symbols_a_long_turn_is_refused_not_crashed(self):
+        # Where FreeCAD's library does not export the limit (another platform or version), turns keep FreeCAD's limit.
         body = self.body()
         limit = self.undo_limit(body)
+        saved = turns._UndoLimit._loaded, turns._UndoLimit._instance
+        turns._UndoLimit._loaded, turns._UndoLimit._instance = True, None
+        try:
+            turns.begin()
+            for _ in range(limit + 5):
+                self.body()
+            turns.end()
+            before = self.state()
+            with self.assertRaises(turns.TurnError) as cm:
+                turns.undo_turn()
+            self.assertIn("keeps only the last %d undo steps" % limit, str(cm.exception))
+            self.assertEqual(self.state(), before, "a refused undo changes nothing")
+        finally:
+            if turns._running is not None:  # a failure above must not leave a turn running for the next tests
+                turns.end()
+            turns._UndoLimit._loaded, turns._UndoLimit._instance = saved
+
+    def test_turn_longer_than_the_undo_limit_is_undone_whole_and_the_limit_is_restored(self):
+        preferences = App.ParamGet("User parameter:BaseApp/Preferences/Document")
+        preference = preferences.GetInt("MaxUndoSize", -1)
+        body = self.body()
+        limit = self.undo_limit(body)  # the stack is full: the user's own earlier steps
+        before = self.state()
         turns.begin()
-        for index in range(limit + 1):
-            self.call("object.set", {"object": body, "property": "Label", "value": "Body%d" % index})
-        self.assertEqual(turns.end(), {self.doc_name: limit + 1})
-        self.assertRefused("keeps only the last %d undo steps" % limit)
+        for _ in range(limit + 5):
+            self.body()
+        self.assertEqual(turns.end(), {self.doc_name: limit + 5})
+
+        self.assertEqual(turns.undo_turn(), {self.doc_name: limit + 5})
+        self.assertEqual(self.state(), before, "the turn is undone whole and the user's steps are kept")
+        self.assertEqual(preferences.GetInt("MaxUndoSize", -1), preference)
+        self.assertEqual(self.undo_limit(body), limit, "the document's undo limit is back to what it was")

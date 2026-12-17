@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat's top bar (S1, S5): provider, model and effort selectors, then the session's context line with
-New chat and Deshacer turno.
+New chat. A turn is undone from the transcript's "↶ undo" link.
 
 Controller-agnostic: the dock passes callbacks in and calls the setters. The decisions (combo contents, the
 agent label, the context line, the stylesheet) are the Qt-free functions below, tested on the host. Every color
@@ -13,12 +13,10 @@ from PySide import QtCore, QtWidgets
 from . import theme
 
 NEW_CHAT = "New chat"
-UNDO_TURN = "Deshacer turno"
 PROVIDER_TOOLTIP = "The agent provider. Changing the provider starts a new chat."
 MODEL_TOOLTIP = "The model the agent offers"
 EFFORT_TOOLTIP = "The reasoning effort the agent offers"
 NEW_CHAT_TOOLTIP = "Stop this agent and start a fresh agent and session"
-UNDO_TOOLTIP = "Undo every step the last agent turn left, together"
 INSTALL_ITEM = "%s — install…"
 INSTALL_PREFIX = "install:"
 
@@ -92,14 +90,14 @@ QLabel#context {{ color: {muted}; background: transparent; }}
 
 
 class TopBar(QtWidgets.QWidget):
-    """Provider, model and effort combos; context line, New chat and Deshacer turno.
+    """Provider, model and effort combos; context line and New chat.
 
-    Callbacks in: on_provider(provider_id), on_config(config_id, value), on_new_chat(), on_undo(),
+    Callbacks in: on_provider(provider_id), on_config(config_id, value), on_new_chat(),
     on_install(provider_id) for an "install…" entry (the combo then shows the current provider again).
-    Setters out: set_providers, set_options, set_can_undo, set_context. Refills block the combos' signals, so
+    Setters out: set_providers, set_options, set_context. Refills block the combos' signals, so
     showing the controller's state never calls back into it."""
 
-    def __init__(self, on_provider, on_config, on_new_chat, on_undo, parent=None, on_install=None):
+    def __init__(self, on_provider, on_config, on_new_chat, parent=None, on_install=None):
         super().__init__(parent)
         self._on_provider, self._on_config, self._on_install = on_provider, on_config, on_install
         self._provider_index = -1
@@ -138,9 +136,7 @@ class TopBar(QtWidgets.QWidget):
         self.context.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         actions.addWidget(self.context, 1)
         self.new_button = self._button(NEW_CHAT, NEW_CHAT_TOOLTIP, on_new_chat)
-        self.undo_button = self._button(UNDO_TURN, UNDO_TOOLTIP, on_undo)
         actions.addWidget(self.new_button)
-        actions.addWidget(self.undo_button)
         layout.addLayout(actions)
         self._apply_theme()
 
@@ -166,9 +162,6 @@ class TopBar(QtWidgets.QWidget):
             combo.setToolTip("%s: %s" % (option.get("name") or option.get("id"),
                                          MODEL_TOOLTIP if combo is self.model_combo else EFFORT_TOOLTIP))
             combo.show()
-
-    def set_can_undo(self, can_undo):
-        self.undo_button.setEnabled(bool(can_undo))
 
     def set_context(self, text):
         self.context.setText(text)

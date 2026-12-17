@@ -543,8 +543,10 @@ class ChatDockTest(unittest.TestCase):
                       and w.args and w.args[0] is dock.setWidget.call_args[0][0])
         self.assertEqual([c.args for c in layout.addWidget.call_args_list],
                          [(dock.topbar,), (dock.transcript, 1), (dock.composer,)])
-        self.assertEqual((dock.topbar.new_button.args[0], dock.topbar.undo_button.args[0]),
-                         ("New chat", "Deshacer turno"))
+        self.assertEqual(dock.topbar.new_button.args[0], "New chat")
+        buttons = [w.args[0] for w in Widget.instances if type(w).__name__ == "QPushButton" and w.args]
+        self.assertIn("New chat", buttons)
+        self.assertNotIn("Undo turn", buttons, "a turn is undone from the transcript's ↶ undo link")
 
     def test_context_line_shows_the_document_and_the_session_folder(self):
         self.freecad.ActiveDocument = types.SimpleNamespace(FileName="/home/max/placas/Placa.FCStd", Label="Placa")
@@ -839,25 +841,23 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(len(drawn), 2)
         self.assertEqual(drawn[1][0][-1]["text"], "Hello there!")
 
-    def test_undo_follows_the_finished_turn_from_the_top_bar_and_the_transcript(self):
+    def test_undo_follows_the_finished_turn_from_the_transcript(self):
         dock, proc = self.ready()
-        dock.topbar.undo_button.setEnabled.assert_called_with(False)
         self.send(dock)
         run_event_loop()
         drawn = self.drawn(dock)
         proc.out({"id": proc.messages()[-1]["id"], "result": {"stopReason": "end_turn"}})
-        dock.topbar.undo_button.setEnabled.assert_called_with(True)
         run_event_loop()
         self.assertEqual([can_undo for _, can_undo in drawn], [True], "the transcript shows ↶ undo")
         self.turns.undo_error = "the turn left no undo steps"
-        dock.topbar.undo_button.clicked.emit()
         dock.transcript.on_undo()
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
-        self.assertEqual(errors, ["the turn left no undo steps"] * 2)
+        self.assertEqual(errors, ["the turn left no undo steps"])
         self.turns.undo_error = None
         dock.transcript.on_undo()
         self.assertEqual(self.turns.calls[-1], "undo")
-        dock.topbar.undo_button.setEnabled.assert_called_with(False)
+        run_event_loop()
+        self.assertEqual(drawn[-1][1], False, "↶ undo is gone once the turn is undone")
 
     def test_screenshot_attaches_the_current_view_and_shows_its_thumbnail(self):
         png = b"\x89PNG\r\n\x1a\n<b>view</b>"

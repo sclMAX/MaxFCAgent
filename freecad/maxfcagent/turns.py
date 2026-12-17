@@ -8,8 +8,16 @@ the agent's ``document.undo`` removes. ``undo_turn()`` undoes the last finished 
 document it touched, or refuses with ``TurnError`` and touches nothing. Only if FreeCAD's own
 undo fails midway is the turn left partly undone; the ``TurnError`` then says how far it got.
 
+FreeCAD keeps only a document's last N undo steps (N is the MaxUndoSize preference, 20 by default)
+and drops the oldest at each commit beyond them. So that a turn of any length can be undone whole,
+the turn raises a document's limit before each of its steps there to N plus the turn's steps, and
+puts N back when it ends; the user's own earlier steps are kept too. Python cannot reach that limit,
+so ``_UndoLimit`` calls FreeCAD's ``App::Document`` getter and setter through ctypes.
+
 The chat calls this on FreeCAD's main thread, where the registry runs too.
 """
+
+import ctypes
 
 import FreeCAD as App
 
@@ -32,6 +40,7 @@ class _Turn:
         self.steps = {}  # document name -> titles of the steps the turn left, oldest first
         self.undid_earlier = set()  # documents where the agent undid a step made before the turn
         self.opening = {}  # document name -> title of the registry transaction being filled
+        self.limits = {}  # document name -> its undo limit before the turn raised it
 
 
 def begin():
@@ -53,6 +62,13 @@ def end():
         raise TurnError("no turn is running")
     turn, _running = _running, None
     docs = App.listDocuments()
+    limit = _UndoLimit.load()
+    for name, before in turn.limits.items():
+        if name in docs:
+            try:
+                limit.set(name, before)
+            except RuntimeError:  # the document went away between the two lookups: nothing to restore
+                pass
     _last = {}
     for name in sorted(set(turn.steps) | turn.undid_earlier):
         doc = docs.get(name)
@@ -142,6 +158,11 @@ def _opened(doc, title):
     turn = _agent_turn()
     if turn is not None:
         turn.opening[doc.Name] = title
+        # Room for every step of the turn in this one's document, on top of the user's own limit.
+        limit = _UndoLimit.load()
+        if limit is not None:
+            before = turn.limits.setdefault(doc.Name, limit.get(doc.Name))
+            limit.set(doc.Name, before + len(turn.steps.get(doc.Name, [])) + 1)
 
 
 def _committed(doc):
@@ -160,6 +181,46 @@ def _undone(doc):
             steps.pop()
         else:
             turn.undid_earlier.add(doc.Name)
+
+
+class _UndoLimit:
+    """A document's undo limit (``App::Document::get/setMaxUndoStackSize``), which FreeCAD's Python API
+    does not expose, through the symbols FreeCAD exports. ``load()`` is None where they are missing; turns
+    then keep FreeCAD's limit and ``undo_turn()`` refuses a turn longer than it."""
+
+    _loaded = False
+    _instance = None
+
+    @classmethod
+    def load(cls):
+        if not cls._loaded:
+            cls._loaded = True
+            try:
+                cls._instance = cls(ctypes.CDLL(None))
+            except (OSError, AttributeError, ValueError, TypeError):
+                cls._instance = None
+        return cls._instance
+
+    def __init__(self, lib):
+        self._app = ctypes.c_void_p.in_dll(lib, "_ZN3App11Application12_pcSingletonE")
+        self._document = lib._ZNK3App11Application11getDocumentEPKc
+        self._document.restype, self._document.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_char_p]
+        self._get = lib._ZNK3App8Document19getMaxUndoStackSizeEv
+        self._get.restype, self._get.argtypes = ctypes.c_uint, [ctypes.c_void_p]
+        self._set = lib._ZN3App8Document19setMaxUndoStackSizeEj
+        self._set.restype, self._set.argtypes = None, [ctypes.c_void_p, ctypes.c_uint]
+
+    def _pointer(self, name):
+        pointer = self._document(self._app.value, name.encode())
+        if not pointer:
+            raise RuntimeError("FreeCAD has no document %r" % name)
+        return pointer
+
+    def get(self, name):
+        return self._get(self._pointer(name))
+
+    def set(self, name, limit):
+        self._set(self._pointer(name), limit)
 
 
 class _Observer:
