@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Wave 1 T10: the Sketcher operations of sketch.edit (trim, extend, split, fillet, offset, symmetric, copy, ...)."""
+"""Wave 1 T10 and T10b: the Sketcher operations of sketch.edit (trim, extend, split, fillet, offset, symmetric, copy,
+rotate, scale, ...) and sketch.merge."""
 
 import math
 from unittest import mock
@@ -413,3 +414,158 @@ class SketchOperationsTest(DocTestCase):
                 {"index": 6, "source": "params.operations[1].constraints[0]"},
             ],
         )
+
+    # Wave 1 T10b: rotate and scale (ported from the GUI handlers) and sketch.merge.
+
+    def bbox(self, sketch):
+        pad = self.call("partdesign.pad", {"sketch": sketch, "length": 1})["name"]
+        box = self.shape(pad).BoundBox
+        return [round(v, 6) + 0.0 for v in (box.XMin, box.YMin, box.XMax, box.YMax)]
+
+    def keyhole(self):
+        """A circle r2 at (10, 0) and a 5 mm line from its centre: DoF 3, every constraint survives a rotation."""
+        return self.sketch(
+            [{"type": "circle", "center": [10, 0], "radius": 2}, line([10, 0], [15, 0])],
+            [
+                {"type": "radius", "geo1": 0, "value": 2},
+                {"type": "coincident", "geo1": 1, "pos1": "start", "geo2": 0, "pos2": "center"},
+                {"type": "distance", "geo1": 1, "value": 5},
+            ],
+        )
+
+    def test_rotate_a_rectangle_90_degrees_about_its_corner(self):
+        sketch = self.sketch([{"type": "rectangle", "corner": [5, 5], "width": 20, "height": 10}])
+        result = self.edit(sketch, {"op": "rotate", "geometry": [0, 1, 2, 3], "center": {"geometry": 0, "pos": "start"}, "angle": 90})
+        # copies 0 moves: the rotated copy replaces the original, which is deleted as the GUI does.
+        self.assertEqual(result["geometry_count"], 4)
+        self.assertEqual(result["operations"][0]["removed_geometry"], [0, 1, 2, 3])
+        # Horizontal and vertical are dropped, as the GUI does; the four coincident corners are kept.
+        self.assertEqual([c.Type for c in self.doc.getObject(sketch).Constraints], ["Coincident"] * 4)
+        self.assertEqual(self.bbox(sketch), [-5, 5, 5, 25])
+
+    def test_rotate_with_three_copies_keeps_each_copys_constraints(self):
+        sketch = self.keyhole()
+        result = self.edit(sketch, {"op": "rotate", "geometry": [0, 1], "center": [0, 0], "angle": 270, "copies": 3})
+        self.assertEqual(result["geometry_count"], 8)
+        self.assertEqual(result["operations"][0]["geometry"], [2, 3, 4, 5, 6, 7])
+        self.assertEqual(result["constraint_count"], 12)
+        self.assertEqual(result["solver"]["dof"], 4 * 3)
+        types = sorted(c.Type for c in self.doc.getObject(sketch).Constraints)
+        self.assertEqual(types, ["Coincident"] * 4 + ["Distance"] * 4 + ["Radius"] * 4)
+        centres = [(round(g.Center.x, 6) + 0.0, round(g.Center.y, 6) + 0.0) for g in self.geometry(sketch)[2::2]]
+        self.assertEqual(centres, [(0, 10), (-10, 0), (0, -10)])
+        self.assertEqual(self.ends(sketch, 7), [0, -10, 0, -15])
+
+    def test_rotate_a_bspline_takes_its_shown_poles_along(self):
+        sketch = self.sketch([{"type": "bspline", "poles": [[0, 0], [5, 5], [10, 0], [15, 5]]}])
+        self.call("sketch.bspline", {"sketch": sketch, "geometry": 0, "operations": [{"op": "show_poles"}]})
+        before = self.doc.getObject(sketch)
+        count, internal = before.GeometryCount, [c.Type for c in before.Constraints].count("InternalAlignment")
+        result = self.edit(sketch, {"op": "rotate", "geometry": [0], "center": [0, 0], "angle": 180, "copies": 1})
+        obj = self.doc.getObject(sketch)
+        self.assertEqual(result["geometry_count"], 2 * count)
+        self.assertEqual([c.Type for c in obj.Constraints].count("InternalAlignment"), 2 * internal)
+        self.assertVectorAlmostEqual(list(obj.Geometry[count].EndPoint)[:2], [-15, -5])
+        self.assertEqual(result["solver"]["malformed"], [])
+
+    def test_scale_a_constrained_rectangle_by_two(self):
+        params = rectangle_sketch(20, 10)
+        sketch = self.sketch(params["geometry"], params["constraints"])
+        result = self.edit(sketch, {"op": "scale", "geometry": [0, 1, 2, 3], "center": [0, 0], "factor": 2})
+        # The scaled curves replace the originals and keep their geometry ids, as the GUI does.
+        self.assertEqual(result["operations"][0], {"op": "scale", "geometry": [], "removed_geometry": [], "renumbered": []})
+        self.assertEqual(result["solver"]["dof"], 0)
+        distances = sorted(round(c.Value, 6) for c in self.doc.getObject(sketch).Constraints if c.Type == "Distance")
+        self.assertEqual(distances, [20, 40])
+        self.assertAlmostEqual(self.area(sketch), 800, places=6)
+
+    def test_scale_about_a_point_drops_constraints_to_the_axes(self):
+        sketch = self.sketch(
+            [{"type": "circle", "center": [10, 0], "radius": 2}],
+            [{"type": "radius", "geo1": 0, "value": 2}, {"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1}],
+        )
+        result = self.edit(sketch, {"op": "scale", "geometry": [0], "center": [4, 0], "factor": 0.5})
+        constraints = self.doc.getObject(sketch).Constraints
+        self.assertEqual([(c.Type, round(c.Value, 6)) for c in constraints], [("Radius", 1)])
+        self.assertVectorAlmostEqual(list(self.geometry(sketch)[0].Center)[:2], [7, 0])
+        self.assertEqual(result["solver"]["dof"], 2)
+
+    def test_merge_two_sketches_into_a_new_one(self):
+        params = rectangle_sketch(20, 10)
+        first = self.sketch(params["geometry"], params["constraints"])
+        second = self.sketch(
+            [{"type": "circle", "center": [10, 5], "radius": 2}], [{"type": "radius", "geo1": 0, "value": 2}], plane="XY", offset=4
+        )
+        before = {name: (self.doc.getObject(name).GeometryCount, len(self.doc.getObject(name).Constraints)) for name in (first, second)}
+        result = self.call("sketch.merge", {"sketches": [first, second]})
+        merged = self.doc.getObject(result["name"])
+        self.assertNotIn(result["name"], (first, second))
+        self.assertEqual(result["body"], self.body)
+        self.assertEqual((result["geometry_count"], result["constraint_count"]), (5, 13))
+        self.assertEqual(result["geometry_map"][3:], ["params.sketches[0] geometry 3", "params.sketches[1] geometry 0"])
+        self.assertEqual(result["constraint_map"][-1], "params.sketches[1] constraint 0")
+        self.assertEqual(result["skipped_constraints"], [])
+        self.assertEqual((result["solver"]["dof"], result["solver"]["conflicting"]), (2, []))
+        self.assertEqual(merged.Constraints[12].First, 4)
+        self.assertTrue(merged.Placement.isSame(self.doc.getObject(first).Placement, 1e-9))
+        self.assertEqual({n: (self.doc.getObject(n).GeometryCount, len(self.doc.getObject(n).Constraints)) for n in before}, before)
+        self.assertAlmostEqual(self.area(result["name"]), 200 - math.pi * 4, places=6)
+
+    def test_merge_imports_external_geometry_of_the_same_body(self):
+        base = self.sketch(rectangle_sketch(20, 10)["geometry"], rectangle_sketch(20, 10)["constraints"])
+        pad = self.call("partdesign.pad", {"sketch": base, "length": 5})["name"]
+        top = {"face": {"object": pad, "sub": self.find_face(pad, [0, 0, 1])}}
+        edge = next(
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(self.shape(pad).Edges)
+            if abs(e.CenterOfMass.z - 5) < 1e-6 and abs(e.CenterOfMass.y) < 1e-6
+        )
+        first = self.sketch([{"type": "point", "at": [3, 3]}], **top)
+        self.edit(
+            first,
+            {"op": "external", "object": pad, "sub": edge},
+            {"op": "add_constraints", "constraints": [{"type": "point_on_object", "geo1": 0, "pos1": "start", "geo2": -3}]},
+        )
+        second = self.sketch([{"type": "point", "at": [5, 5]}], **top)
+        result = self.call("sketch.merge", {"sketches": [first, second]})
+        merged = self.doc.getObject(result["name"])
+        self.assertEqual(len(merged.ExternalGeo), 3)
+        self.assertEqual([(c.Type, c.First, c.Second) for c in merged.Constraints], [("PointOnObject", 0, -3)])
+        self.assertEqual(result["skipped_constraints"], [])
+
+    def test_errors_are_invalid_params_at_their_path_and_change_nothing(self):
+        sketch = self.keyhole()
+        before = self.state(sketch)
+        cases = [
+            ({"op": "scale", "geometry": [0], "center": [0, 0], "factor": 0}, "params.operations[0].factor: must be a positive number"),
+            ({"op": "scale", "geometry": [0], "center": [0, 0], "factor": -2}, "params.operations[0].factor: must be a positive number"),
+            ({"op": "rotate", "geometry": [0, 1], "center": [0, 0], "angle": 90, "copies": 501}, "params.operations[0].copies: 501 copies"),
+            ({"op": "rotate", "geometry": [0], "center": [0, 0], "angle": 360}, "params.operations[0].angle: must not be a multiple of 360"),
+            ({"op": "rotate", "geometry": [0], "center": [0, 0], "angle": 0}, "params.operations[0].angle: must not be a multiple of 360"),
+            ({"op": "rotate", "geometry": [0], "center": {"geometry": 1, "pos": "center"}, "angle": 9}, "params.operations[0].center.pos: geometry 1"),
+            ({"op": "scale", "geometry": [0], "center": [0, 0, 0], "factor": 2}, "params.operations[0].center: expected [x, y]"),
+            ({"op": "scale", "geometry": [7], "center": [0, 0], "factor": 2}, "params.operations[0].geometry[0]: geometry index 7 out of range"),
+        ]
+        for op, prefix in cases:
+            with self.subTest(op=op):
+                error = self.call_error("sketch.edit", {"sketch": sketch, "operations": [op]})
+                self.assertEqual(error.code, INVALID_PARAMS)
+                self.assertTrue(error.message.startswith(prefix), error.message)
+                self.assertEqual(error.details["path"], prefix.split(":")[0])
+                self.assertEqual(self.state(sketch), before)
+
+    def test_merge_errors_change_nothing(self):
+        first = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}])
+        side = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}], plane="XZ")
+        before = self.snapshot()
+        cases = [
+            ([first, side], "params.sketches[1]: %s is not on the plane of %s" % (side, first)),
+            ([first], "params.sketches: give at least 2 sketches"),
+            ([first, first], "params.sketches[1]: %s is given twice" % first),
+        ]
+        for sketches, prefix in cases:
+            with self.subTest(sketches=sketches):
+                error = self.call_error("sketch.merge", {"sketches": sketches})
+                self.assertEqual(error.code, INVALID_PARAMS)
+                self.assertTrue(error.message.startswith(prefix), error.message)
+                self.assertEqual(self.snapshot(), before)
