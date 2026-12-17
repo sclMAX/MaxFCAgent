@@ -5,6 +5,8 @@ rotate, scale, ...) and sketch.merge."""
 import math
 from unittest import mock
 
+import FreeCAD as App
+import Sketcher
 from _support import DocTestCase, rectangle_sketch
 
 from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS
@@ -558,6 +560,16 @@ class SketchOperationsTest(DocTestCase):
             ({"op": "rotate", "geometry": [0], "center": {"geometry": 1, "pos": "center"}, "angle": 9}, "params.operations[0].center.pos: geometry 1"),
             ({"op": "scale", "geometry": [0], "center": [0, 0, 0], "factor": 2}, "params.operations[0].center: expected [x, y]"),
             ({"op": "scale", "geometry": [7], "center": [0, 0], "factor": 2}, "params.operations[0].geometry[0]: geometry index 7 out of range"),
+            # R1-001: copies is bounded on its own, and an empty selection is rejected.
+            ({"op": "rotate", "geometry": [0], "center": [0, 0], "angle": 9, "copies": 1001}, "params.operations[0].copies: at most 1000 copies"),
+            ({"op": "rotate", "geometry": [], "center": [0, 0], "angle": 9}, "params.operations[0].geometry: give at least one geometry index"),
+            ({"op": "scale", "geometry": [], "center": [0, 0], "factor": 2}, "params.operations[0].geometry: give at least one geometry index"),
+            ({"op": "copy", "geometry": [], "vector": [1, 0]}, "params.operations[0].geometry: give at least one geometry index"),
+            ({"op": "move", "geometry": [], "vector": [1, 0]}, "params.operations[0].geometry: give at least one geometry index"),
+            (
+                {"op": "array", "geometry": [], "vector": [1, 0], "cols": 2, "rows": 1},
+                "params.operations[0].geometry: give at least one geometry index",
+            ),
         ]
         for op, prefix in cases:
             with self.subTest(op=op):
@@ -566,6 +578,146 @@ class SketchOperationsTest(DocTestCase):
                 self.assertTrue(error.message.startswith(prefix), error.message)
                 self.assertEqual(error.details["path"], prefix.split(":")[0])
                 self.assertEqual(self.state(sketch), before)
+
+    def test_rotate_drops_a_distance_to_unselected_geometry_or_an_axis(self):
+        # R3-002: only the line's own length goes with the copy.
+        sketch = self.sketch(
+            [line([0, 2], [5, 2]), line([0, 12], [5, 12])],
+            [
+                {"type": "distance", "geo1": 0, "value": 5},
+                {"type": "distance", "geo1": 0, "pos1": "start", "geo2": 1, "pos2": "start", "value": 10},
+                {"type": "distance", "geo1": 0, "pos1": "start", "geo2": -1, "value": 2},
+            ],
+        )
+        result = self.edit(sketch, {"op": "rotate", "geometry": [0], "center": [0, 0], "angle": 90, "copies": 1})
+        self.assertEqual(result["constraint_count"], 4)
+        copied = [(c.Type, c.Second) for c in self.doc.getObject(sketch).Constraints if c.First == 2]
+        self.assertEqual(copied, [("Distance", -2000)])
+
+    def test_scale_keeps_a_reference_and_an_inactive_dimension(self):
+        # R3-005: their flags survive and their values are times the factor.
+        params = rectangle_sketch(20, 10)
+        sketch = self.sketch(params["geometry"], params["constraints"])
+        obj = self.doc.getObject(sketch)
+        width, height = [k for k, c in enumerate(obj.Constraints) if c.Type == "Distance"]
+        self.edit(sketch, {"op": "set_driving", "constraint": width, "driving": False})
+        obj.setActive(height, False)
+        self.doc.recompute()
+        self.edit(sketch, {"op": "scale", "geometry": [0, 1, 2, 3], "center": [0, 0], "factor": 2})
+        dimensions = [(c.Driving, c.IsActive, round(c.Value, 6)) for c in obj.Constraints if c.Type == "Distance"]
+        self.assertEqual(dimensions, [(False, True, 40), (True, False, 20)])
+
+    def test_scale_a_subset_renumbers_and_drops_ties_to_unselected_geometry(self):
+        # R3-006: the scaled line moves to the end; the angle and distance to the other lines are dropped.
+        sketch = self.sketch(
+            [line([0, 0], [10, 0]), line([0, 5], [10, 8]), line([0, 20], [10, 20])],
+            [
+                {"type": "distance", "geo1": 0, "value": 10},
+                {"type": "distance", "geo1": 0, "pos1": "start", "geo2": 2, "pos2": "start", "value": 20},
+            ],
+        )
+        self.edit(sketch, {"op": "add_constraints", "constraints": [{"type": "angle", "geo1": 0, "geo2": 1, "value": 30}]})
+        third, scaled = list(self.geometry(sketch)[2].StartPoint), [2 * v + 0.0 for v in self.ends(sketch, 0)]
+        result = self.edit(sketch, {"op": "scale", "geometry": [0], "center": [0, 0], "factor": 2})
+        self.assertEqual(
+            result["operations"][0],
+            {"op": "scale", "geometry": [], "removed_geometry": [], "renumbered": [[1, 0], [2, 1], [0, 2]]},
+        )
+        constraints = [(c.Type, c.First, c.Second, round(c.Value, 6)) for c in self.doc.getObject(sketch).Constraints]
+        self.assertEqual(constraints, [("Distance", 2, -2000, 20)])
+        self.assertVectorAlmostEqual(self.ends(sketch, 2), scaled, places=5)
+        self.assertVectorAlmostEqual(list(self.geometry(sketch)[1].StartPoint), third)
+
+    def externals(self, sketch):
+        obj = self.doc.getObject(sketch)
+        curves = [g.getExtensionOfType("Sketcher::ExternalGeometryExtension") for g in obj.ExternalGeo[2:]]
+        return [(e.Ref, e.testFlag("Defining")) for e in curves], list(obj.ExternalTypes)
+
+    def test_merge_keeps_defining_and_intersection_external_geometry(self):
+        # R3-003.
+        base = self.sketch(rectangle_sketch(20, 10)["geometry"], rectangle_sketch(20, 10)["constraints"])
+        pad = self.call("partdesign.pad", {"sketch": base, "length": 5})["name"]
+        top = {"face": {"object": pad, "sub": self.find_face(pad, [0, 0, 1])}}
+        edge = next(
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(self.shape(pad).Edges)
+            if abs(e.CenterOfMass.z - 5) < 1e-6 and abs(e.CenterOfMass.y) < 1e-6
+        )
+        first = self.sketch([{"type": "point", "at": [3, 3]}], **top)
+        self.edit(
+            first,
+            {"op": "external", "object": pad, "sub": edge, "defining": True},
+            {"op": "external", "object": pad, "sub": self.find_face(pad, [0, -1, 0]), "intersection": True},
+        )
+        second = self.sketch([{"type": "point", "at": [5, 5]}], **top)
+        result = self.call("sketch.merge", {"sketches": [first, second]})
+        refs, types = self.externals(result["name"])
+        self.assertEqual((refs, types), self.externals(first))
+        self.assertEqual((refs[0][1], types), (True, [0, 1]))
+
+    def test_merge_on_xz_imports_external_geometry_on_that_plane(self):
+        # R4-002: the external edge is projected onto the merged sketch's own plane before the solver runs. The
+        # vertical edge at (20, 0) is the line x = 20 on XZ, but only a point on XY.
+        base = self.sketch(rectangle_sketch(20, 10)["geometry"], rectangle_sketch(20, 10)["constraints"])
+        pad = self.call("partdesign.pad", {"sketch": base, "length": 5})["name"]
+        edge = next(
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(self.shape(pad).Edges)
+            if abs(e.CenterOfMass.x - 20) < 1e-6 and abs(e.CenterOfMass.y) < 1e-6
+        )
+        first = self.sketch([{"type": "point", "at": [19, 3]}], plane="XZ")
+        self.edit(
+            first,
+            {"op": "external", "object": pad, "sub": edge},
+            {
+                "op": "add_constraints",
+                "constraints": [
+                    {"type": "point_on_object", "geo1": 0, "pos1": "start", "geo2": -3},
+                    {"type": "distance_y", "geo1": 0, "pos1": "start", "value": 3},
+                ],
+            },
+        )
+        second = self.sketch([{"type": "point", "at": [8, 1]}], plane="XZ")
+        result = self.call("sketch.merge", {"sketches": [first, second]})
+        merged, source = self.doc.getObject(result["name"]), self.doc.getObject(first)
+        self.assertEqual(result["solver"]["conflicting"], [])
+        self.assertVectorAlmostEqual([merged.Geometry[0].X, merged.Geometry[0].Y], [20, 3])
+        self.assertVectorAlmostEqual(
+            list(merged.ExternalGeo[2].StartPoint) + list(merged.ExternalGeo[2].EndPoint),
+            list(source.ExternalGeo[2].StartPoint) + list(source.ExternalGeo[2].EndPoint),
+        )
+
+    def test_merge_across_two_bodies_compares_global_placements(self):
+        # R3-004: the bodies' placements count; the merged sketch at the document root takes the global placement.
+        other = self.call("partdesign.body", {})["name"]
+        first = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}])
+        params = {"body": other, "plane": "XY", "geometry": [{"type": "circle", "center": [10, 0], "radius": 1}]}
+        second = self.call("sketch.create", params)["name"]
+        self.doc.getObject(self.body).Placement = App.Placement(App.Vector(1, 2, 0), App.Rotation())
+        self.doc.getObject(other).Placement = App.Placement(App.Vector(6, 2, 4), App.Rotation())
+        self.doc.recompute()
+        before = self.snapshot()
+        error = self.call_error("sketch.merge", {"sketches": [first, second]})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertTrue(error.message.startswith("params.sketches[1]: %s is not on the plane of %s" % (second, first)), error.message)
+        self.assertEqual(self.snapshot(), before)
+        self.doc.getObject(other).Placement = App.Placement(App.Vector(1, 2, 4), App.Rotation())
+        self.doc.recompute()
+        result = self.call("sketch.merge", {"sketches": [first, second]})
+        self.assertIsNone(result["body"])
+        merged = self.doc.getObject(result["name"])
+        self.assertTrue(merged.Placement.isSame(App.Placement(App.Vector(1, 2, 0), App.Rotation()), 1e-9))
+
+    def test_merge_rejected_by_the_solver_changes_nothing(self):
+        # R3-006: the new sketch is rolled back with the transaction.
+        first = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}], [{"type": "radius", "geo1": 0, "value": 1}])
+        self.doc.getObject(first).addConstraint(Sketcher.Constraint("Radius", 0, 3))
+        second = self.sketch([{"type": "circle", "center": [5, 0], "radius": 1}])
+        before = self.snapshot()
+        error = self.call_error("sketch.merge", {"sketches": [first, second]})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertTrue(error.message.startswith("params.sketches: the merged sketch has "), error.message)
+        self.assertEqual(self.snapshot(), before)
 
     def test_merge_errors_change_nothing(self):
         first = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}])

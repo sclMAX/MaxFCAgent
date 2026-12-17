@@ -393,6 +393,13 @@ def _reattach(sketch, op, path, sources):
     }
 
 
+def _selection(sketch, op, path):
+    """The geometry indexes ``op`` works on: at least one (FreeCAD adds stray geometry for an empty copy or array)."""
+    if not op["geometry"]:
+        raise _invalid(path + ".geometry", "give at least one geometry index")
+    return _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry")
+
+
 def _index(sketch, index, path):
     if index >= sketch.GeometryCount:
         raise _invalid(path, "geometry index %d out of range (0..%d)" % (index, sketch.GeometryCount - 1))
@@ -631,13 +638,19 @@ _SAME_SECOND = ("Coincident", "Tangent", "Symmetric", "Perpendicular", "Parallel
 def _rotate(sketch, op, path, sources):
     """DrawSketchHandlerRotate: copy i of the geometry turns by angle * i / copies about the center; copies 0 turns
     the geometry itself (one copy, then the original is deleted). The constraints within the geometry are copied
-    with each copy; horizontal, vertical, DistanceX/Y and ties to other geometry are dropped, as the GUI does."""
-    indexes = _with_internal(sketch, _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry"))
+    with each copy; horizontal, vertical, DistanceX/Y and ties to the sketch axes, external or other geometry are
+    dropped, as the GUI does."""
+    selected = _selection(sketch, op, path)
+    copies = op.get("copies", 0)
+    if copies > ARRAY_LIMIT:
+        raise _invalid(
+            path + ".copies", "at most %d copies; make fewer, or pad the sketch and use partdesign.polar_pattern" % ARRAY_LIMIT
+        )
+    indexes = _with_internal(sketch, selected)
     center = _center(sketch, op["center"], path + ".center")
     angle = math.radians(op["angle"])
     if math.fmod(abs(angle), 2 * math.pi) < _CONFUSION:
         raise _invalid(path + ".angle", "must not be a multiple of 360, which leaves the geometry where it is")
-    copies = op.get("copies", 0)
     make = copies or 1
     if make * len(indexes) > ARRAY_LIMIT:
         raise _invalid(
@@ -657,28 +670,25 @@ def _rotate(sketch, op, path, sources):
     def slot(geo):
         return _UNDEF if geo == _UNDEF else (indexes.index(geo) if geo in indexes else -1)
 
-    originals = sketch.Constraints
-    copies_of = [sketch.Constraints for _ in range(make)]  # each read is a fresh copy of every constraint
     constraints = []
-    for k, c in enumerate(originals):
-        one, two, three = slot(c.First), slot(c.Second), slot(c.Third)
-        if one < 0:
-            continue
+    for c in sketch.Constraints:
+        slots = (slot(c.First), slot(c.Second), slot(c.Third))
+        if slots[0] < 0 or -1 in slots[1:]:
+            continue  # on other geometry, or tied to the sketch axes, external or unselected geometry
+        if c.Type in _SAME_SECOND_THIRD and min(slots) >= 0:
+            pass
+        elif c.Type in _SAME_SECOND + ("InternalAlignment",) and slots[1] >= 0 and slots[2] == _UNDEF:
+            pass
+        elif c.Type not in ("Radius", "Diameter", "Weight", "Block", "Distance"):
+            continue  # DistanceX/Y (the GUI notes they flip or crash), Horizontal, Vertical, and the rest
+        c.Name = ""  # the GUI re-creates constraints without their names
+        content = c.dumpContent()
         for i in range(make):
-            new = copies_of[i][k]
-            new.Name = ""  # the GUI re-creates constraints without their names
-            new.First = first + one + size * i
-            if c.Type in _SAME_SECOND_THIRD and two >= 0 and three >= 0:
-                new.Second, new.Third = first + two + size * i, first + three + size * i
-            elif c.Type in _SAME_SECOND + ("InternalAlignment",) and two >= 0 and three == _UNDEF:
-                new.Second = first + two + size * i
-            elif c.Type in ("Radius", "Diameter", "Weight", "Block"):
-                pass
-            elif c.Type == "Distance":
-                if two >= 0:
-                    new.Second = first + two + size * i
-            else:
-                continue  # DistanceX/Y (the GUI notes they flip or crash), Horizontal, Vertical, and the rest
+            new = Sketcher.Constraint()
+            new.restoreContent(content)
+            for attr, at in zip(("First", "Second", "Third"), slots):
+                if at >= 0:
+                    setattr(new, attr, first + at + size * i)
             constraints.append(new)
     _freecad(path, "add the rotated geometry", sketch.addGeometry, added, False)
     if constraints:
@@ -688,7 +698,7 @@ def _rotate(sketch, op, path, sources):
     return {}
 
 
-def _scaled_dimension(c, factor):
+def _scaled_dimension(c, factor, path):
     """A copy of the dimension ``c`` with its value times ``factor``, in PythonConverter's constructor forms."""
     full = [c.First, c.FirstPos, c.Second, c.SecondPos]
     if c.Type == "Distance":
@@ -710,7 +720,7 @@ def _scaled_dimension(c, factor):
     else:  # Radius, Diameter
         geo_args = [c.First]
     flags = [] if c.IsActive and c.Driving else [c.IsActive, c.Driving]
-    return Sketcher.Constraint(c.Type, *geo_args, c.Value * factor, *flags)
+    return _freecad(path, "scale the %s dimension" % c.Type, Sketcher.Constraint, c.Type, *geo_args, c.Value * factor, *flags)
 
 
 def _scale(sketch, op, path, sources):
@@ -720,7 +730,7 @@ def _scale(sketch, op, path, sources):
     factor = op["factor"]
     if not (factor > _CONFUSION and math.isfinite(factor)):
         raise _invalid(path + ".factor", "must be a positive number (got %g)" % factor)
-    indexes = _with_internal(sketch, _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry"))
+    indexes = _with_internal(sketch, _selection(sketch, op, path))
     center = _center(sketch, op["center"], path + ".center")
     scaled = []
     for geo in indexes:
@@ -751,7 +761,7 @@ def _scale(sketch, op, path, sources):
             c.Type in ("Distance", "DistanceX", "DistanceY") and (two != _UNDEF or c.Second == _UNDEF)
         ):
             c.First, c.Second = one, two
-            c = _scaled_dimension(c, factor)
+            c = _scaled_dimension(c, factor, path)
         elif c.Type in ("Block", "Weight"):
             pass
         elif c.Type in ("Horizontal", "Vertical") and (c.Second == _UNDEF or two != _UNDEF):
@@ -769,19 +779,19 @@ def _scale(sketch, op, path, sources):
 
 
 def _copy(sketch, op, path, sources):
-    indexes = _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry")
+    indexes = _selection(sketch, op, path)
     _freecad(path, "copy", sketch.addCopy, indexes, _xy(op["vector"], path + ".vector"), op.get("clone", False))
     return {}
 
 
 def _move(sketch, op, path, sources):
-    indexes = _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry")
+    indexes = _selection(sketch, op, path)
     _freecad(path, "move", sketch.addMove, indexes, _xy(op["vector"], path + ".vector"))
     return {}
 
 
 def _array(sketch, op, path, sources):
-    indexes = _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry")
+    indexes = _selection(sketch, op, path)
     if op["cols"] * op["rows"] < 2:
         raise _invalid(path, "cols x rows must be at least 2, got %d x %d" % (op["cols"], op["rows"]))
     total = op["cols"] * op["rows"] * len(indexes)
@@ -972,8 +982,8 @@ INPUT = {
                     "geometry": {
                         "type": ["array", "integer"],
                         "description": "add_geometry: items as in sketch.create; delete_geometry, set_construction, "
-                        "offset, symmetric, copy, move, array, rotate, scale: geometry indexes; trim, extend, split: "
-                        "one index.",
+                        "offset, symmetric, copy, move, array, rotate, scale: geometry indexes (copy, move, array, "
+                        "rotate and scale need at least one); trim, extend, split: one index.",
                     },
                     "constraints": {
                         "type": "array",
@@ -1059,19 +1069,26 @@ def _body(obj):
 
 def _externals(source, merged):
     """Import the external geometry of ``source`` into ``merged`` as Sketcher_MergeSketches does: references outside
-    the merged sketch's document and body are left out, references it already has are reused. Returns the map of
-    the source's external indexes (-3, -4, ...) to the merged sketch's."""
+    the merged sketch's document and body are left out, references it already has are reused, and each keeps its
+    defining and intersection flags. Returns the map of the source's external indexes (-3, -4, ...) to the merged
+    sketch's."""
     have = {(obj, sub) for obj, subs in merged.ExternalGeometry for sub in subs}
-    for obj, subs in source.ExternalGeometry:
-        if obj.Document != merged.Document or _body(obj) != _body(merged):
+    defining = set()  # (object, sub) of the defining references; a curve's Ref is "Object.<mapped element name>"
+    for curve in source.ExternalGeo[2:]:
+        extension = curve.getExtensionOfType("Sketcher::ExternalGeometryExtension")
+        name, _, element = extension.Ref.partition(".")
+        obj = source.Document.getObject(name)
+        if extension.testFlag("Defining") and obj is not None:
+            defining.add((obj, obj.Shape.getElementName(element)))
+    links = [(obj, sub) for obj, subs in source.ExternalGeometry for sub in subs]
+    for (obj, sub), kind in zip(links, source.ExternalTypes):  # ExternalTypes: 0 projection, 1 intersection
+        if obj.Document != merged.Document or _body(obj) != _body(merged) or (obj, sub) in have:
             continue
-        for sub in subs:
-            if (obj, sub) not in have:
-                try:
-                    merged.addExternal(obj.Name, sub)
-                except (RuntimeError, ValueError):
-                    continue  # the GUI skips a reference addExternal refuses
-                have.add((obj, sub))
+        try:
+            merged.addExternal(obj.Name, sub, (obj, sub) in defining, kind == 1)
+        except (RuntimeError, ValueError):
+            continue  # the GUI skips a reference addExternal refuses
+        have.add((obj, sub))
 
     def by_ref(sketch):
         found = {}
@@ -1101,14 +1118,17 @@ def merge(params):
             raise _invalid(path, "%s is given twice" % sketch.Name)
         sketches.append(sketch)
     first = sketches[0]
-    rotation, base = first.Placement.Rotation, first.Placement.Base
+    # Global placements, so sketches in different bodies (or a body and the document) compare where they really are.
+    placements = [s.getGlobalPlacement() for s in sketches]
+    rotation, base = placements[0].Rotation, placements[0].Base
     normal = rotation.multVec(App.Vector(0, 0, 1))
-    for k, sketch in enumerate(sketches[1:], 1):
+    for k, placement in enumerate(placements[1:], 1):
         # The GUI copies each sketch's own coordinates into the first one's plane, so a sketch on another plane, or
         # turned or shifted within it, would land somewhere else. Only the same axes, offset along the normal, keep it.
-        shift = sketch.Placement.Base - base
+        sketch = sketches[k]
+        shift = placement.Base - base
         in_plane = shift - normal * shift.dot(normal)
-        if (rotation.inverted() * sketch.Placement.Rotation).Angle > _CONFUSION or in_plane.Length > _CONFUSION:
+        if (rotation.inverted() * placement.Rotation).Angle > _CONFUSION or in_plane.Length > _CONFUSION:
             raise _invalid(
                 "params.sketches[%d]" % k,
                 "%s is not on the plane of %s, or on a parallel plane with the same axes; the merged sketch keeps "
@@ -1118,6 +1138,9 @@ def merge(params):
     bodies = {_body(s) for s in sketches}
     body = bodies.pop() if len(bodies) == 1 else None
     merged = body.newObject("Sketcher::SketchObject", "Sketch") if body else doc.addObject("Sketcher::SketchObject", "Sketch")
+    # The placement of the first sketch (#0002434), as the GUI sets it: within the body, or global outside one. It is
+    # set first, so external geometry is projected onto the merged sketch's own plane.
+    merged.Placement = first.Placement if body else placements[0]
     geometry_map, constraint_map, skipped = [], [], []
     for k, sketch in enumerate(sketches):
         base_geometry = merged.GeometryCount
@@ -1143,7 +1166,7 @@ def merge(params):
                 skipped.append(source)  # it references external geometry that was not merged
         if constraints:
             merged.addConstraint(constraints)
-    merged.Placement = first.Placement  # the placement of the first sketch (#0002434), as the GUI sets it
+    merged.recompute()
     solver = _check_solver(merged, constraint_map, "params.sketches", "the merged sketch has")
     return {
         "name": merged.Name,
@@ -1172,9 +1195,11 @@ MERGE_DOC = (
     "Merge sketches into a new sketch, as Sketcher_MergeSketches does; the given sketches are left as they are. The "
     "new sketch has the geometry of each sketch in order, then its constraints with their geometry indexes shifted; "
     "it goes into the body when all the sketches are in one body, else into the document, and takes the placement of "
-    "the first sketch. The sketches must share the first one's plane and axes (a parallel plane along the normal is "
-    "allowed, its geometry is moved onto the first plane), since each sketch's own coordinates are copied. External "
-    "geometry from the same body is imported (reused if already there); constraints on external geometry from "
+    "the first sketch (its global placement in the document). The sketches must share the first one's plane and axes "
+    "where they really are, with their bodies' placements (a parallel plane along the normal is allowed, its geometry "
+    "is moved onto the first plane), since each sketch's own coordinates are copied. External geometry from the same "
+    "body is imported (reused if already there), keeping its defining and intersection flags; constraints on external "
+    "geometry from "
     "elsewhere are left out and listed in skipped_constraints. The result has name, label, body, geometry_count, "
     "constraint_count, geometry_map and constraint_map (where each new index came from: \"params.sketches[k] "
     "geometry i\" or \"... constraint j\"), skipped_constraints and the solver state. A merge with conflicting or "
