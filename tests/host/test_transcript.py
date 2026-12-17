@@ -117,27 +117,27 @@ class RenderItemsTest(unittest.TestCase):
 class GroupSummaryTest(unittest.TestCase):
     def test_all_completed_is_a_check(self):
         steps = (("a", "completed"),) * 5
-        self.assertEqual(transcript.group_summary(steps), ("⚙ 5 steps", "✓", "done"))
+        self.assertEqual(transcript.group_summary(steps), ("⚙ 5 steps", [("✓", "done")]))
 
     def test_one_step_is_singular(self):
-        self.assertEqual(transcript.group_summary((("a", "completed"),)), ("⚙ 1 step", "✓", "done"))
+        self.assertEqual(transcript.group_summary((("a", "completed"),)), ("⚙ 1 step", [("✓", "done")]))
 
     def test_any_pending_or_in_progress_step_shows_it_is_running(self):
         for status in ("pending", "in_progress"):
             steps = (("a", "completed"), ("b", status))
-            self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", "◌ running", "running"), status)
+            self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", [("◌ running", "running")]), status)
 
-    def test_failed_steps_show_how_many_passed_and_failed(self):
+    def test_failed_steps_show_the_passed_count_green_and_the_failed_count_red(self):
         steps = (("a", "completed"),) * 38 + (("b", "failed"),) * 6
-        self.assertEqual(transcript.group_summary(steps), ("⚙ 44 steps", "38 ✓ 6 ✗", "failed"))
+        self.assertEqual(transcript.group_summary(steps), ("⚙ 44 steps", [("38 ✓", "done"), ("6 ✗", "failed")]))
 
     def test_all_failed_shows_only_the_failures(self):
         steps = (("a", "failed"), ("b", "failed"))
-        self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", "2 ✗", "failed"))
+        self.assertEqual(transcript.group_summary(steps), ("⚙ 2 steps", [("2 ✗", "failed")]))
 
     def test_running_wins_over_failed_while_the_group_is_still_going(self):
         steps = (("a", "failed"), ("b", "in_progress"))
-        self.assertEqual(transcript.group_summary(steps)[2], "running")
+        self.assertEqual(transcript.group_summary(steps)[1], [("◌ running", "running")])
 
     def test_each_step_has_a_status_symbol(self):
         self.assertEqual(transcript.step_symbol("completed"), ("✓", "done"))

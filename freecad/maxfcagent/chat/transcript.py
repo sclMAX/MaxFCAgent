@@ -82,17 +82,17 @@ def step_symbol(status):
 
 
 def group_summary(steps):
-    """(text, symbol, state) of a tool group: running while any step runs, else failed if any failed, with how
-    many steps passed and failed ("38 ✓ 6 ✗")."""
+    """(text, [(part, state), ...]) of a tool group: running while any step runs, else how many steps passed and
+    failed, each part in its own state's color ("38 ✓" green, "6 ✗" red)."""
     states = [step_symbol(status)[1] for _, status in steps]
     text = "⚙ %d step%s" % (len(steps), "" if len(steps) == 1 else "s")
     if RUNNING in states:
-        return text, "◌ running", RUNNING
+        return text, [("◌ running", RUNNING)]
     if FAILED in states:
         done = states.count(DONE)
-        failed = "%d ✗" % states.count(FAILED)
-        return text, ("%d ✓ %s" % (done, failed)) if done else failed, FAILED
-    return text, "✓", DONE
+        failed = ("%d ✗" % states.count(FAILED), FAILED)
+        return text, [("%d ✓" % done, DONE), failed] if done else [failed]
+    return text, [("✓", DONE)]
 
 
 def format_elapsed(seconds):
@@ -342,8 +342,8 @@ class _GroupHeader(QtWidgets.QFrame):
         row = _box(QtWidgets.QHBoxLayout, self, (8, 3, 10, 3), 6)
         self.chevron = _label("▸", "chevron")
         self.text = _label(name="groupText")
-        self.symbol = _label()
-        for widget in (self.chevron, self.text, self.symbol):
+        self.parts = [_label(), _label()]  # the group_summary parts, e.g. "38 ✓" (green) and "6 ✗" (red)
+        for widget in [self.chevron, self.text] + self.parts:
             row.addWidget(widget)
 
     def mousePressEvent(self, event):
@@ -389,10 +389,13 @@ class _ToolsRow(QtWidgets.QFrame):
 
     def update_item(self, item):
         self.key = item["key"]
-        text, symbol, state = group_summary(item["steps"])
+        text, parts = group_summary(item["steps"])
         self.header.text.setText(text)
-        self.header.symbol.setText(symbol)
-        _set_state(self.header.symbol, state)
+        for index, label in enumerate(self.header.parts):
+            part, state = parts[index] if index < len(parts) else ("", None)
+            label.setText(part)
+            label.setVisible(bool(part))
+            _set_state(label, state)
         mono = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.SystemFont.FixedFont)
         while len(self._step_labels) < len(item["steps"]):
             row = len(self._step_labels)
