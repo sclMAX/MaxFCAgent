@@ -26,6 +26,22 @@ S4. **Exhaustive remainder.** Every other PartDesign and Sketcher command from t
 
 S5. **Skill.** `skills/partdesign.md` teaches the organic workflow: offset sketches, then a loft or pipe with B-splines, then fillets. It ends with a real try from the chat.
 
+S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is covered with every option 26.3 exposes (properties read from the 26.3 binary, L3):
+- **`linear_pattern`:**
+  - a second direction for grids (`Direction2`, `Occurrences2`, `Mode2`, `Offset2`/`Length2`, `Reversed2`);
+  - `Extent` mode (total length) besides `Spacing`;
+  - custom spacings (`Spacings`, `SpacingPattern`).
+- **`polar_pattern`:** spacing mode (`Offset`) besides the total angle, and custom spacings.
+- **New tools:**
+  - `mirrored`: features mirrored across a plane;
+  - `scaled`;
+  - `multi_transform`: chained transformations;
+  - `path_pattern`: along a sketch or edge path, with count, spacing mode, offsets and alignment;
+  - `point_pattern`: on the points of a sketch;
+  - `circular_pattern`: concentric rings, new in 26.3, with number of circles, radial and tangential distance and symmetry.
+- **Every pattern:** suppressed occurrences (`SuppressedIndices`), and `TransformMode` (repeat the features or the whole body shape).
+- **Sketcher:** the rectangular array of geometry is covered in T10.
+
 ## Tasks
 
 | Task | Specs | Route | Commit |
@@ -35,7 +51,8 @@ S5. **Skill.** `skills/partdesign.md` teaches the organic workflow: offset sketc
 | T3 | S3 (sketch curves) | Worker B, test-first | |
 | T4 | S5 | Inline: skill, GUI check, chat try | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
-| T6 | S4 | PartDesign: draft, thickness, defeaturing; mirrored, scaled, path pattern, point pattern, multitransform | |
+| T6 | S4 | PartDesign: draft, thickness, defeaturing | |
+| T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
 | T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
@@ -66,3 +83,16 @@ L2: T1 inventory of the 26.3 command names, taken from `strings` on PartDesignGu
 - **Validate, and selection of conflicting, redundant and malformed constraints:** T12, returned as data.
 - **GUI-only, no tool needed:** view and edit modes, grid, snap, render order, virtual space, selection helpers, toolbar groups (Comp*) and the `_Constr` continue-mode variants.
 - **Open design point:** `sketch.create` only creates a sketch. T9 to T12 need a way to change an existing sketch; decide its shape in T9.
+
+L3: The user: "Faltan los patrones".
+- **Today:** `linear_pattern` covers one direction in Spacing mode only, and `polar_pattern` covers the total angle only.
+- **Properties read from 26.3** (`addObject` on each type):
+  - LinearPattern: Direction/Direction2, Mode/Mode2, Offset/Offset2, Length/Length2, Occurrences/Occurrences2, Reversed/Reversed2, Spacings/Spacings2, SpacingPattern/SpacingPattern2, SuppressedIndices, TransformMode.
+  - PolarPattern: Angle, Axis, Mode, Offset, Occurrences, Spacings, SpacingPattern, Reversed.
+  - Mirrored: MirrorPlane.
+  - Scaled: Factor, Occurrences.
+  - MultiTransform: Transformations.
+  - PathPattern: Path, Count, Spacing, SpacingMode, StartOffset, EndOffset, CyclicOffset, Align, TangentAxis, VerticalAxis, flips, ReversePath, RelativeToFirst, OriginPointIndex.
+  - PointPattern: PointObject, OriginPointIndex, RelativeToFirst.
+  - CircularPattern (new): Axis, NumberCircles, RadialDistance, TangentialDistance, Symmetry, StartAtShape, BinormalAxis.
+- Added S6 and task T6P.
