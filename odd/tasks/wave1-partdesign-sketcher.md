@@ -48,7 +48,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 |---|---|---|---|
 | T1 | S2, S4 | Read-only explorer: inventory the PartDesign and Sketcher commands of 26.3; the result goes into the Log | |
 | T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
-| T3 | S3 (sketch curves) | Worker B, test-first | |
+| T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
 | T4 | S5 | Inline: skill, GUI check, chat try | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
@@ -103,3 +103,10 @@ L4: T2 was done by worker A.
 - **Examples:** each new tool's doc ends with `Example: {json}`, and a test checks it against the schema.
 - **Tests:** RED with unknown_tool, then GREEN with 19 tests. A PRESERVE test checks that `polar_pattern`'s axis error is unchanged.
 - **Open:** a feature that yields 2+ solids is not rejected.
+
+L5: T3 was done by worker B.
+- **New geometry:** `bspline` (poles with degree ≤25, positive weights and periodic; or `through`, interpolated, optionally periodic), `ellipse`, `ellipse_arc`, `point` and `construction: true`.
+- **Internal alignment:** not exposed. The spike showed that exposing it adds 14 geometries and 21 constraints for 7 poles and makes Block redundant. The poles can be shown on demand in the GUI.
+- **Validation:** buildFromPoles silently lowers the degree, so the tool checks `poles ≥ degree+1` itself. Duplicate `through` points become INVALID_PARAMS.
+- **Tests:** RED, then GREEN with 10 tests. The full FreeCAD suite ran 341 OK, and host 636 OK.
+- **Slice boundary:** PR A holds the docs and T2. PR B holds T3, T4 and the skill.
