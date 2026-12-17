@@ -1,6 +1,6 @@
 # PartDesign modelling workflow
 
-Model solid parts in a PartDesign Body: fully constrained sketches, then pads, pockets, holes, helices, primitives, revolutions, lofts, pipes, patterns and dress-ups, verified after each turn.
+Model solid parts in a PartDesign Body: fully constrained sketches, then pads, pockets, holes, helices, primitives, revolutions, lofts, pipes, gears, patterns and dress-ups, verified after each turn; datums, binders and booleans tie bodies together.
 
 ## Workflow
 
@@ -9,7 +9,7 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
    `Sketch001`, `Pad`, `Pocket`, ... and adds a suffix when a name is taken.
 2. **One body per part.** `partdesign.body` creates it. Every sketch and feature goes into it.
 3. **Sketch fully constrained (DoF 0).** `sketch.create` on a body plane (`XY`, `XZ`, `YZ`, optionally with `offset`)
-   or on a planar face `{object, sub}`. Add constraints until the result's `verification.sketches[].dof` is 0 and
+   or on a planar face `{object, sub}` (a datum plane is `{object: "Plane", sub: "Face1"}`). Add constraints until the result's `verification.sketches[].dof` is 0 and
    `conflicting`/`redundant` are empty. Cheap ways to reach 0:
    - rectangle: `lock` its first corner (`geo1` 0, `pos1` start) and a `distance` on the bottom (geo 0) and right
      (geo 1) sides;
@@ -54,6 +54,23 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
 | Tilt walls for moulding or casting | `partdesign.draft` |
 | Hollow a part into a shell | `partdesign.thickness` |
 | Remove a fillet, hole or boss by its faces | `partdesign.defeaturing` |
+| Hex nut, bolt head, polygon boss | `sketch.create` `regular_polygon`, then pad |
+| Keyway, adjustment slot | `slot` (straight) or `arc_slot` (curved), then pocket |
+| Plate or cover with round corners | `rectangle` with `rounded` (and `center`) |
+| Frame, rim, window outline | `rectangle` with `frame` |
+| Tilted rectangle or parallelogram | `rectangle_3points` |
+| Outline of straight segments | `polyline` with `closed` |
+| Arc or circle through 3 known points | `arc_3points`, `circle_3points` |
+| Hyperbolic or parabolic curve (reflector, horn) | `hyperbola_arc`, `parabola_arc` |
+| Sketch, axis or point off the origin planes (tilted, offset) | `partdesign.datum` |
+| Use faces or the shape of another body | `partdesign.shape_binder` |
+| A body to modify that follows its source | `partdesign.clone` |
+| Fuse, cut or intersect whole bodies | `partdesign.boolean` |
+| Insert a feature earlier in the history | `partdesign.move_tip` |
+| Reorder features, or move them to another body | `partdesign.move_feature` |
+| Copy features, e.g. a second pocket beside the first | `partdesign.duplicate` |
+| Spur gear or ring (internal) gear | `partdesign.gear` |
+| Roller chain sprocket | `partdesign.sprocket` |
 
 ## Notes
 
@@ -82,6 +99,33 @@ For a non-solid use such as a path for frame profiles, `sketch.create` with `"st
 (`XY`, `XZ`, `YZ`, optionally with `offset`) makes a sketch at document level, outside any body, with the same axes
 as a body plane (an `XZ` sketch's normal is -Y). Geometry, constraints and `verification` work as in a body sketch.
 It takes no `body` or `face`.
+
+## Sketch shapes
+
+Besides `line`, `circle`, `arc` and `rectangle`, `sketch.create` draws what the Sketcher's GUI tools draw. A shape
+becomes several geometries; the result's `geometry_map` names each sketch index (`geometry[0].sides[1]`,
+`geometry[0].circumcircle`), so constrain its parts by those indices. Each shape comes with its helper constraints
+and leaves the DoF of its own position and sizes.
+
+- `regular_polygon {center, sides, radius or corner, angle}`: `sides[k]` (indices 0..n-1), then the construction
+  `circumcircle`. The first corner is at `angle` (default 0, on +X). A hexagon (DoF 4): `coincident` circumcircle
+  center to the origin, `horizontal` on side 1, and `distance_y` between the starts of sides 4 and 1 = the width
+  across flats (M10 nut: 16).
+- `slot {start, end, radius}` (DoF 5): `start_arc`, `end_arc`, `left`, `right`. `lock` the start_arc center,
+  `horizontal` on `left` (geo 2), `distance_x` between the two arc centers, `radius` on geo 0. `arc_slot {center,
+  radius, start_angle, end_angle, width, flat}`: `outer`, `start_cap`, `end_cap`, `inner` (`start_side`/`end_side`
+  with `flat`); width < 2 radius.
+- `rectangle` with `rounded` (corner radius, less than half the shorter side) gives lines 0-3, arcs
+  `<corner>_arc` 4-7 and construction points; with `center` also a `center` point. Centred and rounded (DoF 5):
+  `coincident` center (geo 9) to the origin, `distance_x` and `distance_y` from it to `top_right_point` (geo 8) =
+  half width and half height, `radius` on geo 4. `frame` adds `frame_bottom`.. at that offset (> 0 outside, < 0
+  inside): padding it gives a frame, the area between the two outlines.
+- `rectangle_3points {points}`: the first side from corner 1 to 2, the third point sets the other side (a
+  parallelogram if the angle is not 90).
+- `polyline {points, closed}`: `segments[k]` joined end to start; `closed` adds the last segment. Lines only. An
+  open polyline is a path, not a profile: a pad of it fails.
+- `arc_3points {points: [start, through, end]}` and `circle_3points`; `hyperbola_arc` and `parabola_arc` as in the
+  `sketch.create` doc (angles inside the asymptotes for a hyperbola; polar about the focus for a parabola).
 
 ## Turned and organic shapes
 
@@ -223,6 +267,73 @@ Common failures and fixes:
 - Thickness `leaves the shape unchanged`: the wall is too thick (25 mm in a 40 mm wide box); reduce `value`.
 - Defeaturing `leaves the shape unchanged`: the faces are not a whole removable feature, e.g. a box's plane face.
 - Draft, thickness or defeaturing `applies to the tip of body Body, which is Draft, not Pad`: give the tip.
+
+## Datums, binders and other bodies
+
+- **Datum.** `partdesign.datum` with `kind` plane, line, point or coordinate_system, and 1 to 4 `references`:
+  origin elements `XY`, `XZ`, `YZ`, `X`, `Y`, `Z`, `O`, or `{object, sub}` (a face, edge or vertex; leave `sub`
+  out for another datum). Without `mode` FreeCAD picks the best fit; give `mode` (flat_face, normal_to_edge,
+  three_points, mid_plane, two_point, intersection, on_edge, ...) to choose. `position` [x, y, z] and `rotation
+  {axis, angle}` offset it in the attached axes: z along the normal, then turned about the new origin. A plane on
+  `XY` with rotation about [1, 0, 0] by 30 tilts its normal towards -Y. Use the returned `name` (the first plane
+  is `Plane`): sketch on it with `face: {object: "Plane", sub: "Face1"}`, mirror about it, or revolve about a datum
+  line `{object: "Line"}`. Put a tilted sketch plane above the solid so a pocket cuts the whole hole from it.
+- **Shape binder.** `partdesign.shape_binder` brings another body's faces (`sources: [{object, subs}]`) or whole
+  shape into `body`; it follows the source. Sketch on a bound face as `{object: "ShapeBinder", sub: "Face1"}`.
+  Several sources need `sub_shape: true` (a SubShapeBinder, named `Binder`).
+- **Clone.** `partdesign.clone` makes a new body whose base feature is the source's shape; add features on top.
+- **Boolean.** `partdesign.boolean` with `body` (receives the result), `bodies` and `operation` fuse (default), cut
+  or common. The other bodies stay in the document and drive the result. Each must be a body at the document
+  root, not the body itself, not inside an App::Part, and not already used by another Boolean: clone it first.
+  A 10 mm cube cut by a 6 mm cylinder through it leaves 1000 - pi 3² x 10 = 717.26 mm³.
+
+## Feature order and copies
+
+- **Move tip.** `partdesign.move_tip` sets the body's shape to an earlier solid feature; the next feature is
+  inserted right after it. Move the tip back to the last feature when done, or the later features stay left out.
+- **Move feature.** `partdesign.move_feature` with `after` (a feature, or `"Origin"`) reorders; with `body` it moves
+  the features, and the sketches they use, after that body's tip. A feature never goes before its own sketch.
+- **Duplicate.** `partdesign.duplicate` copies features after the tip; a copied pocket uses the copied sketch when
+  both are listed. `offset` [x, y, z] (body axes) moves the copied sketches, datums and primitives, so list a
+  pocket's or pad's sketch with it: `{"features": ["Sketch001", "Pocket"], "offset": [20, 0, 0]}`.
+
+## Gears and sprockets
+
+- **Gear.** `partdesign.gear` pads an involute spur gear in one call: `teeth` (>= 3), `module` (pitch diameter =
+  module x teeth; tip diameter module x (teeth + 2)), `height`; optional `pressure_angle` (20), `profile_shift`,
+  `addendum`, `dedendum`, `root_fillet`. It is centred on the plane's origin; `position` and `rotation` place it.
+  A pair meshes at a centre distance of module x (teeth1 + teeth2) / 2. A tooth points along +X, so turn the second
+  gear by 180 / teeth when its tooth count is even, or the teeth overlap. `internal: true` with `rim_diameter` cuts
+  the teeth into a ring. A bore: a sketch on the top face and a pocket, as for any pad.
+- **Sprocket.** `partdesign.sprocket` with `teeth` and a `chain` size (`"ANSI 40"`, `"ISO 606 08B"`, bicycle,
+  motorcycle), which sets pitch, roller diameter and thickness; or give `pitch`, `roller_diameter`, `thickness`
+  (mm, these also override a chain). 16 teeth for ISO 606 08B: 71.2 mm across, 7 mm thick, 20842.85 mm³.
+
+Common failures and fixes:
+
+- Sketch `params.geometry[0].rounded: must be less than 25, or the shorter sides vanish`.
+- Sketch `params.geometry[0].width: must be less than 10 (twice radius), or the inner side vanishes` (arc_slot).
+- Sketch `params.geometry[0].frame: leaves no opening inside the rectangle; use a thinner frame`.
+- Sketch `params.geometry[0].start_angle: must be between -26.5651 and 26.5651 degrees from the major axis, inside
+  the asymptotes of this hyperbola; for the other branch add 180 to angle`.
+- Pad of an open polyline `gives no valid solid: Wire is not closed.`: set `closed: true`.
+- Sketch on a datum `object 'DatumPlane' not found ...; closest: Plane`: use the name the datum call returned.
+- Datum `params.mode: 'normal_to_edge' does not place a plane on these references; options: object_xy, object_xz,
+  object_yz, flat_face`: pick from the options or change the references.
+- Datum `params.references[0]: must be an origin element XY, XZ, YZ, X, Y, Z, O or {object, sub}, got 'XY_Plane'`.
+- Shape binder `a shape binder binds one object; set sub_shape to bind several`.
+- Clone `params.source: Body has no solid to clone`: add a solid feature first.
+- Boolean `params.bodies[0]: Body is body Body itself, one of its features or depends on it; give another body`.
+- Boolean `Body001 already belongs to Boolean, which a Boolean would take it from; give a body at the document root,
+  or a partdesign.clone of it`.
+- Boolean common `gives no valid solid: leaves no material (volume 0 mm³)`: the bodies do not overlap.
+- Move tip `Sketch is not a solid feature of body Body; give one of: Box, Fillet, Pocket`.
+- Move feature `Pocket would come before Sketch, which it uses; place it after Sketch, or move both`.
+- Duplicate `params.offset: the copy of Pocket cannot be moved, because what places it is not copied; include
+  Sketch in features, or leave offset out`.
+- Gear `params.rim_diameter: is required with internal`, or `must be larger than the tooth spaces, which reach a
+  diameter of 42.500 mm`.
+- Sprocket `params.chain: unknown chain size 'ANSI40'; options: ANSI 25, ...`: copy the exact name (`"ANSI 40"`).
 
 ## Pitfalls (FreeCAD 26.3)
 
@@ -520,6 +631,110 @@ A compression spring: a 2 mm wire on a 10 mm coil radius, pitch 4, 20 mm high (5
           {"type": "diameter", "geo1": 0, "value": 2}
         ]}},
       {"command": "partdesign.helix", "params": {"sketch": "Sketch", "axis": "V_Axis", "pitch": 4, "height": 20}}
+    ]
+  }
+}
+```
+
+An M10 hex nut, 16 mm across flats and 8 mm thick, tapped through (8.5 mm tap drill; volume 128 √3 x 8 - pi
+4.25² x 8 = 1319.66):
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY",
+        "geometry": [{"type": "regular_polygon", "center": [0, 0], "sides": 6, "radius": 9.2}],
+        "constraints": [
+          {"type": "coincident", "geo1": 6, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "horizontal", "geo1": 1},
+          {"type": "distance_y", "geo1": 4, "pos1": "start", "geo2": 1, "pos2": "start", "value": 16}
+        ]}},
+      {"command": "partdesign.pad", "params": {"sketch": "Sketch", "length": 8}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY", "offset": 8,
+        "geometry": [{"type": "circle", "center": [0, 0], "radius": 1}],
+        "constraints": [
+          {"type": "coincident", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "radius", "geo1": 0, "value": 1}
+        ]}},
+      {"command": "partdesign.hole", "params": {
+        "sketch": "Sketch001", "thread_type": "iso_metric", "thread_size": "M10x1.5", "threaded": true,
+        "depth_type": "through_all"}}
+    ]
+  }
+}
+```
+
+A spur gear pair, module 2, 10 mm wide: 20 teeth with an 8 mm bore in `Body`, and 10 teeth with a 6 mm bore in
+`Body001` at the centre distance 2 x (20 + 10) / 2 = 30, turned 180 / 10 = 18 degrees so the teeth mesh (volumes
+11804.85 and 2717.96; they touch and do not overlap):
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "partdesign.gear", "params": {"body": "Body", "teeth": 20, "module": 2, "height": 10}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY", "offset": 10,
+        "geometry": [{"type": "circle", "center": [0, 0], "radius": 4}],
+        "constraints": [
+          {"type": "coincident", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "diameter", "geo1": 0, "value": 8}
+        ]}},
+      {"command": "partdesign.pocket", "params": {"sketch": "Sketch", "through_all": true}},
+      {"command": "partdesign.body", "params": {}},
+      {"command": "partdesign.gear", "params": {
+        "body": "Body001", "teeth": 10, "module": 2, "height": 10, "position": [30, 0, 0],
+        "rotation": {"axis": [0, 0, 1], "angle": 18}}},
+      {"command": "sketch.create", "params": {
+        "body": "Body001", "plane": "XY", "offset": 10,
+        "geometry": [{"type": "circle", "center": [30, 0], "radius": 3}],
+        "constraints": [
+          {"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1},
+          {"type": "distance_x", "geo1": 0, "pos1": "center", "value": 30},
+          {"type": "diameter", "geo1": 0, "value": 6}
+        ]}},
+      {"command": "partdesign.pocket", "params": {"sketch": "Sketch001", "through_all": true}}
+    ]
+  }
+}
+```
+
+An 8 mm hole drilled at 30 degrees through a 40 x 40 x 20 block: a datum plane above the block, tilted about X,
+carries the sketch, and a pocket cuts down along its normal (volume 32000 - pi 4 x (4 / cos 30) x 20 = 30839.17;
+the bbox is loose, Z from -4 to 24):
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY",
+        "geometry": [{"type": "rectangle", "corner": [0, 0], "width": 40, "height": 40}],
+        "constraints": [
+          {"type": "lock", "geo1": 0, "pos1": "start"},
+          {"type": "distance", "geo1": 0, "value": 40},
+          {"type": "distance", "geo1": 1, "value": 40}
+        ]}},
+      {"command": "partdesign.pad", "params": {"sketch": "Sketch", "length": 20}},
+      {"command": "partdesign.datum", "params": {
+        "kind": "plane", "references": ["XY"], "position": [20, 14, 30], "rotation": {"axis": [1, 0, 0], "angle": 30}}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "face": {"object": "Plane", "sub": "Face1"},
+        "geometry": [{"type": "circle", "center": [0, 0], "radius": 4}],
+        "constraints": [
+          {"type": "coincident", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "diameter", "geo1": 0, "value": 8}
+        ]}},
+      {"command": "partdesign.pocket", "params": {"sketch": "Sketch001", "through_all": true}}
     ]
   }
 }
