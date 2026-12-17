@@ -53,9 +53,9 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
 | T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | e7a9c21, e7ab260 |
-| T6 | S4 | PartDesign: draft, thickness, defeaturing | |
+| T6 | S4 | PartDesign: draft, thickness, defeaturing | b211ba6 |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
-| T6P2 | S6 | One `suppressed` convention for all patterns; multi_transform steps take the new linear and polar options (L11) | |
+| T6P2 | S6 | One `suppressed` convention for all patterns; multi_transform steps take the new linear and polar options (L11) | 11d0933 |
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
 | T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
@@ -209,3 +209,20 @@ L12: The escalated review `review-312954eda25cb66a` approved T6P part 1 (`10dc2f
 - **R3-001:** no test drives linear or polar through the new `_checked_solid` failure path.
 - **R3-003:** a polar spacing sum above 360° wraps silently. Reject it or document it, and test it.
 - **R3-004:** the `spacings2` count check has no test.
+
+L13: T6 was done by a worker.
+- **Tools:** `partdesign.draft`, `partdesign.thickness` and `partdesign.defeaturing` in the new module `partdesign_dressup.py`.
+- **26.3 traps** the tools now reject:
+  - a draft without a neutral plane is Invalid;
+  - an edge given as a draft face is accepted as Valid;
+  - thickness: FreeCAD's `Reversed` defaults to inward, and a value that is too large returns the unchanged box as Valid;
+  - defeaturing a plane face silently leaves the shape unchanged.
+- **Check:** `_changed` rejects a result whose volume and face count are unchanged.
+- **Tests:** RED, then GREEN, 17 tests. Full suite 442 OK.
+
+L14: T6P2 was done by a worker.
+- **One `suppressed` rule:** indices 0..n-1 of the occurrences the pattern makes. Counts known before recompute are checked up front; the others are probed after recompute with `_suppressed_made`.
+- **Grid fix:** SuppressedIndices is converted using the current Occurrences2, so it is now written after configure. L11's "first row only" was a write-order bug. FreeCAD numbers grids along direction2 first.
+- **multi_transform:** steps reuse `_linear_setup` and `_polar_setup`.
+- **L12 advisories:** all fixed.
+- **Tests:** RED, then GREEN, 43 focused tests. Full suite 449 OK, host 636 OK.
