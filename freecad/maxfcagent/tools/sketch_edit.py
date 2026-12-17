@@ -8,7 +8,7 @@ import Part
 import Sketcher
 
 from .. import fmt, refs, schema
-from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from ..executor import sketch_info
 from .document import DOCUMENT_PARAM
 from .sketch import CONSTRAINT_FORMS, INPUT as CREATE_INPUT, PLANES, POSITIONS, _form_error, _support, _xy, build_constraints, build_geometry
@@ -95,6 +95,7 @@ TOOL_OPERATIONS = (
 _AXES = {"H_Axis": (-1, 0), "V_Axis": (-2, 0), "origin": (-1, 1)}
 _OCC_JOINS = {"arc": 0, "intersection": 2}  # GeomAbs_JoinType, as the GUI offset passes it
 _CONFUSION = 1e-7  # Precision::Confusion, the GUI tools' tolerance
+ARRAY_LIMIT = 1000  # geometries an array may hold (cols x rows x geometry); far more can hang FreeCAD
 
 
 def _invalid(path, message):
@@ -206,20 +207,41 @@ def _add_geometry(sketch, op, path, sources):
     }
 
 
+def _positions(curve):
+    """The point positions of a sketch curve: a Point has only start; a curve its start, end and center if it has them."""
+    if isinstance(curve, Part.Point):
+        return ["start"]
+    return [pos for pos, attr in (("start", "StartPoint"), ("end", "EndPoint"), ("center", "Center")) if hasattr(curve, attr)]
+
+
 def _external_refs(item, externals, path):
     """``item`` with its external geometry indexes (-3 and below) as -1 for build_constraints' checks, and the
-    (constraint attribute, index) pairs to put back."""
+    (constraint attribute, index) pairs to put back. Positions and radius/diameter are checked against the real
+    external curve, which build_constraints cannot see. ``externals`` is sketch.ExternalGeo (the axes first)."""
     item, linked = dict(item), []
     for field, attr in _GEO_ATTRS.items():
         value = item.get(field)
         if isinstance(value, int) and value < -2:
             if item["type"] == "lock":
                 raise _invalid("%s.%s" % (path, field), "lock takes no external geometry")
-            if value < -externals:
+            if value < -len(externals):
                 raise _invalid(
                     "%s.%s" % (path, field),
                     "external geometry index %d out of range (the sketch has %d external geometries, from -3)"
-                    % (value, externals - 2),
+                    % (value, len(externals) - 2),
+                )
+            curve, pos_field = externals[-value - 1], "pos" + field[3:]
+            pos = item.get(pos_field, "edge")
+            if pos != "edge" and pos not in _positions(curve):
+                raise _invalid(
+                    "%s.%s" % (path, pos_field),
+                    "external geometry %d is a %s; its points are: %s"
+                    % (value, type(curve).__name__, ", ".join(_positions(curve))),
+                )
+            if item["type"] in ("radius", "diameter") and not hasattr(curve, "Radius"):
+                raise _invalid(
+                    "%s.%s" % (path, field),
+                    "external geometry %d is a %s; %s needs a circle or arc" % (value, type(curve).__name__, item["type"]),
                 )
             item[field] = -1
             linked.append((attr, value))
@@ -233,13 +255,21 @@ def _add_constraints(sketch, op, path, sources):
         if item["type"] in EXTRA_FORMS:
             constraints = _extra_constraint(item, sketch.GeometryCount, item_path)
         else:
-            item, linked = _external_refs(item, len(sketch.ExternalGeo), item_path)
+            item, linked = _external_refs(item, sketch.ExternalGeo, item_path)
             try:
                 constraints = [c for c, _ in build_constraints([item], sketch.Geometry)]
             except ToolError as error:
                 raise _moved(error, "params.constraints[0]", item_path) from None
             for constraint in constraints:
                 for attr, value in linked:
+                    # geo1, geo2 and geo3 are the constraint's First, Second and Third; the slot holds the stand-in -1.
+                    if getattr(constraint, attr) != -1:
+                        raise ToolError(
+                            EXECUTION_ERROR,
+                            "%s: internal error: external geometry %d has no slot in the %s constraint"
+                            % (item_path, value, constraint.Type),
+                            {"path": item_path},
+                        )
                     setattr(constraint, attr, value)
         built += [(c, "constraints[%d]" % index) for c in constraints]
     start = len(sketch.Constraints)
@@ -364,11 +394,20 @@ def _index(sketch, index, path):
 
 
 def _freecad(path, action, call, *args):
-    """``call(*args)``; FreeCAD's error (ValueError, TypeError or a kernel error) becomes INVALID_PARAMS at ``path``."""
+    """``call(*args)``. FreeCAD's own refusals (ValueError, and Base.FreeCADError and Part.OCCError, which are
+    RuntimeErrors) become INVALID_PARAMS at ``path``. A TypeError or AttributeError means this tool called FreeCAD
+    wrongly: an internal execution_error naming the exception type."""
     try:
         return call(*args)
-    except Exception as error:  # noqa: BLE001 - FreeCAD raises several unrelated exception types
+    except (RuntimeError, ValueError) as error:
         raise _invalid(path, "FreeCAD cannot %s: %s" % (action, error)) from None
+    except (TypeError, AttributeError) as error:
+        kind = type(error).__name__
+        raise ToolError(
+            EXECUTION_ERROR,
+            "%s: internal error while asking FreeCAD to %s: %s: %s" % (path, action, kind, error),
+            {"path": path, "exception": kind},
+        ) from error
 
 
 def _trim(sketch, op, path, sources):
@@ -408,6 +447,13 @@ def _extend(sketch, op, path, sources):
         start, stop = (math.atan2(p.y - curve.Location.y, p.x - curve.Location.x) for p in (curve.StartPoint, curve.EndPoint))
         if "to" in op:
             angle = math.atan2(point.y - curve.Location.y, point.x - curve.Location.x)
+            # The angles wrap modulo a turn, so a point inside the arc would extend it by almost a full turn.
+            if (angle - start) % (2 * math.pi) <= (stop - start) % (2 * math.pi) + _CONFUSION:
+                raise _invalid(
+                    path + ".to",
+                    "the point is inside the arc (from %g to %g degrees); give a point beyond the end to extend, or "
+                    "a negative length to shorten the arc" % (round(math.degrees(start), 6), round(math.degrees(stop), 6)),
+                )
             increment = ((angle - stop) if end == "end" else (start - angle)) % (2 * math.pi)
         else:
             increment = op["length"] / curve.Radius
@@ -450,10 +496,10 @@ def _sketch_curve(edge, path):
     raise _invalid(path, "the offset gives a %s; offset works on lines, circles and arcs" % type(curve).__name__)
 
 
-def _tangent_at(sketch, geo, pos):
-    curve = sketch.Geometry[geo]
+def _tangent_at(curve, pos):
+    """The direction, up to sign, of a line or arc at its end ``pos`` (1 start, 2 end)."""
     if isinstance(curve, Part.ArcOfCircle):
-        radial = sketch.getPoint(geo, pos) - curve.Location
+        radial = (curve.StartPoint if pos == 1 else curve.EndPoint) - curve.Location
         return App.Vector(-radial.y, radial.x, 0)
     return curve.StartPoint - curve.EndPoint
 
@@ -465,10 +511,13 @@ def _offset(sketch, op, path, sources):
     if op["distance"] == 0:
         raise _invalid(path + ".distance", "must not be 0")
     geometry = [sketch.Geometry[i] for i in indexes]
+    for index, curve in zip(indexes, geometry):
+        if isinstance(curve, Part.Point):
+            raise _invalid(path + ".geometry", "geometry %d is a Point; offset works on curves, not points" % index)
     wires = []
-    for group in Part.sortEdges([g.toShape() for g in geometry]):
-        wire = Part.Wire(group)
-        if wire.isClosed() and Part.Face(wire).normalAt(0, 0).z < 0:
+    for group in _freecad(path, "chain the curves", Part.sortEdges, [g.toShape() for g in geometry]):
+        wire = _freecad(path, "make a wire of the curves", Part.Wire, group)
+        if wire.isClosed() and _freecad(path, "make a face of a closed chain", Part.Face, wire).normalAt(0, 0).z < 0:
             wire.reverse()
         wires.append(wire)
     if all(len(w.Edges) == 1 and isinstance(w.Edges[0].Curve, Part.Line) for w in wires):
@@ -479,22 +528,25 @@ def _offset(sketch, op, path, sources):
         )
     join = _OCC_JOINS[op.get("join", "arc")]
     shape = _freecad(path, "offset", Part.Compound(wires).makeOffset2D, float(op["distance"]), join, False, False, True)
+    curves = [_sketch_curve(edge, path) for edge in shape.Edges]
     first = sketch.GeometryCount
-    sketch.addGeometry([_sketch_curve(edge, path) for edge in shape.Edges], False)
-    added = range(first, sketch.GeometryCount)
+    _freecad(path, "add the offset curves", sketch.addGeometry, curves, False)
+    # Only lines and arcs have ends to join; a full circle has none.
+    ended = [(first + k, c) for k, c in enumerate(curves) if hasattr(c, "StartPoint")]
     joints = []
-    for k, one in enumerate(added):
-        for other in added[k + 1 :]:
-            ends = [(p, q) for p in (1, 2) for q in (1, 2) if (sketch.getPoint(one, p) - sketch.getPoint(other, q)).Length < _CONFUSION]
+    for k, (one, a_curve) in enumerate(ended):
+        for other, b_curve in ended[k + 1 :]:
+            a_ends, b_ends = (a_curve.StartPoint, a_curve.EndPoint), (b_curve.StartPoint, b_curve.EndPoint)
+            ends = [(p, q) for p in (1, 2) for q in (1, 2) if (a_ends[p - 1] - b_ends[q - 1]).Length < _CONFUSION]
             if not ends:
                 continue
             p, q = ends[0]
-            arc = any(isinstance(sketch.Geometry[g], Part.ArcOfCircle) for g in (one, other))
-            a, b = _tangent_at(sketch, one, p), _tangent_at(sketch, other, q)
+            arc = any(isinstance(c, Part.ArcOfCircle) for c in (a_curve, b_curve))
+            a, b = _tangent_at(a_curve, p), _tangent_at(b_curve, q)
             tangent = arc and a.cross(b).Length < _CONFUSION * a.Length * b.Length
             joints.append(Sketcher.Constraint("Tangent" if tangent else "Coincident", one, p, other, q))
     if joints:
-        sketch.addConstraint(joints)
+        _freecad(path, "join the offset curves", sketch.addConstraint, joints)
     return {}
 
 
@@ -509,8 +561,15 @@ def _symmetric(sketch, op, path, sources):
         errors = schema.validate(_POINT_REF, about, about_path)
         if errors:
             raise ToolError(INVALID_PARAMS, "; ".join(e["message"] for e in errors), {"errors": errors})
-        reference = (_index(sketch, about["geometry"], about_path + ".geometry"), POSITIONS[about["pos"]])
-        _freecad(about_path, "find that point", sketch.getPoint, *reference)
+        geo = _index(sketch, about["geometry"], about_path + ".geometry")
+        curve = sketch.Geometry[geo]
+        # getPoint returns (0, 0, 0) for a position the curve lacks, and mirroring about a Point's end crashes FreeCAD.
+        if about["pos"] not in _positions(curve):
+            raise _invalid(
+                about_path + ".pos",
+                "geometry %d is a %s; its points are: %s" % (geo, type(curve).__name__, ", ".join(_positions(curve))),
+            )
+        reference = (geo, POSITIONS[about["pos"]])
     else:
         if about < 0:
             raise _invalid(about_path, "for the sketch axes give H_Axis, V_Axis or origin")
@@ -545,6 +604,13 @@ def _array(sketch, op, path, sources):
     indexes = _indexes(op["geometry"], sketch.GeometryCount, path + ".geometry")
     if op["cols"] * op["rows"] < 2:
         raise _invalid(path, "cols x rows must be at least 2, got %d x %d" % (op["cols"], op["rows"]))
+    total = op["cols"] * op["rows"] * len(indexes)
+    if total > ARRAY_LIMIT:
+        raise _invalid(
+            path,
+            "the array would hold %d geometries (%d cols x %d rows x %d), more than %d; make a smaller array, or pad "
+            "the sketch and use partdesign.linear_pattern" % (total, op["cols"], op["rows"], len(indexes), ARRAY_LIMIT),
+        )
     vector = _xy(op["vector"], path + ".vector")
     # As Sketcher_RectangularArray: its Python "rows" argument is the count along the vector; rows are 0.5 x apart.
     spacing = 1.0 if op.get("equal_spacing", True) else 0.5
@@ -770,14 +836,16 @@ DOC = (
     "are start or end; points [x, y] pick the part of a curve): trim {geometry, at}: remove the part of the curve at "
     "the point, up to its intersections; split {geometry, at}; extend {geometry, length | to [x, y], end} a line or "
     "arc by length mm along it (negative shortens) or up to the point, from end (default: the end nearer to `to`, "
-    "else end); fillet and chamfer {vertex {geometry, pos} | geo1, at1, geo2, at2, radius, trim (default true)}: a "
+    "else end; on an arc `to` must lie outside the arc); fillet and chamfer {vertex {geometry, pos} | geo1, at1, geo2, at2, radius, trim (default true)}: a "
     "chamfer cuts where a fillet of that radius would touch and keeps that arc as construction; offset {geometry: "
     "indexes, distance (> 0 outward of closed shapes), join arc (default) | intersection}: new curves joined by "
     "coincident or tangent constraints (lines, circles and arcs; not a lone line); symmetric {geometry, about: a line "
-    "index | point {geometry, pos} | H_Axis | V_Axis | origin, keep_original (default true)}; copy {geometry, vector "
+    "index | point {geometry, pos: a point the geometry has (a point: start; a circle: center)} | H_Axis | V_Axis | "
+    "origin, keep_original (default true)}; copy {geometry, vector "
     "[dx, dy], clone: the copies' dimensions become equal constraints to the original}; move {geometry, vector}; "
     "array {geometry, vector, cols (along the vector), rows (to its right), clone, constrain (the GUI's constrain "
-    "separation), equal_spacing (default true; false: rows half as far apart)}; copy and array also add "
+    "separation), equal_spacing (default true; false: rows half as far apart); at most %d geometries, cols x rows x "
+    "geometry}; copy and array also add "
     "construction lines dimensioned to hold the displacement; external "
     "{object, sub (edge, vertex or face), defining (default false: construction), intersection (default false: "
     "projection)}: external geometry is -3, -4, ... in constraints; carbon_copy {sketch, construction}: copy another "
@@ -790,7 +858,7 @@ DOC = (
     '"operations": [{"op": "rename_constraint", "constraint": 10, "name": "width"}, {"op": "set_value", '
     '"constraint": "width", "value": 30}, {"op": "add_geometry", "geometry": [{"type": "circle", "center": [10, 5], '
     '"radius": 2}]}, {"op": "add_constraints", "constraints": [{"type": "diameter", "geo1": 4, "value": 4}]}]}'
-)
+) % ARRAY_LIMIT
 
 
 def register(registry):
