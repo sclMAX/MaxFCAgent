@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""partdesign.body, pad, pocket, revolution, groove, loft, pipe, fillet, chamfer, polar_pattern and linear_pattern."""
+"""partdesign.body, pad, pocket, revolution, groove, loft, pipe, helix, hole, fillet, chamfer, polar_pattern and
+linear_pattern."""
 
 import json
+
+import FreeCAD as App
 
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
@@ -189,6 +192,194 @@ def pipe(params):
         feature,
         "The profile must be closed and cross the path (not lie in the path's plane); the path must be one "
         "connected chain of edges whose bends are wider than the profile.",
+    )
+    sketch.Visibility = False
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+# Tool mode -> (FreeCAD 26.3 Helix.Mode, the sizes the mode takes).
+_HELIX_MODES = {
+    "pitch-height": ("pitch-height-angle", ("pitch", "height")),
+    "pitch-turns": ("pitch-turns-angle", ("pitch", "turns")),
+    "height-turns": ("height-turns-angle", ("height", "turns")),
+    "height-turns-growth": ("height-turns-growth", ("height", "turns")),
+}
+_HELIX_HINT = _REVOLVE_HINT + " The pitch must be at least the profile's size along the axis."
+
+
+def helix(params):
+    doc = refs.find_document(params.get("document"))
+    sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
+    owner = refs.body_of(sketch, "params.sketch")
+    mode = params.get("mode", "pitch-height")
+    value, sizes = _HELIX_MODES[mode]
+    allowed = sizes + (("growth",) if mode == "height-turns-growth" else ("angle",))
+    for name in ("pitch", "height", "turns", "angle", "growth"):
+        if name in sizes and name not in params:
+            raise ToolError(
+                INVALID_PARAMS, "params.%s: is required in mode %s" % (name, mode), {"path": "params." + name}
+            )
+        if name in params and name not in allowed:
+            raise ToolError(
+                INVALID_PARAMS,
+                "params.%s: is not used in mode %s, which takes %s" % (name, mode, ", ".join(allowed)),
+                {"path": "params." + name},
+            )
+    axis = _axis_link(doc, owner, params["axis"], "params.axis", sketch)
+    feature = owner.newObject("PartDesign::" + _add_or_subtract(params, "Helix"), "Helix")
+    feature.Profile = sketch
+    feature.ReferenceAxis = axis
+    feature.Mode = value
+    for name in allowed:
+        if name in params:
+            setattr(feature, name.capitalize(), params[name])
+    feature.LeftHanded = params.get("left_handed", False)
+    feature.Reversed = params.get("reversed", False)
+    feature.HasBeenEdited = True  # else the GUI's edit dialog proposes its own pitch
+    _checked_solid("partdesign.helix", feature, _HELIX_HINT)
+    _check_turns_apart(feature, sketch)
+    sketch.Visibility = False
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+def _check_turns_apart(feature, sketch):
+    """FreeCAD 26.3 gives a valid solid even when the turns overlap: the profile must fit in one pitch."""
+    profile = sketch.Shape.copy()
+    profile.Placement = App.Placement(App.Vector(), App.Rotation(feature.Axis, App.Vector(0, 0, 1))).multiply(
+        profile.Placement
+    )
+    extent = profile.optimalBoundingBox().ZLength
+    pitch = feature.Pitch.Value
+    if extent - pitch > 1e-6:
+        raise ToolError(
+            EXECUTION_ERROR,
+            "partdesign.helix: gives no valid solid: the turns overlap (pitch %g mm, the profile is %g mm along "
+            "the axis). Give a pitch of at least %g mm (more height or fewer turns), or a smaller profile."
+            % (pitch, extent, extent),
+        )
+
+
+_THREAD_TYPES = {
+    "iso_metric": "ISOMetricProfile",
+    "iso_metric_fine": "ISOMetricFineProfile",
+    "unc": "UNC",
+    "unf": "UNF",
+    "unef": "UNEF",
+    "npt": "NPT",
+    "bsp": "BSP",
+    "bsw": "BSW",
+    "bsf": "BSF",
+    "iso_tyre": "ISOTyre",
+}
+_THREAD_PARAMS = ("thread_size", "thread_fit", "thread_class", "thread_direction", "threaded", "model_thread")
+_CUT_TYPES = {"none": "None", "counterbore": "Counterbore", "countersink": "Countersink", "counterdrill": "Counterdrill"}
+_CUT_SIZES = {"cut_diameter": "HoleCutDiameter", "cut_depth": "HoleCutDepth", "countersink_angle": "HoleCutCountersinkAngle"}
+_CUT_NEEDS = {"counterbore": ("cut_diameter", "cut_depth"), "countersink": ("cut_diameter",), "counterdrill": ("cut_diameter", "cut_depth")}
+_HOLE_MARKS = ("Part::GeomCircle", "Part::GeomArcOfCircle", "Part::GeomPoint")
+
+
+def _required(name, condition):
+    raise ToolError(INVALID_PARAMS, "params.%s: is required %s" % (name, condition), {"path": "params." + name})
+
+
+def _not_with(name, reason):
+    raise ToolError(INVALID_PARAMS, "params.%s: %s" % (name, reason), {"path": "params." + name})
+
+
+def _hole_params(params):
+    """Reject missing and contradicting hole parameters before anything is created."""
+    if "thread_type" in params:
+        if "diameter" in params:
+            _not_with("diameter", "comes from thread_size; give either diameter or thread_type")
+        if "thread_size" not in params:
+            _required("thread_size", "with thread_type")
+    else:
+        for name in _THREAD_PARAMS:
+            if name in params:
+                _required("thread_type", "with %s" % name)
+        if "diameter" not in params:
+            _required("diameter", "unless thread_type is given (then thread_size sets it)")
+    if params.get("depth_type", "dimension") == "through_all":
+        if "depth" in params:
+            _not_with("depth", "give either depth or depth_type through_all, not both")
+    elif "depth" not in params:
+        _required("depth", "unless depth_type is through_all")
+    cut = params.get("cut_type", "none")
+    for name in _CUT_SIZES:
+        if cut == "none" and name in params:
+            _not_with(name, "needs a cut_type")
+    for name in _CUT_NEEDS.get(cut, ()):
+        if name not in params:
+            _required(name, "with cut_type %s" % cut)
+
+
+def _check_option(feature, prop, value, path, options=None):
+    """Raise unless FreeCAD offers ``value`` for enumeration ``prop`` now (its options depend on the thread type)."""
+    options = options or feature.getEnumerationsOfProperty(prop)
+    if value not in options:
+        raise ToolError(
+            INVALID_PARAMS,
+            "%s: must be one of %s, got %r" % (path, ", ".join(options), value),
+            {"path": path, "options": options},
+        )
+
+
+def hole(params):
+    doc = refs.find_document(params.get("document"))
+    sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
+    owner = refs.body_of(sketch, "params.sketch")
+    marks = [
+        g for i, g in enumerate(sketch.Geometry) if g.TypeId in _HOLE_MARKS and not sketch.getConstruction(i)
+    ]
+    if not marks:
+        raise ToolError(
+            BAD_REFERENCE,
+            "params.sketch: %s has no circles, arcs or points; the centre of each circle or arc, and each point, "
+            "marks a hole (construction geometry does not count)" % sketch.Name,
+            {"path": "params.sketch"},
+        )
+    _hole_params(params)
+    feature = owner.newObject("PartDesign::Hole", "Hole")
+    feature.Profile = sketch
+    if "thread_type" in params:
+        feature.ThreadType = _THREAD_TYPES[params["thread_type"]]
+        _check_option(feature, "ThreadSize", params["thread_size"], "params.thread_size")
+        feature.ThreadSize = params["thread_size"]
+        feature.Threaded = params.get("threaded", False)
+        feature.ModelThread = params.get("model_thread", False)
+        for name, prop in (("thread_fit", "ThreadFit"), ("thread_class", "ThreadClass")):
+            if name in params:
+                _check_option(feature, prop, params[name], "params." + name)
+                setattr(feature, prop, params[name])
+        feature.ThreadDirection = params.get("thread_direction", "right").capitalize()
+    else:
+        feature.Diameter = params["diameter"]
+    if params.get("depth_type", "dimension") == "through_all":
+        feature.DepthType = "ThroughAll"
+    else:
+        feature.DepthType = "Dimension"
+        feature.Depth = params["depth"]
+    feature.DrillPoint = params.get("drill_point", "angled").capitalize()
+    if "drill_point_angle" in params:
+        feature.DrillPointAngle = params["drill_point_angle"]
+    cut = params.get("cut_type", "none")
+    standards = [c for c in feature.getEnumerationsOfProperty("HoleCutType") if c not in _CUT_TYPES.values()]
+    _check_option(feature, "HoleCutType", cut, "params.cut_type", list(_CUT_TYPES) + standards)
+    feature.HoleCutType = _CUT_TYPES.get(cut, cut)
+    if any(name in params for name in _CUT_SIZES):
+        feature.HoleCutCustomValues = True
+        for name, prop in _CUT_SIZES.items():
+            if name in params:
+                setattr(feature, prop, params[name])
+    if "taper_angle" in params:
+        feature.Tapered = True
+        feature.TaperedAngle = params["taper_angle"]
+    feature.Reversed = params.get("reversed", False)
+    _checked_solid(
+        "partdesign.hole",
+        feature,
+        "The sketch must lie on or above a face of the solid and drill into it (reversed drills the other way); "
+        "a tapered hole needs a depth, not through_all.",
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -533,6 +724,116 @@ def register(registry):
             },
         },
         pipe,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.helix",
+        _with_example(
+            "Sweep a sketch profile along a helix about an axis (helix, spring, coil, screw thread): by pitch, height "
+            "or turns, optionally conical; subtractive cuts it out of the solid (a thread groove). The profile must "
+            "fit in one pitch along the axis.",
+            {"sketch": "Sketch001", "axis": "V_Axis", "pitch": 4, "height": 20},
+        ),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["sketch", "axis"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "sketch": _SKETCH_PARAM,
+                "axis": _axis_schema(
+                    'Helix axis: "V_Axis" or "H_Axis" (the sketch\'s axes), "X", "Y" or "Z" (the body\'s origin '
+                    "axes), or {object, sub} for a straight edge. The profile must stay on one side of it."
+                ),
+                "mode": {
+                    "type": "string",
+                    "enum": list(_HELIX_MODES),
+                    "description": "Which two sizes you give (default pitch-height); the third follows. "
+                    "height-turns-growth makes a conical spiral from growth instead of angle.",
+                },
+                "pitch": {"type": "number", "minimum": 0, "description": "mm between turns along the axis."},
+                "height": {"type": "number", "minimum": 0, "description": "mm along the axis."},
+                "turns": {"type": "number", "minimum": 0, "description": "Number of turns."},
+                "angle": {
+                    "type": "number",
+                    "minimum": -89,
+                    "maximum": 89,
+                    "description": "Cone angle in degrees for a conical spiral: positive grows, negative shrinks; "
+                    "default 0. Not in mode height-turns-growth.",
+                },
+                "growth": {"type": "number", "description": "mm the radius grows per turn; only in mode height-turns-growth."},
+                "left_handed": {"type": "boolean", "description": "Turn counter-clockwise along the axis."},
+                "reversed": {"type": "boolean", "description": "Go against the axis direction."},
+                "subtractive": _SUBTRACTIVE_PARAM,
+            },
+        },
+        helix,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.hole",
+        _with_example(
+            "Drill holes at the centres of a sketch's circles, arcs and points (hole, drilled, tapped, threaded, "
+            "counterbore, countersink, counterdrill): plain by diameter or by thread standard and size (clearance "
+            "hole by fit, or threaded at the tap drill size), to a depth or through all, flat or angled drill point, "
+            "tapered. Put the sketch on the face to drill.",
+            {"sketch": "Sketch001", "thread_type": "iso_metric", "thread_size": "M6x1.0", "threaded": True, "depth": 12},
+        ),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["sketch"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "sketch": {
+                    "type": "string",
+                    "description": "Sketch (inside a body) whose circles, arcs and points mark the hole centres.",
+                },
+                "diameter": {"type": "number", "minimum": 0, "description": "mm; required unless thread_type."},
+                "depth_type": {"type": "string", "enum": ["dimension", "through_all"], "description": "Default dimension."},
+                "depth": {"type": "number", "minimum": 0, "description": "mm; required unless depth_type through_all."},
+                "drill_point": {"type": "string", "enum": ["flat", "angled"], "description": "Bottom of a blind hole; default angled."},
+                "drill_point_angle": {"type": "number", "minimum": 0, "maximum": 180, "description": "Degrees; default 118."},
+                "thread_type": {
+                    "type": "string",
+                    "enum": list(_THREAD_TYPES),
+                    "description": "Thread standard; thread_size then sets the diameter.",
+                },
+                "thread_size": {
+                    "type": "string",
+                    "description": 'Size as FreeCAD 26.3 lists it for thread_type, e.g. "M6x1.0" (iso_metric), '
+                    '"M8x1.0" (iso_metric_fine), "1/4" or "#10" (unc, unf); an unknown size lists the options.',
+                },
+                "threaded": {
+                    "type": "boolean",
+                    "description": "Tapped hole at the tap drill diameter; default false, a clearance hole by thread_fit.",
+                },
+                "model_thread": {"type": "boolean", "description": "Model the real helical thread (slow); default false."},
+                "thread_fit": {
+                    "type": "string",
+                    "description": "Clearance fit of an unthreaded hole: Medium, Fine or Coarse (ISO, BSP); Normal, "
+                    "Close or Loose (UNC, UNF, UNEF, NPT); Normal, Close or Wide (BSW, BSF, ISOTyre).",
+                },
+                "thread_class": {"type": "string", "description": 'Tolerance class, e.g. "6H" (ISO) or "2B" (UNC/UNF).'},
+                "thread_direction": {"type": "string", "enum": ["right", "left"], "description": "Default right."},
+                "cut_type": {
+                    "type": "string",
+                    "description": "none (default), counterbore, countersink or counterdrill; with iso_metric also a "
+                    'screw standard such as "ISO 4762" or "ISO 10642" that sizes the cut.',
+                },
+                "cut_diameter": {"type": "number", "minimum": 0, "description": "mm; required for the plain cut types."},
+                "cut_depth": {"type": "number", "minimum": 0, "description": "mm; required for counterbore and counterdrill."},
+                "countersink_angle": {"type": "number", "minimum": 0, "maximum": 180, "description": "Degrees; default 90."},
+                "taper_angle": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 180,
+                    "description": "Tapered hole: wall angle in degrees; 90 is straight, below 90 narrows with depth.",
+                },
+                "reversed": {"type": "boolean", "description": "Drill along the sketch normal instead of against it."},
+            },
+        },
+        hole,
         mutating=True,
     )
     registry.register(
