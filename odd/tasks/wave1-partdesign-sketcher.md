@@ -72,7 +72,7 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | (e99709e) Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
 | T10c | S4 | Fix the T10 review advisories (L24) before T10 ships | 7e011f5 |
-| T10b | S4 | Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
+| T10b | S4 | (dcf5c8b) Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
 
@@ -360,3 +360,18 @@ L26: SKX was done by a worker. The parent hardened it after the review.
     - R2-001: the frontmatter `name` is unused; the identity is the file stem, and a test pins name == stem.
     - R2-002: a test name.
     - R3-002: the frontmatter parser is single-line only.
+
+L27: The SKX hardening review `review-ada75b12d06a9219` was approved. Its open SUGGESTION/WARNING advisories:
+- R3-001/R4-003: an exception other than OSError or UnicodeError, raised by summary() on content, would still escape.
+- R3-002: no test covers a non-UTF-8 skill.
+- R3-003: no initialize-level test without the index.
+- R3-004: the L26 wording about the chat; it should name the MCP server only.
+- R4-001: a dropped skill is not logged.
+- R4-002: only some exceptions are caught at index load.
+
+L28: T10b was done by a worker.
+- **rotate:** ported from DrawSketchHandlerRotate. `copies` 0 moves the geometry; it uses the GUI's exact constraint remap and keeps the 1000 bound.
+- **scale:** ported from DrawSketchHandlerScale. The order is delete, add, then `setGeometryIds`; dimensions are rebuilt × factor.
+- **`sketch.merge`:** a new tool that ports 26.3 Merge Sketches (upstream d34081b9fe). It refuses sketches on different planes, which the GUI would silently misplace.
+- **Tests:** RED, then GREEN, 31 tests. Full suite 580 OK, host 642 OK.
+- **Not tested:** scaling a reference or inactive dimension (spike only).
