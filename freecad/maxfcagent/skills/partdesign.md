@@ -1,6 +1,6 @@
 # PartDesign modelling workflow
 
-Model solid parts in a PartDesign Body: fully constrained sketches, then pads, pockets, revolutions, lofts, pipes, patterns and dress-ups, verified after each turn.
+Model solid parts in a PartDesign Body: fully constrained sketches, then pads, pockets, holes, helices, primitives, revolutions, lofts, pipes, patterns and dress-ups, verified after each turn.
 
 ## Workflow
 
@@ -20,15 +20,40 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
    `offset` equal to the pad height sits on the top face; a pocket from it cuts down into the solid.
 5. **Pick edges and faces by geometry.** Call `shape.topology` on the feature (or `describe` with `sub`) and choose
    by normal, center, curve type or radius. Never guess `EdgeN`/`FaceN`: indices change after every feature.
-6. **Repeat with patterns.** For a bolt circle, model one hole, then `partdesign.polar_pattern` its pocket around
-   `"Z"` (or a circular edge `{object, sub}`); for a row, `partdesign.linear_pattern` with `spacing`. Pattern the
-   pocket feature, never the sketch.
+6. **Repeat with patterns.** For a bolt circle, model one hole, then `partdesign.polar_pattern` its pocket or hole
+   around `"Z"` (or a circular edge `{object, sub}`); for a row, `partdesign.linear_pattern` with `spacing`. Pattern
+   the pocket or hole feature, never the sketch. See "Holes, helices and primitives" and "Patterns" below.
 7. **Batch multi-step features.** `batch` runs several calls as ONE transaction and ONE undo step; if a step fails,
    nothing changes and the error names the step index. Later steps may use what earlier steps made. Steps refer to
    objects by the names FreeCAD will give them, so check `document.inspect` first when the document is not empty.
 8. **Verify.** Every mutating result has `verification`: `recompute` must be `"ok"` and `invalid_objects` empty.
    Then `document.inspect` (volume, bbox, solids) or `describe` confirms the shape. Undo a bad turn with
    `document.undo`.
+
+## Which tool for which job
+
+| Job | Tool |
+|---|---|
+| Plate, boss, rib from a profile | `partdesign.pad` |
+| Cut a profile, slot, window | `partdesign.pocket` |
+| Drilled, tapped, clearance, counterbored or countersunk hole | `partdesign.hole` |
+| Spring, coil, screw thread | `partdesign.helix` (`subtractive` for a thread groove) |
+| Box, cylinder, sphere, cone, torus, prism, wedge without a sketch | `partdesign.primitive` |
+| Turned part, ring groove | `partdesign.revolution`, `partdesign.groove` |
+| Changing section, smooth body | `partdesign.loft` |
+| Tube, handle, cord along a path | `partdesign.pipe` |
+| Row or grid of copies | `partdesign.linear_pattern` |
+| Bolt circle | `partdesign.polar_pattern` |
+| Mirror image across a plane | `partdesign.mirrored` |
+| Growing copies | `partdesign.scaled` |
+| Copies along a curve | `partdesign.path_pattern` |
+| Copies at sketched points | `partdesign.point_pattern` |
+| Concentric rings of holes (grille) | `partdesign.circular_pattern` |
+| Chained patterns (row, then turned) | `partdesign.multi_transform` |
+| Round or bevel edges | `partdesign.fillet`, `partdesign.chamfer` |
+| Tilt walls for moulding or casting | `partdesign.draft` |
+| Hollow a part into a shell | `partdesign.thickness` |
+| Remove a fillet, hole or boss by its faces | `partdesign.defeaturing` |
 
 ## Notes
 
@@ -111,6 +136,93 @@ Common failures and fixes:
   perpendicular to the path's start. Solid in the wrong place: the profile is not at the path's start.
 - Fillet or chamfer `gives no valid solid`: nothing was added (no `document.undo` needed); retry with a smaller
   radius or size, or other edges.
+
+## Holes, helices and primitives
+
+- **Hole.** `partdesign.hole` drills at the centre of every non-construction circle and arc, and at every point,
+  of its sketch; a circle's radius does not matter. Put the sketch on the face to drill (on `XY` with `offset` at
+  the top face): it drills against the sketch normal, into the solid (`reversed` drills the other way). Give
+  `diameter`, or `thread_type` and `thread_size` as the exact 26.3 string (`"M6x1.0"`, not `"M6"`; a wrong size
+  lists the options). `threaded: true` drills at the tap drill size (M6: 5 mm); without it the hole is a clearance
+  hole by `thread_fit` (ISO: Medium, the default, 6.6 mm for M6; Fine; Coarse). Give `depth` (an `angled` 118
+  degree point by default, or `drill_point: "flat"`) or `depth_type: "through_all"`. `cut_type`: `counterbore`
+  (`cut_diameter`, `cut_depth`), `countersink` (`cut_diameter`, `countersink_angle`, default 90), `counterdrill`,
+  or with `iso_metric` a screw standard such as `"ISO 4762"` that sizes the cut. `model_thread` models the real
+  thread and is slow; leave it off unless asked.
+- **Helix.** Draw the profile beside the axis, e.g. a circle on `XZ` at x = coil radius, with `axis: "V_Axis"`
+  (the body's Z). Give two sizes by `mode`: pitch-height (default), pitch-turns, height-turns, or
+  height-turns-growth (a flat or conical spiral from `growth`); `angle` makes a conical one, `left_handed` turns the
+  other way. The pitch must be at least the profile's size along the axis, or the turns overlap. Volume = profile
+  area x 2 pi x radius x turns. A thread: pad a cylinder, then a small profile centred on its surface with
+  `subtractive: true`. The bbox of a helix is loose (the spring below reports X from -17.7 to 11); judge by volume.
+- **Primitive.** `partdesign.primitive` with `shape` and that shape's fields only (box `length`, `width`,
+  `height`; cylinder `radius`, `height`; ...; see its doc). It sits on `plane` (`XY` default, `XZ`, `YZ`) or a planar
+  `face {object, sub}`; its origin is the corner of a box or wedge, the base centre of a cylinder, cone or prism,
+  the centre of a sphere, ellipsoid or torus. `position` [x, y, z] moves it in the plane's or face's axes, z along
+  the normal (on a top face, a negative z sinks it into the solid); `rotation {axis, angle}` turns it.
+  `subtractive: true` cuts it out of an earlier solid: a 10 x 5 mm cylinder at `position` [30, 20, -10] on the top
+  face of a 60 x 40 x 30 box removes 785.4 mm³.
+
+## Patterns
+
+Every pattern repeats features (pads, pockets, holes, helices, primitives), never sketches, and takes:
+
+- `suppressed`: indices 0..n-1 of the occurrences to leave out; 0 is the original, so leaving it out removes the
+  original. In a linear grid the copy i along `direction` and j along `direction2` is i + j x occurrences.
+- `transform`: `features` (default) repeats the listed features; `shape` repeats the whole body shape up to them.
+
+Per tool:
+
+- `linear_pattern`: `direction`, `occurrences` (original included) and one of `spacing` (between copies), `length`
+  (first to last) or `spacings` (one per gap). A grid adds `direction2`, `occurrences2` and `spacing2`, `length2` or
+  `spacings2`.
+- `polar_pattern`: `axis`, `occurrences` and one of `angle` (default 360: evenly around; less: first to last),
+  `spacing` (degrees between copies) or `spacings`.
+- `mirrored`: `plane` `XY`/`XZ`/`YZ`, `{object: sketch, sub: "V_Axis"}` (the plane through that axis and the
+  sketch normal) or a planar face. `scaled`: `factor` (of the last copy) and `occurrences`.
+- `path_pattern`: `path` (sketch or `{object, edges}`), `spacing_mode` `count` (default, `count` >= 2 over the
+  whole path), `spacing`, or `count_and_spacing`; `start_offset`, `end_offset`; `align` turns copies along the path.
+- `point_pattern`: one copy per vertex of `sketch`: its points and also the ends of its lines and arcs.
+- `circular_pattern`: rings about `axis`: `number_circles`, `radial_distance` between rings, `tangential_distance`
+  between copies on a ring, `symmetry` rounds each ring's count to a multiple.
+- `multi_transform`: `transformations` in order, each repeating all copies so far (`linear`, `polar`, `mirrored`,
+  `scaled` steps with the fields of their tools); a scaled step's occurrences must divide the copies before it.
+
+A copy that misses the solid is not an error: a subtractive copy in the air cuts nothing (a hole mirrored to
+outside the plate, a row spaced past the edge). Compare the volume with the expected count of holes.
+
+## Draft, shell and defeaturing
+
+These act on faces of the body's tip; pick them with `shape.topology` on the tip.
+
+- **Draft.** `partdesign.draft` with `faces`, `angle` (> 0, < 90) and a required `neutral_plane` (`XY`/`XZ`/`YZ`
+  or a planar face `{object, sub}`), which must cut or touch the faces. The faces keep their line on the neutral
+  plane and lean inward away from it (`reversed`: outward). Draft before the shell.
+- **Shell.** `partdesign.thickness` with the `faces` to remove (the openings) and the wall `value`. The wall grows
+  inward and keeps the outer size; `reversed: true` grows it outward (a 60 x 40 box becomes 64 x 44). `join:
+  "intersection"` keeps sharp outer corners.
+- **Defeaturing.** `partdesign.defeaturing` removes a feature by all its faces (a fillet's round face, a hole's
+  wall) and heals the solid, e.g. on an imported part. A plane face of the base shape cannot be removed.
+
+Common failures and fixes:
+
+- Hole `params.thread_size: must be one of M1x0.25, ..., got 'M6'`: copy the exact size from the list.
+- Hole `params.thread_fit: must be one of Medium, Fine, Coarse, got 'Normal'`: Normal, Close and Loose are UNC/UNF fits.
+- Hole `params.sketch: Sketch001 has no circles, arcs or points`: a rectangle marks no hole; draw a circle or point.
+- Hole `params.depth: is required unless depth_type is through_all`.
+- Helix `the turns overlap (pitch 1.5 mm, the profile is 2 mm along the axis)`: raise the pitch or shrink the profile.
+- Primitive `Cannot subtract primitive feature without base feature`: add a solid first.
+- Primitive `params.radius: is not a field of a box (fields of a box: length, width, height)`.
+- Primitive torus `BRep_API: command not done`: radius2 (tube) must be less than radius1 (ring).
+- Pattern `params.features[0]: Sketch001 is a Sketcher::SketchObject; a pattern repeats pads, pockets ...`: give
+  the feature (`Hole`, `Pocket`), not its sketch.
+- Pattern `params.suppressed[0]: must be 0..5 (0 is the first occurrence; the pattern makes 6), got 6`.
+- multi_transform `Number of occurrences must be a divisor of previous number of occurrences`.
+- Draft `leaves no material (volume 0 mm³)`: the angle is too steep for the part's size; use a smaller one.
+- Draft `params.faces[0]: 'Edge1' is not a valid element of Pad; valid: Face1..Face6`: draft takes faces.
+- Thickness `leaves the shape unchanged`: the wall is too thick (25 mm in a 40 mm wide box); reduce `value`.
+- Defeaturing `leaves the shape unchanged`: the faces are not a whole removable feature, e.g. a box's plane face.
+- Draft, thickness or defeaturing `applies to the tip of body Body, which is Draft, not Pad`: give the tip.
 
 ## Pitfalls (FreeCAD 26.3)
 
@@ -319,6 +431,95 @@ up (volume about 50.3 x 73.8 = 3712):
         "geometry": [{"type": "bspline", "poles": [[0, 0], [0, 25], [30, 30], [40, 60]]}],
         "constraints": [{"type": "fix", "geo1": 0}]}},
       {"command": "partdesign.pipe", "params": {"sketch": "Sketch", "path": "Sketch001"}}
+    ]
+  }
+}
+```
+
+A flange 60 mm across and 10 mm thick with a 16 mm bore, and six M6 clearance holes counterbored 11 x 6 mm on a
+45 mm circle (volume 26263.7 - 6 x (pi 5.5² x 6 + pi 3.3² x 4) = 22021.4):
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY",
+        "geometry": [
+          {"type": "circle", "center": [0, 0], "radius": 30},
+          {"type": "circle", "center": [0, 0], "radius": 8}
+        ],
+        "constraints": [
+          {"type": "coincident", "geo1": 0, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "coincident", "geo1": 1, "pos1": "center", "geo2": -1, "pos2": "start"},
+          {"type": "diameter", "geo1": 0, "value": 60},
+          {"type": "diameter", "geo1": 1, "value": 16}
+        ]}},
+      {"command": "partdesign.pad", "params": {"sketch": "Sketch", "length": 10}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY", "offset": 10,
+        "geometry": [{"type": "circle", "center": [22.5, 0], "radius": 1}],
+        "constraints": [
+          {"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1},
+          {"type": "distance_x", "geo1": 0, "pos1": "center", "value": 22.5},
+          {"type": "radius", "geo1": 0, "value": 1}
+        ]}},
+      {"command": "partdesign.hole", "params": {
+        "sketch": "Sketch001", "thread_type": "iso_metric", "thread_size": "M6x1.0", "depth_type": "through_all",
+        "cut_type": "counterbore", "cut_diameter": 11, "cut_depth": 6}},
+      {"command": "partdesign.polar_pattern", "params": {"features": ["Hole"], "axis": "Z", "occurrences": 6}}
+    ]
+  }
+}
+```
+
+An open box for moulding: a 60 x 40 x 30 pad, its four side walls drafted 5 degrees about `XY` (volume 64401.6),
+then shelled 2 mm with the top removed (volume 14926.9). From `shape.topology` on the pad: Face1 to Face4 are the
+sides, Face6 the top (normal +Z), still Face6 after the draft:
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XY",
+        "geometry": [{"type": "rectangle", "corner": [0, 0], "width": 60, "height": 40}],
+        "constraints": [
+          {"type": "lock", "geo1": 0, "pos1": "start"},
+          {"type": "distance", "geo1": 0, "value": 60},
+          {"type": "distance", "geo1": 1, "value": 40}
+        ]}},
+      {"command": "partdesign.pad", "params": {"sketch": "Sketch", "length": 30}},
+      {"command": "partdesign.draft", "params": {
+        "object": "Pad", "faces": ["Face1", "Face2", "Face3", "Face4"], "angle": 5, "neutral_plane": "XY"}},
+      {"command": "partdesign.thickness", "params": {"object": "Draft", "faces": ["Face6"], "value": 2}}
+    ]
+  }
+}
+```
+
+A compression spring: a 2 mm wire on a 10 mm coil radius, pitch 4, 20 mm high (5 turns; volume pi x 1² x 2 pi x
+10 x 5 = 986.96):
+
+```json
+{
+  "command": "batch",
+  "params": {
+    "steps": [
+      {"command": "partdesign.body", "params": {}},
+      {"command": "sketch.create", "params": {
+        "body": "Body", "plane": "XZ",
+        "geometry": [{"type": "circle", "center": [10, 0], "radius": 1}],
+        "constraints": [
+          {"type": "point_on_object", "geo1": 0, "pos1": "center", "geo2": -1},
+          {"type": "distance_x", "geo1": 0, "pos1": "center", "value": 10},
+          {"type": "diameter", "geo1": 0, "value": 2}
+        ]}},
+      {"command": "partdesign.helix", "params": {"sketch": "Sketch", "axis": "V_Axis", "pitch": 4, "height": 20}}
     ]
   }
 }
