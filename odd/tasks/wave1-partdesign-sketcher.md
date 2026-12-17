@@ -70,7 +70,9 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | 7963c49 |
 | T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
-| T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
+| T10 | S4 | (e99709e) Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
+| T10c | S4 | Fix the T10 review advisories (L24) before T10 ships | 7e011f5 |
+| T10b | S4 | Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
 
@@ -322,3 +324,27 @@ L22: T11 was done by a worker: `sketch.bspline`, in the new module `sketch_bspli
   - weight with the poles shown: a Weight constraint, which removes the Equal ties and moves the Weight on pole 0.
   - convert is exact, but OCC reads the volume of rational faces about 0.2% high.
 - **Tests:** RED, then GREEN, 9 tests. Full suite 560 OK, host 636 OK.
+
+L23: T10 was done by a worker.
+- **13 new `sketch.edit` ops:** trim, extend, split, fillet, chamfer, offset (ported from DrawSketchHandlerOffset), symmetric, copy, move, array, external, carbon_copy and join.
+- **Reporting:** `add_constraints` accepts external indexes (-3, …). Changes are reported by geometry id: new, removed and renumbered.
+- **26.3 traps** (checked up front):
+  - `split` with an out-of-range index SEGFAULTS.
+  - extending a circle, mirroring about a circle or about itself, a 1×1 array and a bad external sub are all silently accepted.
+- **Not done:** rotate, scale and merge sketches (T10b).
+- **Tests:** RED, then GREEN, 12 tests. Full suite 560 OK, host 636 OK.
+
+L24: The escalated review `review-b4d54c612c5cca98` approved T10 (`9d8c994..0746046`, item 1). Its advisories are fixed in T10c before T10 ships:
+- **R1-001:** `array` has no upper bound on cols×rows, and a huge array can hang FreeCAD or exhaust its memory. Bound the resulting geometry count.
+- **R3-001:** `extend` with `to` on an arc wraps modulo 2π, so it can add almost a full turn. Reject a target inside the arc's span, and test length/start on arcs.
+- **R3-002:** `symmetric` about a point accepts a position the geometry lacks, because getPoint returns (0,0,0) silently. Validate the position against the geometry type, and test the point form.
+- **R3-003:** external indexes are checked as the X axis inside build_constraints. Validate against the real external curve, and test center/radius on an external arc and constraints between two externals.
+- **R3-005:** add a test that a `split` with an out-of-range index is rejected; that case crashes FreeCAD.
+- **R4-001/R3-004:** the offset joint pass breaks on full circles, e.g. a washer. Guard non-arc and full-circle curves, wrap every call in `_freecad`, and test circles and arcs.
+- **R4-002:** offset receives raw Part errors for points and non-planar chains. Validate the geometry kinds up front.
+- **R4-003:** `_freecad` maps TypeError and AttributeError to INVALID_PARAMS. Keep those internal and include the exception type.
+
+L25: T10c fixed every L24 item.
+- **Tests:** RED with 13 subtest failures, then GREEN with 22 tests. Full suite 570 OK, host 636 OK.
+- **New crash found:** `addSymmetric` about a Point's end crashes FreeCAD (exit 139). The new position check rejects it.
+- **Not tested:** that exactly 1000 geometries is accepted, because it is slow.
