@@ -43,6 +43,7 @@ def _extrude(kind, params):
     if params.get("midplane", False):
         # Midplane is deprecated in 26.3 in favour of SideType.
         feature.SideType = "Symmetric"
+    _checked_solid("partdesign." + kind.lower(), feature, "The profile must be closed and not self-intersecting.")
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
@@ -55,11 +56,23 @@ def pocket(params):
     return _extrude("Pocket", params)
 
 
+# mm^3: a 0.01 mm cube, far below any real feature yet far above the volume noise of a degenerate shape
+# (FreeCAD's confusion tolerance is 1e-7 mm). A self-intersecting profile can give a negative volume.
+_MIN_VOLUME = 1e-6
+
+
 def _checked_solid(tool, feature, hint):
-    """Recompute ``feature`` now; a missing or invalid solid raises, so the call's transaction rolls back."""
+    """Recompute ``feature`` now; a missing, invalid or empty solid raises, so the call's transaction rolls back."""
     feature.recompute()
     shape = feature.Shape
-    if "Invalid" in feature.State or not feature.isValid() or shape.isNull() or not shape.isValid() or not shape.Solids:
+    if (
+        "Invalid" in feature.State
+        or not feature.isValid()
+        or shape.isNull()
+        or not shape.isValid()
+        or not shape.Solids
+        or shape.Volume <= _MIN_VOLUME
+    ):
         status = feature.getStatusString()
         raise ToolError(
             EXECUTION_ERROR, "%s: gives no valid solid (%s). %s" % (tool, status, hint), {"status": status}
@@ -188,6 +201,12 @@ def _dress_up(kind, size_property, size, params):
     feature = owner.newObject("PartDesign::" + kind, kind)
     feature.Base = (base, edges)
     setattr(feature, size_property, size)
+    _checked_solid(
+        "partdesign." + kind.lower(),
+        feature,
+        "The %s is too large for the edge or the edge is on a lofted/B-spline face; try a smaller %s or other "
+        "edges." % (size_property.lower(), size_property.lower()),
+    )
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
 

@@ -90,10 +90,11 @@ Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
 - **Organic workflow.** 1) Base: periodic B-spline sections on offset sketches, then `partdesign.loft`; or a B-spline
   half profile, then `partdesign.revolution`; or a B-spline path, then `partdesign.pipe`. 2) Cuts: grooves,
   pockets, subtractive lofts and pipes. 3) Fillets last, on edges of pads, revolutions and grooves (e.g. a vase's
-  rim circle, picked with `shape.topology`). Do not fillet loft edges: in 26.3 the fillet's shape is invalid
-  although `verification` says ok. Round a loft in its sections instead.
-- **Check the volume.** These tools reject a feature with no valid solid, but some wrong inputs still give one:
-  compare `document.inspect`'s volume with an estimate (a pipe is about profile area x path length). The bbox of
+  rim circle, picked with `shape.topology`). Do not fillet loft edges: in 26.3 that fillet gives no valid
+  solid, so the call fails. Round a loft in its sections instead.
+- **Check the volume.** Pad, pocket, revolution, groove, loft, pipe, fillet and chamfer reject a feature with no
+  valid solid or a volume of 0 or less, and roll it back. Some wrong inputs still give a solid: compare
+  `document.inspect`'s volume with an estimate (a pipe is about profile area x path length). The bbox of
   B-spline shapes is loose (a radius 4 tube reports about 7.6).
 
 Common failures and fixes:
@@ -102,12 +103,12 @@ Common failures and fixes:
   `V_Axis`) or pick another axis.
 - `Wire is not closed.` (revolution, groove, pad): close the profile with lines, or make the B-spline `periodic`.
 - Loft `BRep_API: command not done`: a section is open or crosses itself, or the sections are out of order.
-- Volume near 0 or negative after a B-spline profile: the curve crosses itself; reorder the points around the
-  outline.
-- Pipe volume near 0: the profile lies in the path's plane. Volume too small: the profile is not perpendicular to
-  the path's start. Solid in the wrong place: the profile is not at the path's start.
-- A fillet in `invalid_objects` (`Fillet not possible on selected shapes`): `document.undo`, then a smaller radius
-  or other edges.
+- Pad or pocket `gives no valid solid` with a B-spline profile: the curve crosses itself; reorder the points around
+  the outline.
+- Pipe `gives no valid solid`: the profile lies in the path's plane. Volume too small: the profile is not
+  perpendicular to the path's start. Solid in the wrong place: the profile is not at the path's start.
+- Fillet or chamfer `gives no valid solid`: nothing was added (no `document.undo` needed); retry with a smaller
+  radius or size, or other edges.
 
 ## Pitfalls (FreeCAD 26.3)
 
