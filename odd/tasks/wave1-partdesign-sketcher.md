@@ -52,7 +52,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
 | T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
-| T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
+| T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | e7a9c21, e7ab260 |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
@@ -148,3 +148,23 @@ L9: T4c was done by a worker.
 - **Error reasons:** the reason is built from what failed: "leaves no material", "gives an invalid shape", or the feature's status. Pad and pocket now have separate hints.
 - **Tests:** RED with 3 failures (21.80 != 45, and "Touched"), then GREEN. Full suite 352 OK, host 636 OK.
 - **Skill:** the loose bbox is BoundBox Y ±7.6 against a true ±4.
+
+L10: T5 was done by two workers in parallel.
+
+- **`partdesign.helix`** (`subtractive` flag): modes pitch-height, pitch-turns, height-turns and height-turns-growth.
+  - It sets `HasBeenEdited=True`, so the GUI dialog does not replace the agent's pitch.
+  - `_check_turns_apart` rejects overlapping turns, which FreeCAD 26.3 accepts as valid.
+- **`partdesign.hole`**: holes at the non-construction circles, arcs and points of a sketch.
+  - Depth: dimension or through all; flat or angled drill point.
+  - Threads: the 26.3 standards and sizes. Sizes are exact strings such as "M6x1.0"; a wrong one returns the list of options.
+  - Cuts: counterbore, countersink, counterdrill or the screw standards.
+  - Taper is available.
+  - Not exposed: thread depth type, DrillForDepth, start offset. The helix property `Outside` is deprecated in 26.3.
+- **`partdesign.primitive`**: one tool with a `shape` enum (box, cylinder, sphere, cone, ellipsoid, torus, prism, wedge) and a `subtractive` flag.
+  - Placement uses `sketch._support` (plane or face) with `position` and `rotation {axis, angle}`. It always attaches, because FreeCAD ignores AttachmentOffset while deactivated.
+  - Range checks catch what 26.3 would silently clamp or hang on, e.g. a sphere with Angle3=0.
+- **Tests:** RED, then GREEN: 18 for helix and hole, 19 for primitives. The full suite ran 389 OK, host 636 OK.
+- **Open:**
+  - a subtractive primitive or pocket that removes nothing is accepted;
+  - an additive primitive apart from the solid gives 2 solids;
+  - the skill does not teach helix, hole or primitives yet. Per the plan, the skill for those comes at the end of the wave.
