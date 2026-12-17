@@ -61,10 +61,10 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | SK | S5 | Skill: helix, hole, primitives, patterns, dress-ups | 6d13813 |
 | T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | 7963c49 |
 | T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
-| T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
+| T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
 | T11 | S4 | Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
-| T12 | S4 | Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
+| T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
 
 ## Log
 
@@ -279,3 +279,27 @@ L19: The escalated review `review-278c9093a3645f73` approved T7b (`a6ad47f..7d19
 L20: T7c fixed every L19 item.
 - **Tests:** RED with 6 failures and 1 error, then GREEN with 32 focused tests. Full suite 516 OK, host 636 OK.
 - **Open:** `boolean` now refuses a body inside an App::Part, even when the receiving body sits in the same Part. That is stricter than the GUI; revisit it if users keep both bodies in one Part.
+
+L21: T12, the skill and T9 were done by three workers in parallel.
+
+**T12, `sketch.diagnose`** (read-only):
+- It reads the stored DoF and the Conflicting, Redundant, PartiallyRedundant and Malformed constraints instead of calling `solve()`, which marks the sketch Touched.
+- It also reports OpenVertices, MissingPointOnPointConstraints and degenerate geometry (computed in Python), and wires/closed_profile.
+- `getGeometryWithDependentParameters` returns wrong positions in 26.3, so only geometry indexes are reported.
+- 8 tests.
+
+**Skill:**
+- New content: sketch shapes, datums, binders, clone, boolean, feature order, duplicate, gears and sprockets, and 18 failures.
+- New examples: M10 nut 1319.660, a gear pair (turn 180/teeth for an even count), a hole on a tilted datum 30839.168.
+- It is 743 lines; split it into skills/sketcher.md.
+
+**T9, `sketch.edit`:**
+- Ops: add/delete geometry and constraints, set_value, set_construction, set_driving, rename_constraint, reattach.
+- `snell` takes the ratio n2/n1, as the GUI does.
+- 26.3 traps the tool rejects:
+  - `setDatum` on a reference silently does nothing;
+  - a negative value gives a misleading error;
+  - reattaching onto its own pad leaves a non-DAG document.
+- Solver conflicts roll back and name each constraint's source.
+- **Follow-up:** `sketch.create` should accept angle and snell through one shared path.
+- 15 tests. Full suite 539 OK, host 636 OK.
