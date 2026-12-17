@@ -34,7 +34,14 @@ S5. **Skill.** `skills/partdesign.md` teaches the organic workflow: offset sketc
 | T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | |
 | T3 | S3 (sketch curves) | Worker B, test-first | |
 | T4 | S5 | Inline: skill, GUI check, chat try | |
-| T5+ | S4 | Planned from T1 | |
+| T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
+| T6 | S4 | PartDesign: draft, thickness, defeaturing; mirrored, scaled, path pattern, point pattern, multitransform | |
+| T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
+| T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
+| T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
+| T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
+| T11 | S4 | Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
+| T12 | S4 | Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
 
 ## Log
 
@@ -42,3 +49,20 @@ L1: The user: "vamos con eso".
 - Context: `sketch.create` already supports `offset` on an origin plane, so lofts can use offset sketches.
 - Today `partdesign.*` has body, pad, pocket, fillet, chamfer, linear_pattern and polar_pattern.
 - Today `sketch.create` has line, circle, arc and rectangle, plus 15 constraint types and lock.
+
+L2: T1 inventory of the 26.3 command names, taken from `strings` on PartDesignGui.so and SketcherGui.so; groups and properties are from knowledge of FreeCAD.
+- **PartDesign today:** Body and Pad/Pocket are covered, plus NewSketch through `sketch.create`.
+- **Patterns:** Linear and Polar are covered.
+- **Dress-up:** Fillet and Chamfer are covered.
+- **PartDesign still to do:**
+  - Revolution, Groove, AdditiveLoft and SubtractiveLoft, AdditivePipe and SubtractivePipe (T2).
+  - Additive and subtractive Helix, Hole, and the 8 additive and 8 subtractive primitives (T5).
+  - Draft, Thickness, Defeaturing, Mirrored, Scaled, PathPattern, PointPattern and MultiTransform (T6).
+  - Plane, Line, Point and CoordinateSystem datums; ShapeBinder and SubShapeBinder; Clone; Boolean; MoveTip, MoveFeature, MoveFeatureInTree, DuplicateSelection and Migrate; InvoluteGear and Sprocket (T7). WizardShaft is a GUI wizard; it is reached through the other tools.
+- **Sketcher geometry:** Line, Circle, centre Arc and Rectangle are covered. B-splines (4 kinds), centre ellipse and point are T3. The remaining geometry is T8.
+- **Sketcher constraints:** the 16 existing types are covered. Angle, SnellsLaw, driving/reference and construction toggles, and delete are T9.
+- **Sketcher editing tools:** T10.
+- **B-spline tools:** T11.
+- **Validate, and selection of conflicting, redundant and malformed constraints:** T12, returned as data.
+- **GUI-only, no tool needed:** view and edit modes, grid, snap, render order, virtual space, selection helpers, toolbar groups (Comp*) and the `_Constr` continue-mode variants.
+- **Open design point:** `sketch.create` only creates a sketch. T9 to T12 need a way to change an existing sketch; decide its shape in T9.
