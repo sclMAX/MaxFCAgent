@@ -59,7 +59,7 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
 | T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
-| SKX | S5, S7 | Split skills/sketcher.md out of partdesign.md, and add the skill index (S7) | |
+| SKX | S5, S7 | Split skills/sketcher.md out of partdesign.md, and add the skill index (S7) | 653ac28, 2127b81 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | e7a9c21, e7ab260 |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | b211ba6 |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
@@ -348,3 +348,15 @@ L25: T10c fixed every L24 item.
 - **Tests:** RED with 13 subtest failures, then GREEN with 22 tests. Full suite 570 OK, host 636 OK.
 - **New crash found:** `addSymmetric` about a Point's end crashes FreeCAD (exit 139). The new position check rejects it.
 - **Not tested:** that exactly 1000 geometries is accepted, because it is slow.
+
+L26: SKX was done by a worker. The parent hardened it after the review.
+- **Sketcher skill:** the new `skills/sketcher.md` (247 lines) takes the sketch content from partdesign.md (now 689 lines) and adds sketch.edit, sketch.diagnose and sketch.bspline, with 2 examples.
+- **Frontmatter:** every skill has frontmatter with a Trigger description.
+- **Index:** `skill_index.py` (stdlib only) builds the index and appends it to AGENT_CONTEXT and to the MCP initialize instructions in `mcp/maxfcagent_mcp.py`, which covers both stdio and HTTP.
+- **skill_reference:** keeps its `summary` key, as the user's choice B; the value is now the description.
+- **Review:** `review-737716206ee40fb6` (due: native high, process boundary) was approved.
+  - Fixed: R3-001/R4-001, so a bad skill file or a missing skill_index.py no longer stops the server or the chat (commit above, host tests RED then GREEN).
+  - Open:
+    - R2-001: the frontmatter `name` is unused; the identity is the file stem, and a test pins name == stem.
+    - R2-002: a test name.
+    - R3-002: the frontmatter parser is single-line only.
