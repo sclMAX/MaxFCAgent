@@ -59,7 +59,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone | af4f219 |
 | T7b | S4 | PartDesign: boolean; move tip, move feature, duplicate; involute gear and sprocket (L16) | 7d19dff |
 | SK | S5 | Skill: helix, hole, primitives, patterns, dress-ups | 6d13813 |
-| T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | |
+| T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | 7963c49 |
 | T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
@@ -275,3 +275,7 @@ L19: The escalated review `review-278c9093a3645f73` approved T7b (`a6ad47f..7d19
 - **R3-004:** `boolean` can silently take a body or feature away from its earlier owner (another Boolean, another body, or an App::Part). Reject tools that already have an owner other than the document root, and accept only bodies.
 - **R3-005:** missing tests for boolean through the `_checked_solid` failure, move_tip onto an invalid feature, move after Origin succeeding, move with body plus after, and sprocket chain plus override.
 - **R4-001:** the PartDesign Python features are imported at module load, so a failing import would break the whole registry. Import them lazily inside gear and sprocket.
+
+L20: T7c fixed every L19 item.
+- **Tests:** RED with 6 failures and 1 error, then GREEN with 32 focused tests. Full suite 516 OK, host 636 OK.
+- **Open:** `boolean` now refuses a body inside an App::Part, even when the receiving body sits in the same Part. That is stricter than the GUI; revisit it if users keep both bodies in one Part.
