@@ -57,9 +57,10 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
 | T6P2 | S6 | One `suppressed` convention for all patterns; multi_transform steps take the new linear and polar options (L11) | 11d0933 |
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone | af4f219 |
-| T7b | S4 | PartDesign: boolean; move tip, move feature, duplicate; involute gear and sprocket (L16) | |
+| T7b | S4 | PartDesign: boolean; move tip, move feature, duplicate; involute gear and sprocket (L16) | 7d19dff |
 | SK | S5 | Skill: helix, hole, primitives, patterns, dress-ups | 6d13813 |
-| T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
+| T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | 7963c49 |
+| T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
 | T11 | S4 | Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
@@ -245,3 +246,36 @@ L16: T7 part 1 was done by a worker.
   - Gear and sprocket produce only a wire, so each tool must also pad it.
   - Sprocket loads a `.ui` file through FreeCADGui, so headless it needs its own proxy setup.
   - Moving, reordering and duplicating features have not been spiked yet.
+
+L17: T8 was done by a worker.
+- **New `sketch.create` geometry:** arc_3points, circle_3points, hyperbola_arc, parabola_arc, polyline (lines only), rectangle (centre, rounded, frame), rectangle_3points, regular_polygon, slot and arc_slot (with `flat`).
+- **Each type is ported from the GUI handler** in the 1.1.4 source and keeps the GUI's helper constraints.
+  - Hyperbola and parabola do not expose their internal geometry, as with the ellipse.
+  - Parabola angles are polar about the focus.
+- **Not covered:** Rectangle3Points_Center, Ellipse_3points, and arc segments in a polyline.
+- **Open polyline:** padding it fails in pad with an execution_error and rolls back. That is correct, because an open polyline is a valid path.
+- **Tests:** RED, then GREEN, 22 tests.
+
+L18: T7b was done by a worker.
+- **`partdesign.boolean`:** rejects cutting a body by itself, which in FreeCAD would leave a cycle that never recomputes.
+- **`partdesign.move_tip`.**
+- **`partdesign.move_feature`:**
+  - It moves any feature to another body or reorders it. The GUI only moves a body's first feature.
+  - It uses single `removeObject`/`addObject` and `insertObject` calls; `removeObjects` emptied a whole body in a spike.
+  - It enforces dependency order itself.
+- **`partdesign.duplicate`:** `copyObject`, with an `offset`.
+- **`partdesign.gear`:** profile plus pad in one call. An internal gear needs `rim_diameter` and is cut from a cylinder.
+- **`partdesign.sprocket`:** its proxy is set up without `__init__`, which needs FreeCADGui. Chain sizes come from FreeCAD's 30-size table.
+- **Tests:** RED, then GREEN, 20 tests. Full suite 504 OK, host 636 OK.
+
+L19: The escalated review `review-278c9093a3645f73` approved T7b (`a6ad47f..7d19dff`, item 1). Its advisories are fixed in T7c before T7b ships:
+- **R3-001:** `duplicate` with an offset silently leaves the copies it cannot move in place. Make that an error, or move them.
+- **R3-002:** `move_feature` error paths index the body-ordered list instead of the caller's.
+- **R3-003:** the gear/sprocket profile error names `partdesign.involutegear`. Pass the real tool id, and test that path and its rollback.
+- **R3-004:** `boolean` can silently take a body or feature away from its earlier owner (another Boolean, another body, or an App::Part). Reject tools that already have an owner other than the document root, and accept only bodies.
+- **R3-005:** missing tests for boolean through the `_checked_solid` failure, move_tip onto an invalid feature, move after Origin succeeding, move with body plus after, and sprocket chain plus override.
+- **R4-001:** the PartDesign Python features are imported at module load, so a failing import would break the whole registry. Import them lazily inside gear and sprocket.
+
+L20: T7c fixed every L19 item.
+- **Tests:** RED with 6 failures and 1 error, then GREEN with 32 focused tests. Full suite 516 OK, host 636 OK.
+- **Open:** `boolean` now refuses a body inside an App::Part, even when the receiving body sits in the same Part. That is stricter than the GUI; revisit it if users keep both bodies in one Part.
