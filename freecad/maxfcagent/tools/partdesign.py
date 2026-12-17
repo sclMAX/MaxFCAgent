@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""partdesign.body, pad, pocket, revolution, groove, loft, pipe, helix, hole, fillet, chamfer, polar_pattern and
-linear_pattern."""
+"""partdesign.body, pad, pocket, revolution, groove, loft, pipe, helix, hole, fillet, chamfer, polar_pattern,
+linear_pattern, mirrored and scaled."""
 
 import json
+import re
 
 import FreeCAD as App
 
@@ -483,43 +484,217 @@ def _axis_link(doc, owner, ref, path, sketch=None):
     return (base, [refs.subelement(base, ref["sub"], path + ".sub", ("Edge",))])
 
 
-def _pattern(kind, axis_property, axis_field, params, configure):
-    doc = refs.find_document(params.get("document"))
-    owner, features = _originals(doc, params["features"])
-    axis = _axis_link(doc, owner, params[axis_field], "params." + axis_field)
+# Tool transform -> FreeCAD 26.3 TransformMode: repeat the listed features, or the whole body shape up to them.
+_TRANSFORMS = {"features": "Features", "shape": "Whole shape"}
+_PATTERN_HINT = "The occurrences overlap the body edge or leave it; reduce occurrences or spacing."
+
+
+def _suppressed(params, count):
+    """The occurrence indices to skip, each 1..count-1 (0 is the original)."""
+    indices = params.get("suppressed", [])
+    for i, index in enumerate(indices):
+        if not 1 <= index < count:
+            path = "params.suppressed[%d]" % i
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: must be 1..%d (0 is the original; the pattern has %d occurrences), got %s"
+                % (path, count - 1, count, index),
+                {"path": path},
+            )
+    return indices
+
+
+def _transformed(kind, doc, owner, features, params, count, configure, hint=_PATTERN_HINT):
+    """Add a checked PartDesign::<kind> repeating ``features`` with params' transform and suppressed (validated
+    against ``count`` occurrences, before anything is created); ``configure(feature)`` sets the rest."""
+    suppressed = _suppressed(params, count)
     # Added with its Originals already set: a Transformed feature without Originals is not
     # a solid feature of the body, so Body.newObject would neither link it nor move the Tip.
     feature = doc.addObject("PartDesign::" + kind, kind)
     feature.Originals = features
-    setattr(feature, axis_property, axis)
-    feature.Occurrences = params["occurrences"]
-    feature.Reversed = params.get("reversed", False)
+    feature.TransformMode = _TRANSFORMS[params.get("transform", "features")]
+    feature.SuppressedIndices = suppressed
     configure(feature)
     owner.addObject(feature)
+    _checked_solid("partdesign." + re.sub(r"(?<!^)(?=[A-Z])", "_", kind).lower(), feature, hint)
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
 
+def _pattern(kind, axis_property, axis_field, params, configure, count=None, axis2=None):
+    """A pattern along an axis link with Occurrences and Reversed; ``count`` defaults to params' occurrences.
+    ``axis2`` (property, field) is a second axis link, set when params has the field."""
+    doc = refs.find_document(params.get("document"))
+    owner, features = _originals(doc, params["features"])
+    links = [(axis_property, axis_field)] + ([axis2] if axis2 and axis2[1] in params else [])
+    links = [(prop, _axis_link(doc, owner, params[field], "params." + field)) for prop, field in links]
+
+    def setup(feature):
+        for prop, link in links:
+            setattr(feature, prop, link)
+        feature.Occurrences = params["occurrences"]
+        feature.Reversed = params.get("reversed", False)
+        configure(feature)
+
+    return _transformed(kind, doc, owner, features, params, count or params["occurrences"], setup)
+
+
+def _size(params, names, suffix, maximum=None):
+    """The one size given for a pattern direction, as (name, value) without ``suffix``, or (None, None).
+    Each value must be > 0 (and <= ``maximum``); a ``spacings`` list needs one value per gap."""
+    given = [name for name in names if name + suffix in params]
+    if len(given) > 1:
+        raise ToolError(
+            INVALID_PARAMS,
+            "params.%s: give one of %s, not several" % (given[1] + suffix, ", ".join(n + suffix for n in names)),
+            {"path": "params." + given[1] + suffix},
+        )
+    if not given:
+        return None, None
+    name = given[0]
+    value = params[name + suffix]
+    path = "params." + name + suffix
+    if name == "spacings":
+        gaps = params["occurrences" + suffix] - 1
+        if len(value) != gaps:
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: give one spacing per gap, occurrences%s - 1 = %d values, got %d" % (path, suffix, gaps, len(value)),
+                {"path": path},
+            )
+        values = [("%s[%d]" % (path, i), v) for i, v in enumerate(value)]
+    else:
+        values = [(path, value)]
+    for item_path, v in values:
+        if v <= 0 or (maximum is not None and v > maximum):
+            limit = "> 0" if maximum is None else "> 0 and <= %s" % maximum
+            raise ToolError(INVALID_PARAMS, "%s: must be %s, got %s" % (item_path, limit, v), {"path": item_path})
+    return name, value
+
+
 def polar_pattern(params):
-    angle = params.get("angle", 360)
-    if not 0 < angle <= 360:
-        raise ToolError(INVALID_PARAMS, "params.angle: must be > 0 and <= 360, got %s" % angle, {"path": "params.angle"})
+    name, value = _size(params, ("angle", "spacing", "spacings"), "", 360)
+    if name is None:
+        name, value = "angle", 360
 
     def configure(feature):
-        feature.Angle = angle  # the default "Extent" mode: angle is the total span
+        if name == "angle":
+            feature.Angle = value  # the default "Extent" mode: angle is the total span
+            return
+        feature.Mode = "Spacing"
+        if name == "spacing":
+            feature.Offset = value
+        else:
+            feature.Spacings = value
 
     return _pattern("PolarPattern", "Axis", "axis", params, configure)
 
 
+_LINEAR_SIZES = ("spacing", "length", "spacings")
+
+
+def _linear_direction(feature, suffix, name, value, occurrences):
+    """Set Mode, Offset, Length and Spacings of direction ``suffix`` ("" or "2") from its one size."""
+    setattr(feature, "Mode" + suffix, "Extent" if name == "length" else "Spacing")
+    if name == "spacing":
+        setattr(feature, "Offset" + suffix, value)
+    elif name == "length":
+        setattr(feature, "Length" + suffix, value)
+    # -1 takes the Offset; FreeCAD 26.3 starts Spacings2 at [0.0], which would stack the second row on the first.
+    if name == "spacings" or suffix:
+        setattr(feature, "Spacings" + suffix, value if name == "spacings" else [-1.0] * (occurrences - 1))
+
+
 def linear_pattern(params):
-    spacing = params["spacing"]
-    if spacing <= 0:
-        raise ToolError(INVALID_PARAMS, "params.spacing: must be > 0, got %s" % spacing, {"path": "params.spacing"})
+    name, value = _size(params, _LINEAR_SIZES, "")
+    if name is None:
+        _required("spacing", "(or length, or spacings)")
+    grid = "direction2" in params
+    if not grid:
+        for field in ("occurrences2", "reversed2") + tuple(n + "2" for n in _LINEAR_SIZES):
+            if field in params:
+                _not_with(field, "needs direction2")
+    elif "occurrences2" not in params:
+        _required("occurrences2", "with direction2")
+    name2, value2 = _size(params, _LINEAR_SIZES, "2") if grid else (None, None)
+    if grid and name2 is None:
+        _required("spacing2", "(or length2, or spacings2) with direction2")
+    occurrences, occurrences2 = params["occurrences"], params.get("occurrences2", 1)
 
     def configure(feature):
-        feature.Mode = "Spacing"
-        feature.Offset = spacing
+        _linear_direction(feature, "", name, value, occurrences)
+        if grid:
+            feature.Occurrences2 = occurrences2
+            feature.Reversed2 = params.get("reversed2", False)
+            _linear_direction(feature, "2", name2, value2, occurrences2)
+        # A flat index i + j * occurrences is the position (i, j); SuppressedIndices only reaches the first row.
+        feature.SuppressedPositions = [(i % occurrences, i // occurrences) for i in params.get("suppressed", [])]
 
-    return _pattern("LinearPattern", "Direction", "direction", params, configure)
+    return _pattern(
+        "LinearPattern", "Direction", "direction", params, configure, occurrences * occurrences2, ("Direction2", "direction2")
+    )
+
+
+_ORIGIN_PLANES = {"XY": "XY_Plane", "XZ": "XZ_Plane", "YZ": "YZ_Plane"}
+
+
+def _plane_link(doc, owner, ref, path):
+    """A body origin plane "XY"/"XZ"/"YZ", {sketch, V_Axis/H_Axis} or {object, planar Face}, as a link-sub value."""
+    if isinstance(ref, str):
+        if ref not in _ORIGIN_PLANES:
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: must be XY, XZ, YZ (the body's origin planes) or {object, sub}, got %r" % (path, ref),
+                {"path": path, "options": list(_ORIGIN_PLANES)},
+            )
+        role = _ORIGIN_PLANES[ref]
+        return ([f for f in owner.Origin.OriginFeatures if f.Role == role][0], [""])
+    obj = refs.find_object(doc, ref["object"], path + ".object")
+    if obj.isDerivedFrom(refs.SKETCH):
+        if ref["sub"] not in _SKETCH_AXES:
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s.sub: a sketch mirrors across V_Axis or H_Axis (the plane through the axis and the sketch normal), "
+                "got %r" % (path, ref["sub"]),
+                {"path": path + ".sub", "options": list(_SKETCH_AXES)},
+            )
+        return (obj, [ref["sub"]])
+    base = refs.feature(obj)
+    return (base, [refs.subelement(base, ref["sub"], path + ".sub", ("Face",))])
+
+
+def mirrored(params):
+    doc = refs.find_document(params.get("document"))
+    owner, features = _originals(doc, params["features"])
+    plane = _plane_link(doc, owner, params["plane"], "params.plane")
+
+    def configure(feature):
+        feature.MirrorPlane = plane
+
+    return _transformed(
+        "Mirrored",
+        doc,
+        owner,
+        features,
+        params,
+        2,
+        configure,
+        "The plane must be an origin plane, a sketch's V_Axis or H_Axis, or a planar face; the mirrored copy must "
+        "touch the body.",
+    )
+
+
+def scaled(params):
+    factor = params["factor"]
+    if factor <= 0:
+        raise ToolError(INVALID_PARAMS, "params.factor: must be > 0, got %s" % factor, {"path": "params.factor"})
+    doc = refs.find_document(params.get("document"))
+    owner, features = _originals(doc, params["features"])
+
+    def configure(feature):
+        feature.Factor = factor
+        feature.Occurrences = params["occurrences"]
+
+    return _transformed("Scaled", doc, owner, features, params, params["occurrences"], configure)
 
 
 def _extrude_schema():
@@ -593,8 +768,9 @@ def _with_example(doc, example):
     return "%s Example: %s" % (doc, json.dumps(example))
 
 
-def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
-    return {
+def _transformed_schema(required, properties):
+    """The input of a pattern tool: features, suppressed and transform, plus ``properties``."""
+    schema = {
         "type": "object",
         "additionalProperties": False,
         "required": required,
@@ -606,12 +782,87 @@ def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
                 "description": "Pads, pockets or other additive/subtractive features of one body to repeat, "
                 'e.g. ["Pocket"] for a hole. Not sketches.',
             },
+            "suppressed": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "Occurrence indices to skip, 1 to count - 1 (0 is the original).",
+            },
+            "transform": {
+                "type": "string",
+                "enum": list(_TRANSFORMS),
+                "description": "features (default): repeat only the listed features; shape: repeat the whole body "
+                "shape up to them.",
+            },
+        },
+    }
+    schema["properties"].update(properties)
+    return schema
+
+
+def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
+    return _transformed_schema(
+        required,
+        {
             axis_field: _axis_schema(axis_doc),
             "occurrences": {"type": "integer", "minimum": 2, "description": "Total count, the original included."},
             size_field: size_schema,
             "reversed": {"type": "boolean", "description": "Go the other way (default false)."},
         },
+    )
+
+
+def _spacings_schema(unit):
+    return {
+        "type": "array",
+        "items": {"type": "number"},
+        "description": "Custom gaps in %s, one per pair of consecutive copies (occurrences - 1 values, each > 0)." % unit,
     }
+
+
+def _linear_pattern_schema():
+    direction_doc = 'Direction: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge.'
+    schema = _pattern_schema(
+        "direction",
+        direction_doc,
+        "spacing",
+        {"type": "number", "minimum": 0, "description": "mm between consecutive copies, > 0."},
+        ["features", "direction", "occurrences"],
+    )
+    schema["properties"].update(
+        {
+            "length": {"type": "number", "minimum": 0, "description": "mm from the first to the last copy, > 0 (instead of spacing)."},
+            "spacings": _spacings_schema("mm"),
+            "direction2": _axis_schema("Second direction of a grid. " + direction_doc),
+            "occurrences2": {"type": "integer", "minimum": 2, "description": "Count along direction2, the original included."},
+            "spacing2": {"type": "number", "minimum": 0, "description": "mm between copies along direction2, > 0."},
+            "length2": {"type": "number", "minimum": 0, "description": "mm from the first to the last copy along direction2, > 0."},
+            "spacings2": _spacings_schema("mm along direction2"),
+            "reversed2": {"type": "boolean", "description": "Go against direction2 (default false)."},
+        }
+    )
+    schema["properties"]["suppressed"]["description"] = (
+        "Occurrence indices to skip, 1 to count - 1 (0 is the original); in a grid the copy i along direction and "
+        "j along direction2 is i + j * occurrences."
+    )
+    return schema
+
+
+def _polar_pattern_schema():
+    schema = _pattern_schema(
+        "axis",
+        'Rotation axis: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge or '
+        "a circular edge, whose center axis is used.",
+        "angle",
+        {"type": "number", "minimum": 0, "maximum": 360, "description": "Total angle in degrees, > 0; default 360."},
+        ["features", "axis", "occurrences"],
+    )
+    schema["properties"].update(
+        {
+            "spacing": {"type": "number", "minimum": 0, "maximum": 360, "description": "Degrees between consecutive copies, > 0 (instead of angle)."},
+            "spacings": _spacings_schema("degrees"),
+        }
+    )
+    return schema
 
 
 def register(registry):
@@ -852,33 +1103,72 @@ def register(registry):
     )
     registry.register(
         "partdesign.polar_pattern",
-        "Repeat features (e.g. a hole pocket) around an axis: polar or circular pattern, bolt circle. "
-        "With angle 360 the occurrences are spread evenly (4 gives 90 degrees apart); with a smaller angle the "
-        "first and last copies are angle apart. Counter-clockwise about the axis direction unless reversed. "
-        "Model one hole, then pattern its pocket around the bore axis.",
-        _pattern_schema(
-            "axis",
-            'Rotation axis: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge or '
-            "a circular edge, whose center axis is used.",
-            "angle",
-            {"type": "number", "minimum": 0, "maximum": 360, "description": "Total angle in degrees, > 0; default 360."},
-            ["features", "axis", "occurrences"],
+        _with_example(
+            "Repeat features (e.g. a hole pocket) around an axis: polar or circular pattern, bolt circle. "
+            "With angle 360 the occurrences are spread evenly (4 gives 90 degrees apart); with a smaller angle the "
+            "first and last copies are angle apart; or give spacing (degrees between copies) or spacings (one per "
+            "gap) instead of angle. Counter-clockwise about the axis direction unless reversed. "
+            "Model one hole, then pattern its pocket around the bore axis.",
+            {"features": ["Pocket"], "axis": "Z", "occurrences": 6},
         ),
+        _polar_pattern_schema(),
         polar_pattern,
         mutating=True,
     )
     registry.register(
         "partdesign.linear_pattern",
-        "Repeat features (e.g. a hole pocket) in a row along a direction: linear or rectangular pattern, "
-        "with spacing between consecutive copies. The copies go along the direction from the original unless "
-        "reversed.",
-        _pattern_schema(
-            "direction",
-            'Direction: "X", "Y" or "Z" (the body\'s origin axes), or {object, sub} for a straight edge.',
-            "spacing",
-            {"type": "number", "minimum": 0, "description": "Distance between consecutive copies in mm, > 0."},
-            ["features", "direction", "occurrences", "spacing"],
+        _with_example(
+            "Repeat features (e.g. a hole pocket) in a row along a direction, or in a grid with direction2: linear "
+            "or rectangular pattern. Give one of spacing (between consecutive copies), length (first to last) or "
+            "spacings (one per gap), and the same with a 2 suffix for direction2. The copies go along the direction "
+            "from the original unless reversed.",
+            {"features": ["Pocket"], "direction": "X", "occurrences": 3, "spacing": 40, "direction2": "Y", "occurrences2": 2, "spacing2": 40},
         ),
+        _linear_pattern_schema(),
         linear_pattern,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.mirrored",
+        _with_example(
+            "Mirror features (e.g. a boss or a pocket) across a plane: mirrored copy, symmetric part. The plane is a "
+            "body origin plane, a sketch's V_Axis or H_Axis (the plane through it and the sketch normal) or a planar "
+            "face.",
+            {"features": ["Pad001"], "plane": "YZ"},
+        ),
+        _transformed_schema(
+            ["features", "plane"],
+            {
+                "plane": {
+                    "type": ["string", "object"],
+                    "additionalProperties": False,
+                    "required": ["object", "sub"],
+                    "properties": {
+                        "object": {"type": "string", "description": "A sketch, or a feature (or body) that owns the face."},
+                        "sub": {"type": "string", "description": '"V_Axis" or "H_Axis" of a sketch, or a face such as "Face6".'},
+                    },
+                    "description": 'Mirror plane: "XY", "XZ" or "YZ" (the body\'s origin planes), or {object, sub} for '
+                    "a sketch axis or a planar face.",
+                },
+            },
+        ),
+        mirrored,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.scaled",
+        _with_example(
+            "Repeat features as scaled copies about their centre: scaled pattern, growing copies. The copies grow "
+            "evenly up to factor (3 occurrences with factor 2 give 1x, 1.5x and 2x).",
+            {"features": ["Pad001"], "factor": 2, "occurrences": 2},
+        ),
+        _transformed_schema(
+            ["features", "factor", "occurrences"],
+            {
+                "factor": {"type": "number", "minimum": 0, "description": "Scale of the last copy, > 0."},
+                "occurrences": {"type": "integer", "minimum": 2, "description": "Total count, the original included."},
+            },
+        ),
+        scaled,
         mutating=True,
     )
