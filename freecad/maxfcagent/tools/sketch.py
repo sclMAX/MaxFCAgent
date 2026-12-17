@@ -25,20 +25,38 @@ GEOMETRY_FIELDS = {
     "line": ("start", "end"),
     "circle": ("center", "radius"),
     "arc": ("center", "radius", "start_angle", "end_angle"),
-    "rectangle": ("corner", "width", "height"),
+    "rectangle": ("width", "height"),
     "bspline": (),
     "ellipse": ("center", "major_radius", "minor_radius"),
     "ellipse_arc": ("center", "major_radius", "minor_radius", "start_angle", "end_angle"),
     "point": ("at",),
+    "arc_3points": ("points",),
+    "circle_3points": ("points",),
+    "hyperbola_arc": ("center", "major_radius", "minor_radius", "start_angle", "end_angle"),
+    "parabola_arc": ("focus", "vertex", "start_angle", "end_angle"),
+    "polyline": ("points",),
+    "rectangle_3points": ("points",),
+    "regular_polygon": ("center", "sides"),
+    "slot": ("start", "end", "radius"),
+    "arc_slot": ("center", "radius", "start_angle", "end_angle", "width"),
 }
 OPTIONAL_FIELDS = {
+    "rectangle": ("corner", "center", "rounded", "frame"),
     "bspline": ("poles", "through", "degree", "weights", "periodic"),
     "ellipse": ("angle",),
     "ellipse_arc": ("angle",),
+    "hyperbola_arc": ("angle",),
+    "polyline": ("closed",),
+    "rectangle_3points": ("rounded", "frame"),
+    "regular_polygon": ("corner", "radius", "angle"),
+    "arc_slot": ("flat",),
 }
-_POINT_FIELDS = ("start", "end", "center", "corner", "at")
-_POSITIVE_FIELDS = ("radius", "width", "height", "major_radius", "minor_radius")
+_POINT_FIELDS = ("start", "end", "center", "corner", "at", "focus", "vertex")
+_POSITIVE_FIELDS = ("radius", "width", "height", "major_radius", "minor_radius", "rounded")
 _RECTANGLE_SIDES = ("bottom", "right", "top", "left")
+_RECTANGLE_CORNERS = ("bottom_left", "bottom_right", "top_right", "top_left")
+_CONFUSION = 1e-7  # Precision::Confusion, the GUI tools' tolerance
+_Z = App.Vector(0, 0, 1)
 
 # Accepted field sets of each constraint type, and the Sketcher constraint it becomes.
 CONSTRAINT_FORMS = {
@@ -142,8 +160,387 @@ def _bspline(item, path):
     return curve
 
 
+def _points(item, path, count=None, least=None):
+    points = [_xy(p, "%s.points[%d]" % (path, i)) for i, p in enumerate(item["points"])]
+    if count is not None and len(points) != count:
+        raise _invalid("%s.points" % path, "needs exactly %d points, got %d" % (count, len(points)))
+    if least is not None and len(points) < least:
+        raise _invalid("%s.points" % path, "needs at least %d points, got %d" % (least, len(points)))
+    return points
+
+
+def _circle_through(points, path):
+    """The circle through 3 points, with the sketch normal."""
+    try:
+        circle = Part.Circle(*points)
+    except Part.OCCError:
+        raise _invalid("%s.points" % path, "the 3 points are on one line (or two are the same); no circle passes through them")
+    return Part.Circle(circle.Center, _Z, circle.Radius)
+
+
+def _arc_3points(points, path):
+    """Sketcher_Create3PointArc: through ``points`` [end, through, end], always counter-clockwise."""
+    circle = _circle_through(points, path)
+    first, through, last = (math.atan2(p.y - circle.Center.y, p.x - circle.Center.x) for p in points)
+    if min(first, last) < through < max(first, last):
+        start, end = min(first, last), max(first, last)
+    else:
+        start, end = max(first, last), min(first, last) + 2 * math.pi
+    return Part.ArcOfCircle(circle, start, end)
+
+
+def _hyperbola_arc(item, center, path):
+    """Sketcher_CreateHyperbolic_Arc: the branch on the major axis, between polar angles from the centre."""
+    major, minor = item["major_radius"], item["minor_radius"]
+    limit = math.degrees(math.atan2(minor, major))
+    polar = {}
+    for field in ("start_angle", "end_angle"):
+        polar[field] = (item[field] + 180) % 360 - 180
+        if not -limit < polar[field] < limit:
+            raise _invalid(
+                "%s.%s" % (path, field),
+                "must be between -%.6g and %.6g degrees from the major axis, inside the asymptotes of this "
+                "hyperbola; for the other branch add 180 to angle" % (limit, limit),
+            )
+    if polar["end_angle"] <= polar["start_angle"]:
+        raise _invalid("%s.end_angle" % path, "must be greater than start_angle; the arc runs counter-clockwise")
+    angle = math.radians(item.get("angle", 0))
+    axis = App.Vector(math.cos(angle), math.sin(angle), 0)
+    normal = App.Vector(-axis.y, axis.x, 0)
+    hyperbola = Part.Hyperbola(center + axis * major, center + normal * minor, center)
+    span = [math.atanh(major * math.tan(math.radians(polar[f])) / minor) for f in ("start_angle", "end_angle")]
+    return Part.ArcOfHyperbola(hyperbola, *span)
+
+
+def _parabola_arc(item, focus, vertex, path):
+    """Sketcher_CreateParabolic_Arc: between polar angles about the focus, from the axis (vertex to focus)."""
+    focal = (focus - vertex).Length
+    if focal < _CONFUSION:
+        raise _invalid(path, "focus and vertex are the same point")
+    polar = {}
+    for field in ("start_angle", "end_angle"):
+        polar[field] = item[field] % 360
+        if min(polar[field], 360 - polar[field]) < 1e-9:
+            raise _invalid(
+                "%s.%s" % (path, field), "points along the axis, where the parabola is at infinity; use 0 < angle < 360"
+            )
+    if polar["end_angle"] <= polar["start_angle"]:
+        raise _invalid(
+            "%s.end_angle" % path,
+            "must be greater than start_angle (both taken in 0..360); the arc runs counter-clockwise and cannot "
+            "cross the axis at 0",
+        )
+    # A point at polar angle t about the focus has parameter u = 2 f cot(t / 2); u falls as t grows.
+    span = [2 * focal / math.tan(math.radians(polar[f]) / 2) for f in ("end_angle", "start_angle")]
+    return Part.ArcOfParabola(Part.Parabola(focus, vertex, _Z), *span)
+
+
+def _polyline(item, path):
+    """Sketcher_CreatePolyline (line segments): lines joined end to start by coincident constraints."""
+    closed = item.get("closed", False)
+    points = _points(item, path, least=3 if closed else 2)
+    ends = points + points[:1] if closed else points
+    for i in range(1, len(ends)):
+        if ends[i].isEqual(ends[i - 1], 1e-9):
+            raise _invalid("%s.points[%d]" % (path, i % len(points)), "is the same as the point before it")
+    return [Part.LineSegment(ends[i], ends[i + 1]) for i in range(len(ends) - 1)]
+
+
+def _rectangle_corners(item, points, path, kind):
+    """Corners counter-clockwise, the angles at corners 2 and 1, the GUI construction method and the index
+    of the corner given second (the 3-point tool swaps corners 2 and 4 to keep them counter-clockwise)."""
+    if kind == "rectangle_3points":
+        p1, p2, p3 = _points(item, path, count=3)
+        turn = (p2 - p1).cross(p3 - p1).z
+        if abs(turn) < _CONFUSION * max(1.0, (p2 - p1).Length * (p3 - p1).Length):
+            raise _invalid("%s.points" % path, "the 3 corners are on one line (or two are the same)")
+        if turn > 0:
+            corners, second = [p1, p2, p3, p1 + p3 - p2], 1
+        else:
+            corners, second = [p1, p1 + p3 - p2, p3, p2], 3
+        a, b = corners[0] - corners[1], corners[2] - corners[1]
+        angle123 = math.acos(max(-1.0, min(1.0, a.dot(b) / (a.Length * b.Length))))
+        return corners, angle123, math.pi - angle123, "three_points", second
+    if ("corner" in item) == ("center" in item):
+        if "corner" not in item:
+            fields = GEOMETRY_FIELDS[kind] + OPTIONAL_FIELDS[kind] + ("construction",)
+            raise _invalid("%s.corner" % path, "is required for rectangle, or center (fields: %s)" % ", ".join(fields))
+        raise _invalid(path, "give exactly one of corner or center")
+    w, h = item["width"], item["height"]
+    if "corner" in item:
+        x, y, method = points["corner"].x, points["corner"].y, "diagonal"
+    else:
+        x, y, method = points["center"].x - w / 2, points["center"].y - h / 2, "center"
+    corners = [App.Vector(x, y, 0), App.Vector(x + w, y, 0), App.Vector(x + w, y + h, 0), App.Vector(x, y + h, 0)]
+    return corners, math.pi / 2, math.pi / 2, method, 1
+
+
+def _arc(center, radius, start, end):
+    while end <= start:
+        end += 2 * math.pi
+    return Part.ArcOfCircle(Part.Circle(center, _Z, radius), start, end)
+
+
+def _rectangle(item, points, path, kind, first):
+    """DrawSketchHandlerRectangle.createShape: outer lines, rounded corners, frame and helper geometry.
+
+    Returns ``[(geometry, name, helper)]`` (helpers are always construction) and the constraints.
+    """
+    c, a123, a412, method, second = _rectangle_corners(item, points, path, kind)
+    radius, thickness = item.get("rounded", 0), item.get("frame", 0)
+    if "frame" in item and abs(thickness) < _CONFUSION:
+        raise _invalid("%s.frame" % path, "must not be 0: > 0 frames outside the rectangle, < 0 inside")
+    u, v = c[1] - c[0], c[3] - c[0]
+    length, width = u.Length, v.Length
+    u, v = u / length, v / width
+    angle = math.atan2(u.y, u.x)
+    # Rounded corner set-backs along the sides at corners 2/4 (k1) and 1/3 (k2).
+    k1, k2 = radius / math.tan(a123 / 2), radius / math.tan(a412 / 2)
+    if radius and k1 + k2 >= min(length, width) - _CONFUSION:
+        raise _invalid(
+            "%s.rounded" % path,
+            "must be less than %.6g, or the shorter sides vanish" % (radius * min(length, width) / (k1 + k2)),
+        )
+    rounded_frame = 0.0
+    frame = []
+    if thickness:
+        oblique = thickness / math.sin(a412)
+        frame = [c[0] - (u + v) * oblique, c[1] + (u - v) * oblique, c[2] + (u + v) * oblique, c[3] - (u - v) * oblique]
+        if radius:
+            rounded_frame = max(radius + thickness, 0.0)
+        scale = rounded_frame / radius if radius else 0.0
+        if min(length, width) + 2 * oblique - (k1 + k2) * scale < _CONFUSION:
+            raise _invalid("%s.frame" % path, "leaves no opening inside the rectangle; use a thinner frame")
+    geos, cons = [], []
+
+    def add(geometry, name, helper=False):
+        geos.append((geometry, name, helper))
+        return first + len(geos) - 1
+
+    def constrain(kind_name, *args):
+        cons.append(Sketcher.Constraint(kind_name, *args))
+
+    def outline(corners, set_back1, set_back2, arc_radius, prefix):
+        for side in range(4):
+            a, b = corners[side], corners[(side + 1) % 4]
+            direction = (b - a) / (b - a).Length
+            back_a, back_b = (set_back2, set_back1) if side % 2 == 0 else (set_back1, set_back2)
+            add(Part.LineSegment(a + direction * back_a, b - direction * back_b), prefix + _RECTANGLE_SIDES[side])
+        if arc_radius:
+            end = angle - math.pi / 2
+            b1, b2 = (u + v) / (u + v).Length, (u - v) / (u - v).Length
+            # The arc centres lie on the corner bisectors, L = radius / sin(half corner angle) from the corner.
+            l1, l2 = arc_radius / math.sin(a123 / 2), arc_radius / math.sin(a412 / 2)
+            centers = [corners[0] + b1 * l2, corners[1] - b2 * l1, corners[2] - b1 * l2, corners[3] + b2 * l1]
+            spans = [
+                (end - math.pi + a412, end),
+                (end, end - math.pi - a123),
+                (end + a412, end - math.pi),
+                (end - math.pi, end - a123),
+            ]
+            for corner in range(4):
+                add(_arc(centers[corner], arc_radius, *spans[corner]), "%s%s_arc" % (prefix, _RECTANGLE_CORNERS[corner]))
+            return centers
+        return None
+
+    def coincidences(g):
+        for side in range(4):
+            constrain("Coincident", g + side, 2, g + (side + 1) % 4, 1)
+
+    def tangencies(g):
+        for side in range(4):
+            constrain("Tangent", g + side, 1, g + 4 + side, 2)
+            constrain("Tangent", g + side, 2, g + 4 + (side + 1) % 4, 1)
+
+    square = abs(angle) < _CONFUSION and abs(a123 - math.pi / 2) < _CONFUSION
+
+    def alignment(g, last=True):
+        # The GUI also uses Horizontal/Vertical for a 3-point parallelogram whose first side is horizontal,
+        # which would pull its slanted sides upright; such a parallelogram gets Parallel here.
+        if square:
+            constrain("Horizontal", g)
+            constrain("Horizontal", g + 2)
+            constrain("Vertical", g + 1)
+            if last:
+                constrain("Vertical", g + 3)
+        else:
+            constrain("Parallel", g, g + 2)
+            constrain("Parallel", g + 1, g + 3)
+            if g != first:
+                constrain("Parallel", first, g)
+                if last:
+                    constrain("Parallel", first + 1, g + 1)
+            elif abs(a123 - math.pi / 2) < _CONFUSION:
+                constrain("Perpendicular", first, first + 1)
+
+    def links(starts, start_pos, ends_at, names):
+        """Construction lines from ``starts`` to the frame corners, joined and kept perpendicular."""
+        g = first + len(geos)
+        for corner in range(4):
+            add(Part.LineSegment(starts[corner], frame[corner]), "%s_link" % _RECTANGLE_CORNERS[corner], True)
+        for corner in range(4):
+            constrain("Coincident", g + corner, 1, names[corner], start_pos)
+            constrain("Coincident", g + corner, 2, ends_at + corner, 1)
+        for corner in range(3):
+            constrain("Perpendicular", g + corner, g + corner + 1)
+
+    arc_centers = outline(c, k1, k2, radius, "")
+    if thickness:
+        outline(frame, k1 * scale, k2 * scale, rounded_frame, "frame_")
+
+    def point(at, name):
+        return add(Part.Point(at), name, True)
+
+    if radius:
+        tangencies(first)
+        alignment(first)
+        for corner in range(3):
+            constrain("Equal", first + 4 + corner, first + 5 + corner)
+        if thickness:
+            inner = first + 8
+            if rounded_frame < _CONFUSION:
+                coincidences(inner)
+                if abs(radius + thickness) < _CONFUSION:
+                    for corner in range(4):
+                        constrain("Coincident", inner + corner, 1, first + 4 + corner, 3)
+                else:
+                    alignment(inner)
+                    links(arc_centers, 3, inner, [first + 4 + corner for corner in range(4)])
+            else:
+                tangencies(inner)
+                for corner in range(4):
+                    constrain("Coincident", first + 4 + corner, 3, inner + 4 + corner, 3)
+                alignment(inner, last=False)
+        # The GUI pins the rounded corners with construction points at the sharp corners.
+        if method == "three_points":
+            one = point(c[0], "bottom_left_point")
+            two = point(c[second], "%s_point" % _RECTANGLE_CORNERS[second])
+            three = point(c[2], "top_right_point")
+            pins = ((two, second - 1), (two, second), (one, 0), (one, 3), (three, 1), (three, 2))
+            for p, side in pins:
+                constrain("PointOnObject", p, 1, first + side)
+        elif method == "center":
+            one = point(c[2], "top_right_point")
+            middle = point((c[0] + c[2]) / 2, "center")
+            constrain("Symmetric", first + 2, 1, first, 1, middle, 1)
+            constrain("PointOnObject", one, 1, first + 1)
+            constrain("PointOnObject", one, 1, first + 2)
+        else:
+            one = point(c[0], "bottom_left_point")
+            two = point(c[2], "top_right_point")
+            for p, side in ((one, 0), (one, 3), (two, 1), (two, 2)):
+                constrain("PointOnObject", p, 1, first + side)
+    else:
+        coincidences(first)
+        alignment(first)
+        if thickness:
+            coincidences(first + 4)
+            alignment(first + 4)
+            links(c, 1, first + 4, [first + corner for corner in range(4)])
+        if method == "center":
+            middle = point((c[0] + c[2]) / 2, "center")
+            constrain("Symmetric", first + 2, 1, first, 1, middle, 1)
+    return geos, cons
+
+
+def _regular_polygon(item, points, path, first):
+    """ProfileLib.RegularPolygon.makeRegularPolygon, which Sketcher_CreateRegularPolygon runs."""
+    if ("corner" in item) == ("radius" in item):
+        raise _invalid(path, "give exactly one of corner or radius")
+    if "angle" in item and "corner" in item:
+        raise _invalid("%s.angle" % path, "is used only with radius; corner already sets the first corner")
+    center, sides = points["center"], item["sides"]
+    if "corner" in item:
+        offset = points["corner"] - center
+        if offset.Length < _CONFUSION:
+            raise _invalid("%s.corner" % path, "is the center; the polygon has no size")
+    else:
+        angle = math.radians(item.get("angle", 0))
+        offset = App.Vector(math.cos(angle), math.sin(angle), 0) * item["radius"]
+    step = 2 * math.pi / sides
+    corners = [
+        center + App.Vector(
+            math.cos(step * i) * offset.x - math.sin(step * i) * offset.y,
+            math.cos(step * i) * offset.y + math.sin(step * i) * offset.x,
+            0,
+        )
+        for i in range(sides)
+    ]
+    geos = [(Part.LineSegment(corners[i], corners[(i + 1) % sides]), "sides[%d]" % i, False) for i in range(sides)]
+    geos.append((Part.Circle(center, _Z, offset.Length), "circumcircle", True))
+    cons = [Sketcher.Constraint("Coincident", first + i, 2, first + (i + 1) % sides, 1) for i in range(sides)]
+    cons += [Sketcher.Constraint("Equal", first, first + i) for i in range(1, sides)]
+    cons += [Sketcher.Constraint("PointOnObject", first + i, 2, first + sides) for i in range(sides)]
+    return geos, cons
+
+
+def _slot(points, radius, path, first):
+    """DrawSketchHandlerSlot: two end arcs and two lines, tangent, the arcs equal."""
+    start, end = points["start"], points["end"]
+    if (end - start).Length < _CONFUSION:
+        raise _invalid(path, "start and end are the same point; a slot needs two different centers")
+    angle = math.atan2(end.y - start.y, end.x - start.x)
+    arc1 = _arc(start, radius, math.pi / 2 + angle, 1.5 * math.pi + angle)
+    arc2 = _arc(end, radius, 1.5 * math.pi + angle, math.pi / 2 + angle)
+    geos = [
+        (arc1, "start_arc", False),
+        (arc2, "end_arc", False),
+        (Part.LineSegment(arc1.StartPoint, arc2.EndPoint), "left", False),
+        (Part.LineSegment(arc1.EndPoint, arc2.StartPoint), "right", False),
+    ]
+    cons = [
+        Sketcher.Constraint("Tangent", first, 1, first + 2, 1),
+        Sketcher.Constraint("Tangent", first, 2, first + 3, 1),
+        Sketcher.Constraint("Tangent", first + 1, 2, first + 2, 2),
+        Sketcher.Constraint("Tangent", first + 1, 1, first + 3, 2),
+        Sketcher.Constraint("Equal", first, first + 1),
+    ]
+    return geos, cons
+
+
+def _arc_slot(item, center, path, first):
+    """DrawSketchHandlerArcSlot: Sketcher_CreateArcSlot (round ends) or Sketcher_CreateRectangleSlot (flat)."""
+    start, end = _span(item, path, "two circles")
+    radius, half = item["radius"], item["width"] / 2
+    if half >= radius - _CONFUSION:
+        raise _invalid("%s.width" % path, "must be less than %.6g (twice radius), or the inner side vanishes" % (2 * radius))
+    outer, inner = _arc(center, radius + half, start, end), _arc(center, radius - half, start, end)
+    if item.get("flat", False):
+        geos = [
+            (outer, "outer", False),
+            (Part.LineSegment(outer.StartPoint, inner.StartPoint), "start_side", False),
+            (Part.LineSegment(outer.EndPoint, inner.EndPoint), "end_side", False),
+            (inner, "inner", False),
+        ]
+        cons = [
+            Sketcher.Constraint("Perpendicular", first, first + 1),
+            Sketcher.Constraint("Perpendicular", first, first + 2),
+            Sketcher.Constraint("Coincident", first, 1, first + 1, 1),
+            Sketcher.Constraint("Coincident", first, 2, first + 2, 1),
+            Sketcher.Constraint("Coincident", first, 3, first + 3, 3),
+            Sketcher.Constraint("Coincident", first + 3, 1, first + 1, 2),
+            Sketcher.Constraint("Coincident", first + 3, 2, first + 2, 2),
+        ]
+        return geos, cons
+    ends = [center + App.Vector(math.cos(a), math.sin(a), 0) * radius for a in (start, end)]
+    geos = [
+        (outer, "outer", False),
+        (_arc(ends[0], half, start + math.pi, start + 2 * math.pi), "start_cap", False),
+        (_arc(ends[1], half, end, end + math.pi), "end_cap", False),
+        (inner, "inner", False),
+    ]
+    cons = [
+        Sketcher.Constraint("Coincident", first, 3, first + 3, 3),
+        Sketcher.Constraint("Tangent", first + 3, 2, first + 2, 2),
+        Sketcher.Constraint("Tangent", first + 3, 1, first + 1, 1),
+        Sketcher.Constraint("Tangent", first, 2, first + 2, 1),
+        Sketcher.Constraint("Tangent", first, 1, first + 1, 2),
+    ]
+    return geos, cons
+
+
 def build_geometry(items):
-    """Part geometry, its source map, its construction flags and the rectangle helper constraints."""
+    """Part geometry, its source map, its construction flags and the helper constraints of each shape."""
     geometry, geometry_map, construction, constraints = [], [], [], []
     for index, item in enumerate(items):
         path = "params.geometry[%d]" % index
@@ -161,7 +558,42 @@ def build_geometry(items):
         points = {f: _vector(item, f, path) for f in _POINT_FIELDS if f in item}
         source = "geometry[%d]" % index
         first = len(geometry)
-        if kind == "line":
+        helpers = set()
+        shape = None
+        if kind in ("rectangle", "rectangle_3points"):
+            shape = _rectangle(item, points, path, kind, first)
+        elif kind == "regular_polygon":
+            shape = _regular_polygon(item, points, path, first)
+        elif kind == "slot":
+            shape = _slot(points, item["radius"], path, first)
+        elif kind == "arc_slot":
+            shape = _arc_slot(item, points["center"], path, first)
+        elif kind == "polyline":
+            lines = _polyline(item, path)
+            shape = ([(line, "segments[%d]" % i, False) for i, line in enumerate(lines)], [])
+            shape[1].extend(Sketcher.Constraint("Coincident", first + i, 2, first + i + 1, 1) for i in range(len(lines) - 1))
+            if item.get("closed", False):
+                shape[1].append(Sketcher.Constraint("Coincident", first + len(lines) - 1, 2, first, 1))
+        if shape is not None:
+            for geo, name, helper in shape[0]:
+                if helper:
+                    helpers.add(len(geometry))
+                geometry.append(geo)
+                geometry_map.append("%s.%s" % (source, name))
+            constraints += [(c, source) for c in shape[1]]
+        elif kind == "arc_3points":
+            geometry.append(_arc_3points(_points(item, path, count=3), path))
+            geometry_map.append(source)
+        elif kind == "circle_3points":
+            geometry.append(_circle_through(_points(item, path, count=3), path))
+            geometry_map.append(source)
+        elif kind == "hyperbola_arc":
+            geometry.append(_hyperbola_arc(item, points["center"], path))
+            geometry_map.append(source)
+        elif kind == "parabola_arc":
+            geometry.append(_parabola_arc(item, points["focus"], points["vertex"], path))
+            geometry_map.append(source)
+        elif kind == "line":
             if points["start"].isEqual(points["end"], 1e-9):
                 raise _invalid(path, "start and end are the same point")
             geometry.append(Part.LineSegment(points["start"], points["end"]))
@@ -185,21 +617,11 @@ def build_geometry(items):
             span = [_parameter(a, item["major_radius"], item["minor_radius"]) for a in _span(item, path, "an ellipse")]
             geometry.append(Part.ArcOfEllipse(ellipse, *span))
             geometry_map.append(source)
-        elif kind == "point":
+        else:
             geometry.append(Part.Point(points["at"]))
             geometry_map.append(source)
-        else:
-            x, y = points["corner"].x, points["corner"].y
-            w, h = item["width"], item["height"]
-            corners = [App.Vector(x, y, 0), App.Vector(x + w, y, 0), App.Vector(x + w, y + h, 0), App.Vector(x, y + h, 0)]
-            for side in range(4):
-                geometry.append(Part.LineSegment(corners[side], corners[(side + 1) % 4]))
-                geometry_map.append("%s.%s" % (source, _RECTANGLE_SIDES[side]))
-            for side in range(4):
-                constraints.append((Sketcher.Constraint("Coincident", first + side, 2, first + (side + 1) % 4, 1), source))
-            for side, kind_name in ((0, "Horizontal"), (2, "Horizontal"), (1, "Vertical"), (3, "Vertical")):
-                constraints.append((Sketcher.Constraint(kind_name, first + side), source))
-        construction += [item.get("construction", False)] * (len(geometry) - first)
+        flag = item.get("construction", False)
+        construction += [flag or g in helpers for g in range(first, len(geometry))]
     return geometry, geometry_map, construction, constraints
 
 
@@ -423,16 +845,34 @@ INPUT = {
                     "center": _POINT,
                     "corner": _POINT,
                     "at": _POINT,
+                    "focus": _POINT,
+                    "vertex": _POINT,
+                    "points": {
+                        "type": "array",
+                        "items": _POINT,
+                        "description": "arc_3points [start, through, end]; circle_3points 3 points; polyline vertices; "
+                        "rectangle_3points 3 corners.",
+                    },
+                    "closed": {"type": "boolean", "description": "polyline: join the last point to the first."},
                     "radius": {"type": "number", "minimum": 0},
                     "width": {"type": "number", "minimum": 0},
                     "height": {"type": "number", "minimum": 0},
+                    "rounded": {"type": "number", "minimum": 0, "description": "Rectangle corner radius, mm."},
+                    "frame": {
+                        "type": "number",
+                        "description": "Rectangle frame thickness, mm: > 0 a second rectangle outside, < 0 inside.",
+                    },
+                    "sides": {"type": "integer", "minimum": 3, "description": "regular_polygon sides."},
+                    "flat": {"type": "boolean", "description": "arc_slot with flat (radial) ends; default round."},
                     "start_angle": {
                         "type": "number",
-                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: polar, from the major axis).",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc, hyperbola_arc: polar from the "
+                        "major axis; parabola_arc: polar about the focus from the axis).",
                     },
                     "end_angle": {
                         "type": "number",
-                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: polar, from the major axis).",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc, hyperbola_arc: polar from the "
+                        "major axis; parabola_arc: polar about the focus from the axis).",
                     },
                     "poles": {"type": "array", "items": _POINT, "description": "bspline control points."},
                     "through": {"type": "array", "items": _POINT, "description": "Points a cubic bspline passes through."},
@@ -450,7 +890,11 @@ INPUT = {
                     "periodic": {"type": "boolean", "description": "Closed smooth bspline; default false."},
                     "major_radius": {"type": "number", "minimum": 0},
                     "minor_radius": {"type": "number", "minimum": 0, "description": "Less than major_radius."},
-                    "angle": {"type": "number", "description": "Major axis direction, degrees from +X; default 0."},
+                    "angle": {
+                        "type": "number",
+                        "description": "Major axis direction (regular_polygon: first corner direction), degrees "
+                        "from +X; default 0.",
+                    },
                     "construction": {
                         "type": "boolean",
                         "description": "Construction (helper) geometry: constrainable, not part of the profile.",
@@ -489,7 +933,34 @@ DOC = (
     "major_radius, minor_radius, angle} (angle: major axis from +X, degrees, default 0); ellipse_arc {center, "
     "major_radius, minor_radius, angle, start_angle, end_angle} (start and end angles are polar: degrees "
     "counter-clockwise from the major axis, the direction of the arc's end points seen from the center); point "
-    "{at}. Any geometry takes construction: true to be a helper that constraints use but the profile leaves out. "
+    "{at}. The other Sketcher tools give what the GUI tool gives, with its helper constraints, mapped as "
+    "geometry[i].<part>: arc_3points {points: [start, through, end]} and circle_3points {points: 3 points}, the "
+    "curve only (arcs are kept counter-clockwise, so on a clockwise start-through-end the arc's start is the "
+    "given end); hyperbola_arc {center, major_radius, minor_radius, angle, start_angle, end_angle} on the branch "
+    "along the major axis, angles polar from the major axis as for ellipse_arc and inside the asymptotes "
+    "(+-atan(minor/major)), start < end; parabola_arc {focus, vertex, start_angle, end_angle}, angles polar about "
+    "the focus, counter-clockwise from the axis (vertex to focus direction), 0 < start < end < 360 (the vertex is "
+    "at 180); Sketcher keeps a parabola arc clockwise about the focus, so its start is the end_angle point. The "
+    "hyperbola and parabola foci and axes are not separate geometry (as for ellipses); center of a "
+    "hyperbola_arc is its center, of a parabola_arc its vertex. polyline {points, closed}: line segments "
+    "(segments[k]) joined end to start by coincident constraints; closed adds the segment back to the first "
+    "point; arc segments are not offered, join arcs with constraints. rectangle also takes center instead of "
+    "corner (adds a construction center point, symmetric), rounded: corner radius (an oblong: 4 lines and 4 "
+    "arcs <corner>_arc tangent and equal, plus construction points at the sharp corners, e.g. "
+    "bottom_left_point, top_right_point, that pin them; less than half the shorter side) and frame: thickness "
+    "of a second rectangle (frame_bottom, ...; > 0 outside, < 0 inside) offset all round, held by construction "
+    "<corner>_link lines (with rounded, the inner corners are rounded with radius rounded + frame, or sharp "
+    "when that is 0 or less). rectangle_3points {points: 3 corners, rounded, frame}: the first side goes from "
+    "corner 1 to 2, the third point sets the other side; a parallelogram when the angle at corner 2 is not 90 "
+    "(sides parallel; perpendicular when it is 90, horizontal and vertical when the first side also points along "
+    "+X). regular_polygon {center, sides >= 3, corner (first corner) or radius (circumradius) with angle (first "
+    "corner direction, default 0)}: sides[k] joined and equal, corners on a construction circumcircle. slot "
+    "{start, end, radius}: arcs start_arc and end_arc centred on start and end, lines left and right, tangent, "
+    "arcs equal. arc_slot {center, radius, start_angle, end_angle, width, flat}: a slot along the arc of radius "
+    "radius, counter-clockwise from start to end; outer and inner arcs joined by start_cap and end_cap arcs, or "
+    "with flat: true by radial start_side and end_side lines; width < 2 radius. Each shape leaves the degrees of "
+    "freedom of its own sizes and position (e.g. slot 5: two centers and radius). "
+    "Any geometry takes construction: true to be a helper that constraints use but the profile leaves out. "
     "Example of a smooth closed profile: {type: bspline, through: [[0, 0], [20, 5], [30, 20], [10, 25]], periodic: "
     "true}. Positions: start and end of a line, arc, ellipse_arc or bspline (on a periodic bspline both are the "
     "same point, where the curve starts); center of a circle, arc, ellipse "
