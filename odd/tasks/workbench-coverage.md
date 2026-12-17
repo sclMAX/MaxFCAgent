@@ -1,0 +1,57 @@
+# Built-in workbench coverage: action plan
+
+This plan covers every built-in FreeCAD 26.3 workbench with MaxFCAgent tools, in waves ordered by the user. Each wave is its own feature with its own document (`odd/tasks/<wave>.md`), split into PRs of about 400 lines, each with tests, a GUI check and a skill.
+
+## Specs
+
+S1. **Organic modeling, verbatim from the chat agent (2026-12-16):** "Te soy 100% honesto con lo técnico: con las herramientas que tengo expuestas en maxfcagent hoy (solo pad, pocket, fillet, chamfer y sketches de líneas/arcos/círculos — sin Revolution, AdditiveLoft, AdditivePipe/Sweep, ni B-Splines/superficies), no se puede modelar una forma realmente orgánica ni realista (curvatura natural, asimetrías suaves, transición anatómica continua)." The user's reply, verbatim: "anotalo para encararlo mañana".
+
+S2. **The user, verbatim:** "ok anota para mañana crear un plan de accion para implementar todas las funcionalidades de los workbenchs que trae por defecto freecad (veremos con que orden y prioridad)".
+
+S3. **User decisions (2026-12-17):**
+- Order, set by the user in the plan table: 1 PartDesign + Sketcher, 2 Spreadsheet, 3 Part, 4 CAM, 5 Measure + Material + Import/Mesh, 6 Assembly, 7 Draft, 8 Surface, 9 BIM, 10 FEM.
+- Scope: "Exhaustivo". Each workbench is covered whole before the next one starts.
+- Legacy workbenches: "No cubrirlos". Plot, OpenSCAD, Points, ReverseEngineering, Inspection and Robot are out of the plan.
+
+## Conventions for every wave
+
+- **Inventory first.** The first task of each wave lists every command of `Mod/<wb>` in the bundled 26.3 (from `InitGui.py`, the toolbars and the command registrations). That list is the wave's exhaustive scope. The feature lists below are only a starting point, written from knowledge of FreeCAD.
+- **Core tools, not adapters.** Built-in workbenches get core tools under `freecad/maxfcagent/tools/`, with ids `<wb>.<feature>`. AGENT_API adapters remain for third-party workbenches.
+- **Same contract as today:**
+  - Every mutating call is one transaction (per-call rollback).
+  - Results are validated against the shape, and refs are stable.
+  - Every tool has a `describe` entry, an example and errors that tell the agent how to fix the call.
+- **Checks:** test-first, then the host suite, the FreeCAD suite and a GUI macro through `tools/freecad-dev.py`.
+- **Each wave ends with a skill** (`skills/<wb>.md`) that teaches the agent the workflow, plus a real try from the chat.
+
+## Waves
+
+| Wave | Workbench | Exhaustive scope (starting point) | Effort | Risk / dependencies |
+|---|---|---|---|---|
+| 1 | PartDesign + Sketcher | **PartDesign:** revolution, groove, additive/subtractive loft, pipe and helix, hole, additive/subtractive primitives, draft, thickness, mirrored, multitransform, scaled, datum plane/line/point, local coordinate system, shape binder and sub-shape binder, involute gear and sprocket. **Sketcher:** ellipse and its arc, hyperbola and parabola arcs, B-spline (control points and interpolated), polyline, slot, polygon, point, external geometry, construction mode, and the constraints angle, block, snell, internal alignment and equal arcs; sketch edits (trim, extend, split, offset, fillet). | XL (4-6 PRs) | Low: same pattern as pad and pocket. Delivers S1 first (revolution, loft, pipe, B-spline). |
+| 2 | Spreadsheet + expressions | Sheets, cells (values, units, formulas), aliases, ranges, merge, styles, import/export CSV, and binding any property to an expression (`setExpression`) | M | Low |
+| 3 | Part | Primitives (box, cylinder, sphere, cone, torus, tube, wedge, prism, helix, spiral, plane, circle, ellipse, polygon, point, line), boolean (cut, fuse, common, section, slice, split), extrude, revolve, loft, sweep, mirror, fillet, chamfer, offset 2D/3D, thickness, compound and its explode, check geometry, refine shape, ruled surface, shape from mesh, projection on surface, attachment | L | Low |
+| 4 | CAM | Job (model, stock, setup sheet), tool library and controllers, operations (profile, pocket, face, adaptive, drilling, helix, engrave, V-carve, deburr, slot, thread milling, 3D surface, waterline), dressups (dogbone, tag, ramp, lead-in/out, boundary), simulation, post-processing to G-code | XL | **High:** G-code runs on a real machine. The tools only write files and never send them to a machine; the skill warns to check them in the simulator. Post-processors are bundled. |
+| 5 | Measure + Material + Import/Mesh | **Measure:** distance, angle, length, area, volume, mass, centre of mass, inertia. **Material:** assign, read and edit materials and appearance. **Import/Export:** STEP, IGES, BREP, STL, 3MF, OBJ, glTF, DXF and SVG. **Mesh/MeshPart:** mesh from shape (tessellation settings), evaluate and repair, decimate, smooth, mesh boolean, mesh to shape, unwrap. | L | Low; writes files outside the document |
+| 6 | Assembly | Assembly creation, insert part and link, every joint type (fixed, revolute, cylindrical, slider, ball, distance, parallel, perpendicular, angle, rack-pinion, screw, gears, belt), grounding, solve, simulation/motion, exploded views, BOM | XL | Medium: joint solver; a recent workbench whose API may still change |
+| 7 | Draft | 2D objects (line, wire, fillet, arc, circle, ellipse, rectangle, polygon, B-spline, cubic Bézier, point, facebinder, shape string, text, label, dimensions, hatch), modifications (move, rotate, scale, mirror, offset, trim/extend, stretch, join, split, upgrade, downgrade, wire to B-spline, draft to sketch, clone), arrays (ortho, polar, circular, path, point, link arrays), working plane, layers, styles, annotation scales, DXF/SVG | XL | Low; many commands |
+| 8 | Surface | Filling, sections, extend face, blend curve, curve on mesh, geom fill (boundary surfaces), sew and close into a solid | L | Medium: surfaces that do not close into solids. Completes S1 for freeform shapes. |
+| 9 | BIM | Site, building, level, wall, structure, slab, window, door, roof, stairs, rebar, space, equipment, pipe, panel, frame, axis/grid, section plane, schedules, IFC import/export, 2D views | XL | IFC needs ifcopenshell. Niche: architecture. |
+| 10 | FEM | Analysis, solid/shell/beam, constraints (fixed, force, pressure, displacement, temperature, contact, etc.), materials, mesh (Gmsh, Netgen), solvers (CalculiX, Elmer, Z88, Mystran), running and reading results, result filters | XL | Needs external `ccx` and `gmsh`; long runs |
+| — | Legacy | Out of the plan (S3) | — | — |
+
+## Tasks
+
+| Task | Specs | Route | Commit |
+|---|---|---|---|
+| W1 | S1, S2, S3 | Wave 1 feature doc, then PRs | |
+| W2–W10 | S2, S3 | One feature per wave, in order | |
+
+## Log
+
+L1: The user's request is S2.
+- A read-only explorer mapped the tools registered today: document.*, object.set/delete, shape.topology, selection.get, view.screenshot, sketch.create (line, circle, arc, rectangle; 15 constraint types plus lock), partdesign.{body, pad, pocket, fillet, chamfer, linear_pattern, polar_pattern}, techdraw.*, annotation.*, batch, describe, skill_reference, adapters.list.
+- No adapters are installed.
+- The workbenches in the bundled 26.3 `Mod/` are: Assembly, BIM, CAM, Draft, Fem, Import, Inspection, Material, Measure, Mesh, MeshPart, OpenSCAD, Part, PartDesign, Plot, Points, ReverseEngineering, Robot, Sketcher, Spreadsheet, Surface and TechDraw.
+
+L2: The user set the order and scope in the plan table and chose exhaustive coverage without the legacy workbenches (S3).
