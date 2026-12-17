@@ -1,0 +1,232 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""Wave 1 T10: the Sketcher operations of sketch.edit (trim, extend, split, fillet, offset, symmetric, copy, ...)."""
+
+import math
+
+from _support import DocTestCase, rectangle_sketch
+
+from freecad.maxfcagent.errors import BAD_REFERENCE, INVALID_PARAMS
+
+
+def line(start, end):
+    return {"type": "line", "start": list(start), "end": list(end)}
+
+
+class SketchOperationsTest(DocTestCase):
+    def setUp(self):
+        super().setUp()
+        self.body = self.call("partdesign.body", {})["name"]
+
+    def sketch(self, geometry, constraints=(), **support):
+        params = dict(support or {"plane": "XY"}, body=self.body, geometry=list(geometry), constraints=list(constraints))
+        return self.call("sketch.create", params)["name"]
+
+    def edit(self, sketch, *operations):
+        return self.call("sketch.edit", {"sketch": sketch, "operations": list(operations)})
+
+    def area(self, sketch):
+        """Area of the sketch's profile, through a 1 mm pad."""
+        pad = self.call("partdesign.pad", {"sketch": sketch, "length": 1})["name"]
+        shape = self.shape(pad)
+        self.assertTrue(shape.isValid())
+        return shape.Volume
+
+    def geometry(self, sketch):
+        return self.doc.getObject(sketch).Geometry
+
+    def ends(self, sketch, index):
+        geo = self.geometry(sketch)[index]
+        return [round(v, 6) + 0.0 for v in (geo.StartPoint.x, geo.StartPoint.y, geo.EndPoint.x, geo.EndPoint.y)]
+
+    def state(self, sketch):
+        obj = self.doc.getObject(sketch)
+        constraints = [(c.Type, c.First, c.Second, c.Value) for c in obj.Constraints]
+        return self.snapshot(), [type(g).__name__ for g in obj.Geometry], constraints, len(obj.ExternalGeo)
+
+    def test_trim_a_line_and_a_circle_to_a_half_disc(self):
+        sketch = self.sketch([line([-10, 0], [10, 0]), {"type": "circle", "center": [0, 0], "radius": 5}])
+        result = self.edit(
+            sketch,
+            {"op": "trim", "geometry": 0, "at": [8, 0]},
+            {"op": "trim", "geometry": 0, "at": [-8, 0]},
+            {"op": "trim", "geometry": 1, "at": [0, 5]},
+        )
+        self.assertEqual(result["operations"][0], {"op": "trim", "geometry": [], "removed_geometry": [], "renumbered": []})
+        self.assertEqual(self.ends(sketch, 0), [-5, 0, 5, 0])
+        self.assertEqual(type(self.geometry(sketch)[1]).__name__, "ArcOfCircle")
+        self.assertAlmostEqual(self.area(sketch), math.pi * 25 / 2, places=6)
+
+    def test_extend_a_line_to_a_point_or_by_a_length(self):
+        arc = {"type": "arc", "center": [0, 0], "radius": 5, "start_angle": 0, "end_angle": 90}
+        sketch = self.sketch([line([0, 0], [5, 0]), line([10, -5], [10, 5]), arc])
+        self.edit(
+            sketch,
+            {"op": "extend", "geometry": 0, "to": [10, 3]},
+            {"op": "extend", "geometry": 1, "end": "end", "length": 2},
+            {"op": "extend", "geometry": 2, "to": [-1, 0]},
+        )
+        self.assertEqual(self.ends(sketch, 0), [0, 0, 10, 0])
+        self.assertEqual(self.ends(sketch, 1), [10, -5, 10, 7])
+        self.assertEqual(self.ends(sketch, 2), [5, 0, -5, 0])
+
+    def test_split_a_line_into_two(self):
+        sketch = self.sketch([line([0, 0], [10, 0])])
+        result = self.edit(sketch, {"op": "split", "geometry": 0, "at": [4, 0]})
+        self.assertEqual(result["operations"][0]["geometry"], [1])
+        self.assertEqual([self.ends(sketch, 0), self.ends(sketch, 1)], [[0, 0, 4, 0], [4, 0, 10, 0]])
+
+    def test_fillet_and_chamfer_two_rectangle_corners(self):
+        sketch = self.sketch([{"type": "rectangle", "corner": [0, 0], "width": 20, "height": 10}])
+        result = self.edit(
+            sketch,
+            {"op": "fillet", "vertex": {"geometry": 0, "pos": "end"}, "radius": 3},
+            {"op": "chamfer", "geo1": 1, "at1": [20, 8], "geo2": 2, "at2": [18, 10], "radius": 2},
+        )
+        self.assertEqual(result["operations"][0]["geometry"], [4])
+        self.assertEqual(result["operations"][1]["geometry"], [5, 6])
+        self.assertTrue(self.doc.getObject(sketch).getConstruction(5))
+        self.assertEqual(result["solver"]["conflicting"], [])
+        self.assertAlmostEqual(self.area(sketch), 200 - (1 - math.pi / 4) * 9 - 2, places=6)
+
+    def test_offset_a_rectangle_with_arc_and_intersection_joins(self):
+        for join, outer in (("arc", 24 * 14 - (4 - math.pi) * 4), ("intersection", 24 * 14)):
+            with self.subTest(join=join):
+                sketch = self.sketch([{"type": "rectangle", "corner": [0, 0], "width": 20, "height": 10}])
+                result = self.edit(sketch, {"op": "offset", "geometry": [0, 1, 2, 3], "distance": 2, "join": join})
+                added = result["operations"][0]["geometry"]
+                self.assertEqual(len(added), 8 if join == "arc" else 4)
+                joints = [c.Type for c in self.doc.getObject(sketch).Constraints[8:]]
+                self.assertEqual(joints, ["Tangent"] * 8 if join == "arc" else ["Coincident"] * 4)
+                self.assertAlmostEqual(self.area(sketch), outer - 200, places=6)
+
+    def test_symmetric_about_the_v_axis_and_origin_without_the_original(self):
+        sketch = self.sketch([line([1, 1], [5, 2]), line([0, 5], [3, 5])])
+        result = self.edit(
+            sketch,
+            {"op": "symmetric", "geometry": [0], "about": "V_Axis"},
+            {"op": "symmetric", "geometry": [1], "about": "origin", "keep_original": False},
+        )
+        self.assertEqual(result["operations"][0]["geometry"], [2])
+        self.assertEqual(
+            result["operations"][1],
+            {"op": "symmetric", "geometry": [2], "removed_geometry": [1], "renumbered": [[2, 1]]},
+        )
+        self.assertEqual(self.ends(sketch, 1), [-1, 1, -5, 2])
+        self.assertEqual(self.ends(sketch, 2), [0, -5, -3, -5])
+
+    def test_copy_move_and_array_counts(self):
+        circle = {"type": "circle", "center": [0, 0], "radius": 1}
+        sketch = self.sketch([circle], [{"type": "radius", "geo1": 0, "value": 1}])
+        result = self.edit(
+            sketch,
+            {"op": "move", "geometry": [0], "vector": [0, -4]},
+            {"op": "copy", "geometry": [0], "vector": [5, 0], "clone": True},
+            {"op": "array", "geometry": [1], "vector": [0, 5], "cols": 3, "rows": 2},
+        )
+        moved, copied, array = result["operations"]
+        self.assertEqual(copied["geometry"][0], 1)
+        self.assertEqual(moved["geometry"], [])
+        circles = [g for g in self.geometry(sketch) if type(g).__name__ == "Circle"]
+        self.assertEqual(len(circles), 2 + 5)
+        self.assertEqual(len([i for i in array["geometry"] if type(self.geometry(sketch)[i]).__name__ == "Circle"]), 5)
+        self.assertVectorAlmostEqual(list(self.geometry(sketch)[0].Location)[:2], [0, -4])
+        centres = sorted((round(c.Location.x, 6) + 0.0, round(c.Location.y, 6) + 0.0) for c in circles[1:])
+        self.assertEqual(centres, sorted([(5.0, -4.0), (5.0, 1.0), (5.0, 6.0), (10.0, -4.0), (10.0, 1.0), (10.0, 6.0)]))
+
+    def test_external_edge_of_a_pad_constrains_a_point(self):
+        base = self.sketch(rectangle_sketch(20, 10)["geometry"], rectangle_sketch(20, 10)["constraints"])
+        pad = self.call("partdesign.pad", {"sketch": base, "length": 5})["name"]
+        top = self.sketch([{"type": "point", "at": [3, 3]}], face={"object": pad, "sub": self.find_face(pad, [0, 0, 1])})
+        edge = next(
+            "Edge%d" % (i + 1)
+            for i, e in enumerate(self.shape(pad).Edges)
+            if abs(e.CenterOfMass.z - 5) < 1e-6 and abs(e.CenterOfMass.y) < 1e-6
+        )
+        result = self.edit(
+            top,
+            {"op": "external", "object": pad, "sub": edge},
+            {"op": "add_constraints", "constraints": [{"type": "point_on_object", "geo1": 0, "pos1": "start", "geo2": -3}]},
+            {"op": "external", "object": pad, "sub": self.find_face(pad, [0, -1, 0]), "intersection": True},
+        )
+        self.assertEqual(result["operations"][0], {"op": "external", "external": [-3]})
+        self.assertEqual(result["operations"][2], {"op": "external", "external": [-4]})
+        self.assertAlmostEqual(self.geometry(top)[0].Y, 0, places=6)
+
+    def test_carbon_copy_reproduces_the_geometry(self):
+        params = rectangle_sketch(20, 10)
+        base = self.sketch(params["geometry"], params["constraints"])
+        copy = self.sketch([])
+        result = self.edit(copy, {"op": "carbon_copy", "sketch": base})
+        self.assertEqual(result["operations"][0]["geometry"], [0, 1, 2, 3])
+        self.assertEqual((result["geometry_count"], result["constraint_count"]), (4, 12))
+        self.assertAlmostEqual(self.area(copy), 200, places=6)
+
+    def test_join_two_lines_into_one_curve(self):
+        sketch = self.sketch(
+            [line([0, 0], [5, 0]), line([5, 0], [5, 5])],
+            [{"type": "coincident", "geo1": 0, "pos1": "end", "geo2": 1, "pos2": "start"}],
+        )
+        result = self.edit(sketch, {"op": "join", "geo1": 0, "pos1": "end", "geo2": 1, "pos2": "start"})
+        self.assertEqual(result["operations"][0]["removed_geometry"], [1])
+        obj = self.doc.getObject(sketch)
+        curves = [g for i, g in enumerate(obj.Geometry) if not obj.getConstruction(i)]
+        self.assertEqual([type(g).__name__ for g in curves], ["BSplineCurve"])
+        self.assertVectorAlmostEqual(list(curves[0].EndPoint)[:2], [5, 5])
+
+    def test_errors_name_the_field_and_leave_the_sketch_unchanged(self):
+        sketch = self.sketch(
+            [{"type": "rectangle", "corner": [0, 0], "width": 20, "height": 10}, {"type": "circle", "center": [30, 0], "radius": 1}]
+        )
+        before = self.state(sketch)
+        good = {"op": "split", "geometry": 0, "at": [5, 0]}
+        cases = [
+            ({"op": "trim", "geometry": 9, "at": [0, 0]}, "params.operations[1].geometry: geometry index 9 out of range (0..5)"),
+            ({"op": "extend", "geometry": 4, "length": 2}, "params.operations[1].geometry: geometry 4 is a Circle"),
+            ({"op": "extend", "geometry": 1, "length": 2, "to": [1, 1]}, "params.operations[1]: give exactly one of length or to"),
+            ({"op": "fillet", "radius": 2}, "params.operations[1]: give vertex, or geo1, at1, geo2 and at2"),
+            ({"op": "fillet", "vertex": {"geometry": 4, "pos": "center"}, "radius": 2}, "params.operations[1].vertex.pos: must be"),
+            (
+                {"op": "fillet", "geo1": 1, "at1": [20, 5], "geo2": 3, "at2": [0, 5], "radius": 2},
+                "params.operations[1]: FreeCAD cannot fillet",
+            ),
+            ({"op": "trim", "geometry": 1, "at": [100, 100]}, "params.operations[1]: FreeCAD cannot trim"),
+            ({"op": "offset", "geometry": [1], "distance": 2}, "params.operations[1].geometry: offset needs"),
+            ({"op": "symmetric", "geometry": [1], "about": 1}, "params.operations[1].about: geometry 1 is one of the geometry"),
+            ({"op": "symmetric", "geometry": [1], "about": 4}, "params.operations[1].about: geometry 4 is a Circle"),
+            ({"op": "array", "geometry": [4], "vector": [3, 0], "cols": 1, "rows": 1}, "params.operations[1]: cols x rows must be"),
+            ({"op": "external", "object": "Nope", "sub": "Edge1"}, "object 'Nope' not found"),
+            ({"op": "carbon_copy", "sketch": sketch}, "params.operations[1].sketch: FreeCAD does not allow"),
+            (
+                {"op": "add_constraints", "constraints": [{"type": "point_on_object", "geo1": 4, "pos1": "center", "geo2": -3}]},
+                "params.operations[1].constraints[0].geo2: external geometry index -3 out of range",
+            ),
+            ({"op": "join", "geo1": 1, "pos1": "end", "geo2": 1, "pos2": "start"}, "params.operations[1].geo2: join needs two"),
+        ]
+        for op, prefix in cases:
+            with self.subTest(op=op):
+                error = self.call_error("sketch.edit", {"sketch": sketch, "operations": [good, op]})
+                self.assertIn(error.code, (INVALID_PARAMS, BAD_REFERENCE))
+                self.assertTrue(error.message.startswith(prefix), error.message)
+                self.assertEqual(self.state(sketch), before)
+
+    def test_solver_error_names_the_tool_that_made_a_constraint(self):
+        sketch = self.sketch([{"type": "circle", "center": [0, 0], "radius": 1}], [{"type": "radius", "geo1": 0, "value": 1}])
+        error = self.call_error(
+            "sketch.edit",
+            {
+                "sketch": sketch,
+                "operations": [
+                    {"op": "copy", "geometry": [0], "vector": [5, 0], "clone": True},
+                    {"op": "add_constraints", "constraints": [{"type": "radius", "geo1": 1, "value": 2}]},
+                ],
+            },
+        )
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(
+            error.details["conflicting"],
+            [
+                {"index": 0, "source": "sketch constraint 0"},
+                {"index": 1, "source": "params.operations[0] (copy)"},
+                {"index": 6, "source": "params.operations[1].constraints[0]"},
+            ],
+        )
