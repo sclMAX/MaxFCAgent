@@ -50,7 +50,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
 | T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
-| T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | |
+| T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
@@ -121,3 +121,8 @@ L6: T4 was done by a worker.
   2. A failed fillet stays as the tip instead of rolling back.
   3. `_checked_solid` lets through a pad of a self-intersecting B-spline (volume −0.7) and a pipe whose profile lies in the path plane (volume 0).
 - **Fix, in task T4b:** the parent decided to check dress-ups, pad and pocket with `_checked_solid`, and to reject volume ≤ 0.
+
+L7: T4b was done by a worker.
+- **Change:** `_checked_solid` also rejects volume ≤ 1e-6 mm³, and pad, pocket, fillet and chamfer now use it. A failed call rolls back: names, UndoCount and Tip are unchanged.
+- **Tests:** RED with 6 failures and 1 error, then GREEN with 24 tests. Full suite 346 OK, host 636 OK.
+- **Risk item 3:** this changes how existing tools fail. Before, they succeeded and left an invalid or failed tip; now they raise. A pocket that removes the whole body is now an error.
