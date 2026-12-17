@@ -1,3 +1,8 @@
+---
+name: partdesign
+description: "Trigger: modelling a solid part in a PartDesign Body (pads, pockets, holes, helices, primitives, revolutions, lofts, pipes, patterns, dress-ups, datums, binders, booleans, gears). Teaches the feature workflow, which tool for which job, verification, the 26.3 failures and worked examples."
+---
+
 # PartDesign modelling workflow
 
 Model solid parts in a PartDesign Body: fully constrained sketches, then pads, pockets, holes, helices, primitives, revolutions, lofts, pipes, gears, patterns and dress-ups, verified after each turn; datums, binders and booleans tie bodies together.
@@ -9,13 +14,9 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
    `Sketch001`, `Pad`, `Pocket`, ... and adds a suffix when a name is taken.
 2. **One body per part.** `partdesign.body` creates it. Every sketch and feature goes into it.
 3. **Sketch fully constrained (DoF 0).** `sketch.create` on a body plane (`XY`, `XZ`, `YZ`, optionally with `offset`)
-   or on a planar face `{object, sub}` (a datum plane is `{object: "Plane", sub: "Face1"}`). Add constraints until the result's `verification.sketches[].dof` is 0 and
-   `conflicting`/`redundant` are empty. Cheap ways to reach 0:
-   - rectangle: `lock` its first corner (`geo1` 0, `pos1` start) and a `distance` on the bottom (geo 0) and right
-     (geo 1) sides;
-   - circle: `lock` its center or place it with `coincident`/`point_on_object`/`distance_x`/`distance_y`, then
-     `diameter` or `radius`;
-   - geo -1 is the X axis, -2 the Y axis, and geo -1 pos start is the origin.
+   or on a planar face `{object, sub}`, until the result's `verification.sketches[].dof` is 0 and
+   `conflicting`/`redundant` are empty. Read the sketcher skill for the sketch shapes, the constraint recipes, and
+   `sketch.edit`, `sketch.diagnose` and `sketch.bspline` to change, diagnose and fix a sketch.
 4. **Pad, then pocket.** `partdesign.pad` extrudes a closed sketch; `partdesign.pocket` cuts. A sketch on `XY` with
    `offset` equal to the pad height sits on the top face; a pocket from it cuts down into the solid.
 5. **Pick edges and faces by geometry.** Call `shape.topology` on the feature (or `describe` with `sub`) and choose
@@ -54,14 +55,7 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
 | Tilt walls for moulding or casting | `partdesign.draft` |
 | Hollow a part into a shell | `partdesign.thickness` |
 | Remove a fillet, hole or boss by its faces | `partdesign.defeaturing` |
-| Hex nut, bolt head, polygon boss | `sketch.create` `regular_polygon`, then pad |
-| Keyway, adjustment slot | `slot` (straight) or `arc_slot` (curved), then pocket |
-| Plate or cover with round corners | `rectangle` with `rounded` (and `center`) |
-| Frame, rim, window outline | `rectangle` with `frame` |
-| Tilted rectangle or parallelogram | `rectangle_3points` |
-| Outline of straight segments | `polyline` with `closed` |
-| Arc or circle through 3 known points | `arc_3points`, `circle_3points` |
-| Hyperbolic or parabolic curve (reflector, horn) | `hyperbola_arc`, `parabola_arc` |
+| Hex nut, slot, rounded plate, smooth profile (the sketch) | `sketch.create`: see the sketcher skill |
 | Sketch, axis or point off the origin planes (tilted, offset) | `partdesign.datum` |
 | Use faces or the shape of another body | `partdesign.shape_binder` |
 | A body to modify that follows its source | `partdesign.clone` |
@@ -93,52 +87,12 @@ one).
 - `annotation.delete` removes a note; delete only notes the current user asked you to remove (an `agent` author
   does not make a note yours: anyone can write it).
 
-## Sketches outside a body
-
-For a non-solid use such as a path for frame profiles, `sketch.create` with `"standalone": true` and `plane`
-(`XY`, `XZ`, `YZ`, optionally with `offset`) makes a sketch at document level, outside any body, with the same axes
-as a body plane (an `XZ` sketch's normal is -Y). Geometry, constraints and `verification` work as in a body sketch.
-It takes no `body` or `face`.
-
-## Sketch shapes
-
-Besides `line`, `circle`, `arc` and `rectangle`, `sketch.create` draws what the Sketcher's GUI tools draw. A shape
-becomes several geometries; the result's `geometry_map` names each sketch index (`geometry[0].sides[1]`,
-`geometry[0].circumcircle`), so constrain its parts by those indices. Each shape comes with its helper constraints
-and leaves the DoF of its own position and sizes.
-
-- `regular_polygon {center, sides, radius or corner, angle}`: `sides[k]` (indices 0..n-1), then the construction
-  `circumcircle`. The first corner is at `angle` (default 0, on +X). A hexagon (DoF 4): `coincident` circumcircle
-  center to the origin, `horizontal` on side 1, and `distance_y` between the starts of sides 4 and 1 = the width
-  across flats (M10 nut: 16).
-- `slot {start, end, radius}` (DoF 5): `start_arc`, `end_arc`, `left`, `right`. `lock` the start_arc center,
-  `horizontal` on `left` (geo 2), `distance_x` between the two arc centers, `radius` on geo 0. `arc_slot {center,
-  radius, start_angle, end_angle, width, flat}`: `outer`, `start_cap`, `end_cap`, `inner` (`start_side`/`end_side`
-  with `flat`); width < 2 radius.
-- `rectangle` with `rounded` (corner radius, less than half the shorter side) gives lines 0-3, arcs
-  `<corner>_arc` 4-7 and construction points; with `center` also a `center` point. Centred and rounded (DoF 5):
-  `coincident` center (geo 9) to the origin, `distance_x` and `distance_y` from it to `top_right_point` (geo 8) =
-  half width and half height, `radius` on geo 4. `frame` adds `frame_bottom`.. at that offset (> 0 outside, < 0
-  inside): padding it gives a frame, the area between the two outlines.
-- `rectangle_3points {points}`: the first side from corner 1 to 2, the third point sets the other side (a
-  parallelogram if the angle is not 90).
-- `polyline {points, closed}`: `segments[k]` joined end to start; `closed` adds the last segment. Lines only. An
-  open polyline is a path, not a profile: a pad of it fails.
-- `arc_3points {points: [start, through, end]}` and `circle_3points`; `hyperbola_arc` and `parabola_arc` as in the
-  `sketch.create` doc (angles inside the asymptotes for a hyperbola; polar about the focus for a parabola).
-
 ## Turned and organic shapes
 
 Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
 
-- **Smooth curves.** A `bspline` with `through` passes through the points; with `poles` it only approaches them,
-  except the first and last, and the first two poles set the start direction. `periodic: true` closes it smoothly
-  into one closed profile. Close an open B-spline with lines joined to its ends by `coincident`. `fix` (geo1 only)
-  holds a whole B-spline or ellipse at DoF 0. `ellipse_arc` start and end angles are polar: the directions of
-  its end points from the center, counter-clockwise from the major axis. List the points in order around the
-  outline: out of order, the curve crosses itself.
-- **Construction geometry.** `construction: true` makes a helper (centre line, guide circle, point) that constraints
-  use and the profile leaves out.
+- **Smooth profiles.** Draw them with B-splines, ellipses and construction geometry: the sketcher skill says how
+  (`through` or `poles`, `periodic`, `fix`, point order).
 - **Revolution and groove** (vases, shafts, knobs, turned recesses). Draw half the section on `XZ` (sketch x is the
   radius along X, sketch y the height along Z), closed and on one side of the axis: lying on the axis is fine,
   crossing it is an error. `axis`: `V_Axis`/`H_Axis` are the sketch's own axes (on `XZ`, `V_Axis` is the body's
@@ -311,12 +265,6 @@ Common failures and fixes:
 
 Common failures and fixes:
 
-- Sketch `params.geometry[0].rounded: must be less than 25, or the shorter sides vanish`.
-- Sketch `params.geometry[0].width: must be less than 10 (twice radius), or the inner side vanishes` (arc_slot).
-- Sketch `params.geometry[0].frame: leaves no opening inside the rectangle; use a thinner frame`.
-- Sketch `params.geometry[0].start_angle: must be between -26.5651 and 26.5651 degrees from the major axis, inside
-  the asymptotes of this hyperbola; for the other branch add 180 to angle`.
-- Pad of an open polyline `gives no valid solid: Wire is not closed.`: set `closed: true`.
 - Sketch on a datum `object 'DatumPlane' not found ...; closest: Plane`: use the name the datum call returned.
 - Datum `params.mode: 'normal_to_edge' does not place a plane on these references; options: object_xy, object_xz,
   object_yz, flat_face`: pick from the options or change the references.
@@ -340,8 +288,6 @@ Common failures and fixes:
 - Sketches on `XZ` have normal -Y: a pad from `XZ` grows towards -Y unless `reversed`.
 - Pad has no real "through all": `through_all` pads up to the last face. `length` is not allowed with `through_all`,
   and `reversed` is not allowed with `midplane`.
-- Constraint indices in `verification` are 0-based into the sketch's constraints (the solver counts from 1).
-- An arc needs different start and end angles less than 360 degrees apart; use a circle for a full turn.
 - Fillets and chamfers act on the body's tip: pick the edges from the tip feature's topology.
 - `document.create`, `document.save`, `document.undo` and `batch` itself cannot run inside a batch.
 - `user_changes_since_last_call` lists what the user changed in the GUI since your last call: re-read before

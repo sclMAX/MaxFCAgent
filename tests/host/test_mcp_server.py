@@ -147,6 +147,21 @@ class ProtocolTests(Base):
         self.assertEqual(res["capabilities"], {"tools": {}})
         self.assertEqual(res["serverInfo"]["name"], "maxfcagent")
 
+    def test_initialize_instructions_keep_the_tools_and_add_the_skill_index(self):
+        mcp = self.start(with_bridge=False)
+        instructions = mcp.request("initialize", {"protocolVersion": "2025-06-18"})["result"]["instructions"]
+        self.assertIn("find_commands to discover commands", instructions)
+        self.assertIn('call_command {"command": "skill_reference", "params": {"name": "<name>"}}', instructions)
+        for name in ("partdesign", "sketcher", "techdraw"):
+            self.assertIn("\n- %s: Trigger: " % name, instructions)
+
+    def test_initialize_instructions_without_the_skill_index_script_keep_the_tools(self):
+        module = load_server_module()
+        with mock.patch.object(module, "SKILL_INDEX_SCRIPT", os.path.join(REPO, "no-such-skill_index.py")):
+            self.assertIsNone(module._load_skill_index())
+        with mock.patch.object(module, "skill_index", None):
+            self.assertEqual(module._instructions(), module.TOOL_INSTRUCTIONS)
+
     def test_initialize_unknown_version_falls_back(self):
         mcp = self.start(with_bridge=False)
         for version in ("2024-11-05", "2025-06-18"):

@@ -31,7 +31,7 @@ import os
 import pathlib
 import time
 
-from .. import mcp_http
+from .. import mcp_http, skill_index
 from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient,
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
@@ -54,7 +54,8 @@ IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "imag
 CAPABILITY_NAMES = {"image": "images", "embeddedContext": "embedded files"}
 # Told to the agent at the start of every session: as its system prompt when it advertises
 # sessionCapabilities.systemPrompt, else as a text block before the user's first message. Without it an agent
-# with other CAD MCP servers in its own config may model outside FreeCAD.
+# with other CAD MCP servers in its own config may model outside FreeCAD. It ends with the core skill index, as the
+# MCP server's initialize instructions do.
 AGENT_CONTEXT = (
     "You are running inside the user's open FreeCAD session, in the MaxFCAgent chat dock. To inspect or change "
     "the user's model, use only the maxfcagent MCP tools: start with find_commands and the skill_reference "
@@ -62,7 +63,7 @@ AGENT_CONTEXT = (
     "creating one: offer to create a new document or to let them open an existing file, and create it with "
     "document.create only after the user agrees. Any other CAD tools or MCP servers you may have work outside "
     "this FreeCAD session and are not for the user's model. The user's FreeCAD selection and attachments come "
-    "with each message.")
+    "with each message.\n\n" + skill_index.index_text())
 # claude-agent-acp titles an MCP tool call with its tool name; this one runs a FreeCAD command named in its
 # "command" argument.
 CALL_COMMAND_TOOL = "mcp__maxfcagent__call_command"

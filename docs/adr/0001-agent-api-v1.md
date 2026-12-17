@@ -129,9 +129,21 @@ Every reference in a describe result is a Name that the core tools accept, or `{
 
 ### SKILL
 
-`SKILL` is a markdown file for agents. The first non-heading line is its one-line summary. The core tool
-`skill_reference` lists it under the workbench name and returns it on request. The core's own skills live in
-`freecad/maxfcagent/skills/`. Their fenced `json` blocks are `batch` calls, and the core test suite runs them.
+`SKILL` is a markdown file for agents. It may start with frontmatter, as the core skills do:
+
+```markdown
+---
+name: <skill name>
+description: "Trigger: <when to load it>. <what it teaches>"
+---
+```
+
+Its `description` is the skill's one-line summary; without frontmatter, the first non-heading line is. The core
+tool `skill_reference` lists it under the workbench name with that summary and returns its markdown on request. The
+core's own skills live in `freecad/maxfcagent/skills/`. Their fenced `json` blocks are `batch` calls, and the core
+test suite runs them. The index of the core skills (name and description, and how to load one with
+`skill_reference`) is told to agents in the chat's agent context and in the MCP server's `initialize`
+`instructions`; adapter skills appear in `skill_reference`'s list.
 
 ### Discovery and versioning
 
