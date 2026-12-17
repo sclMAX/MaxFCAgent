@@ -490,6 +490,19 @@ class SketchOperationsTest(DocTestCase):
         self.assertVectorAlmostEqual(list(self.geometry(sketch)[0].Center)[:2], [7, 0])
         self.assertEqual(result["solver"]["dof"], 2)
 
+    def test_scale_drops_an_angle_to_unselected_geometry(self):
+        # R3-001: the angle must not move onto the line that is renumbered into the old index.
+        sketch = self.sketch(
+            [{"type": "line", "start": [0, 0], "end": [10, 0]}, {"type": "line", "start": [0, 5], "end": [10, 8]},
+             {"type": "line", "start": [0, 20], "end": [10, 20]}],
+        )
+        self.edit(sketch, {"op": "add_constraints", "constraints": [{"type": "angle", "geo1": 0, "geo2": 1, "value": 30}]})
+        obj = self.doc.getObject(sketch)
+        third = list(self.geometry(sketch)[2].StartPoint)
+        self.edit(sketch, {"op": "scale", "geometry": [0], "center": [0, 0], "factor": 2})
+        self.assertEqual([c.Type for c in obj.Constraints], [])
+        self.assertVectorAlmostEqual(list(self.geometry(sketch)[1].StartPoint), third)
+
     def test_merge_two_sketches_into_a_new_one(self):
         params = rectangle_sketch(20, 10)
         first = self.sketch(params["geometry"], params["constraints"])

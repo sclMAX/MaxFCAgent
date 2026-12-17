@@ -745,7 +745,7 @@ def _scale(sketch, op, path, sources):
             c.Second, c.Third = two, three
         elif c.Type in _SAME_SECOND + ("InternalAlignment",) and two != _UNDEF and three == _UNDEF:
             c.Second = two
-        elif c.Type == "Angle" and two == _UNDEF and three == _UNDEF:
+        elif c.Type == "Angle" and c.Second == _UNDEF and c.Third == _UNDEF:  # a line's own angle, not one to other geometry
             pass
         elif c.Type in ("Radius", "Diameter") or (
             c.Type in ("Distance", "DistanceX", "DistanceY") and (two != _UNDEF or c.Second == _UNDEF)
