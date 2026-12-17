@@ -51,7 +51,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
-| T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | |
+| T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
@@ -142,3 +142,9 @@ L8: The native review `review-8de974eddee8aca7` approved `3d0c5ed..6483e4c` (esc
 **Left as is:**
 - A 0.009 mm cube is now rejected; that size is unrealistic.
 - Two behaviours predate this change: a pocket in an empty body, and a pocket that splits the body into 2 solids.
+
+L9: T4c was done by a worker.
+- **All L8 items fixed.** `_parameter()` converts polar angles to ellipse parameters and keeps the turn. Tested at 45° on major-axis angles 0 and 30, and probed across 0°.
+- **Error reasons:** the reason is built from what failed: "leaves no material", "gives an invalid shape", or the feature's status. Pad and pocket now have separate hints.
+- **Tests:** RED with 3 failures (21.80 != 45, and "Touched"), then GREEN. Full suite 352 OK, host 636 OK.
+- **Skill:** the loose bbox is BoundBox Y ±7.6 against a true ±4.
