@@ -51,6 +51,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
 | T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
 | T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
+| T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
@@ -126,3 +127,18 @@ L7: T4b was done by a worker.
 - **Change:** `_checked_solid` also rejects volume ≤ 1e-6 mm³, and pad, pocket, fillet and chamfer now use it. A failed call rolls back: names, UndoCount and Tip are unchanged.
 - **Tests:** RED with 6 failures and 1 error, then GREEN with 24 tests. Full suite 346 OK, host 636 OK.
 - **Risk item 3:** this changes how existing tools fail. Before, they succeeded and left an invalid or failed tip; now they raise. A pocket that removes the whole body is now an error.
+
+L8: The native review `review-8de974eddee8aca7` approved `3d0c5ed..6483e4c` (escalated, item 3). The independent verify met every item: 31 differential scenarios of valid pad, pocket, fillet and chamfer give identical results, rollback is complete, and both suites pass.
+
+**To fix in T4c:**
+- **R3-001/R2-001:** `ellipse_arc` angles are documented as polar but passed as parametric. Convert polar θ to parametric t with t = atan2(a·sin θ, b·cos θ), and test at 45°.
+- **R2-002/R3-002 and A1:** the error reason says "Touched", and pocket's hint is wrong when the pocket removes everything. Build the reason from what failed, give a per-kind hint, and test a failing pocket.
+- **R3-004:** add a test of a failing chamfer with rollback, and construction on line, rectangle, point and bspline (the verifier's mixed-geometry test).
+- **R2-003:** state which bbox quantity is loose.
+- **A2:** the skill should say "fillet or chamfer loft edges".
+- **A3:** document that start and end of a periodic B-spline may be used.
+- **R3-003:** mark the loft-fillet test as specific to FreeCAD 26.3 behaviour.
+
+**Left as is:**
+- A 0.009 mm cube is now rejected; that size is unrealistic.
+- Two behaviours predate this change: a pocket in an empty body, and a pocket that splits the body into 2 solids.
