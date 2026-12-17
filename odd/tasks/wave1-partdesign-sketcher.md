@@ -59,6 +59,7 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone | af4f219 |
 | T7b | S4 | PartDesign: boolean; move tip, move feature, duplicate; involute gear and sprocket (L16) | 7d19dff |
 | SK | S5 | Skill: helix, hole, primitives, patterns, dress-ups | 6d13813 |
+| T7c | S4 | Fix the T7b review advisories (L19) before T7b ships | |
 | T8 | S4 | Sketcher geometry (a6ad47f): 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
@@ -266,3 +267,11 @@ L18: T7b was done by a worker.
 - **`partdesign.gear`:** profile plus pad in one call. An internal gear needs `rim_diameter` and is cut from a cylinder.
 - **`partdesign.sprocket`:** its proxy is set up without `__init__`, which needs FreeCADGui. Chain sizes come from FreeCAD's 30-size table.
 - **Tests:** RED, then GREEN, 20 tests. Full suite 504 OK, host 636 OK.
+
+L19: The escalated review `review-278c9093a3645f73` approved T7b (`a6ad47f..7d19dff`, item 1). Its advisories are fixed in T7c before T7b ships:
+- **R3-001:** `duplicate` with an offset silently leaves the copies it cannot move in place. Make that an error, or move them.
+- **R3-002:** `move_feature` error paths index the body-ordered list instead of the caller's.
+- **R3-003:** the gear/sprocket profile error names `partdesign.involutegear`. Pass the real tool id, and test that path and its rollback.
+- **R3-004:** `boolean` can silently take a body or feature away from its earlier owner (another Boolean, another body, or an App::Part). Reject tools that already have an owner other than the document root, and accept only bodies.
+- **R3-005:** missing tests for boolean through the `_checked_solid` failure, move_tip onto an invalid feature, move after Origin succeeding, move with body plus after, and sprocket chain plus override.
+- **R4-001:** the PartDesign Python features are imported at module load, so a failing import would break the whole registry. Import them lazily inside gear and sprocket.
