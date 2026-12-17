@@ -54,7 +54,8 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | e7a9c21, e7ab260 |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
-| T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
+| T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
+| T6P2 | S6 | One `suppressed` convention for all patterns; multi_transform steps take the new linear and polar options (L11) | |
 | T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
 | T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
@@ -168,3 +169,43 @@ L10: T5 was done by two workers in parallel.
   - a subtractive primitive or pocket that removes nothing is accepted;
   - an additive primitive apart from the solid gives 2 solids;
   - the skill does not teach helix, hole or primitives yet. Per the plan, the skill for those comes at the end of the wave.
+
+L11: T6P was done by two workers in parallel.
+
+**Linear, polar, mirrored and scaled:**
+- `linear_pattern` gains a second direction, length or spacing per direction, and custom spacings.
+- `polar_pattern` gains a step mode and custom spacings.
+- New tools: `mirrored` (origin plane, sketch V/H axis, planar face) and `scaled`, which works standalone in 26.3.
+- Every tool takes `suppressed` and `transform` (features or shape), and its result goes through `_checked_solid`.
+- 26.3 traps:
+  - Spacings2 defaults to [0], so the tool sets it to [-1]·(n-1).
+  - SuppressedIndices only reaches the first row; the tool sets SuppressedPositions (i, j) instead.
+  - Suppressing index 0 removes the original.
+  - SpacingPattern (experimental) is not exposed.
+
+**Path, point, circular and multi-transform**, in the new module `partdesign_patterns.py`:
+- `path_pattern`:
+  - SpacingMode: Fixed count, Fixed spacing, or both.
+  - Count below 1 is clamped silently, so the tool rejects count < 2.
+  - TangentAxis requires `align`.
+- `point_pattern`: copies on every vertex of the sketch.
+- `circular_pattern` (rings): ring k holds floor(2πr/tangential) copies, rounded down to a multiple of `symmetry`.
+- `multi_transform`: steps are created with `body.newObject` and no Originals, like the GUI. An empty list and a scaled step that does not divide the count are rejected.
+
+**Checks:**
+- RED, then GREEN: 19 tests plus 17 tests.
+- Full suite 425 OK, host 636 OK.
+- PRESERVE tests pin the existing linear and polar calls.
+
+**Follow-up T6P2:**
+- `suppressed` means 1..count-1 on linear, polar, mirrored and scaled, but any index ≥ 0 on path, point and circular.
+- multi_transform steps only take the original linear and polar fields.
+
+L12: The escalated review `review-312954eda25cb66a` approved T6P part 1 (`10dc2fe..6e6241e`, item 3). It left 8 advisories, which go into T6P2:
+- **R2-001:** linear writes both SuppressedIndices and SuppressedPositions. Write only the one that works, or document why both.
+- **R2-002/R3-002:** `scaled` uses the default pattern hint ("reduce occurrences or spacing"), but it has no spacing. Give it its own hint and a test of a failing scaled call.
+- **R2-003:** the tool name in the error is rebuilt with a regex. Pass the tool id explicitly.
+- **R2-004:** mirrored passes a bare `2` as the count. Use a keyword with a comment.
+- **R3-001:** no test drives linear or polar through the new `_checked_solid` failure path.
+- **R3-003:** a polar spacing sum above 360° wraps silently. Reject it or document it, and test it.
+- **R3-004:** the `spacings2` count check has no test.
