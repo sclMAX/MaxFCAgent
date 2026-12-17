@@ -4,7 +4,21 @@
 from .. import refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
-from .partdesign import _TRANSFORMS, _axis_link, _axis_schema, _checked_solid, _originals, _plane_link, _with_example
+from .partdesign import (
+    _SUPPRESSED,
+    _TRANSFORMS,
+    _axis_link,
+    _axis_schema,
+    _checked_solid,
+    _linear_pattern_schema,
+    _linear_setup,
+    _originals,
+    _plane_link,
+    _polar_setup,
+    _suppressed,
+    _suppressed_made,
+    _with_example,
+)
 
 _HINT = "Each copy must touch the solid it adds to, or overlap the solid it cuts from."
 
@@ -19,15 +33,17 @@ def _positive(params, name, path=None):
         raise _invalid(path, "must be > 0, got %s" % params[name])
 
 
-def _add(kind, params, owner, features, values):
-    """Create the pattern with its Originals, set ``values`` and the shared options, and link it to the body."""
+def _add(kind, params, owner, features, values, count=None):
+    """Create the pattern with its Originals, set ``values`` and the shared options, and link it to the body.
+    With ``count`` occurrences known, suppressed is checked first; otherwise call _suppressed_made once it is made."""
+    suppressed = _suppressed(params, count) if count is not None else params.get("suppressed", [])
     # Added with its Originals already set: a Transformed feature without Originals is not a solid feature of
     # the body, so Body.newObject would neither link it nor move the Tip.
     feature = owner.Document.addObject("PartDesign::" + kind, kind)
     feature.Originals = features
     for prop, value in values.items():
         setattr(feature, prop, value)
-    feature.SuppressedIndices = params.get("suppressed", [])
+    feature.SuppressedIndices = suppressed
     feature.TransformMode = _TRANSFORMS[params.get("transform", "features")]
     owner.addObject(feature)
     return feature
@@ -86,12 +102,16 @@ def path_pattern(params):
     for name, prop in (("tangent_axis", "TangentAxis"), ("vertical_axis", "VerticalAxis")):
         if name in params:
             values[prop] = _axis_link(doc, owner, params[name], "params." + name)
-    feature = _add("PathPattern", params, owner, features, values)
+    # In the spacing modes the number of occurrences depends on the path's length.
+    count = params["count"] if mode == "count" else None
+    feature = _add("PathPattern", params, owner, features, values, count)
     _checked_solid(
         "partdesign.path_pattern",
         feature,
         "The path must be one connected chain of edges, and start_offset plus end_offset shorter than it. " + _HINT,
     )
+    if count is None:
+        _suppressed_made(feature)
     return _result(feature, owner)
 
 
@@ -119,7 +139,7 @@ def point_pattern(params):
         "OriginPointIndex": index,
         "RelativeToFirst": params.get("relative_to_first", False),
     }
-    feature = _add("PointPattern", params, owner, features, values)
+    feature = _add("PointPattern", params, owner, features, values, count)  # one occurrence per vertex
     _checked_solid("partdesign.point_pattern", feature, _HINT)
     sketch.Visibility = False
     return _result(feature, owner)
@@ -143,20 +163,24 @@ def circular_pattern(params):
         values["BinormalAxis"] = _axis_link(doc, owner, params["binormal_axis"], "params.binormal_axis")
     feature = _add("CircularPattern", params, owner, features, values)
     _checked_solid("partdesign.circular_pattern", feature, _HINT)
+    _suppressed_made(feature)
     return _result(feature, owner)
 
 
+_LINEAR_STEP = ("spacing", "length", "spacings", "reversed", "direction2", "occurrences2", "spacing2", "length2",
+                "spacings2", "reversed2")  # fmt: skip
 # Each transformation type: (FreeCAD 26.3 type, required fields, optional fields).
 _STEPS = {
-    "linear": ("LinearPattern", ("direction", "occurrences", "spacing"), ("reversed",)),
-    "polar": ("PolarPattern", ("axis", "occurrences"), ("angle", "reversed")),
+    "linear": ("LinearPattern", ("direction", "occurrences"), _LINEAR_STEP),
+    "polar": ("PolarPattern", ("axis", "occurrences"), ("angle", "spacing", "spacings", "reversed")),
     "mirrored": ("Mirrored", ("plane",), ()),
     "scaled": ("Scaled", ("factor", "occurrences"), ()),
 }
 
 
 def _step_values(doc, owner, step, path):
-    """The FreeCAD type and property values of one transformation, checked before anything is created."""
+    """The FreeCAD type, property values and configure(feature) (or None) of one transformation, checked before
+    anything is created; linear and polar steps take the rules of linear_pattern and polar_pattern."""
     kind, required, optional = _STEPS[step["type"]]
     for name in step:
         if name != "type" and name not in required + optional:
@@ -167,25 +191,25 @@ def _step_values(doc, owner, step, path):
     for name in required:
         if name not in step:
             raise _invalid("%s.%s" % (path, name), "is required for a %s step" % step["type"])
-    for name in ("spacing", "factor"):
-        _positive(step, name, "%s.%s" % (path, name))
-    angle = step.get("angle", 360)
-    if not 0 < angle <= 360:
-        raise _invalid(path + ".angle", "must be > 0 and <= 360, got %s" % angle)
+    configure = None
     if step["type"] == "linear":
-        values = {"Direction": _axis_link(doc, owner, step["direction"], path + ".direction"), "Mode": "Spacing",
-                  "Offset": step["spacing"]}  # fmt: skip
+        _, configure = _linear_setup(step, path)
+        values = {"Direction": _axis_link(doc, owner, step["direction"], path + ".direction")}
+        if "direction2" in step:
+            values["Direction2"] = _axis_link(doc, owner, step["direction2"], path + ".direction2")
     elif step["type"] == "polar":
-        values = {"Axis": _axis_link(doc, owner, step["axis"], path + ".axis"), "Angle": angle}
+        configure = _polar_setup(step, path)
+        values = {"Axis": _axis_link(doc, owner, step["axis"], path + ".axis")}
     elif step["type"] == "mirrored":
         values = {"MirrorPlane": _plane_link(doc, owner, step["plane"], path + ".plane")}
     else:
+        _positive(step, "factor", path + ".factor")
         values = {"Factor": step["factor"]}
     if "occurrences" in step:
         values["Occurrences"] = step["occurrences"]
     if "reversed" in step:
         values["Reversed"] = step["reversed"]
-    return kind, values
+    return kind, values, configure
 
 
 def multi_transform(params):
@@ -200,10 +224,12 @@ def multi_transform(params):
     feature = _add("MultiTransform", params, owner, features, {})
     # As the GUI does: each step is a body feature without Originals, so it stays out of the solid chain.
     transformations = []
-    for kind, values in steps:
+    for kind, values, configure in steps:
         step = owner.newObject("PartDesign::" + kind, kind)
         for prop, value in values.items():
             setattr(step, prop, value)
+        if configure:
+            configure(step)
         step.Visibility = False
         transformations.append(step)
     feature.Transformations = transformations
@@ -212,6 +238,7 @@ def multi_transform(params):
         feature,
         "A scaled step's occurrences must divide the number of copies of the steps before it. " + _HINT,
     )
+    _suppressed_made(feature)
     result = _result(feature, owner)
     result["transformations"] = [step.Name for step in transformations]
     return result
@@ -226,11 +253,7 @@ _FEATURES = {
 _SHARED = {
     "document": DOCUMENT_PARAM,
     "features": _FEATURES,
-    "suppressed": {
-        "type": "array",
-        "items": {"type": "integer", "minimum": 0},
-        "description": "Indices of copies to leave out; 0 is the first.",
-    },
+    "suppressed": _SUPPRESSED,
     "transform": {
         "type": "string",
         "enum": list(_TRANSFORMS),
@@ -338,6 +361,7 @@ CIRCULAR_INPUT = _schema(
     binormal_axis=_axis_schema("Direction from the centre to the first copy of each ring: " + _AXIS_DOC + "."),
     flip_binormal=_flag("Start each ring on the opposite side."),
 )
+_LINEAR = _linear_pattern_schema()["properties"]
 STEP = {
     "type": "object",
     "additionalProperties": False,
@@ -345,7 +369,15 @@ STEP = {
     "properties": {
         "type": {"type": "string", "enum": list(_STEPS), "description": "linear, polar, mirrored or scaled."},
         "direction": _axis_schema("linear: " + _AXIS_DOC + "."),
-        "spacing": _length("linear: mm between consecutive copies, > 0."),
+        "spacing": _length(
+            "linear: mm between consecutive copies; polar: degrees between consecutive copies, instead of angle. > 0."
+        ),
+        "spacings": {
+            "type": "array",
+            "items": {"type": "number"},
+            "description": "linear (mm), polar (degrees): custom gaps, one per pair of consecutive copies "
+            "(occurrences - 1 values, each > 0), instead of spacing.",
+        },
         "axis": _axis_schema("polar: rotation axis, " + _AXIS_DOC + " or circular edge."),
         "angle": {"type": "number", "minimum": 0, "maximum": 360, "description": "polar: total degrees; default 360."},
         "occurrences": {"type": "integer", "minimum": 2, "description": "linear, polar, scaled: copies, the "
@@ -365,14 +397,17 @@ STEP = {
         "factor": {"type": "number", "minimum": 0, "description": "scaled: size of the last copy, > 0 (2 doubles)."},
     },
 }
+for _name in ("length", "direction2", "occurrences2", "spacing2", "length2", "spacings2", "reversed2"):
+    STEP["properties"][_name] = dict(_LINEAR[_name], description="linear: " + _LINEAR[_name]["description"])
 MULTI_INPUT = _schema(
     ["transformations"],
     transformations={
         "type": "array",
         "items": STEP,
-        "description": "Steps in order; each repeats all copies made so far. Fields per type: linear direction, "
-        "occurrences, spacing, reversed; polar axis, occurrences, angle, reversed; mirrored plane; scaled factor, "
-        "occurrences.",
+        "description": "Steps in order; each repeats all copies made so far. Fields per type, as in "
+        "linear_pattern and polar_pattern: linear direction, occurrences, one of spacing, length or spacings, "
+        "reversed, and for a grid direction2, occurrences2, one of spacing2, length2 or spacings2, reversed2; polar "
+        "axis, occurrences, one of angle, spacing or spacings, reversed; mirrored plane; scaled factor, occurrences.",
     },
 )
 

@@ -123,6 +123,19 @@ class LinearPatternTest(PatternTestCase):
         self.assertEqual(self.centres(), [(10.0, 10.0), (10.0, 50.0), (90.0, 10.0), (90.0, 50.0)])
         self.assertAlmostEqual(self.volume(), PLATE_VOLUME - 4 * HOLE, places=3)
 
+    def test_suppressed_zero_leaves_out_the_original(self):
+        self.linear(occurrences=3, spacing=40, suppressed=[0])
+        self.assertEqual(self.centres(), [(50.0, 10.0), (90.0, 10.0)])
+        self.assertAlmostEqual(self.volume(), PLATE_VOLUME - 2 * HOLE, places=3)
+
+    def test_pattern_that_leaves_no_material_is_an_error_and_rolls_back(self):
+        half = self.sketch([{"type": "rectangle", "corner": [0, 0], "width": 50, "height": 60}], offset=8)
+        pocket = self.call("partdesign.pocket", {"sketch": half, "through_all": True})["name"]
+        params = {"features": [pocket], "direction": "X", "occurrences": 2, "spacing": 50}
+        err = self.assertRejected("partdesign.linear_pattern", params, "execution_error", "partdesign.linear_pattern")
+        self.assertIn("leaves no material", err.message)
+        self.assertIn("reduce occurrences or spacing", err.message)
+
     def test_transform_shape_repeats_the_whole_body(self):
         name = self.linear(direction="Z", occurrences=2, spacing=8)["name"]
         self.assertAlmostEqual(self.volume(), PLATE_VOLUME - HOLE, places=3)  # the copied hole is above the plate
@@ -147,10 +160,14 @@ class LinearPatternTest(PatternTestCase):
         self.assertIn("2", err.message)
         self.assertRejected(tool, dict(no_size, spacings=[20, 0]), "invalid_params", "params.spacings[1]")
         err = self.assertRejected(tool, dict(base, suppressed=[3]), "invalid_params", "params.suppressed[0]")
-        self.assertIn("1..2", err.message)
-        self.assertRejected(tool, dict(base, suppressed=[1, 0]), "invalid_params", "params.suppressed[1]")
+        self.assertIn("0..2", err.message)
+        self.assertRejected(tool, dict(base, suppressed=[1, -1]), "invalid_params", "params.suppressed[1]")
         grid = dict(base, direction2="Y", occurrences2=2, spacing2=40)
         self.assertRejected(tool, dict(grid, suppressed=[6]), "invalid_params", "params.suppressed[0]")
+        err = self.assertRejected(
+            tool, dict(base, direction2="Y", occurrences2=2, spacings2=[15, 25]), "invalid_params", "params.spacings2"
+        )
+        self.assertIn("occurrences2 - 1 = 1 values, got 2", err.message)
         self.assertRejected(tool, dict(base, occurrences2=2), "invalid_params", "params.occurrences2")
         self.assertRejected(tool, dict(base, spacing2=40), "invalid_params", "params.spacing2")
         self.assertRejected(tool, dict(base, direction2="Y", spacing2=40), "invalid_params", "params.occurrences2")
@@ -190,6 +207,9 @@ class PolarPatternTest(PatternTestCase):
         name = self.polar(occurrences=4, suppressed=[2])["name"]
         self.assertEqual(self.centres(), sorted(polar_centre(a) for a in (0, 90, 270)))
         self.call("object.delete", {"object": name})
+        name = self.polar(occurrences=4, suppressed=[0])["name"]
+        self.assertEqual(self.centres(), sorted(polar_centre(a) for a in (90, 180, 270)))
+        self.call("object.delete", {"object": name})
         self.polar(occurrences=2, angle=180, transform="shape")
         # the whole plate turned half a turn covers the original hole, and the original plate covers the copy's
         self.assertEqual(self.centres(), [])
@@ -205,6 +225,19 @@ class PolarPatternTest(PatternTestCase):
         self.assertRejected(tool, dict(base, spacings=[10, 20]), "invalid_params", "params.spacings")
         self.assertRejected(tool, dict(base, spacings=[10, 20, -1]), "invalid_params", "params.spacings[2]")
         self.assertRejected(tool, dict(base, suppressed=[4]), "invalid_params", "params.suppressed[0]")
+        # A step or custom spacings that add up past a full turn would wrap onto earlier copies.
+        err = self.assertRejected(tool, dict(base, spacing=130), "invalid_params", "params.spacing")
+        self.assertIn("390", err.message)
+        err = self.assertRejected(tool, dict(base, occurrences=3, spacings=[200, 170]), "invalid_params", "params.spacings")
+        self.assertIn("370", err.message)
+
+    def test_pattern_that_leaves_no_material_is_an_error_and_rolls_back(self):
+        half = self.sketch([{"type": "rectangle", "corner": [-50, -30], "width": 50, "height": 60}], offset=8)
+        pocket = self.call("partdesign.pocket", {"sketch": half, "through_all": True})["name"]
+        params = {"features": [pocket], "axis": "Z", "occurrences": 2}
+        err = self.assertRejected("partdesign.polar_pattern", params, "execution_error", "partdesign.polar_pattern")
+        self.assertIn("leaves no material", err.message)
+        self.assertIn("reduce occurrences or spacing", err.message)
 
     def test_preserved_angle_call_behaves_as_before(self):
         feature = self.doc.getObject(self.polar(occurrences=4)["name"])
@@ -249,6 +282,10 @@ class MirroredTest(PatternTestCase):
         boss, _ = self.boss((10, 0))
         name = self.call("partdesign.mirrored", {"features": [boss], "plane": "YZ", "suppressed": [1]})["name"]
         self.assertAlmostEqual(self.volume(), PLATE_VOLUME + BOSS, places=3)
+        self.call("object.delete", {"object": name})
+        name = self.call("partdesign.mirrored", {"features": [boss], "plane": "YZ", "suppressed": [0]})["name"]
+        self.assertAlmostEqual(self.volume(), PLATE_VOLUME + BOSS, places=3)
+        self.assertEqual((self.inside(15, 5, 10), self.inside(-15, 5, 10)), (False, True))  # only the mirror image
         self.call("object.delete", {"object": name})
         pocket = self.hole((-20, 15))
         self.call("partdesign.mirrored", {"features": [pocket], "plane": "XZ", "transform": "shape"})
@@ -295,6 +332,15 @@ class ScaledTest(PatternTestCase):
         self.assertRejected(tool, dict(base, factor=0), "invalid_params", "params.factor")
         self.assertRejected(tool, dict(base, occurrences=1), "invalid_params", "params.occurrences")
         self.assertRejected(tool, dict(base, suppressed=[3]), "invalid_params", "params.suppressed[0]")
+
+    def test_scaled_that_leaves_no_material_is_an_error_and_rolls_back(self):
+        self.plate(corner=(-50, -30))
+        pocket = self.hole((20, 10))
+        params = {"features": [pocket], "factor": 30, "occurrences": 2}  # a 180 mm hole through the 100 mm plate
+        err = self.assertRejected("partdesign.scaled", params, "execution_error", "partdesign.scaled")
+        self.assertIn("leaves no material", err.message)
+        self.assertIn("reduce factor or occurrences", err.message)
+        self.assertNotIn("spacing", err.message)
 
 
 class PatternCatalogTest(PatternTestCase):
