@@ -48,8 +48,10 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 |---|---|---|---|
 | T1 | S2, S4 | Read-only explorer: inventory the PartDesign and Sketcher commands of 26.3; the result goes into the Log | |
 | T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
-| T3 | S3 (sketch curves) | Worker B, test-first | |
-| T4 | S5 | Inline: skill, GUI check, chat try | |
+| T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
+| T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
+| T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | c221af5 |
+| T4c | S3, S5 | Worker, test-first: the review and verify advisories (L8) | b2e2888 |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
@@ -103,3 +105,46 @@ L4: T2 was done by worker A.
 - **Examples:** each new tool's doc ends with `Example: {json}`, and a test checks it against the schema.
 - **Tests:** RED with unknown_tool, then GREEN with 19 tests. A PRESERVE test checks that `polar_pattern`'s axis error is unchanged.
 - **Open:** a feature that yields 2+ solids is not rejected.
+
+L5: T3 was done by worker B.
+- **New geometry:** `bspline` (poles with degree ≤25, positive weights and periodic; or `through`, interpolated, optionally periodic), `ellipse`, `ellipse_arc`, `point` and `construction: true`.
+- **Internal alignment:** not exposed. The spike showed that exposing it adds 14 geometries and 21 constraints for 7 poles and makes Block redundant. The poles can be shown on demand in the GUI.
+- **Validation:** buildFromPoles silently lowers the degree, so the tool checks `poles ≥ degree+1` itself. Duplicate `through` points become INVALID_PARAMS.
+- **Tests:** RED, then GREEN with 10 tests. The full FreeCAD suite ran 341 OK, and host 636 OK.
+- **Slice boundary:** PR A holds the docs and T2. PR B holds T3, T4 and the skill.
+
+L6: T4 was done by a worker.
+- **Skill:** the section "Turned and organic shapes", with 3 JSON examples run headless and covered by test_skills.
+- **GUI:** a B-spline loft (29237 mm³), a vase made with revolution, groove and a rim fillet, and a pipe along a B-spline. The parent looked at all 3 screenshots, and the shapes are right.
+- **Suites:** full 341 OK, host 636 OK.
+- **Defects found:**
+  1. A fillet on any loft edge gives a shape that fails `isValid()`, but verification reports ok. Fillet and chamfer never check their shape.
+  2. A failed fillet stays as the tip instead of rolling back.
+  3. `_checked_solid` lets through a pad of a self-intersecting B-spline (volume −0.7) and a pipe whose profile lies in the path plane (volume 0).
+- **Fix, in task T4b:** the parent decided to check dress-ups, pad and pocket with `_checked_solid`, and to reject volume ≤ 0.
+
+L7: T4b was done by a worker.
+- **Change:** `_checked_solid` also rejects volume ≤ 1e-6 mm³, and pad, pocket, fillet and chamfer now use it. A failed call rolls back: names, UndoCount and Tip are unchanged.
+- **Tests:** RED with 6 failures and 1 error, then GREEN with 24 tests. Full suite 346 OK, host 636 OK.
+- **Risk item 3:** this changes how existing tools fail. Before, they succeeded and left an invalid or failed tip; now they raise. A pocket that removes the whole body is now an error.
+
+L8: The native review `review-8de974eddee8aca7` approved `3d0c5ed..6483e4c` (escalated, item 3). The independent verify met every item: 31 differential scenarios of valid pad, pocket, fillet and chamfer give identical results, rollback is complete, and both suites pass.
+
+**To fix in T4c:**
+- **R3-001/R2-001:** `ellipse_arc` angles are documented as polar but passed as parametric. Convert polar θ to parametric t with t = atan2(a·sin θ, b·cos θ), and test at 45°.
+- **R2-002/R3-002 and A1:** the error reason says "Touched", and pocket's hint is wrong when the pocket removes everything. Build the reason from what failed, give a per-kind hint, and test a failing pocket.
+- **R3-004:** add a test of a failing chamfer with rollback, and construction on line, rectangle, point and bspline (the verifier's mixed-geometry test).
+- **R2-003:** state which bbox quantity is loose.
+- **A2:** the skill should say "fillet or chamfer loft edges".
+- **A3:** document that start and end of a periodic B-spline may be used.
+- **R3-003:** mark the loft-fillet test as specific to FreeCAD 26.3 behaviour.
+
+**Left as is:**
+- A 0.009 mm cube is now rejected; that size is unrealistic.
+- Two behaviours predate this change: a pocket in an empty body, and a pocket that splits the body into 2 solids.
+
+L9: T4c was done by a worker.
+- **All L8 items fixed.** `_parameter()` converts polar angles to ellipse parameters and keeps the turn. Tested at 45° on major-axis angles 0 and 30, and probed across 0°.
+- **Error reasons:** the reason is built from what failed: "leaves no material", "gives an invalid shape", or the feature's status. Pad and pocket now have separate hints.
+- **Tests:** RED with 3 failures (21.80 != 45, and "Touched"), then GREEN. Full suite 352 OK, host 636 OK.
+- **Skill:** the loose bbox is BoundBox Y ±7.6 against a true ±4.

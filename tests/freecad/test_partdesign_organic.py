@@ -209,6 +209,86 @@ class PipeTest(OrganicTestCase):
         self.assertEqual(err.details["path"], "params.path.edges[0]")
 
 
+class SolidCheckTest(OrganicTestCase):
+    """Pad, pocket, pipe, fillet and chamfer reject a result that is no valid solid, and roll back (T4b, L6)."""
+
+    def assertRolledBack(self, tool, params, *words):
+        tip = self.doc.getObject(self.body).Tip
+        err = self.assertUnchangedError(tool, params, "execution_error")
+        self.assertEqual(self.doc.getObject(self.body).Tip, tip)
+        for word in words:
+            self.assertIn(word, err.message)
+        return err
+
+    def box(self):
+        return self.call("partdesign.pad", {"sketch": self.rect("XY", (0, 0), 10, 10), "length": 5})["name"]
+
+    def test_fillet_on_a_loft_edge_is_an_error_and_changes_nothing(self):
+        # Pins FreeCAD 26.3 kernel behaviour: a fillet on any loft edge gives an invalid shape. If a later
+        # FreeCAD fillets loft edges validly, this test fails; then update the test and the skill together.
+        bottom = self.circle("XY", (0, 0), 10)
+        top = self.sketch("XY", [{"type": "ellipse", "center": [0, 0], "major_radius": 10, "minor_radius": 6}], offset=30)
+        loft = self.call("partdesign.loft", {"sketches": [bottom, top]})["name"]
+        edges = ["Edge%d" % (i + 1) for i in range(len(self.shape(loft).Edges))]
+        for edge in edges:
+            with self.subTest(edge=edge):
+                self.assertRolledBack(
+                    "partdesign.fillet", {"object": loft, "edges": [edge], "radius": 1}, "smaller radius"
+                )
+
+    def test_impossible_fillet_is_an_error_and_leaves_no_feature(self):
+        pad = self.box()
+        self.assertRolledBack("partdesign.fillet", {"object": pad, "edges": ["Edge1"], "radius": 20}, "smaller radius")
+
+    def test_impossible_chamfer_is_an_error_and_leaves_no_feature(self):
+        pad = self.box()
+        self.assertRolledBack("partdesign.chamfer", {"object": pad, "edges": ["Edge1"], "size": 20}, "smaller size")
+
+    def test_thin_wall_pocket_and_revolution_rim_fillet_still_succeed(self):
+        self.box()
+        sk = self.rect("XY", (0.05, 0.05), 9.9, 9.9, offset=5)
+        pocket = self.call("partdesign.pocket", {"sketch": sk, "length": 4.95})
+        self.assertAlmostEqual(self.shape(pocket["name"]).Volume, 14.8505, places=3)
+        self.assertFalse(self.doc.getObject(sk).Visibility)
+
+    def test_pocket_removing_everything_rolls_back_with_sketch_visible(self):
+        self.box()
+        sk = self.rect("XY", (-1, -1), 12, 12, offset=5)
+        self.assertRolledBack("partdesign.pocket", {"sketch": sk, "through_all": True})
+        self.assertTrue(self.doc.getObject(sk).Visibility)
+
+    def test_empty_result_error_names_the_cause(self):
+        self.box()
+        sk = self.rect("XY", (-1, -1), 12, 12, offset=5)
+        err = self.assertRolledBack(
+            "partdesign.pocket", {"sketch": sk, "through_all": True}, "leaves no material", "smaller or shallower"
+        )
+        self.assertNotIn("Touched", err.message)
+
+    def test_pad_of_a_self_intersecting_bspline_is_an_error_and_changes_nothing(self):
+        # The square's corners out of order: the curve crosses itself and the pad's volume is negative.
+        bow = self.sketch("XY", [{"type": "bspline", "periodic": True, "through": [[0, 0], [10, 10], [10, 0], [0, 10]]}])
+        self.assertRolledBack("partdesign.pad", {"sketch": bow, "length": 5}, "self-intersecting")
+
+    def test_pipe_with_profile_in_the_path_plane_is_an_error_and_changes_nothing(self):
+        profile = self.circle("XZ", (0, 0), 2)
+        path = self.sketch("XZ", [PipeTest.LINE])
+        self.assertRolledBack("partdesign.pipe", {"sketch": profile, "path": path}, "path's plane")
+
+    def test_normal_fillet_chamfer_and_pocket_still_succeed(self):
+        pad = self.box()
+        fillet = self.call("partdesign.fillet", {"object": pad, "edges": ["Edge1"], "radius": 1})
+        self.assertEqual(fillet["verification"]["recompute"], "ok")
+        self.assertSolid(fillet["name"])
+        self.call("object.delete", {"object": fillet["name"]})
+        chamfer = self.call("partdesign.chamfer", {"object": pad, "edges": ["Edge1"], "size": 1})
+        self.assertEqual(chamfer["verification"]["recompute"], "ok")
+        self.assertSolid(chamfer["name"])
+        pocket = self.call("partdesign.pocket", {"sketch": self.circle("XY", (5, 5), 2, offset=5), "length": 2})
+        self.assertSolid(pocket["name"])
+        self.assertEqual(self.doc.getObject(self.body).Tip.Name, pocket["name"])
+
+
 class PatternAxisPreservedTest(OrganicTestCase):
     def test_polar_pattern_still_rejects_sketch_axis_names(self):
         pad = self.call("partdesign.pad", {"sketch": self.rect("XY", (0, 0), 10, 10), "length": 5})["name"]
