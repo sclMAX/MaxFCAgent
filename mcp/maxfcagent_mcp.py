@@ -16,6 +16,7 @@ if sys.version_info < (3, 10):
     sys.exit(2)
 
 import argparse
+import importlib.util
 import itertools
 import json
 import os
@@ -46,6 +47,18 @@ CHILD_GRACE = 5.0
 CHILD_EXIT_GRACE = 2.0
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HEADLESS_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")
+SKILL_INDEX_SCRIPT = os.path.join(REPO, "freecad", "maxfcagent", "skill_index.py")
+
+
+def _load_skill_index():
+    """``freecad/maxfcagent/skill_index.py`` by path (stdlib only): the chat's AGENT_CONTEXT uses the same index."""
+    spec = importlib.util.spec_from_file_location("maxfcagent_skill_index", SKILL_INDEX_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+skill_index = _load_skill_index()
 
 
 def log(msg):
@@ -423,7 +436,8 @@ def handle_message(bridge, msg):
             "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             "instructions": (
                 "Drive FreeCAD through its command registry: find_commands to discover commands and their "
-                "params schema, call_command to run them, inspect_document and screenshot to check results."
+                "params schema, call_command to run them, inspect_document and screenshot to check results.\n\n"
+                + skill_index.index_text()
             ),
         }
     elif method == "ping":

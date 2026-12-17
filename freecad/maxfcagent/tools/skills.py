@@ -1,37 +1,17 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """skill_reference: modelling guides for agents, from the core and from workbench adapters (S11)."""
 
-import glob
-import os
-
+from .. import skill_index
 from ..errors import BAD_REFERENCE, ToolError, closest
-
-CORE_SKILLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "skills")
 
 
 def _skills(adapters):
     """``{name: (source, path)}``: core skills by file name, then each adapter's skill under the workbench name."""
-    skills = {}
-    for path in sorted(glob.glob(os.path.join(CORE_SKILLS, "*.md"))):
-        skills[os.path.splitext(os.path.basename(path))[0]] = ("core", path)
+    skills = {name: ("core", path) for name, path in skill_index.core_skills().items()}
     for adapter in adapters:
         if adapter.skill:
             skills.setdefault(adapter.name, (adapter.name, adapter.skill))
     return skills
-
-
-def _read(path):
-    with open(path, encoding="utf-8") as handle:
-        return handle.read()
-
-
-def _summary(markdown):
-    """The first line that is not blank and not a heading."""
-    for line in markdown.splitlines():
-        line = line.strip()
-        if line and not line.startswith("#"):
-            return line
-    return ""
 
 
 def make_skill_reference(adapters):
@@ -41,7 +21,7 @@ def make_skill_reference(adapters):
         if name is None:
             return {
                 "skills": [
-                    {"name": n, "source": source, "summary": _summary(_read(path))}
+                    {"name": n, "source": source, "summary": skill_index.summary(skill_index.read(path))}
                     for n, (source, path) in sorted(skills.items())
                 ]
             }
@@ -54,7 +34,7 @@ def make_skill_reference(adapters):
                 {"path": "params.name", "closest": near, "options": options},
             )
         source, path = skills[name]
-        return {"name": name, "source": source, "markdown": _read(path)}
+        return {"name": name, "source": source, "markdown": skill_index.read(path)}
 
     return skill_reference
 
@@ -62,10 +42,10 @@ def make_skill_reference(adapters):
 def register(registry, adapters):
     registry.register(
         "skill_reference",
-        "Modelling guides (skills) for agents, with worked examples: without name, list every skill with a "
-        "one-line summary (core skills such as partdesign, and workbench skills under the workbench name); with "
-        "name, return its markdown. Read the partdesign skill before modelling parts and the techdraw skill before "
-        "drawing them.",
+        "Modelling guides (skills) for agents, with worked examples: without name, the index of every skill with "
+        "its summary (its frontmatter description: when to load it and what it teaches; core skills and workbench "
+        "skills under the workbench name); with name, return its markdown. Read the matching skill from the index "
+        "before working.",
         {
             "type": "object",
             "additionalProperties": False,

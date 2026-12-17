@@ -1,3 +1,8 @@
+---
+name: techdraw
+description: "Trigger: making a 2D drawing of a modelled part (TechDraw page, views, dimensions, sections, texts, balloons, PDF or DXF export). Teaches the page-views-dimensions workflow, dimensions by the solid's 3D edges, and how to check the sheet."
+---
+
 # TechDraw drawing workflow
 
 Draw a modelled part on a TechDraw page: template, views, dimensions by the solid's 3D edges, sections, texts, balloons, then export to PDF or DXF.

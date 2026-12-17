@@ -77,6 +77,7 @@ class McpHttpOverBridgeTest(unittest.TestCase):
         ])
         self.assertEqual(init[0], 200)
         self.assertEqual(init[1]["result"]["serverInfo"]["name"], "maxfcagent")
+        self.assertIn("\n- sketcher: Trigger: ", init[1]["result"]["instructions"])
         self.assertFalse(created[1]["result"]["isError"], created)
         doc = json.loads(created[1]["result"]["content"][0]["text"])["document"]
         self.assertIn(doc, App.listDocuments())

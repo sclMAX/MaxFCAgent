@@ -147,6 +147,14 @@ class ProtocolTests(Base):
         self.assertEqual(res["capabilities"], {"tools": {}})
         self.assertEqual(res["serverInfo"]["name"], "maxfcagent")
 
+    def test_initialize_instructions_keep_the_tools_and_add_the_skill_index(self):
+        mcp = self.start(with_bridge=False)
+        instructions = mcp.request("initialize", {"protocolVersion": "2025-06-18"})["result"]["instructions"]
+        self.assertIn("find_commands to discover commands", instructions)
+        self.assertIn('call_command {"command": "skill_reference", "params": {"name": "<name>"}}', instructions)
+        for name in ("partdesign", "sketcher", "techdraw"):
+            self.assertIn("\n- %s: Trigger: " % name, instructions)
+
     def test_initialize_unknown_version_falls_back(self):
         mcp = self.start(with_bridge=False)
         for version in ("2024-11-05", "2025-06-18"):
