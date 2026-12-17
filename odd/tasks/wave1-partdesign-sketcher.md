@@ -49,7 +49,8 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T1 | S2, S4 | Read-only explorer: inventory the PartDesign and Sketcher commands of 26.3; the result goes into the Log | |
 | T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
 | T3 | S3 (sketch curves) | Worker B, test-first | 28b3f41 |
-| T4 | S5 | Inline: skill, GUI check, chat try | |
+| T4 | S5 | Worker: skill and GUI check; the chat try is the user's | c95e001 |
+| T4b | S3, S5 | Worker, test-first: dress-up features (fillet, chamfer) and pad/pocket are checked with `_checked_solid`; a solid with volume ≤ 0 is rejected (L6) | |
 | T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
@@ -110,3 +111,13 @@ L5: T3 was done by worker B.
 - **Validation:** buildFromPoles silently lowers the degree, so the tool checks `poles ≥ degree+1` itself. Duplicate `through` points become INVALID_PARAMS.
 - **Tests:** RED, then GREEN with 10 tests. The full FreeCAD suite ran 341 OK, and host 636 OK.
 - **Slice boundary:** PR A holds the docs and T2. PR B holds T3, T4 and the skill.
+
+L6: T4 was done by a worker.
+- **Skill:** the section "Turned and organic shapes", with 3 JSON examples run headless and covered by test_skills.
+- **GUI:** a B-spline loft (29237 mm³), a vase made with revolution, groove and a rim fillet, and a pipe along a B-spline. The parent looked at all 3 screenshots, and the shapes are right.
+- **Suites:** full 341 OK, host 636 OK.
+- **Defects found:**
+  1. A fillet on any loft edge gives a shape that fails `isValid()`, but verification reports ok. Fillet and chamfer never check their shape.
+  2. A failed fillet stays as the tip instead of rolling back.
+  3. `_checked_solid` lets through a pad of a self-intersecting B-spline (volume −0.7) and a pipe whose profile lies in the path plane (volume 0).
+- **Fix, in task T4b:** the parent decided to check dress-ups, pad and pocket with `_checked_solid`, and to reject volume ≤ 0.
