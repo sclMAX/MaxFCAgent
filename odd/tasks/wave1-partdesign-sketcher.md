@@ -1,0 +1,105 @@
+# Wave 1: PartDesign + Sketcher, exhaustive
+
+Wave 1 of `odd/tasks/workbench-coverage.md` covers every PartDesign and Sketcher feature of FreeCAD 26.3 with MaxFCAgent tools. It starts with what organic shapes need: revolution, groove, loft, pipe (sweep) and B-spline curves. Branch `feat/wave1-partdesign-sketcher` starts from `main` at `89b5c45`; each slice of about 400 lines is its own commit and PR.
+
+## Specs
+
+S1. **Verbatim, from the chat agent (2026-12-16):** "Te soy 100% honesto con lo técnico: con las herramientas que tengo expuestas en maxfcagent hoy (solo pad, pocket, fillet, chamfer y sketches de líneas/arcos/círculos — sin Revolution, AdditiveLoft, AdditivePipe/Sweep, ni B-Splines/superficies), no se puede modelar una forma realmente orgánica ni realista (curvatura natural, asimetrías suaves, transición anatómica continua)." The user's reply, verbatim: "anotalo para encararlo mañana".
+
+S2. **Verbatim user decisions (`workbench-coverage.md` S3):**
+- The scope is "Exhaustivo": every PartDesign and Sketcher command of 26.3 is covered before wave 2.
+- Wave 1 started with "vamos con eso", in reply to "Lo que sigue es la ola 1, PartDesign + Sketcher, que empieza por revolución, loft, barrido y B-splines para las piezas orgánicas."
+
+S3. **Organic slice.** The agent must be able to:
+- **Revolve and groove:** revolve a sketch into a solid (`partdesign.revolution`) and cut by revolving (`partdesign.groove`), about a sketch axis, a body origin axis or an edge, with an angle, symmetric or reversed.
+- **Loft:** loft through two or more sketches at different heights, additively and subtractively (`partdesign.loft`), with ruled or smooth sections, open or closed.
+- **Pipe:** sweep a profile along a path, additively and subtractively (`partdesign.pipe`), with the path given as a sketch or edges, and a transition and orientation mode.
+- **Curves in `sketch.create`:** draw smooth curves with B-splines, through control points or interpolated through points, open or periodic, plus ellipses, points and construction geometry, so profiles and paths can be smooth.
+
+These follow the same contract as the existing tools:
+- Each call is one transaction.
+- Results are checked against the shape: a feature that produces no valid solid is an error that tells the agent how to fix the call.
+- Refs and maps are returned as `pad` and `sketch.create` return them.
+- Each tool has a `describe` entry and an example.
+
+S4. **Exhaustive remainder.** Every other PartDesign and Sketcher command from the T1 inventory becomes a later task of this wave, sliced into PRs.
+
+S5. **Skill.** `skills/partdesign.md` teaches the organic workflow: offset sketches, then a loft or pipe with B-splines, then fillets. It ends with a real try from the chat.
+
+S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is covered with every option 26.3 exposes (properties read from the 26.3 binary, L3):
+- **`linear_pattern`:**
+  - a second direction for grids (`Direction2`, `Occurrences2`, `Mode2`, `Offset2`/`Length2`, `Reversed2`);
+  - `Extent` mode (total length) besides `Spacing`;
+  - custom spacings (`Spacings`, `SpacingPattern`).
+- **`polar_pattern`:** spacing mode (`Offset`) besides the total angle, and custom spacings.
+- **New tools:**
+  - `mirrored`: features mirrored across a plane;
+  - `scaled`;
+  - `multi_transform`: chained transformations;
+  - `path_pattern`: along a sketch or edge path, with count, spacing mode, offsets and alignment;
+  - `point_pattern`: on the points of a sketch;
+  - `circular_pattern`: concentric rings, new in 26.3, with number of circles, radial and tangential distance and symmetry.
+- **Every pattern:** suppressed occurrences (`SuppressedIndices`), and `TransformMode` (repeat the features or the whole body shape).
+- **Sketcher:** the rectangular array of geometry is covered in T10.
+
+## Tasks
+
+| Task | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S2, S4 | Read-only explorer: inventory the PartDesign and Sketcher commands of 26.3; the result goes into the Log | |
+| T2 | S3 (revolution, groove, loft, pipe) | Worker A, test-first | db773f5 |
+| T3 | S3 (sketch curves) | Worker B, test-first | |
+| T4 | S5 | Inline: skill, GUI check, chat try | |
+| T5 | S4 | PartDesign: helix (additive and subtractive), hole (threads, cut types, depth types), 8 additive and 8 subtractive primitives | |
+| T6 | S4 | PartDesign: draft, thickness, defeaturing | |
+| T6P | S4, S6 | PartDesign patterns, complete: see S6 | |
+| T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
+| T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
+| T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
+| T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
+| T11 | S4 | Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
+| T12 | S4 | Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
+
+## Log
+
+L1: The user: "vamos con eso".
+- Context: `sketch.create` already supports `offset` on an origin plane, so lofts can use offset sketches.
+- Today `partdesign.*` has body, pad, pocket, fillet, chamfer, linear_pattern and polar_pattern.
+- Today `sketch.create` has line, circle, arc and rectangle, plus 15 constraint types and lock.
+
+L2: T1 inventory of the 26.3 command names, taken from `strings` on PartDesignGui.so and SketcherGui.so; groups and properties are from knowledge of FreeCAD.
+- **PartDesign today:** Body and Pad/Pocket are covered, plus NewSketch through `sketch.create`.
+- **Patterns:** Linear and Polar are covered.
+- **Dress-up:** Fillet and Chamfer are covered.
+- **PartDesign still to do:**
+  - Revolution, Groove, AdditiveLoft and SubtractiveLoft, AdditivePipe and SubtractivePipe (T2).
+  - Additive and subtractive Helix, Hole, and the 8 additive and 8 subtractive primitives (T5).
+  - Draft, Thickness, Defeaturing, Mirrored, Scaled, PathPattern, PointPattern and MultiTransform (T6).
+  - Plane, Line, Point and CoordinateSystem datums; ShapeBinder and SubShapeBinder; Clone; Boolean; MoveTip, MoveFeature, MoveFeatureInTree, DuplicateSelection and Migrate; InvoluteGear and Sprocket (T7). WizardShaft is a GUI wizard; it is reached through the other tools.
+- **Sketcher geometry:** Line, Circle, centre Arc and Rectangle are covered. B-splines (4 kinds), centre ellipse and point are T3. The remaining geometry is T8.
+- **Sketcher constraints:** the 16 existing types are covered. Angle, SnellsLaw, driving/reference and construction toggles, and delete are T9.
+- **Sketcher editing tools:** T10.
+- **B-spline tools:** T11.
+- **Validate, and selection of conflicting, redundant and malformed constraints:** T12, returned as data.
+- **GUI-only, no tool needed:** view and edit modes, grid, snap, render order, virtual space, selection helpers, toolbar groups (Comp*) and the `_Constr` continue-mode variants.
+- **Open design point:** `sketch.create` only creates a sketch. T9 to T12 need a way to change an existing sketch; decide its shape in T9.
+
+L3: The user: "Faltan los patrones".
+- **Today:** `linear_pattern` covers one direction in Spacing mode only, and `polar_pattern` covers the total angle only.
+- **Properties read from 26.3** (`addObject` on each type):
+  - LinearPattern: Direction/Direction2, Mode/Mode2, Offset/Offset2, Length/Length2, Occurrences/Occurrences2, Reversed/Reversed2, Spacings/Spacings2, SpacingPattern/SpacingPattern2, SuppressedIndices, TransformMode.
+  - PolarPattern: Angle, Axis, Mode, Offset, Occurrences, Spacings, SpacingPattern, Reversed.
+  - Mirrored: MirrorPlane.
+  - Scaled: Factor, Occurrences.
+  - MultiTransform: Transformations.
+  - PathPattern: Path, Count, Spacing, SpacingMode, StartOffset, EndOffset, CyclicOffset, Align, TangentAxis, VerticalAxis, flips, ReversePath, RelativeToFirst, OriginPointIndex.
+  - PointPattern: PointObject, OriginPointIndex, RelativeToFirst.
+  - CircularPattern (new): Axis, NumberCircles, RadialDistance, TangentialDistance, Symmetry, StartAtShape, BinormalAxis.
+- Added S6 and task T6P.
+
+L4: T2 was done by worker A.
+- **Tools:** `partdesign.revolution` and `partdesign.groove` (axis: V_Axis/H_Axis, X/Y/Z or an edge; angle, symmetric, reversed). `partdesign.loft` and `partdesign.pipe` each take a `subtractive` flag. Pipe also takes `transition` (transformed, right_corner, round_corner) and `orientation` (standard, fixed, frenet).
+- **New `_checked_solid`:** an invalid, null or solid-less result raises `execution_error` with a hint, and the call rolls back.
+- **Examples:** each new tool's doc ends with `Example: {json}`, and a test checks it against the schema.
+- **Tests:** RED with unknown_tool, then GREEN with 19 tests. A PRESERVE test checks that `polar_pattern`'s axis error is unchanged.
+- **Open:** a feature that yields 2+ solids is not rejected.

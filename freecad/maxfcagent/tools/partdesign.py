@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""partdesign.body, pad, pocket, fillet, chamfer, polar_pattern and linear_pattern."""
+"""partdesign.body, pad, pocket, revolution, groove, loft, pipe, fillet, chamfer, polar_pattern and linear_pattern."""
+
+import json
 
 from .. import refs
-from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
 
 
@@ -51,6 +53,122 @@ def pad(params):
 
 def pocket(params):
     return _extrude("Pocket", params)
+
+
+def _checked_solid(tool, feature, hint):
+    """Recompute ``feature`` now; a missing or invalid solid raises, so the call's transaction rolls back."""
+    feature.recompute()
+    shape = feature.Shape
+    if "Invalid" in feature.State or not feature.isValid() or shape.isNull() or not shape.isValid() or not shape.Solids:
+        status = feature.getStatusString()
+        raise ToolError(
+            EXECUTION_ERROR, "%s: gives no valid solid (%s). %s" % (tool, status, hint), {"status": status}
+        )
+
+
+_REVOLVE_HINT = (
+    "The profile must be closed and lie on one side of the axis, in the same plane as the axis, without "
+    "crossing it; move the profile or pick another axis."
+)
+
+
+def _revolve(kind, params):
+    doc = refs.find_document(params.get("document"))
+    sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
+    owner = refs.body_of(sketch, "params.sketch")
+    angle = params.get("angle", 360)
+    if not 0 < angle <= 360:
+        raise ToolError(INVALID_PARAMS, "params.angle: must be > 0 and <= 360, got %s" % angle, {"path": "params.angle"})
+    if params.get("symmetric", False) and params.get("reversed", False):
+        raise ToolError(
+            INVALID_PARAMS, "params.reversed: has no effect with symmetric; give one of them", {"path": "params.reversed"}
+        )
+    axis = _axis_link(doc, owner, params["axis"], "params.axis", sketch)
+    feature = owner.newObject("PartDesign::" + kind, kind)
+    feature.Profile = sketch
+    feature.ReferenceAxis = axis
+    feature.Type = "Angle"
+    feature.Angle = angle
+    feature.Reversed = params.get("reversed", False)
+    if params.get("symmetric", False):
+        feature.SideType = "Symmetric"
+    _checked_solid("partdesign." + kind.lower(), feature, _REVOLVE_HINT)
+    sketch.Visibility = False
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+def revolution(params):
+    return _revolve("Revolution", params)
+
+
+def groove(params):
+    return _revolve("Groove", params)
+
+
+def _add_or_subtract(params, kind):
+    return ("Subtractive" if params.get("subtractive", False) else "Additive") + kind
+
+
+def loft(params):
+    doc = refs.find_document(params.get("document"))
+    names = params["sketches"]
+    if len(names) < 2:
+        raise ToolError(
+            INVALID_PARAMS,
+            "params.sketches: a loft needs at least two sketches (the first profile and one more section), got %d"
+            % len(names),
+            {"path": "params.sketches"},
+        )
+    sketches = [
+        refs.find_object(doc, name, "params.sketches[%d]" % i, refs.SKETCH, "sketch") for i, name in enumerate(names)
+    ]
+    owner = refs.body_of(sketches[0], "params.sketches[0]")
+    feature = owner.newObject("PartDesign::" + _add_or_subtract(params, "Loft"), "Loft")
+    feature.Profile = sketches[0]
+    feature.Sections = sketches[1:]
+    feature.Ruled = params.get("ruled", False)
+    feature.Closed = params.get("closed", False)
+    _checked_solid(
+        "partdesign.loft",
+        feature,
+        "Each sketch must be one closed profile on its own plane (e.g. offset sketches), listed in order along "
+        "the loft; a closed loft needs at least three sections that go around.",
+    )
+    for sketch in sketches:
+        sketch.Visibility = False
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
+
+
+_TRANSITIONS = {"transformed": "Transformed", "right_corner": "Right corner", "round_corner": "Round corner"}
+_ORIENTATIONS = {"standard": "Standard", "fixed": "Fixed", "frenet": "Frenet"}
+
+
+def pipe(params):
+    doc = refs.find_document(params.get("document"))
+    sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
+    owner = refs.body_of(sketch, "params.sketch")
+    path = params["path"]
+    if isinstance(path, str):
+        spine = (refs.find_object(doc, path, "params.path", refs.SKETCH, "sketch"), [])
+    else:
+        base = refs.feature(refs.find_object(doc, path["object"], "params.path.object"))
+        edges = [
+            refs.subelement(base, e, "params.path.edges[%d]" % i, ("Edge",)) for i, e in enumerate(path["edges"])
+        ]
+        spine = (base, edges)
+    feature = owner.newObject("PartDesign::" + _add_or_subtract(params, "Pipe"), "Pipe")
+    feature.Profile = sketch
+    feature.Spine = spine
+    feature.Transition = _TRANSITIONS[params.get("transition", "transformed")]
+    feature.Mode = _ORIENTATIONS[params.get("orientation", "standard")]
+    _checked_solid(
+        "partdesign.pipe",
+        feature,
+        "The profile must be closed and cross the path (not lie in the path's plane); the path must be one "
+        "connected chain of edges whose bends are wider than the profile.",
+    )
+    sketch.Visibility = False
+    return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
 
 def _dress_up(kind, size_property, size, params):
@@ -119,14 +237,25 @@ def _add_sub_names(body):
     return [o.Name for o in body.Group if o.isDerivedFrom(_ADD_SUB)]
 
 
-def _axis_link(doc, owner, ref, path):
-    """A body origin axis "X"/"Y"/"Z", or an edge {object, sub}, as a link-sub value."""
+_SKETCH_AXES = ("V_Axis", "H_Axis")
+
+
+def _axis_link(doc, owner, ref, path, sketch=None):
+    """A body origin axis "X"/"Y"/"Z", an axis of ``sketch`` "V_Axis"/"H_Axis" (when given), or an edge
+    {object, sub}, as a link-sub value."""
     if isinstance(ref, str):
+        if sketch is not None and ref in _SKETCH_AXES:
+            return (sketch, [ref])
         if ref not in _ORIGIN_AXES:
+            named = "X, Y, Z (the body's origin axes)"
+            options = list(_ORIGIN_AXES)
+            if sketch is not None:
+                named = "V_Axis, H_Axis (the sketch's axes), " + named
+                options = list(_SKETCH_AXES) + options
             raise ToolError(
                 INVALID_PARAMS,
-                "%s: must be X, Y, Z (the body's origin axes) or an edge {object, sub}, got %r" % (path, ref),
-                {"path": path, "options": list(_ORIGIN_AXES)},
+                "%s: must be %s or an edge {object, sub}, got %r" % (path, named, ref),
+                {"path": path, "options": options},
             )
         role = _ORIGIN_AXES[ref]
         return ([f for f in owner.Origin.OriginFeatures if f.Role == role][0], [""])
@@ -216,6 +345,34 @@ def _axis_schema(description):
     }
 
 
+_SKETCH_PARAM = {"type": "string", "description": "Profile sketch name or label (inside a body), a closed profile."}
+_SUBTRACTIVE_PARAM = {"type": "boolean", "description": "Cut the shape out of the solid instead of adding it."}
+
+
+def _revolve_schema():
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["sketch", "axis"],
+        "properties": {
+            "document": DOCUMENT_PARAM,
+            "sketch": _SKETCH_PARAM,
+            "axis": _axis_schema(
+                'Revolution axis: "V_Axis" or "H_Axis" (the sketch\'s vertical or horizontal axis), "X", "Y" or '
+                '"Z" (the body\'s origin axes), or {object, sub} for a straight edge. The profile must stay on one '
+                "side of it."
+            ),
+            "angle": {"type": "number", "minimum": 0, "maximum": 360, "description": "Degrees, > 0; default 360."},
+            "symmetric": {"type": "boolean", "description": "Spread the angle evenly to both sides of the sketch."},
+            "reversed": {"type": "boolean", "description": "Turn the other way. Not allowed with symmetric."},
+        },
+    }
+
+
+def _with_example(doc, example):
+    return "%s Example: %s" % (doc, json.dumps(example))
+
+
 def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
     return {
         "type": "object",
@@ -257,6 +414,96 @@ def register(registry):
         "Cut a sketch profile into the solid (pocket, hole): by length or through all, reversed or midplane.",
         _extrude_schema(),
         pocket,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.revolution",
+        _with_example(
+            "Revolve a sketch profile about an axis into a solid (revolution, lathe, turned part, vase): full turn "
+            "or a partial angle, symmetric or reversed.",
+            {"sketch": "Sketch", "axis": "V_Axis", "angle": 360},
+        ),
+        _revolve_schema(),
+        revolution,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.groove",
+        _with_example(
+            "Cut by revolving a sketch profile about an axis (groove, revolved cut, turned recess): full turn or a "
+            "partial angle, symmetric or reversed.",
+            {"sketch": "Sketch001", "axis": "Z", "angle": 360},
+        ),
+        _revolve_schema(),
+        groove,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.loft",
+        _with_example(
+            "Loft a solid through two or more section sketches in order, e.g. a rectangle and a circle on offset "
+            "sketches: smooth or ruled, open or closed; subtractive cuts it out of the solid.",
+            {"sketches": ["Sketch", "Sketch001"], "ruled": False},
+        ),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["sketches"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "sketches": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Two or more closed section sketches of one body, in loft order; the first is "
+                    "the profile.",
+                },
+                "ruled": {"type": "boolean", "description": "Straight faces between sections (default smooth)."},
+                "closed": {"type": "boolean", "description": "Loft back from the last section to the first."},
+                "subtractive": _SUBTRACTIVE_PARAM,
+            },
+        },
+        loft,
+        mutating=True,
+    )
+    registry.register(
+        "partdesign.pipe",
+        _with_example(
+            "Sweep a sketch profile along a path (pipe, sweep, tube, handle): the path is a sketch or edges; "
+            "subtractive cuts it out of the solid.",
+            {"sketch": "Sketch", "path": "Sketch001", "orientation": "standard"},
+        ),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["sketch", "path"],
+            "properties": {
+                "document": DOCUMENT_PARAM,
+                "sketch": _SKETCH_PARAM,
+                "path": {
+                    "type": ["string", "object"],
+                    "additionalProperties": False,
+                    "required": ["object", "edges"],
+                    "properties": {
+                        "object": {"type": "string", "description": "Sketch or feature (or body) that owns the edges."},
+                        "edges": {"type": "array", "items": {"type": "string"}, "description": 'Edge names such as "Edge3".'},
+                    },
+                    "description": "Path: a sketch name (all its edges), or {object, edges} for connected edges.",
+                },
+                "transition": {
+                    "type": "string",
+                    "enum": list(_TRANSITIONS),
+                    "description": "How the sweep turns at sharp path corners; default transformed.",
+                },
+                "orientation": {
+                    "type": "string",
+                    "enum": list(_ORIENTATIONS),
+                    "description": "How the profile turns along the path: standard (default), fixed (never turns) "
+                    "or frenet (follows the path's curvature, for helices).",
+                },
+                "subtractive": _SUBTRACTIVE_PARAM,
+            },
+        },
+        pipe,
         mutating=True,
     )
     registry.register(
