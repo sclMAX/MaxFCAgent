@@ -72,6 +72,7 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | (e99709e) Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
 | T10c | S4 | Fix the T10 review advisories (L24) before T10 ships | 7e011f5 |
+| T10d | S4 | Fix the T10b review advisories (L29) before T10b ships | |
 | T10b | S4 | (dcf5c8b) Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
@@ -375,3 +376,15 @@ L28: T10b was done by a worker.
 - **`sketch.merge`:** a new tool that ports 26.3 Merge Sketches (upstream d34081b9fe). It refuses sketches on different planes, which the GUI would silently misplace.
 - **Tests:** RED, then GREEN, 31 tests. Full suite 580 OK, host 642 OK.
 - **Not tested:** scaling a reference or inactive dimension (spike only).
+
+L29: The escalated review `review-5c6288427ac3459a` of T10b (item 1) required one correction.
+- **Corrected:** R3-001 (CRITICAL). `scale` kept an Angle to unselected geometry, which retargeted it onto another line. Fixed in 39fc7a1 with a RED test, then the validator approved.
+- **Advisories, fixed in T10d before T10b ships:**
+  - R1-001: bound `copies` on its own, and reject an empty selection.
+  - R3-002: `rotate` keeps a Distance to unselected geometry; drop it as documented.
+  - R3-003: `merge` loses the defining and intersection flags of external geometry.
+  - R3-004: the `merge` plane check uses local placements; handle sketches in different bodies, or refuse them.
+  - R3-005: test scaling a reference or inactive dimension, and wrap its constructor call in `_freecad`.
+  - R3-006: test scaling a subset (renumbering), constraints to unselected geometry, and merge's solver-rejection rollback.
+  - R4-001: `rotate` reads every constraint once per copy; build the copies from the kept originals only.
+  - R4-002: `merge` imports external geometry before setting the Placement; set the Placement first.
