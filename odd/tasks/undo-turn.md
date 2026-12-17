@@ -42,3 +42,13 @@ L2: T1 was done by a worker.
   - The `docs/chat.md` wording is made precise.
   - A missing-symbols fallback test is added; it covers code that already worked.
 - **Suites:** host 636 OK; `test_turns` 18 OK.
+
+L3: The escalated native review of `6110785..f1d6936` (Risk item 1) was approved, and its authority burned.
+- **Lineage:** `review-dc0595046648071e`.
+- **Advisories:** six non-blocking findings.
+- **Fixed:** R3-test-leaves-turn-running. The fallback test ends a still-running turn in `finally`.
+- **Left for later:**
+  - **R3-stack-stays-oversized and R4-001:** after a long turn, the stack stays at the user's limit plus the turn's steps until the document closes. FreeCAD drops only one step per commit, and Python has no trim API. This costs memory, not correctness.
+  - **R1-001:** there is no ceiling on the raise. A runaway turn holds every step.
+  - **R3-raise-without-end:** if `end()` never ran, the raises would compound. Every controller path calls it, as the verify confirmed.
+  - **R3-limit-restore-untested:** the restore over several documents, closed ones included, has no automated test. The verify checked it manually.

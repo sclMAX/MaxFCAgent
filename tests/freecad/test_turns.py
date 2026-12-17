@@ -364,6 +364,8 @@ class TurnTest(DocTestCase):
             self.assertIn("keeps only the last %d undo steps" % limit, str(cm.exception))
             self.assertEqual(self.state(), before, "a refused undo changes nothing")
         finally:
+            if turns._running is not None:  # a failure above must not leave a turn running for the next tests
+                turns.end()
             turns._UndoLimit._loaded, turns._UndoLimit._instance = saved
 
     def test_turn_longer_than_the_undo_limit_is_undone_whole_and_the_limit_is_restored(self):
