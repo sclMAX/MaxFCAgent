@@ -122,7 +122,8 @@ class ContextLineTest(unittest.TestCase):
 
 class TextsTest(unittest.TestCase):
     def test_buttons_and_the_provider_tooltip(self):
-        self.assertEqual((topbar.NEW_CHAT, topbar.UNDO_TURN), ("New chat", "Undo turn"))
+        self.assertEqual(topbar.NEW_CHAT, "New chat")
+        self.assertFalse(hasattr(topbar, "UNDO_TURN"), "a turn is undone from the transcript's ↶ undo link")
         self.assertIn("Changing the provider starts a new chat", topbar.PROVIDER_TOOLTIP)
 
 
