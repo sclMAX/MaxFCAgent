@@ -4,9 +4,6 @@ feature order, and the two profile generators of PartDesign (wave 1, T7b)."""
 
 import FreeCAD as App
 
-import InvoluteGearFeature
-import SprocketFeature
-
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
@@ -25,8 +22,40 @@ _GEAR_PROPERTIES = {
     "root_fillet": "RootFilletCoefficient",
     "profile_shift": "ProfileShiftCoefficient",
 }
-# FreeCAD 26.3's chain table: name -> (pitch, roller diameter, thickness) in inches.
-CHAINS = {row[3]: row[:3] for row in SprocketFeature.Sprocket.SprocketReferenceRollerTable.values()}
+# FreeCAD 26.3's chain table (SprocketFeature.Sprocket.SprocketReferenceRollerTable), copied so the registry does
+# not import SprocketFeature: name -> (pitch, roller diameter, thickness) in inches. A test checks it against FreeCAD's.
+CHAINS = {
+    "ANSI 25": (0.250, 0.130, 0.110),
+    "ANSI 35": (0.375, 0.200, 0.168),
+    "ANSI 41": (0.500, 0.306, 0.227),
+    "ANSI 40": (0.500, 0.312, 0.284),
+    "ANSI 50": (0.625, 0.400, 0.343),
+    "ANSI 60": (0.750, 0.469, 0.459),
+    "ANSI 80": (1.000, 0.625, 0.575),
+    "ANSI 100": (1.250, 0.750, 0.692),
+    "ANSI 120": (1.500, 0.875, 0.924),
+    "ANSI 140": (1.750, 1.000, 0.924),
+    "ANSI 160": (2.000, 1.125, 1.156),
+    "ANSI 180": (2.250, 1.460, 1.301),
+    "ANSI 200": (2.500, 1.562, 1.389),
+    "ANSI 240": (3.000, 1.875, 1.738),
+    "Bicycle with Derailleur": (0.500, 0.3125, 0.11),
+    "Bicycle without Derailleur": (0.500, 0.3125, 0.084),
+    "ISO 606 06B": (0.375, 6.35 / 25.4, 5.2 / 25.4),
+    "ISO 606 08B": (0.500, 8.51 / 25.4, 7.0 / 25.4),
+    "ISO 606 10B": (0.625, 10.16 / 25.4, 9.1 / 25.4),
+    "ISO 606 12B": (0.750, 12.07 / 25.4, 11.1 / 25.4),
+    "ISO 606 16B": (1.000, 15.88 / 25.4, 16.2 / 25.4),
+    "ISO 606 20B": (1.250, 19.05 / 25.4, 18.5 / 25.4),
+    "ISO 606 24B": (1.500, 25.4 / 25.4, 24.1 / 25.4),
+    "Motorcycle 420": (0.500, 7.77 / 25.4, 0.227),
+    "Motorcycle 425": (0.500, 0.3125, 0.284),
+    "Motorcycle 428": (0.500, 0.335, 0.284),
+    "Motorcycle 520": (0.625, 0.400, 0.227),
+    "Motorcycle 525": (0.625, 0.400, 0.284),
+    "Motorcycle 530": (0.625, 0.400, 0.343),
+    "Motorcycle 630": (0.750, 0.400, 0.343),
+}
 _INCH = 25.4
 _MIN_TEETH = 3  # the minimum of FreeCAD's gear and sprocket dialogs; 2 gives an invalid sprocket, 1 fails
 
@@ -51,10 +80,12 @@ def _last_solid(owner):
 
 
 def _members(doc, params, field):
-    """The objects named in params[field], all members of one body, in that body's order, and the body."""
+    """The objects named in params[field], all members of one body, in that body's order; the body; and each
+    object's path in the caller's list (its first mention)."""
     if not params[field]:
         raise _invalid("params." + field, "give at least one feature")
     objects = []
+    paths = {}
     owner = None
     for i, ref in enumerate(params[field]):
         path = "params.%s[%d]" % (field, i)
@@ -68,8 +99,9 @@ def _members(doc, params, field):
             raise _invalid(path, "%s is in body %s, not in %s; give features of one body" % (obj.Name, parent.Name, owner.Name))
         if obj not in objects:
             objects.append(obj)
+            paths[obj.Name] = path
     order = [o.Name for o in owner.Group]
-    return sorted(objects, key=lambda o: order.index(o.Name)), owner
+    return sorted(objects, key=lambda o: order.index(o.Name)), owner, paths
 
 
 def boolean(params):
@@ -85,9 +117,16 @@ def boolean(params):
             # FreeCAD 26.3 accepts this and leaves a cyclic dependency that never recomputes.
             raise _invalid(path, "%s is body %s itself, one of its features or depends on it; give another body"
                            % (obj.Name, owner.Name))  # fmt: skip
-        shape = getattr(obj, "Shape", None)
-        if shape is None or shape.isNull() or not shape.Solids:
-            raise ToolError(BAD_REFERENCE, "%s: %s has no solid; give a body or Part object with a solid" % (path, obj.Name),
+        if not obj.isDerivedFrom(refs.BODY):
+            raise _invalid(path, "%s is not a body; give a PartDesign Body" % obj.Name)
+        # FreeCAD 26.3 takes the body from an App::Part or group, and lets two Booleans share it, without a word.
+        holder = obj.getParentGroup() or obj.getParentGeoFeatureGroup()
+        holder = holder or next((o for o in obj.InList if o.isDerivedFrom("PartDesign::Boolean")), None)
+        if holder is not None:
+            raise _invalid(path, "%s already belongs to %s, which a Boolean would take it from; give a body at the "
+                           "document root, or a partdesign.clone of it" % (obj.Name, holder.Name))  # fmt: skip
+        if obj.Shape.isNull() or not obj.Shape.Solids:
+            raise ToolError(BAD_REFERENCE, "%s: %s has no solid; give a body with a solid" % (path, obj.Name),
                             {"path": path})  # fmt: skip
         tools.append(obj)
     operation = params.get("operation", "fuse")
@@ -164,8 +203,7 @@ def move_feature(params):
     doc = refs.find_document(params.get("document"))
     if "body" not in params and "after" not in params:
         raise _invalid("params", "give body (move to another body), after (reorder), or both")
-    moved, source = _members(doc, params, "features")
-    paths = {o.Name: "params.features[%d]" % i for i, o in enumerate(moved)}
+    moved, source, paths = _members(doc, params, "features")
     target = source
     if "body" in params:
         target = refs.find_object(doc, params["body"], "params.body", refs.BODY, "body")
@@ -220,7 +258,7 @@ def _shift(obj, vector):
 
 def duplicate(params):
     doc = refs.find_document(params.get("document"))
-    originals, owner = _members(doc, params, "features")
+    originals, owner, _ = _members(doc, params, "features")
     vector = _vector(params["offset"], "params.offset") if "offset" in params else None
     # What PartDesign_DuplicateSelection does: copy the objects (links among them go to the copies), add to the body.
     copies = list(doc.copyObject(originals, False))
@@ -230,8 +268,18 @@ def duplicate(params):
         movable = [c for c in copies if hasattr(c, "AttachmentOffset")]  # sketches, datums and primitives
         # A copy attached to another copy follows it.
         movable = [c for c in movable if not any(s[0] in copies for s in getattr(c, "AttachmentSupport", []))]
-        if not movable:
-            raise _invalid("params.offset", "no copy can be moved; include the features' sketches in features")
+        # Any other copy moves only through a copy it uses (a pad's sketch, a pattern's original), in body order;
+        # the solid it builds on (BaseFeature) does not place it.
+        moving = set(movable)
+        for original, copy in zip(originals, copies):
+            uses = [dep for dep in copy.OutList if dep != getattr(copy, "BaseFeature", None)]
+            if copy in moving or any(dep in moving for dep in uses):
+                moving.add(copy)
+                continue
+            source = getattr(original, "Profile", None)
+            fix = "include %s in features" % source[0].Name if source else "include what places it in features"
+            raise _invalid("params.offset", "the copy of %s cannot be moved, because what places it is not copied; %s, "
+                           "or leave offset out" % (original.Name, fix))  # fmt: skip
         for copy in movable:
             _shift(copy, vector)
     if any(_is_solid(c) for c in copies):
@@ -243,7 +291,7 @@ def duplicate(params):
     }
 
 
-def _profile(doc, params, type_name, setup):
+def _profile(tool, doc, params, type_name, setup):
     """A Part2DObjectPython profile of ``setup`` attached like a primitive; returns (body, profile, outer diameter)."""
     if params["teeth"] < _MIN_TEETH:
         raise _invalid("params.teeth", "must be >= %d, got %s" % (_MIN_TEETH, params["teeth"]))
@@ -260,7 +308,7 @@ def _profile(doc, params, type_name, setup):
     profile.recompute()
     if "Invalid" in profile.State or profile.Shape.isNull():
         status = profile.getStatusString()
-        raise ToolError(EXECUTION_ERROR, "partdesign.%s: the tooth profile fails: %s. Check the sizes." % (type_name.lower(), status),
+        raise ToolError(EXECUTION_ERROR, "%s: the tooth profile fails: %s. Check the sizes." % (tool, status),
                         {"status": status})  # fmt: skip
     center = profile.Placement.Base
     outer = 2 * max((p - center).Length for e in profile.Shape.Edges for p in e.discretize(16))
@@ -277,6 +325,8 @@ def _extrude(owner, kind, profile, length, reversed_=False):
 
 
 def gear(params):
+    import InvoluteGearFeature  # here, so a FreeCAD without it loses only this tool
+
     doc = refs.find_document(params.get("document"))
     internal = params.get("internal", False)
     if internal and "rim_diameter" not in params:
@@ -295,7 +345,7 @@ def gear(params):
             if field in params:
                 setattr(obj, prop, params[field])
 
-    owner, profile, outer = _profile(doc, params, "InvoluteGear", setup)
+    owner, profile, outer = _profile("partdesign.gear", doc, params, "InvoluteGear", setup)
     result = {"gear": profile.Name, "body": owner.Name, "outer_diameter": outer}
     hint = "Check the module and the coefficients; a large profile shift or addendum makes teeth cross."
     if internal:
@@ -320,7 +370,7 @@ def gear(params):
     return result
 
 
-def _sprocket_proxy(obj):
+def _sprocket_proxy(obj, SprocketFeature):
     """SprocketFeature.Sprocket's set-up without its __init__, which loads a .ui file through FreeCADGui."""
     proxy = SprocketFeature.Sprocket.__new__(SprocketFeature.Sprocket)
     proxy.Type = "Sprocket"
@@ -333,6 +383,8 @@ def _sprocket_proxy(obj):
 
 
 def sprocket(params):
+    import SprocketFeature  # here, so a FreeCAD without it loses only this tool
+
     doc = refs.find_document(params.get("document"))
     sizes = {}
     chain = params.get("chain")
@@ -347,7 +399,7 @@ def sprocket(params):
             raise _invalid("params." + field, "is required without chain")
 
     def setup(obj):
-        _sprocket_proxy(obj)
+        _sprocket_proxy(obj, SprocketFeature)
         if chain is not None:
             obj.SprocketReference = chain
         obj.NumberOfTeeth = params["teeth"]
@@ -355,7 +407,7 @@ def sprocket(params):
         obj.RollerDiameter = sizes["roller_diameter"]
         obj.Thickness = sizes["thickness"]
 
-    owner, profile, outer = _profile(doc, params, "Sprocket", setup)
+    owner, profile, outer = _profile("partdesign.sprocket", doc, params, "Sprocket", setup)
     feature = _extrude(owner, "Pad", profile, sizes["thickness"])
     _checked_solid("partdesign.sprocket", feature, "The roller diameter must be well below the pitch.")
     profile.Visibility = False
@@ -390,7 +442,8 @@ def _number(description):
 
 BOOLEAN_INPUT = _schema(["body", "bodies"], {
     "body": {"type": "string", "description": "Body that receives the result."},
-    "bodies": dict(_NAMES, description="Other bodies (or solid Part objects) to combine with it; not itself."),
+    "bodies": dict(_NAMES, description="Other bodies at the document root to combine with it; not itself, nor a body "
+                   "already in a Boolean, App::Part or group."),
     "operation": {"type": "string", "enum": list(_OPERATIONS), "description": "Default fuse."},
 })  # fmt: skip
 
