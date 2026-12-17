@@ -56,7 +56,9 @@ S6. **Verbatim, the user:** "Faltan los patrones". Every PartDesign pattern is c
 | T6 | S4 | PartDesign: draft, thickness, defeaturing | b211ba6 |
 | T6P | S4, S6 | PartDesign patterns, complete: see S6 | 6e6241e, c34d80d |
 | T6P2 | S6 | One `suppressed` convention for all patterns; multi_transform steps take the new linear and polar options (L11) | 11d0933 |
-| T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone; boolean; move tip, move feature, duplicate; involute gear and sprocket | |
+| T7 | S4 | PartDesign: datum plane, line, point and coordinate system; shape binder and sub-shape binder; clone | af4f219 |
+| T7b | S4 | PartDesign: boolean; move tip, move feature, duplicate; involute gear and sprocket (L16) | |
+| SK | S5 | Skill: helix, hole, primitives, patterns, dress-ups | 6d13813 |
 | T8 | S4 | Sketcher geometry: 3-point arc and circle, ellipse arc, hyperbola and parabola arcs, polyline, rectangle variants (centre, 3-point, rounded, frame), regular polygon, slot and arc slot | |
 | T9 | S4 | Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
@@ -226,3 +228,20 @@ L14: T6P2 was done by a worker.
 - **multi_transform:** steps reuse `_linear_setup` and `_polar_setup`.
 - **L12 advisories:** all fixed.
 - **Tests:** RED, then GREEN, 43 focused tests. Full suite 449 OK, host 636 OK.
+
+L15: A worker updated the skill; it went out as PR #31.
+- **New content:** a which-tool table, sections on holes, helices, primitives, patterns and dress-ups, 15 real error strings, and 3 examples (flange 22021.43, moulded box 14926.93, spring 986.96).
+- **Gap it found:** a pattern copy, mirror or hole that misses the solid is accepted and removes nothing. This extends the open item in L10.
+
+L16: T7 part 1 was done by a worker.
+- **`partdesign.datum`:** one tool, with `kind` = plane, line, point or coordinate_system.
+  - Modes come from `Part.AttachEngine.suggestModes()`; 18 common modes are exposed. Without `mode`, FreeCAD's best fit is used.
+- **`partdesign.shape_binder`:** a `sub_shape` flag selects the SubShapeBinder.
+- **`partdesign.clone`:** a new Body with BaseFeature set to the source.
+- **Sketches on a datum plane:** `sketch.create` attaches with `face: {object: <datum>, sub: "Face1"}`, so no change to sketch.py is needed.
+- **Tests:** RED, then GREEN, 13 tests. Full suite 462 OK, host 636 OK.
+- **T7b findings:**
+  - Boolean works with `body.newObject('PartDesign::Boolean')`, `addObjects([body])` and `Type`; the spike gave fuse 1500, cut 500, common 500.
+  - Gear and sprocket produce only a wire, so each tool must also pad it.
+  - Sprocket loads a `.ui` file through FreeCADGui, so headless it needs its own proxy setup.
+  - Moving, reordering and duplicating features have not been spiked yet.
