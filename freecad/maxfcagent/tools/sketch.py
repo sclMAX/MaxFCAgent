@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""sketch.create: a sketch on a body plane or a face, with geometry and constraints."""
+"""sketch.create: a sketch on a body plane or a face, with geometry and constraints; sketch.diagnose: its state."""
 
 import math
 
@@ -7,7 +7,7 @@ import FreeCAD as App
 import Part
 import Sketcher
 
-from .. import fmt, refs
+from .. import executor, fmt, refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
 
@@ -979,5 +979,119 @@ DOC = (
 )
 
 
+_POSITION_NAMES = {code: name for name, code in POSITIONS.items()}
+_CONSTRAINT_NAMES = {kind: name for name, (kind, _) in CONSTRAINT_FORMS.items() if kind}
+_GEO_UNDEF = -2000  # Sketcher's GeoEnum::GeoUndef, an unused constraint reference
+_MISSING_TOLERANCE = 1e-4  # the Validate dialog's default: Precision::Confusion * 1000
+
+
+def _constraint(sketch, index):
+    constraint = sketch.Constraints[index]
+    entry = {"index": index}
+    if constraint.Name:
+        entry["name"] = constraint.Name
+    entry["type"] = _CONSTRAINT_NAMES.get(constraint.Type, constraint.Type)
+    entry["geometry"] = [
+        {"geo": geo, "pos": _POSITION_NAMES[pos]}
+        for geo, pos in (
+            (constraint.First, constraint.FirstPos),
+            (constraint.Second, constraint.SecondPos),
+            (constraint.Third, constraint.ThirdPos),
+        )
+        if geo != _GEO_UNDEF
+    ]
+    return entry
+
+
+def _solver_status(info, sketch):
+    """The SketchObject::solve() result of the last solve, in its priority order."""
+    if info["dof"] < 0:
+        return "over_constrained"
+    for key in ("conflicting", "malformed", "redundant"):
+        if info[key]:
+            return key
+    return "failed" if "Invalid" in sketch.State else "ok"
+
+
+def diagnose(params):
+    doc = refs.find_document(params.get("document"))
+    sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
+    # The Sketcher keeps the last solve's diagnostics up to date on every geometry or constraint change;
+    # sketch.solve() is not called, because it marks the sketch Touched.
+    info = executor.sketch_info(sketch)
+    status = _solver_status(info, sketch)
+    result = {"name": sketch.Name, "label": sketch.Label, "dof": info["dof"]}
+    result["fully_constrained"] = info["dof"] == 0 and status in ("ok", "redundant")
+    result["solver"] = status
+    # Open vertices and wires come from the sketch shape, which only a recompute rebuilds.
+    result["needs_recompute"] = "Touched" in sketch.State
+    for key in ("conflicting", "redundant", "partially_redundant", "malformed"):
+        result[key] = [_constraint(sketch, i) for i in info[key]]
+    # 26.3 reports end and mid points as start, so only the geometry index is reliable.
+    result["under_constrained"] = sorted({geo for geo, _ in sketch.getGeometryWithDependentParameters()})
+    geometry = sketch.Geometry
+    result["geometry"] = {
+        "count": len(geometry),
+        "construction": [i for i in range(len(geometry)) if sketch.getConstruction(i)],
+        "external": len(sketch.ExternalGeo) - 2,  # ExternalGeo always holds the H and V axes first
+    }
+    result["open_vertices"] = [[fmt.num(p[0]), fmt.num(p[1])] for p in sketch.OpenVertices]
+    # The Validate dialog's defaults: its tolerance, construction geometry ignored.
+    sketch.detectMissingPointOnPointConstraints(_MISSING_TOLERANCE, False)
+    missing = []
+    for geo1, pos1, geo2, pos2, _ in sketch.MissingPointOnPointConstraints:
+        at = sketch.getPoint(geo1, pos1)
+        missing.append(
+            {
+                "geo1": geo1,
+                "pos1": _POSITION_NAMES[pos1],
+                "geo2": geo2,
+                "pos2": _POSITION_NAMES[pos2],
+                "at": [fmt.num(at.x), fmt.num(at.y)],
+            }
+        )
+    result["missing_coincidences"] = missing
+    # SketchAnalysis::getDegeneratedGeometries, which Python only exposes as a count.
+    result["degenerate"] = [
+        i
+        for i, geo in enumerate(geometry)
+        if not sketch.getConstruction(i) and hasattr(geo, "length") and geo.length() < _CONFUSION
+    ]
+    wires = sketch.Shape.Wires
+    closed = sum(1 for wire in wires if wire.isClosed())
+    result["wires"] = {"count": len(wires), "closed": closed}
+    result["closed_profile"] = bool(wires) and closed == len(wires)
+    return result
+
+
+DIAGNOSE_INPUT = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["sketch"],
+    "properties": {
+        "document": DOCUMENT_PARAM,
+        "sketch": {"type": "string", "description": "Sketch name or label."},
+    },
+}
+
+DIAGNOSE_DOC = (
+    "Read-only diagnosis of a sketch, as the Sketcher solver and its Validate dialog see it; changes nothing. "
+    "Returns dof (degrees of freedom), fully_constrained, and solver: ok, redundant, conflicting, malformed, "
+    "over_constrained or failed (the solve did not converge). conflicting, redundant, partially_redundant and "
+    "malformed list constraints as {index (0-based, as in constraint_map), name if set, type, geometry: [{geo, "
+    "pos}]}: remove one of the conflicting ones, and the redundant ones. under_constrained lists the geometry "
+    "indices that can still move (FreeCAD gives no per-geometry dof count). geometry: {count, construction "
+    "(indices), external (count)}. open_vertices: [x, y] of curve ends that do not meet exactly one other curve "
+    "(the profile is not closed there). missing_coincidences: {geo1, pos1, geo2, pos2, at} for ends that touch "
+    "within 1e-4 mm but have no coincident constraint (construction geometry ignored); add a coincident "
+    "constraint. degenerate: indices of non-construction curves shorter than 1e-7 mm. wires: {count, closed} of "
+    "the non-construction geometry; closed_profile is true when there is a wire and every wire is closed, as "
+    "pad, pocket and revolution need. needs_recompute is true when the sketch changed since its last recompute, "
+    "so open_vertices and wires are out of date. "
+    'Example: {"sketch": "Sketch"}'
+)
+
+
 def register(registry):
     registry.register("sketch.create", DOC, INPUT, create, mutating=True)
+    registry.register("sketch.diagnose", DIAGNOSE_DOC, DIAGNOSE_INPUT, diagnose)
