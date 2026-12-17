@@ -3,7 +3,6 @@
 linear_pattern, mirrored and scaled."""
 
 import json
-import re
 
 import FreeCAD as App
 
@@ -279,12 +278,14 @@ _CUT_NEEDS = {"counterbore": ("cut_diameter", "cut_depth"), "countersink": ("cut
 _HOLE_MARKS = ("Part::GeomCircle", "Part::GeomArcOfCircle", "Part::GeomPoint")
 
 
-def _required(name, condition):
-    raise ToolError(INVALID_PARAMS, "params.%s: is required %s" % (name, condition), {"path": "params." + name})
+def _required(name, condition, prefix="params"):
+    path = "%s.%s" % (prefix, name)
+    raise ToolError(INVALID_PARAMS, "%s: is required %s" % (path, condition), {"path": path})
 
 
-def _not_with(name, reason):
-    raise ToolError(INVALID_PARAMS, "params.%s: %s" % (name, reason), {"path": "params." + name})
+def _not_with(name, reason, prefix="params"):
+    path = "%s.%s" % (prefix, name)
+    raise ToolError(INVALID_PARAMS, "%s: %s" % (path, reason), {"path": path})
 
 
 def _hole_params(params):
@@ -489,22 +490,43 @@ _TRANSFORMS = {"features": "Features", "shape": "Whole shape"}
 _PATTERN_HINT = "The occurrences overlap the body edge or leave it; reduce occurrences or spacing."
 
 
+def _suppressed_error(i, message):
+    path = "params.suppressed[%d]" % i
+    return ToolError(INVALID_PARAMS, "%s: %s" % (path, message), {"path": path})
+
+
 def _suppressed(params, count):
-    """The occurrence indices to skip, each 1..count-1 (0 is the original)."""
+    """params' suppressed, the indices 0..count-1 of the occurrences to leave out (0 is the first occurrence),
+    checked before anything is created. Every pattern tool takes this convention."""
     indices = params.get("suppressed", [])
     for i, index in enumerate(indices):
-        if not 1 <= index < count:
-            path = "params.suppressed[%d]" % i
-            raise ToolError(
-                INVALID_PARAMS,
-                "%s: must be 1..%d (0 is the original; the pattern has %d occurrences), got %s"
-                % (path, count - 1, count, index),
-                {"path": path},
+        if not 0 <= index < count:
+            raise _suppressed_error(
+                i, "must be 0..%d (0 is the first occurrence; the pattern makes %d), got %s" % (count - 1, count, index)
             )
     return indices
 
 
-def _transformed(kind, doc, owner, features, params, count, configure, hint=_PATTERN_HINT):
+def _suppressed_made(feature):
+    """For a pattern whose occurrences are only known once made (recomputed): FreeCAD 26.3 silently ignores a
+    suppressed index past the last occurrence, so putting each index back must change the shape."""
+    indices = list(feature.SuppressedIndices)
+    volume, faces = feature.Shape.Volume, len(feature.Shape.Faces)
+    for i, index in enumerate(indices):
+        feature.SuppressedIndices = [other for other in indices if other != index]
+        feature.recompute()
+        if abs(feature.Shape.Volume - volume) <= _MIN_VOLUME and len(feature.Shape.Faces) == faces:
+            raise _suppressed_error(
+                i,
+                "the pattern made no occurrence %d (0 is the first), or that occurrence adds or removes nothing; "
+                "give an index of an occurrence the pattern makes" % index,
+            )
+    if indices:
+        feature.SuppressedIndices = indices
+        feature.recompute()
+
+
+def _transformed(kind, tool, doc, owner, features, params, count, configure, hint=_PATTERN_HINT):
     """Add a checked PartDesign::<kind> repeating ``features`` with params' transform and suppressed (validated
     against ``count`` occurrences, before anything is created); ``configure(feature)`` sets the rest."""
     suppressed = _suppressed(params, count)
@@ -513,14 +535,19 @@ def _transformed(kind, doc, owner, features, params, count, configure, hint=_PAT
     feature = doc.addObject("PartDesign::" + kind, kind)
     feature.Originals = features
     feature.TransformMode = _TRANSFORMS[params.get("transform", "features")]
-    feature.SuppressedIndices = suppressed
     configure(feature)
+    # Only SuppressedIndices is written; FreeCAD 26.3 derives a linear pattern's SuppressedPositions (i, j) from it
+    # with the Occurrences2 set at that moment, so it is written after configure. FreeCAD numbers a grid along
+    # direction2 first (i * Occurrences2 + j); the tools number it along direction first (i + j * occurrences).
+    rows = getattr(feature, "Occurrences2", 1)
+    columns = count // rows
+    feature.SuppressedIndices = [index % columns * rows + index // columns for index in suppressed]
     owner.addObject(feature)
-    _checked_solid("partdesign." + re.sub(r"(?<!^)(?=[A-Z])", "_", kind).lower(), feature, hint)
+    _checked_solid(tool, feature, hint)
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
 
-def _pattern(kind, axis_property, axis_field, params, configure, count=None, axis2=None):
+def _pattern(kind, tool, axis_property, axis_field, params, configure, count=None, axis2=None):
     """A pattern along an axis link with Occurrences and Reversed; ``count`` defaults to params' occurrences.
     ``axis2`` (property, field) is a second axis link, set when params has the field."""
     doc = refs.find_document(params.get("document"))
@@ -535,24 +562,26 @@ def _pattern(kind, axis_property, axis_field, params, configure, count=None, axi
         feature.Reversed = params.get("reversed", False)
         configure(feature)
 
-    return _transformed(kind, doc, owner, features, params, count or params["occurrences"], setup)
+    return _transformed(kind, tool, doc, owner, features, params, count or params["occurrences"], setup)
 
 
-def _size(params, names, suffix, maximum=None):
+def _size(params, names, suffix, maximum=None, prefix="params"):
     """The one size given for a pattern direction, as (name, value) without ``suffix``, or (None, None).
-    Each value must be > 0 (and <= ``maximum``); a ``spacings`` list needs one value per gap."""
+    Each value must be > 0 (and <= ``maximum``); a ``spacings`` list needs one value per gap. Error paths start
+    with ``prefix``."""
     given = [name for name in names if name + suffix in params]
     if len(given) > 1:
+        path = "%s.%s" % (prefix, given[1] + suffix)
         raise ToolError(
             INVALID_PARAMS,
-            "params.%s: give one of %s, not several" % (given[1] + suffix, ", ".join(n + suffix for n in names)),
-            {"path": "params." + given[1] + suffix},
+            "%s: give one of %s, not several" % (path, ", ".join(n + suffix for n in names)),
+            {"path": path},
         )
     if not given:
         return None, None
     name = given[0]
     value = params[name + suffix]
-    path = "params." + name + suffix
+    path = "%s.%s" % (prefix, name + suffix)
     if name == "spacings":
         gaps = params["occurrences" + suffix] - 1
         if len(value) != gaps:
@@ -571,10 +600,22 @@ def _size(params, names, suffix, maximum=None):
     return name, value
 
 
-def polar_pattern(params):
-    name, value = _size(params, ("angle", "spacing", "spacings"), "", 360)
+def _polar_setup(params, prefix="params"):
+    """Check a polar pattern's angle, spacing or spacings (error paths under ``prefix``) before anything is
+    created; returns configure(feature), which sets them."""
+    name, value = _size(params, ("angle", "spacing", "spacings"), "", 360, prefix)
     if name is None:
         name, value = "angle", 360
+    if name != "angle":
+        span = value * (params["occurrences"] - 1) if name == "spacing" else sum(value)
+        if span > 360:
+            path = "%s.%s" % (prefix, name)
+            raise ToolError(
+                INVALID_PARAMS,
+                "%s: the copies would span %g degrees, past a full turn (360), and wrap onto the first ones; "
+                "reduce it or occurrences" % (path, span),
+                {"path": path},
+            )
 
     def configure(feature):
         if name == "angle":
@@ -586,7 +627,11 @@ def polar_pattern(params):
         else:
             feature.Spacings = value
 
-    return _pattern("PolarPattern", "Axis", "axis", params, configure)
+    return configure
+
+
+def polar_pattern(params):
+    return _pattern("PolarPattern", "partdesign.polar_pattern", "Axis", "axis", params, _polar_setup(params))
 
 
 _LINEAR_SIZES = ("spacing", "length", "spacings")
@@ -604,20 +649,22 @@ def _linear_direction(feature, suffix, name, value, occurrences):
         setattr(feature, "Spacings" + suffix, value if name == "spacings" else [-1.0] * (occurrences - 1))
 
 
-def linear_pattern(params):
-    name, value = _size(params, _LINEAR_SIZES, "")
+def _linear_setup(params, prefix="params"):
+    """Check a linear pattern's sizes, and its grid fields with direction2 (error paths under ``prefix``), before
+    anything is created; returns (occurrences in all, configure(feature)), which sets all but the direction links."""
+    name, value = _size(params, _LINEAR_SIZES, "", prefix=prefix)
     if name is None:
-        _required("spacing", "(or length, or spacings)")
+        _required("spacing", "(or length, or spacings)", prefix)
     grid = "direction2" in params
     if not grid:
         for field in ("occurrences2", "reversed2") + tuple(n + "2" for n in _LINEAR_SIZES):
             if field in params:
-                _not_with(field, "needs direction2")
+                _not_with(field, "needs direction2", prefix)
     elif "occurrences2" not in params:
-        _required("occurrences2", "with direction2")
-    name2, value2 = _size(params, _LINEAR_SIZES, "2") if grid else (None, None)
+        _required("occurrences2", "with direction2", prefix)
+    name2, value2 = _size(params, _LINEAR_SIZES, "2", prefix=prefix) if grid else (None, None)
     if grid and name2 is None:
-        _required("spacing2", "(or length2, or spacings2) with direction2")
+        _required("spacing2", "(or length2, or spacings2) with direction2", prefix)
     occurrences, occurrences2 = params["occurrences"], params.get("occurrences2", 1)
 
     def configure(feature):
@@ -626,11 +673,21 @@ def linear_pattern(params):
             feature.Occurrences2 = occurrences2
             feature.Reversed2 = params.get("reversed2", False)
             _linear_direction(feature, "2", name2, value2, occurrences2)
-        # A flat index i + j * occurrences is the position (i, j); SuppressedIndices only reaches the first row.
-        feature.SuppressedPositions = [(i % occurrences, i // occurrences) for i in params.get("suppressed", [])]
 
+    return occurrences * occurrences2, configure
+
+
+def linear_pattern(params):
+    count, configure = _linear_setup(params)
     return _pattern(
-        "LinearPattern", "Direction", "direction", params, configure, occurrences * occurrences2, ("Direction2", "direction2")
+        "LinearPattern",
+        "partdesign.linear_pattern",
+        "Direction",
+        "direction",
+        params,
+        configure,
+        count,
+        ("Direction2", "direction2"),
     )
 
 
@@ -672,13 +729,14 @@ def mirrored(params):
 
     return _transformed(
         "Mirrored",
+        "partdesign.mirrored",
         doc,
         owner,
         features,
         params,
-        2,
-        configure,
-        "The plane must be an origin plane, a sketch's V_Axis or H_Axis, or a planar face; the mirrored copy must "
+        count=2,  # the original and its mirror image
+        configure=configure,
+        hint="The plane must be an origin plane, a sketch's V_Axis or H_Axis, or a planar face; the mirrored copy must "
         "touch the body.",
     )
 
@@ -694,7 +752,17 @@ def scaled(params):
         feature.Factor = factor
         feature.Occurrences = params["occurrences"]
 
-    return _transformed("Scaled", doc, owner, features, params, params["occurrences"], configure)
+    return _transformed(
+        "Scaled",
+        "partdesign.scaled",
+        doc,
+        owner,
+        features,
+        params,
+        params["occurrences"],
+        configure,
+        "The scaled copies overlap the body edge or leave it; reduce factor or occurrences.",
+    )
 
 
 def _extrude_schema():
@@ -768,6 +836,16 @@ def _with_example(doc, example):
     return "%s Example: %s" % (doc, json.dumps(example))
 
 
+# Every pattern tool documents suppressed with this one schema.
+_SUPPRESSED = {
+    "type": "array",
+    "items": {"type": "integer", "minimum": 0},
+    "description": "Indices of occurrences to leave out, 0 to the number of occurrences - 1. 0 is the first "
+    "occurrence: the original, unless the pattern places the first one elsewhere (a path's start, a sketch's first "
+    "vertex); leaving it out removes the original. An index past the last occurrence is an error.",
+}
+
+
 def _transformed_schema(required, properties):
     """The input of a pattern tool: features, suppressed and transform, plus ``properties``."""
     schema = {
@@ -782,11 +860,7 @@ def _transformed_schema(required, properties):
                 "description": "Pads, pockets or other additive/subtractive features of one body to repeat, "
                 'e.g. ["Pocket"] for a hole. Not sketches.',
             },
-            "suppressed": {
-                "type": "array",
-                "items": {"type": "integer"},
-                "description": "Occurrence indices to skip, 1 to count - 1 (0 is the original).",
-            },
+            "suppressed": dict(_SUPPRESSED),
             "transform": {
                 "type": "string",
                 "enum": list(_TRANSFORMS),
@@ -841,8 +915,8 @@ def _linear_pattern_schema():
         }
     )
     schema["properties"]["suppressed"]["description"] = (
-        "Occurrence indices to skip, 1 to count - 1 (0 is the original); in a grid the copy i along direction and "
-        "j along direction2 is i + j * occurrences."
+        _SUPPRESSED["description"] + " In a grid the copy i along direction and j along direction2 is "
+        "i + j * occurrences."
     )
     return schema
 

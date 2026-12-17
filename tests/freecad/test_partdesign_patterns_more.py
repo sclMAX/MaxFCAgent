@@ -119,6 +119,22 @@ class PathPatternTest(PatternTestCase):
             with self.subTest(params=params):
                 self.assertUnchangedError("partdesign.path_pattern", params, code, where)
 
+    def test_suppressed_past_the_last_occurrence_is_an_error_and_changes_nothing(self):
+        pad = self.box()
+        path = self.sketch([self.LINE])
+        base = {"features": [pad], "path": path}
+        # 15 mm steps along the 40 mm line make 3 occurrences, known only once made.
+        spaced = dict(base, spacing_mode="spacing", spacing=15)
+        err = self.assertUnchangedError("partdesign.path_pattern", dict(spaced, suppressed=[0, 3]), "invalid_params",
+                                        "params.suppressed[1]")  # fmt: skip
+        self.assertIn("no occurrence 3", err.message)
+        err = self.assertUnchangedError("partdesign.path_pattern", dict(base, count=3, suppressed=[3]), "invalid_params",
+                                        "params.suppressed[0]")  # fmt: skip
+        self.assertIn("0..2", err.message)
+        result = self.call("partdesign.path_pattern", dict(spaced, suppressed=[2]))
+        self.assertPattern(result, [(2, 2), (17, 2)], 2 * BOX)
+        self.assertEqual(list(self.doc.getObject(result["name"]).SuppressedIndices), [2])
+
     def test_path_without_edges_is_an_error_and_changes_nothing(self):
         pad = self.box()
         points = self.sketch([{"type": "point", "at": [5, 5]}])
@@ -165,6 +181,7 @@ class PointPatternTest(PatternTestCase):
             (dict(base, origin_point_index=3), "invalid_params", "params.origin_point_index"),
             (dict(base, origin_point_index=1, relative_to_first=True), "invalid_params", "params.origin_point_index"),
             (dict(base, suppressed=[-1]), "invalid_params", "params.suppressed[0]"),
+            (dict(base, suppressed=[1, 3]), "invalid_params", "params.suppressed[1]"),  # 3 vertices: 0..2
         ):
             with self.subTest(params=params):
                 self.assertUnchangedError("partdesign.point_pattern", params, code, where)
@@ -209,6 +226,8 @@ class CircularPatternTest(PatternTestCase):
             (dict(base, number_circles=0), "invalid_params", "params.number_circles"),
             (dict(base, radial_distance=0), "invalid_params", "params.radial_distance"),
             (dict(base, symmetry=0), "invalid_params", "params.symmetry"),
+            # 1 original and 6 copies on the ring: 0..6
+            (dict(base, number_circles=1, suppressed=[7]), "invalid_params", "params.suppressed[0]"),
         ):
             with self.subTest(params=params):
                 self.assertUnchangedError("partdesign.circular_pattern", params, code, where)
@@ -250,9 +269,46 @@ class MultiTransformTest(PatternTestCase):
         result = self.call("partdesign.multi_transform", params)
         self.assertEqual(len(self.shape(result["name"]).Solids), 11)
 
+    def test_linear_and_polar_steps_take_every_option(self):
+        pad = self.box(corner=(19, -1), size=2)
+        grid = {"type": "linear", "direction": "X", "occurrences": 2, "length": 10, "direction2": "Y",
+                "occurrences2": 2, "spacings2": [10], "reversed2": True}  # fmt: skip
+        half_turn = {"type": "polar", "axis": "Z", "occurrences": 2, "spacing": 180}
+        result = self.call("partdesign.multi_transform", {"features": [pad], "transformations": [grid, half_turn]})
+        row = [(20, 0), (30, 0), (20, -10), (30, -10)]
+        self.assertPattern(result, row + [(-x, -y) for x, y in row], 8 * 8)
+        self.delete(result)
+        steps = [{"type": "linear", "direction": "X", "occurrences": 3, "spacings": [10, 15]},
+                 {"type": "polar", "axis": "Z", "occurrences": 2, "spacings": [90]}]  # fmt: skip
+        result = self.call("partdesign.multi_transform", {"features": [pad], "transformations": steps})
+        row = [(20, 0), (30, 0), (45, 0)]
+        self.assertPattern(result, row + [(0, x) for x, _ in row], 6 * 8)
+
+    def test_suppressed_past_the_last_occurrence_is_an_error_and_changes_nothing(self):
+        pad = self.box(corner=(19, -1), size=2)
+        params = {"features": [pad], "transformations": [self.LINEAR, self.POLAR], "suppressed": [12]}
+        err = self.assertUnchangedError("partdesign.multi_transform", params, "invalid_params", "params.suppressed[0]")
+        self.assertIn("no occurrence 12", err.message)
+
     def test_errors_change_nothing(self):
         pad = self.box(corner=(19, -1), size=2)
         base = {"features": [pad]}
+        step = "params.transformations[0]."
+        for params, code, where in (
+            # The standalone linear_pattern and polar_pattern rules, at the step's path.
+            (dict(base, transformations=[dict(self.LINEAR, spacings=[5, 5])]), "invalid_params", step + "spacings"),
+            (dict(base, transformations=[dict(self.LINEAR, occurrences2=2)]), "invalid_params", step + "occurrences2"),
+            (dict(base, transformations=[dict(self.LINEAR, direction2="Y", spacing2=5)]), "invalid_params",
+             step + "occurrences2"),
+            (dict(base, transformations=[dict(self.LINEAR, direction2="Y", occurrences2=2, spacings2=[5, 5])]),
+             "invalid_params", step + "spacings2"),
+            (dict(base, transformations=[dict(self.POLAR, angle=90, spacing=30)]), "invalid_params", step + "spacing"),
+            (dict(base, transformations=[dict(self.POLAR, spacing=130)]), "invalid_params", step + "spacing"),
+            (dict(base, transformations=[dict(self.POLAR, spacings=[90, 90])]), "invalid_params", step + "spacings"),
+            (dict(base, transformations=[dict(self.POLAR, length=10)]), "invalid_params", step + "length"),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchangedError("partdesign.multi_transform", params, code, where)
         for params, code, where in (
             (dict(base, transformations=[]), "invalid_params", "params.transformations"),
             (dict(base, transformations=[dict(self.LINEAR, angle=90)]), "invalid_params", "params.transformations[0].angle"),
