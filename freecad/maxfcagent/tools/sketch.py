@@ -20,14 +20,24 @@ PLANE_ROTATIONS = {
 }
 POSITIONS = {"edge": 0, "start": 1, "end": 2, "center": 3}
 
+# Required fields of each geometry type; OPTIONAL_FIELDS adds the optional ones, and every type takes construction.
 GEOMETRY_FIELDS = {
     "line": ("start", "end"),
     "circle": ("center", "radius"),
     "arc": ("center", "radius", "start_angle", "end_angle"),
     "rectangle": ("corner", "width", "height"),
+    "bspline": (),
+    "ellipse": ("center", "major_radius", "minor_radius"),
+    "ellipse_arc": ("center", "major_radius", "minor_radius", "start_angle", "end_angle"),
+    "point": ("at",),
 }
-_POINT_FIELDS = ("start", "end", "center", "corner")
-_POSITIVE_FIELDS = ("radius", "width", "height")
+OPTIONAL_FIELDS = {
+    "bspline": ("poles", "through", "degree", "weights", "periodic"),
+    "ellipse": ("angle",),
+    "ellipse_arc": ("angle",),
+}
+_POINT_FIELDS = ("start", "end", "center", "corner", "at")
+_POSITIVE_FIELDS = ("radius", "width", "height", "major_radius", "minor_radius")
 _RECTANGLE_SIDES = ("bottom", "right", "top", "left")
 
 # Accepted field sets of each constraint type, and the Sketcher constraint it becomes.
@@ -60,20 +70,79 @@ def _invalid(path, message):
 
 
 def _vector(item, field, path):
-    point = item[field]
+    return _xy(item[field], "%s.%s" % (path, field))
+
+
+def _xy(point, path):
     if len(point) != 2:
-        raise _invalid("%s.%s" % (path, field), "expected [x, y], got %d numbers" % len(point))
+        raise _invalid(path, "expected [x, y], got %d numbers" % len(point))
     return App.Vector(point[0], point[1], 0)
 
 
+def _span(item, path, whole):
+    """Start and end angles in radians, counter-clockwise; ``whole`` names the closed curve to use instead."""
+    start, end = item["start_angle"], item["end_angle"]
+    if start == end:
+        raise _invalid("%s.end_angle" % path, "equals start_angle, so the arc is empty; for a full turn use %s" % whole)
+    if abs(end - start) >= 360:
+        raise _invalid("%s.end_angle" % path, "the arc spans 360 degrees or more; for a full turn use %s" % whole)
+    if end <= start:
+        end += 360
+    return math.radians(start), math.radians(end)
+
+
+def _ellipse(item, center, path):
+    major, minor = item["major_radius"], item["minor_radius"]
+    if minor >= major:
+        raise _invalid("%s.minor_radius" % path, "must be less than major_radius; for equal radii use a circle")
+    angle = math.radians(item.get("angle", 0))
+    axis = App.Vector(math.cos(angle), math.sin(angle), 0)
+    normal = App.Vector(-axis.y, axis.x, 0)
+    return Part.Ellipse(center + axis * major, center + normal * minor, center)
+
+
+def _bspline(item, path):
+    if ("poles" in item) == ("through" in item):
+        raise _invalid(path, "give exactly one of poles or through")
+    periodic = item.get("periodic", False)
+    curve = Part.BSplineCurve()
+    if "through" in item:
+        for field in ("degree", "weights"):
+            if field in item:
+                raise _invalid("%s.%s" % (path, field), "is used only with poles; through always gives a cubic curve")
+        points = [_xy(p, "%s.through[%d]" % (path, i)) for i, p in enumerate(item["through"])]
+        if len(points) < 2:
+            raise _invalid("%s.through" % path, "needs at least 2 points, got %d" % len(points))
+        try:
+            curve.interpolate(Points=points, PeriodicFlag=periodic)
+        except Part.OCCError:
+            raise _invalid("%s.through" % path, "cannot interpolate these points; consecutive points must differ")
+        return curve
+    degree = item.get("degree", 3)
+    poles = [_xy(p, "%s.poles[%d]" % (path, i)) for i, p in enumerate(item["poles"])]
+    if len(poles) < degree + 1:
+        raise _invalid(
+            "%s.poles" % path,
+            "a degree %d curve needs at least %d poles, got %d; add poles or lower degree"
+            % (degree, degree + 1, len(poles)),
+        )
+    weights = item.get("weights", [1] * len(poles))
+    if len(weights) != len(poles):
+        raise _invalid("%s.weights" % path, "needs one weight per pole: expected %d, got %d" % (len(poles), len(weights)))
+    if min(weights) <= 0:
+        raise _invalid("%s.weights" % path, "must all be > 0")
+    curve.buildFromPolesMultsKnots(poles=poles, weights=[float(w) for w in weights], periodic=periodic, degree=degree)
+    return curve
+
+
 def build_geometry(items):
-    """Part geometry, its source map and the rectangle helper constraints."""
-    geometry, geometry_map, constraints = [], [], []
+    """Part geometry, its source map, its construction flags and the rectangle helper constraints."""
+    geometry, geometry_map, construction, constraints = [], [], [], []
     for index, item in enumerate(items):
         path = "params.geometry[%d]" % index
         kind = item["type"]
-        fields = GEOMETRY_FIELDS[kind]
-        for field in fields:
+        fields = GEOMETRY_FIELDS[kind] + OPTIONAL_FIELDS.get(kind, ()) + ("construction",)
+        for field in GEOMETRY_FIELDS[kind]:
             if field not in item:
                 raise _invalid("%s.%s" % (path, field), "is required for %s (fields: %s)" % (kind, ", ".join(fields)))
         for field in item:
@@ -84,6 +153,7 @@ def build_geometry(items):
                 raise _invalid("%s.%s" % (path, field), "must be > 0")
         points = {f: _vector(item, f, path) for f in _POINT_FIELDS if f in item}
         source = "geometry[%d]" % index
+        first = len(geometry)
         if kind == "line":
             if points["start"].isEqual(points["end"], 1e-9):
                 raise _invalid(path, "start and end are the same point")
@@ -93,18 +163,24 @@ def build_geometry(items):
             geometry.append(Part.Circle(points["center"], App.Vector(0, 0, 1), item["radius"]))
             geometry_map.append(source)
         elif kind == "arc":
-            start, end = item["start_angle"], item["end_angle"]
-            if start == end:
-                raise _invalid("%s.end_angle" % path, "equals start_angle, so the arc is empty; for a full turn use a circle")
-            if abs(end - start) >= 360:
-                raise _invalid("%s.end_angle" % path, "the arc spans 360 degrees or more; for a full turn use a circle")
-            if end <= start:
-                end += 360
+            start, end = _span(item, path, "a circle")
             circle = Part.Circle(points["center"], App.Vector(0, 0, 1), item["radius"])
-            geometry.append(Part.ArcOfCircle(circle, math.radians(start), math.radians(end)))
+            geometry.append(Part.ArcOfCircle(circle, start, end))
+            geometry_map.append(source)
+        elif kind == "bspline":
+            geometry.append(_bspline(item, path))
+            geometry_map.append(source)
+        elif kind == "ellipse":
+            geometry.append(_ellipse(item, points["center"], path))
+            geometry_map.append(source)
+        elif kind == "ellipse_arc":
+            ellipse = _ellipse(item, points["center"], path)
+            geometry.append(Part.ArcOfEllipse(ellipse, *_span(item, path, "an ellipse")))
+            geometry_map.append(source)
+        elif kind == "point":
+            geometry.append(Part.Point(points["at"]))
             geometry_map.append(source)
         else:
-            first = len(geometry)
             x, y = points["corner"].x, points["corner"].y
             w, h = item["width"], item["height"]
             corners = [App.Vector(x, y, 0), App.Vector(x + w, y, 0), App.Vector(x + w, y + h, 0), App.Vector(x, y + h, 0)]
@@ -115,13 +191,17 @@ def build_geometry(items):
                 constraints.append((Sketcher.Constraint("Coincident", first + side, 2, first + (side + 1) % 4, 1), source))
             for side, kind_name in ((0, "Horizontal"), (2, "Horizontal"), (1, "Vertical"), (3, "Vertical")):
                 constraints.append((Sketcher.Constraint(kind_name, first + side), source))
-    return geometry, geometry_map, constraints
+        construction += [item.get("construction", False)] * (len(geometry) - first)
+    return geometry, geometry_map, construction, constraints
 
 
 def _point(geometry, geo, pos, path):
     if geo < 0:
         if pos == 1:
             return App.Vector(0, 0, 0)
+    elif isinstance(geometry[geo], Part.Point):
+        if pos == 1:
+            return App.Vector(geometry[geo].X, geometry[geo].Y, 0)
     else:
         attr = {1: "StartPoint", 2: "EndPoint", 3: "Center"}.get(pos)
         if attr and hasattr(geometry[geo], attr):
@@ -255,7 +335,7 @@ def create(params):
         owner = None
     else:
         owner, support, sub = _support(doc, params)
-    geometry, geometry_map, constraints = build_geometry(params["geometry"])
+    geometry, geometry_map, construction, constraints = build_geometry(params["geometry"])
     constraints += build_constraints(params.get("constraints", []), geometry)
 
     if standalone:
@@ -270,6 +350,9 @@ def create(params):
             sketch.AttachmentOffset = App.Placement(App.Vector(0, 0, params["offset"]), App.Rotation())
     if geometry:
         sketch.addGeometry(geometry, False)
+        for index, flag in enumerate(construction):
+            if flag:
+                sketch.setConstruction(index, True)
     if constraints:
         sketch.addConstraint([c for c, _ in constraints])
     rotation = sketch.Placement.Rotation
@@ -331,11 +414,39 @@ INPUT = {
                     "end": _POINT,
                     "center": _POINT,
                     "corner": _POINT,
+                    "at": _POINT,
                     "radius": {"type": "number", "minimum": 0},
                     "width": {"type": "number", "minimum": 0},
                     "height": {"type": "number", "minimum": 0},
-                    "start_angle": {"type": "number", "description": "Degrees, counter-clockwise from +X."},
-                    "end_angle": {"type": "number", "description": "Degrees, counter-clockwise from +X."},
+                    "start_angle": {
+                        "type": "number",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: from the major axis).",
+                    },
+                    "end_angle": {
+                        "type": "number",
+                        "description": "Degrees, counter-clockwise from +X (ellipse_arc: from the major axis).",
+                    },
+                    "poles": {"type": "array", "items": _POINT, "description": "bspline control points."},
+                    "through": {"type": "array", "items": _POINT, "description": "Points a cubic bspline passes through."},
+                    "degree": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 25,
+                        "description": "bspline degree with poles; default 3.",
+                    },
+                    "weights": {
+                        "type": "array",
+                        "items": {"type": "number"},
+                        "description": "One weight per pole; default all 1.",
+                    },
+                    "periodic": {"type": "boolean", "description": "Closed smooth bspline; default false."},
+                    "major_radius": {"type": "number", "minimum": 0},
+                    "minor_radius": {"type": "number", "minimum": 0, "description": "Less than major_radius."},
+                    "angle": {"type": "number", "description": "Major axis direction, degrees from +X; default 0."},
+                    "construction": {
+                        "type": "boolean",
+                        "description": "Construction (helper) geometry: constrainable, not part of the profile.",
+                    },
                 },
             },
         },
@@ -364,7 +475,16 @@ DOC = (
     "Create a sketch in a PartDesign body, on the body's XY/XZ/YZ plane or attached to a planar face "
     "{object, sub}, optionally offset along its normal. Geometry: line {start, end}; circle {center, radius}; "
     "arc {center, radius, start_angle, end_angle} in degrees counter-clockwise; rectangle {corner, width, height}, "
-    "which becomes 4 lines (bottom, right, top, left) already joined, horizontal and vertical. Geometry indices "
+    "which becomes 4 lines (bottom, right, top, left) already joined, horizontal and vertical; bspline with "
+    "poles [[x, y], ...] (control points, at least degree + 1; optional degree, default 3, and weights) or through "
+    "[[x, y], ...] (a smooth cubic curve through the points), both optionally periodic (closed); ellipse {center, "
+    "major_radius, minor_radius, angle} (angle: major axis from +X, degrees, default 0); ellipse_arc {center, "
+    "major_radius, minor_radius, angle, start_angle, end_angle} (angles from the major axis); point {at}. Any "
+    "geometry takes construction: true to be a helper that constraints use but the profile leaves out. "
+    "Example of a smooth closed profile: {type: bspline, through: [[0, 0], [20, 5], [30, 20], [10, 25]], periodic: "
+    "true}. Positions: start and end of a line, arc, ellipse_arc or open bspline; center of a circle, arc, ellipse "
+    "or ellipse_arc; a point is start. The bspline control points are not separate geometry (show them with "
+    "Sketcher's internal geometry command to drag them). Geometry indices "
     "count those lines in order; -1 is the X axis, -2 the Y axis, and geo -1 pos start is the origin. "
     "Constraints use geo1/pos1, geo2/pos2, geo3/pos3 (pos: start, end, center, edge) and value in mm: coincident, "
     "horizontal, vertical, distance, distance_x, distance_y, radius, diameter, equal, parallel, perpendicular, "
