@@ -72,7 +72,7 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T9 | S4 | (af60a91) Sketcher on an existing sketch (`sketch.edit` or similar): add and delete geometry and constraints, angle and snell constraints, driving/reference and construction toggles, remap | |
 | T10 | S4 | (e99709e) Sketcher operations: trim, extend, split, fillet and chamfer, offset, symmetry and mirror, copy, move, rotate, scale and array, external geometry (projection and intersection), carbon copy, join curves, merge sketches | |
 | T10c | S4 | Fix the T10 review advisories (L24) before T10 ships | 7e011f5 |
-| T10d | S4 | Fix the T10b review advisories (L29) before T10b ships | |
+| T10d | S4 | Fix the T10b review advisories (L29) before T10b ships | d0f79b4 |
 | T10b | S4 | (dcf5c8b) Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
@@ -388,3 +388,7 @@ L29: The escalated review `review-5c6288427ac3459a` of T10b (item 1) required on
   - R3-006: test scaling a subset (renumbering), constraints to unselected geometry, and merge's solver-rejection rollback.
   - R4-001: `rotate` reads every constraint once per copy; build the copies from the kept originals only.
   - R4-002: `merge` imports external geometry before setting the Placement; set the Placement first.
+
+L30: T10d fixed every L29 advisory.
+- **Tests:** RED with 10 failures and 1 error, then GREEN with 39 tests. Full suite 588 OK, host 642 OK.
+- **26.3 trap:** addCopy and addRectangularArray add stray geometry for an empty list. Empty selections are now refused for rotate, scale, copy, move and array.
