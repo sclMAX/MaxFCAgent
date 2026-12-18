@@ -118,6 +118,7 @@ class SetTest(ExpressionTestCase):
             "params.bindings[1].expression",
         )
         self.assertIn("Property 'nothere' not found in 'Sheet'", err.message)
+        self.assertIn("Box.Length = 'Sheet.nothere'", err.message)
         self.assertAlmostEqual(self.box.Width.Value, 10)
 
 

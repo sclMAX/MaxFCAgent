@@ -3,6 +3,7 @@
 
 import shutil
 import tempfile
+from unittest import mock
 
 import FreeCAD as App
 from _support import DocTestCase
@@ -203,7 +204,7 @@ class InsertTest(StructureTestCase):
     def test_insert_that_pushes_cells_off_the_sheet_is_invalid(self):
         self.set({"A16384": 1})
         self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
-            {"action": "insert_rows", "at": 100}]}, "params.operations[0]", "A16384")  # fmt: skip
+            {"action": "insert_rows", "at": 100}]}, "params.operations[0]", "A16384", "inserting row 100 ")  # fmt: skip
 
 
 class RemoveTest(StructureTestCase):
@@ -224,7 +225,7 @@ class RemoveTest(StructureTestCase):
         # 26.3 would rewrite B3 "=A2" to "=A1" and read the wrong cell without an error.
         self.set({"A1": 5, "A2": 3, "A3": 9, "B3": "=A2"})
         self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
-            {"action": "remove_rows", "at": 2}]}, "params.operations[0]", "B3")  # fmt: skip
+            {"action": "remove_rows", "at": 2}]}, "params.operations[0]", "B3", "removing row 2 ")  # fmt: skip
 
     def test_removing_a_cell_another_object_uses_is_refused(self):
         # 26.3 keeps Box.Height = Spreadsheet.A1 and reads what moves into A1.
@@ -237,7 +238,7 @@ class RemoveTest(StructureTestCase):
         # 26.3 raises half-way through the remove.
         self.set({"A1": 5, "A2": 3, "C3": "=sum(A1:A2)"})
         self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
-            {"action": "remove_columns", "at": "A"}]}, "params.operations[0]", "C3")  # fmt: skip
+            {"action": "remove_columns", "at": "A"}]}, "params.operations[0]", "C3", "column A ")  # fmt: skip
 
     def test_removing_an_aliased_cell_a_formula_uses_is_refused(self):
         self.set({"A1": 5})
@@ -253,6 +254,43 @@ class RemoveTest(StructureTestCase):
         self.assertEqual(self.obj.get("B1"), 5)
         self.assertEqual(result["rewritten"],
                          [{"object": self.sheet, "cell": "B1", "before": "=sum(A1:A3)", "after": "=sum(A1:A2)"}])
+
+    def test_a_removed_formula_over_the_removed_lines_is_named_with_the_fix(self):
+        # 26.3 raises "Invalid cell address 'A0'" while it rewrites B1, which goes with the rows anyway.
+        cells = {"A1": 1, "A2": 2, "A3": 3, "A4": 4, "A5": 5, "B1": "=sum(A1:A5)"}
+        self.set(cells)
+        err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 1, "count": 5}]}, "params.operations[0]", "B1 (=sum(A1:A5))",
+            "spreadsheet.clear", "cannot remove rows 1-5 ")  # fmt: skip
+        self.assertEqual(self.contents(), {c: (str(v), None) for c, v in cells.items()})  # right after the refusal
+        self.assertNotIn("A0", err.message)
+        self.assertIn("Invalid cell address", err.details["freecad_error"])
+        self.assertEqual(err.details["users"], ["B1 (=sum(A1:A5))"])
+        self.call("spreadsheet.clear", {"sheet": self.sheet, "cells": ["B1"]})  # the fix the error gives
+        self.structure({"action": "remove_rows", "at": 1, "count": 5})
+        self.assertEqual(self.contents(), {})
+
+    def test_a_removed_formula_over_the_removed_columns_is_named_with_the_fix(self):
+        cells = {"A1": 1, "B1": 2, "C1": 3, "D1": 4, "E1": 5, "A2": "=sum(A1:E1)"}
+        self.set(cells)
+        err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_columns", "at": "A", "count": 5}]}, "params.operations[0]", "A2 (=sum(A1:E1))",
+            "spreadsheet.clear", "cannot remove columns A-E ")  # fmt: skip
+        self.assertEqual(self.contents(), {c: (str(v), None) for c, v in cells.items()})
+        self.assertEqual(err.details["users"], ["A2 (=sum(A1:E1))"])
+
+    def test_another_freecad_error_is_not_blamed_on_held_cells(self):
+        # Held cells exist, but FreeCAD fails for another reason: its own error is reported, not the held cells.
+        self.set({"A1": 1, "A2": 2, "B1": "=sum(A1:A2)"})
+        def stand_in(sheet, echo, index):
+            raise RuntimeError("stand-in failure")
+
+        with mock.patch.object(spreadsheet_structure, "_apply", stand_in):
+            err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+                {"action": "remove_rows", "at": 1, "count": 2}]}, "params.operations[0]",
+                "could not change rows 1-2: stand-in failure", "nothing was changed")  # fmt: skip
+        self.assertNotIn("B1", err.message)
+        self.assertEqual(err.details["freecad_error"], "stand-in failure")
 
 
 class SizeTest(StructureTestCase):

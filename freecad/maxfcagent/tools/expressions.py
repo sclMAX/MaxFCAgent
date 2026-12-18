@@ -75,6 +75,7 @@ def set_expressions(params):
         if "Invalid" in state or "Error" in state or not obj.isValid():
             status = obj.getStatusString()
             index = _failing(obj, targets, params["bindings"], index)
+            prop = targets[index][1]
             # abortTransaction restores the expressions but leaves the objects marked Invalid until a recompute.
             for owner, name, expression in reversed(previous):
                 owner.setExpression(name, expression)

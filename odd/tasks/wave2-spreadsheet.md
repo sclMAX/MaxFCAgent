@@ -189,3 +189,90 @@ L14: T3 was done by a worker. It wrote `spreadsheet.alias` and `spreadsheet.stru
 - **Rollback:** a refusal aborts the transaction itself, recomputes, and reopens one for the registry.
 - **Tests:** RED with 15 failures and 12 errors, then GREEN with 27 tests. FreeCAD 763 OK, host 647 OK.
 - **Untested:** the `_apply` mid-change exception catch, and renaming an alias in place.
+
+L15: T7's advisories were fixed in 36d9a36, which went into PR #45 as cherry-pick 90b181b.
+- **Fixes:**
+  - errors use the real label;
+  - results include `scanned_documents`;
+  - the dry run copies property status, so locked, read-only and immutable properties are refused up front;
+  - types that cannot be copied are refused;
+  - a TypeError that the rename survived is recorded in `warnings` and on the console.
+- **Tests:** cross-document, force, pressure and time, and the TypeError stand-ins. 39 tests; FreeCAD 774 OK.
+
+L16: T8 was done by a worker.
+- **Skill:** `freecad/maxfcagent/skills/spreadsheet.md` (VarSet vs Spreadsheet, every tool, errors and fixes, 2 worked examples that run in test_skills).
+- **GUI check:** a macro run through `tools/freecad-dev.py` passed. A box bound to a VarSet and a sheet changed from 36000 to 63000 mm³ when the parameter changed. Merge and format show in the sheet view, and the CSV export keeps formulas. Removing an in-use property and removing a referenced row were both refused.
+- **Bug found in the check:** a failing `expression.set` binding named the wrong property. When the second binding of one object failed, the message named the first one's property. The parent fixed it inline: RED in `test_dangling_reference_rolls_the_whole_call_back`, then GREEN with 14 tests.
+
+L17: T3's review advisories were fixed in d774a88, and the fix went into the structure PR as cherry-pick fc2adbb.
+- **Spike, which corrects L14:** in 26.3, references in the sheet's own document follow their cell on insert and remove, by cell and by alias. A reference in another document by cell address (`Doc#Sheet.A5`) keeps its old address and reads a wrong value. One by alias follows.
+- **Decision, refuse rather than rewrite:** a rewrite in another document falls outside this document's undo, so the tool refuses and tells the agent to reference an alias.
+- **Other fixes:**
+  - every open document is scanned;
+  - column letters are strict;
+  - an alias move keeps references on the alias;
+  - clearing or renaming an alias that another document uses is refused;
+  - each refusal checks that the rollback restored the sheet and its bindings, and raises execution_error if not.
+- **Tests:** 17 new tests, 44 in the file. FreeCAD 791 OK, host 647 OK.
+- **Skill:** the parent updated the alias and structure paragraphs in `skills/spreadsheet.md` to match.
+
+L18: Independent verify of T3 and T7 (risk item 1, parent escalation) at f2cc2d6. FreeCAD 791 OK, host 647 OK.
+- **T3 / S2: met.** Alias rules, alias move, cross-document refusals, references into removed bands, multi-operation rollback and strict column letters all held under adversarial probes.
+- **T7 / S4: not met, BLOCKER.** In a SAVED document, a rename of a VarSet property that a cell written by `spreadsheet.set` uses fails 5 out of 5 times. 26.3 renameProperty raises TypeError. The VarSet keeps the new name, the cell dangles (`=<<Params>>.Width`), the sheet stays Up-to-date, and no undo step exists.
+- **Why the tests missed it:** they used an unsaved document and a raw `sheet.set`. T7 is already merged (PR #45), so the fix ships in the final PR.
+- **Advisories:**
+  - the scratch document name leaks into enumeration errors;
+  - the dry run prints a misleading console warning;
+  - duplicate enumeration options are accepted;
+  - unicode names do not match `_NAME_RULE`;
+  - an empty `operations` list is accepted;
+  - FreeCAD's raw "Invalid cell address 'A0'" error reaches the agent;
+  - removing a row inside `=sum(A1:A5)` shrinks the range.
+- **L14 correction:** a row inside a referenced range is accepted, and the range shrinks. That is standard spreadsheet behaviour, listed in `rewritten`. Only references to the removed cells themselves, or to a range endpoint, are refused.
+- **Next:** a worker fixes the blocker and the advisories. T3 ships as PR #48.
+
+L19: The worker fixed the L18 blocker and the advisories.
+- **Spike: the real 26.3 cause.** renameProperty raises TypeError whenever an undo or redo step of ANY open document holds changed spreadsheet cells, which is always true once `spreadsheet.set` has run. It stops before rewriting the remaining expressions. Renaming back also raises, but it restores the name and every expression, and abort then gives the state from before the call. The dry-run copy hits the same TypeError, so it predicts the failure.
+- **The fix, in three layers:**
+  1. a rename of a property that a sheet cell uses is refused up front, with the manual route;
+  2. a TypeError in the dry run refuses the call before the real document is touched;
+  3. a TypeError on the real VarSet is undone by renaming back and rewriting the references back, then verified. If the undo fails, execution_error states exactly what remains.
+- **Advisories fixed:**
+  - the real label appears in enumeration errors;
+  - the dry run prints nothing to the console;
+  - duplicate enumeration options are refused;
+  - accented names agree in the rule, the schema and the scanner (an in-use `Ñu` could be removed before);
+  - an empty `operations` list is refused;
+  - `spreadsheet.structure` names the in-range formulas and the fix in place of FreeCAD's raw "Invalid cell address 'A0'";
+  - STRUCTURE_DOC states the range shrink.
+- **Tests:** RED with 12 failures, then GREEN with 93 focused tests. FreeCAD 801 OK, host 647 OK.
+- **Known limit:** while a spreadsheet change sits in the undo history, a property that expressions use cannot be renamed in place. The tool gives the add, repoint, remove route, and notes that closing and reopening the document clears the condition.
+
+L20: Independent re-verify of 5e03e03 (risk item 1): S3 and S4 met, with no corruption in any probe. FreeCAD 801 OK, host 647 OK.
+- **Blocker:** the L18 reproduction is refused 80 out of 80 times with nothing changed. The f2cc2d6 baseline corrupted it 4 times out of 5.
+- **Expression-only renames after `spreadsheet.set`:** refused cleanly 80 out of 80. This covers the same document, another document, the VarSet's own expression, the redo stack, and the `<<Label>>` and `Doc#` forms.
+- **Renames that must work:** a rename with no sheet change in the history, and one after a close and reopen, rewrites the references 80 out of 80.
+- **Rollback and advisories:** rollback, enumeration labels, duplicate options, empty operations, accented names, the structure held-cells message and range shrink all behave as L19 says.
+- **Skill:** advisory 3 is fixed; the skill now says that closing and reopening clears the condition.
+- **Open (minor):**
+  - a multi-row refusal says "rows 1" (only `at`);
+  - FreeCAD prints its own "Invalid cell address 'A0'" to the console;
+  - suggested regression tests are not added: the redo stack, the VarSet's own expression after a sheet set, a rename after reopen, and the held-columns message;
+  - the layer-3 undo is reachable only through the stand-in tests.
+
+L21: The final escalated review `review-84543add8f2609aa` (item 1) was approved with 11 advisories, all fixed by a worker.
+- **Structure messages:**
+  - every message now names the whole band (`rows 1-5`);
+  - the held-cells refusal is given only when FreeCAD's text says "Invalid cell address", and `details.freecad_error` is always kept;
+  - `_held` and `_users` share `_band`.
+- **VarSet:**
+  - layer 3 rolls back the whole call, recomputes, and compares every property and expression with the state before the call. It says "nothing was changed" only when that is true; otherwise it raises with `details.remaining`;
+  - the sheet-cell restore branch is kept, with a stand-in test;
+  - the verifier's 3 regression tests are added.
+- **Flaky test fixed (parent):** `test_half_done_rename_is_undone` depended on 26.3 raising at random, and it failed once. Its stand-in now leaves the half-done state itself when 26.3 does not raise, so it passes 5 out of 5.
+- **Tests:** RED with 8 failures, then GREEN with 101 focused tests. FreeCAD 809 OK, host 647 OK.
+
+L22: CI on PR #49 failed 2 out of 2 times in `test_half_done_rename_is_undone` ("ToolError not raised"), while it passed locally.
+- **Cause:** on the CI runner, 26.3's renameProperty raised TypeError after finishing the rename. The tool correctly took the R4-002 "completed, warning" path, so no error was raised.
+- **Fix:** on its first call on the real VarSet, the stand-in now always leaves the half-done state, whatever 26.3 did. The property is renamed and the Box stays on the old name.
+- **Tests:** RenameTypeErrorTest passes 5 out of 5; test_varset 54 out of 54.

@@ -258,26 +258,26 @@ def _move(action, index, count, position):
     return (line, row) if axis == 0 else (column, line)
 
 
+def _band(action, index, count):
+    """``(axis, in_band)``: the axis of a (column, row) position that ``action`` changes (0 columns, 1 rows), and a
+    test of whether a position lies in the ``count`` lines from ``index``."""
+    axis = 1 if action.endswith("rows") else 0
+    return axis, lambda position: position is not None and index <= position[axis] < index + count
+
+
 def _users(sheet, action, index, count):
     """``[(key, text, other document)]`` of formulas and bindings that refer to a cell of the band ``action``
     removes; from another document, also those that refer by address to a cell the action moves."""
-    axis = 1 if action.endswith("rows") else 0
+    axis, in_band = _band(action, index, count)
     remove = action.startswith("remove")
     local_key = (sheet.Document.Name, sheet.Name, "cell")
-
-    def in_band(position):
-        return position is not None and index <= position[axis] < index + count
-
     found = []
     for key, text in _formulas().items():
         document, name, kind, cell = key
         other, local = document != sheet.Document.Name, key[:3] == local_key
         if local and remove and in_band(parse_cell(cell)):
             continue  # removed with the band
-        hits = [_position(ref) for pair in _references(sheet, document, text) for ref in pair]
-        if local:
-            plain = re.sub(r"<<[^>]*>>(?!\.)", "", text)  # string literals
-            hits += [parse_cell(letters + row) for letters, row in _LOCAL_RE.findall(plain)]
+        hits = _hits(sheet, key, text)
         if other:
             hit = any(p and p[axis] >= index for p in hits)
         else:
@@ -285,6 +285,25 @@ def _users(sheet, action, index, count):
         if hit:
             found.append((key, text, other))
     return found
+
+
+def _hits(sheet, key, text):
+    """Positions of the cells of ``sheet`` that the formula or binding ``key`` refers to."""
+    document, name, kind, _ = key
+    hits = [_position(ref) for pair in _references(sheet, document, text) for ref in pair]
+    if (document, name, kind) == (sheet.Document.Name, sheet.Name, "cell"):
+        plain = re.sub(r"<<[^>]*>>(?!\.)", "", text)  # string literals
+        hits += [parse_cell(letters + row) for letters, row in _LOCAL_RE.findall(plain)]
+    return hits
+
+
+def _held(sheet, action, index, count):
+    """``[(key, text)]`` of the formulas in the band ``action`` removes that refer to cells of that band: 26.3 can
+    fail to rewrite them ("Invalid cell address 'A0'") although they go with the band."""
+    _, in_band = _band(action, index, count)
+    local_key = (sheet.Document.Name, sheet.Name, "cell")
+    return [(key, text) for key, text in sorted(_formulas().items())
+            if key[:3] == local_key and in_band(parse_cell(key[3])) and any(map(in_band, _hits(sheet, key, text)))]  # fmt: skip
 
 
 def _invalid_objects(doc):
@@ -364,13 +383,17 @@ def restructure(params):
             _apply(sheet, echo, index)
             continue
         axis = 1 if action.endswith("rows") else 0
-        lines = "%s %s" % ("rows" if axis else "columns", echo["at"])
+        last = index + count - 1
+        if count == 1:
+            lines = "%s %s" % ("row" if axis else "column", echo["at"])
+        else:
+            lines = "%s %s-%s" % ("rows" if axis else "columns", echo["at"], last if axis else column_letters(last))
         if action.startswith("insert"):
             limit = MAX_ROW if axis else MAX_COLUMN
             pushed = [original(p) for p in places.values() if p and p[axis] >= index and p[axis] + count > limit]
             if pushed:
-                raise refuse(path, "inserting %d at %s would push %s off the sheet; clear them first"
-                             % (count, lines, ", ".join(sorted(pushed))), cells=sorted(pushed))  # fmt: skip
+                raise refuse(path, "inserting %s would push %s off the sheet; clear them first"
+                             % (lines, ", ".join(sorted(pushed))), cells=sorted(pushed))  # fmt: skip
         users = _users(sheet, action, index, count)
         other = [label(key, text) for key, text, other_document in users if other_document]
         if other:
@@ -380,13 +403,20 @@ def restructure(params):
                          % (lines, "; ".join(other)), users=other)  # fmt: skip
         if users:
             listed = [label(key, text) for key, text, _ in users]
-            raise refuse(path, "removing %d from %s would leave these formulas pointing at other cells or at "
+            raise refuse(path, "removing %s would leave these formulas pointing at other cells or at "
                          "nothing: %s. Change them first (spreadsheet.set, expression.set), or remove other "
-                         "lines" % (count, lines, "; ".join(listed)), users=listed)  # fmt: skip
+                         "lines" % (lines, "; ".join(listed)), users=listed)  # fmt: skip
+        held = _held(sheet, action, index, count) if action.startswith("remove") else []
         try:
             _apply(sheet, echo, index)
         except (RuntimeError, ValueError) as exc:
-            raise refuse(path, "FreeCAD 26.3 could not change %s: %s" % (lines, str(exc).replace("\n", " ")))
+            reason = str(exc).replace("\n", " ")
+            if held and "Invalid cell address" in reason:  # what 26.3 raises for them ("... 'A0'")
+                listed = [label(key, text) for key, text in held]
+                raise refuse(path, "FreeCAD 26.3 cannot remove %s while these cells in them hold formulas that use "
+                             "cells of the removed lines: %s. Clear those cells first (spreadsheet.clear), then remove "
+                             "the lines" % (lines, "; ".join(listed)), users=listed, freecad_error=reason)  # fmt: skip
+            raise refuse(path, "FreeCAD 26.3 could not change %s: %s" % (lines, reason), freecad_error=reason)
         places = {c: p and _move(action, index, count, p) for c, p in places.items()}
         doc.recompute()
         moved_errors = {cell_name(*p) for c, p in places.items() if c in errors and p}
@@ -473,7 +503,10 @@ STRUCTURE_DOC = (
     "rewritten lists each one "
     "(cell, was: its address before the call, before and after). A remove that a formula or binding elsewhere "
     "uses (it would point at another cell or at nothing), or an insert that pushes a cell past ZZ16384, changes "
-    "nothing and names the cells; change those formulas first. Removing inside a range shrinks the range. "
+    "nothing and names the cells; change those formulas first. Removing lines inside a range a formula uses (not "
+    "its first or last cell) shrinks the range, as in any spreadsheet: removing row 3 turns =sum(A1:A5) into "
+    "=sum(A1:A4), listed in rewritten. A remove that FreeCAD cannot do because formulas in the removed lines use "
+    "cells of those lines (=sum(A1:A5) in B1 when removing rows 1 to 5) names them; clear them first. "
     "FreeCAD does not rewrite references from other documents (Doc#Spreadsheet.A5), so a change that moves or "
     "removes a cell another open document uses by address is refused and names them; point them at an alias, "
     "which follows its cell. Closed documents cannot be checked, and their references are not rewritten."
