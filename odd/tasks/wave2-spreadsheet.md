@@ -1,0 +1,92 @@
+# Wave 2: Spreadsheet + expressions, exhaustive
+
+Wave 2 of `odd/tasks/workbench-coverage.md` covers every Spreadsheet command of FreeCAD 26.3, plus binding any property to an expression, with MaxFCAgent core tools (`spreadsheet.<feature>`). Branch `feat/wave2-spreadsheet` starts from `main` at `f85a046`. Each slice of about 400 lines is its own commit and PR.
+
+## Specs
+
+S1. **Verbatim, the user (2026-12-18):** "wave 2". The user chose it in reply to: "Lo que sigue lo elegís vos: la **wave 2 (Spreadsheet)**, o primero **probar desde el chat** las herramientas nuevas."
+
+S2. **Scope (`workbench-coverage.md`, wave 2 row and S3):** "Sheets, cells (values, units, formulas), aliases, ranges, merge, styles, import/export CSV, and binding any property to an expression (`setExpression`)". The scope is "Exhaustivo": every Spreadsheet command of 26.3 from the T1 inventory is covered before wave 3.
+
+S3. **Conventions (`workbench-coverage.md`):**
+- **Core tools:** they live under `freecad/maxfcagent/tools/`, with ids `spreadsheet.<feature>`.
+- **Transactions:** every mutating call is one transaction, rolled back as a whole on error.
+- **Results:** results are checked against the document, and refs are stable.
+- **Each tool:** it has a `describe` entry, an example, and errors that tell the agent how to fix the call.
+- **Checks:** test-first, then the host suite, the FreeCAD suite, and a GUI macro through `tools/freecad-dev.py`.
+- **Skill:** the wave ends with `freecad/maxfcagent/skills/spreadsheet.md`, which has a frontmatter `Trigger:` and is listed in the skill index, plus a real try from the chat. The try is done by the user.
+
+S4. **VarSet.** The user asked, verbatim: "Cual es la diferencia, pros y contras entre spreadsheets y Varset?". The user then chose "Sí, Spreadsheet + VarSet + expresiones". That option read: "Crear VarSet, agregar/editar/quitar propiedades tipadas, y el skill enseña cuándo usar cada uno (VarSet por defecto para parámetros)". So wave 2 also covers `App::VarSet`:
+- create one;
+- add typed properties, with a unit, group, tooltip and enumeration values;
+- set, rename and remove them;
+- the skill teaches when to use a VarSet (the default for model parameters) and when to use a Spreadsheet (tables, chained calculations, CSV, variants).
+
+S5. **Expressions on any property (S2).** Any property of any object can be bound to an expression, the binding can be cleared, and the bindings can be listed. A reference to something that does not exist is reported as an error, even though 26.3 accepts it until the recompute (L2).
+
+## Tasks
+
+| Task | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S2 | Read-only explorer. It inventories the Spreadsheet commands and the Python API of 26.3, and how the repo handles properties and expressions today. The result goes into the Log, and the later tasks are derived from it | (L2) |
+| T2 | S2, S3 | Worker, test-first: `spreadsheet.create` (sheet), `spreadsheet.set` (cells and ranges: values, quantities, text, formulas pre-validated so a syntax error is not stored as text), `spreadsheet.get` (values after recompute, error cells as errors), `spreadsheet.clear`. Module `tools/spreadsheet.py` | |
+| T3 | S2, S3 | Worker, test-first, after T2: `spreadsheet.alias` (set/clear), `spreadsheet.structure` (insert/remove rows and columns, column width, row height; references are rewritten) | |
+| T4 | S2, S3 | Worker, test-first, after T2: `spreadsheet.format` (bold/italic/underline, alignment, display unit, colors), merge and split. Calls that 26.3 ignores without a word are refused. The exit-139 crash order (L2) is isolated | |
+| T5 | S2, S3 | Worker, test-first, after T2: CSV import and export with an explicit delimiter. Path rules as in `techdraw_export._check_path`. XLSX import only if T1 shows it works headless | |
+| T6 | S5, S3 | Worker, test-first: `expression.set`, `expression.clear`, `expression.list` on any property, including sub-paths like `Placement.Base.x`. ParserError, cycles and an unknown target are invalid params. A dangling reference after the recompute is an error that rolls back. Module `tools/expressions.py`. `object.set` stays as it is | |
+| T7 | S4, S3 | Worker, test-first: `varset.create` and `varset.property` (add with type, value, group, tooltip and enumeration; set; rename; remove). A remove or rename that would leave an expression pointing at nothing is refused or reported (L3). Module `tools/varset.py` | |
+| T8 | S3, S4 | Inline: `freecad/maxfcagent/skills/spreadsheet.md` (Spreadsheet vs VarSet, expressions, worked examples), the skill index, and a GUI macro check. Then the user tries it from the chat | |
+
+## Log
+
+L1: 2026-12-18. The user, verbatim: "wave 2".
+
+L2: T1 inventory (read-only explorer, 26.3). The module is in `usr/Mod/Spreadsheet`; its commands are compiled into `SpreadsheetGui.so`.
+- **17 commands:**
+  - CreateSheet, Open, Import, Export;
+  - MergeCells, SplitCell, SetAlias;
+  - StyleBold, StyleItalic, StyleUnderline;
+  - AlignLeft, AlignCenter, AlignRight, AlignTop, AlignVCenter, AlignBottom.
+- **Python API used in place of a GUI command:**
+  - colors, display unit, column width and row height;
+  - insert and remove rows and columns;
+  - getUsedCells and getNonEmptyRange;
+  - recomputeCells.
+- **`importXLSX.py`:** a Python XLSX import, not yet exercised.
+- **Traps:**
+  - `set` takes only a str. `"10 mm"` is stored as `=10 mm`, and `"hello"` as `'hello`.
+  - `get` raises until the document recomputes.
+  - A cell error reads as `"ERR: …"`, and the sheet becomes Invalid.
+  - **A formula with a syntax error (`=A1*`) is stored silently as text.**
+  - A bad alias (cell-like, starting with a digit, or a duplicate) raises ValueError.
+  - These are silent no-ops: an overlapping or one-cell merge, splitting a cell that is not merged, `set` on a range, an unknown style, inserting 0 rows, and a 3-tuple color.
+  - `setAlignment` takes only replace|keep.
+  - The display unit changes only how the cell is shown.
+  - The CSV import does not split on commas by default, so always pass the delimiter. A missing file returns False.
+  - One scripted order crashed with exit 139: merge, split, then `clear(all)`, then an invalid style option. It was not reproduced in isolation.
+- **Expressions:**
+  - A syntax error raises ParserError at set time.
+  - A cycle raises RuntimeError at set time. A direct self-reference was accepted.
+  - An unknown target property raises RuntimeError.
+  - **An unknown object or property inside the expression is accepted, and the object is Invalid only after the recompute.**
+  - `<<Label>>.alias` works.
+  - A sheet named like a unit (`S`) fails to parse.
+  - `"1 s"` on a Length was accepted.
+- **Repo:**
+  - `object.set` schema: number, boolean or string.
+  - `run_transaction` aborts the transaction on any exception.
+  - `verify` reports `invalid_objects` without raising.
+  - The template is `partdesign_primitives.py`; the tests use `DocTestCase`.
+
+L3: VarSet spike (parent, 26.3).
+- **API:**
+  - `App::VarSet` has `addProperty(type, name, group, tooltip)` and `removeProperty` (False for a static property).
+  - It also has `renameProperty`, `moveProperty`, `setGroupOfProperty`, `setDocumentationOfProperty`, `getEnumerationsOfProperty`, `supportedProperties`, and `setExpression` on its own properties.
+- **Errors:**
+  - A duplicate name raises NameError.
+  - A bad name (`1bad`) raises NameError.
+  - An unknown type raises TypeError.
+- **Working:** `Box.Length = VarSet.Width * 2` gives 100 mm, and an enumeration works.
+- **Trap:** after `removeProperty("Width")`, the Box whose expression used it stays Up-to-date and Valid, with no error. T7 must not let that pass silently.
+
+L4: The parent created empty `register()` stubs in `tools/spreadsheet.py`, `tools/expressions.py` and `tools/varset.py` and wired them into `tools/__init__.py`. Parallel workers then never touch the same file. T2, T6 and T7 are independent and run in parallel. T3, T4 and T5 follow T2.
