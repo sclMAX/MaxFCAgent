@@ -4,6 +4,8 @@
 import json
 import math
 
+import FreeCAD as App
+
 from freecad.maxfcagent import schema
 
 from _support import DocTestCase
@@ -101,6 +103,34 @@ class PlacementTest(PartPrimitiveTestCase):
         self.doc.getObject(base).Height = 20
         self.doc.recompute()
         self.assertAlmostEqual(self.shape(result["name"]).BoundBox.ZMin, 20, places=6)
+
+    def test_attached_to_a_moved_body_lands_on_its_face(self):
+        body, _sketch, pad = self.make_plate()
+        self.doc.getObject(body).Placement.Base = App.Vector(0, 0, 50)
+        self.doc.recompute()
+        top = self.find_face(pad, [0, 0, 1])
+        result = self.primitive("cylinder", radius=1, height=5,
+                                attachment={"references": [{"object": body, "sub": top}]})  # fmt: skip
+        self.assertEqual(result["attachment"]["references"], [{"object": body, "sub": top}])
+        box = self.shape(result["name"]).BoundBox
+        self.assertAlmostEqual(box.ZMin, 58, places=6)
+        self.assertAlmostEqual(box.ZMax, 63, places=6)
+
+    def test_reference_inside_a_container_is_refused(self):
+        # 26.3 ignores the Body or App::Part placement between the reference and a root primitive.
+        body, _sketch, pad = self.make_plate()
+        params = {"shape": "sphere", "radius": 1,
+                  "attachment": {"references": [{"object": pad, "sub": self.find_face(pad, [0, 0, 1])}]}}  # fmt: skip
+        err = self.assertUnchangedError(params, "invalid_params", "params.attachment.references[0].object")
+        self.assertIn("give the body %s itself" % body, err.message)
+        part = self.doc.addObject("App::Part", "Part")
+        part.Placement.Base = App.Vector(100, 0, 0)
+        base = self.primitive("box", length=10, width=10, height=10)["name"]
+        part.addObject(self.doc.getObject(base))
+        self.doc.recompute()
+        params["attachment"] = {"references": [{"object": base, "sub": "Face6"}]}
+        err = self.assertUnchangedError(params, "invalid_params", "params.attachment.references[0].object")
+        self.assertIn("reference an object of the document root", err.message)
 
     def test_mode_that_does_not_fit_lists_the_options(self):
         base = self.primitive("box", length=10, width=10, height=10)["name"]
