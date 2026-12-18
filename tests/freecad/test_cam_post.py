@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """cam.post_list, cam.post and cam.export_template (wave 4, T8, S4: files only, bundled posts only)."""
 
+import builtins
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -86,11 +88,34 @@ class PostTest(CamPostCase):
                    mock.patch.object(subprocess, "Popen", deny("Popen")), mock.patch.object(os, "system", deny("system")),
                    mock.patch.object(webbrowser, "open", deny("webbrowser")),
                    mock.patch.object(webbrowser, "open_new_tab", deny("webbrowser"))]  # fmt: skip
+        # A legacy post opens the filename it is handed unless it is "-" (philips, fablin, rml...); 26.3's
+        # WrapperPost hands it "-". The Job's own output file, absolute and elsewhere, must stay untouched too.
+        watched = tempfile.mkdtemp(prefix="maxfcagent-cam-watched-")
+        self.addCleanup(shutil.rmtree, watched, True)
+        self.job.PostProcessorOutputFile = os.path.join(watched, "job_output.nc")
+        writes, real_open, real_os_open = [], builtins.open, os.open
+        modify = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+        def spy_open(file, mode="r", *args, **kwargs):
+            if set(mode) & set("wax+"):
+                writes.append(str(file))
+            return real_open(file, mode, *args, **kwargs)
+
+        def spy_os_open(path, flags, *args, **kwargs):
+            if flags & modify:
+                writes.append(str(path))
+            return real_os_open(path, flags, *args, **kwargs)
+
+        patches += [mock.patch.object(builtins, "open", spy_open), mock.patch.object(os, "open", spy_os_open)]
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
         posts = [p["name"] for p in self.call("cam.post_list", {})["posts"] if p["status"] == "allowed"]
         self.assertGreater(len(posts), 25)
+        self.assertIn("philips_legacy", posts)
+        # The operation's cutting moves: a post must emit one of their X values (mm, or inch for an inch post).
+        xs = {round(c.Parameters["X"], 3) for c in self.op.Path.Commands if c.Name in ("G1", "G01") and "X" in c.Parameters}
+        self.assertTrue(xs - {0.0})
         cwd, before = os.getcwd(), self.snapshot()[0]
         for name in posts:
             with self.subTest(post=name):
@@ -99,8 +124,16 @@ class PostTest(CamPostCase):
                 text = self.read(filename)
                 self.assertEqual(result["files"], [{"path": self.file(filename), "section": result["files"][0]["section"],
                                                     "bytes": len(text.encode("utf-8"))}])  # fmt: skip
-                self.assertIn("<svg" if name == "svg" else "G", text)
-        self.assertEqual(calls, [])
+                if name == "svg":
+                    self.assertIn("<svg", text)
+                    numbers = {float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", " ".join(re.findall(r'\bd="([^"]*)"', text)))}
+                else:
+                    self.assertRegex(text, r"(?m)(^|\s)G0*1(?!\d)", "no G1 cutting move")
+                    numbers = {float(n) for n in re.findall(r"X\s*([-+]?\d*\.?\d+)", text)}
+                hit = [x for x in xs - {0.0} if any(abs(n - x) < 0.01 or abs(n - x / 25.4) < 0.001 for n in numbers)]
+                self.assertTrue(hit, "none of the profile's X values %s in the output" % sorted(xs))
+        self.assertTrue(writes)  # the spies see cam.post's own temp files in self.out
+        self.assertEqual((calls, [w for w in writes if not w.startswith(self.out)], os.listdir(watched)), ([], [], []))
         self.assertEqual(os.getcwd(), cwd)
         self.assertEqual(sorted(os.listdir(self.out)), sorted(p + (".svg" if p == "svg" else ".nc") for p in posts))
         self.assertEqual(self.snapshot()[0], before)  # objects; each call is one (empty) undo step
@@ -257,6 +290,44 @@ class PostTest(CamPostCase):
                                    "invalid_params", "params.path", ["earlier run", os.path.basename(first[2])])  # fmt: skip
         self.assertEqual(sorted(os.listdir(self.out)), listing, err.message)
 
+    def test_split_output_with_one_section_uses_the_split_names_and_refuses_stale_files(self):
+        self.split_job(1)
+        with open(self.file("job.gcode"), "w") as handle:
+            handle.write("keep")
+        result = self.post("grbl", "job.gcode")
+        (name,) = [os.path.basename(f["path"]) for f in result["files"]]
+        self.assertTrue(name.startswith("job-1-") and name.endswith(".gcode"), name)
+        self.assertEqual((self.read("job.gcode"), sorted(os.listdir(self.out))), ("keep", sorted(["job.gcode", name])))
+        open(self.file("job-2-old.gcode"), "w").close()
+        listing = sorted(os.listdir(self.out))
+        self.assertUnchanged("cam.post", {"post": "grbl", "path": self.file("job.gcode"), "overwrite": True},
+                             "invalid_params", "params.path", ["earlier run", "job-2-old.gcode"])  # fmt: skip
+        self.assertEqual(sorted(os.listdir(self.out)), listing)
+
+    def test_a_failure_while_placing_overwritten_files_names_the_replaced_ones(self):
+        self.split_job(2)
+        first = [f["path"] for f in self.post("grbl", "job.gcode")["files"]]
+        for path in first:
+            with open(path, "w") as handle:
+                handle.write("old")
+        real_replace = os.replace
+
+        def replace(src, dst):
+            if dst == first[1]:
+                raise OSError(5, "Input/output error")
+            return real_replace(src, dst)
+
+        with mock.patch.object(os, "replace", replace):
+            err = self.assertUnchanged("cam.post", {"post": "grbl", "path": self.file("job.gcode"), "overwrite": True},
+                                       "execution_error")  # fmt: skip
+        self.assertIn("Input/output error", err.message)
+        self.assertIn("already replaced: %s" % first[0], err.message)
+        self.assertNotIn("no output file was written", err.message)
+        self.assertIn(first[1], err.message.split("already replaced")[1])  # and which one kept its old program
+        with open(first[0]) as one, open(first[1]) as two:
+            self.assertEqual((one.read() != "old", two.read()), (True, "old"))
+        self.assertEqual(sorted(os.listdir(self.out)), sorted(os.path.basename(p) for p in first))  # no temp file
+
     def test_a_failed_split_write_leaves_no_file_of_this_call(self):
         self.split_job(2)
         real_open, real_os_open, seen = open, os.open, []
@@ -275,6 +346,20 @@ class PostTest(CamPostCase):
             err = self.assertUnchanged("cam.post", {"post": "grbl", "path": self.file("job.gcode")}, "execution_error")
         self.assertIn("No space left", err.message)
         self.assertEqual((len(seen), os.listdir(self.out)), (2, []))
+
+    def test_a_write_that_fails_after_opening_leaves_every_target_as_it_was(self):
+        old = self.file("job.nc")
+        with open(old, "w") as handle:
+            handle.write("G0 X1 (previous program)\n")
+        for params in ({"post": "grbl", "path": self.file("new.nc")},
+                       {"post": "grbl", "path": old, "overwrite": True}):  # fmt: skip
+            with self.subTest(path=params["path"]):
+                with mock.patch.object(os, "fsync", side_effect=OSError(28, "No space left on device")):
+                    err = self.assertUnchanged("cam.post", params, "execution_error")
+                self.assertIn("No space left", err.message)
+                self.assertEqual(os.listdir(self.out), ["job.nc"])
+                with open(old) as handle:
+                    self.assertEqual(handle.read(), "G0 X1 (previous program)\n")
 
     def test_an_operation_that_is_not_up_to_date_is_refused(self):
         self.op.touch()
