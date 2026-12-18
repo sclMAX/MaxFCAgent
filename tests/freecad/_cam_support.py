@@ -3,10 +3,13 @@
 asset and machine directory pointed into a temp dir for the test class. After the class, the temp dir must
 still be empty and the user's ``CamAssets`` profile directory exactly as it was (odd/tasks/wave4-cam.md T2)."""
 
+import builtins
+import contextlib
 import os
 import pathlib
 import shutil
 import tempfile
+from unittest import mock
 
 import FreeCAD as App
 import Part
@@ -29,6 +32,41 @@ def tree(path):
             stat = os.stat(full)
             entries.append((os.path.relpath(full, path), stat.st_mtime_ns, stat.st_size))
     return sorted(entries)
+
+
+@contextlib.contextmanager
+def planted_user_shapes():
+    """``(user dir, opened files)``: 26.3's asset manager reads <CamAssets>/Tools/Shape/<id>.fcstd before the
+    bundled shape, and a .FCStd can carry Python features that run on load. Plant another shape (ballend) there
+    under every bundled id and record every file opened meanwhile.
+
+    Note: test_cam_tools.py keeps its own copy of this helper; it may not be edited in T2's fix, so it does not
+    import this one yet."""
+    user_store = cam_common.cam_module("Path.Tool.camassets").user_asset_store
+    user = tempfile.mkdtemp(prefix="maxfcagent-user-shape-")
+    os.makedirs(os.path.join(user, "Tools", "Shape"))
+    bundled = cam_common.bundled_assets_dir() / "Shape"
+    for shape in bundled.glob("*.fcstd"):
+        shutil.copyfile(str(bundled / "ballend.fcstd"), os.path.join(user, "Tools", "Shape", shape.name))
+    opened = []
+    real_open, real_read = builtins.open, pathlib.Path.read_bytes
+
+    def spy_open(file, *args, **kwargs):
+        opened.append(str(file))
+        return real_open(file, *args, **kwargs)
+
+    def spy_read(path):
+        opened.append(str(path))
+        return real_read(path)
+
+    saved = user_store._base_dir
+    user_store.set_dir(pathlib.Path(user))
+    try:
+        with mock.patch.object(builtins, "open", spy_open), mock.patch.object(pathlib.Path, "read_bytes", spy_read):
+            yield user, opened
+    finally:
+        user_store._base_dir = saved
+        shutil.rmtree(user)
 
 
 class CamTestCase(DocTestCase):

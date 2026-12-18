@@ -257,7 +257,8 @@ def job_create(params):
     stock = params.get("stock")
     values = _check_stock(stock) if stock else None
     Job = cam.cam_module("Path.Main.Job")
-    with cam.active(doc):
+    # Create and its template set the Job's PostProcessor and load the tool controllers' bit shapes.
+    with cam.active(doc), cam.bundled_posts_only(), cam.bundled_shapes_only():
         job = Job.Create("Job", models, template)
     if "label" in params:
         job.Label = params["label"]

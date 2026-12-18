@@ -77,3 +77,27 @@ L2: T1 inventory, 26.3. Evidence: `addCommand` calls in `Mod/CAM/**`, the lists 
   - **T10:** `skills/cam.md` (Trigger, every `cam.*` tool, the file-only and simulator warnings of S4), the skill index, and the GUI macro check through `tools/freecad-dev.py` (CAM_SimulatorGL is GUI only).
 
 L3: 2026-12-18. The parent derived T2-T10 from the L2 proposal and cleaned up the probe's side effects: the DXF file named `-` in the repo root, the empty `~/.local/share/FreeCAD/v26-3/CamAssets/Machines` it created today (its `Tools` sibling dates from October and was left alone), and the scratch directory. T2 lands first because every later task uses `cam_common.py`. T8 is high risk (S4).
+
+L4: 2026-12-18. T2 merged (#63, `62346a6`). T3-T9 ran as seven parallel workers on stub modules wired on `feat/wave4-batch` (`772cf19`). Focused runs: T3 11, T4 11, T5 16, T6 11, T7 4 (12 tools in subtests), T8 13, T9 11; each worker's 26.3 traps are in its commit message.
+- **T8 independent verify (high risk):** S2 pass, S3 fail, S4 pass.
+  - **Blocker B1:** repeated or contradictory post args were accepted, and 26.3 silently kept the last one: `--metric --inches` wrote G20.
+  - **Advisories:**
+    - A1: a dangling symlink at the output path was written through to its target;
+    - A3: split output needed the base path to be absent, and kept stale files from an earlier run;
+    - A4: a Touched op posted its old path, and a failed split write left partial output;
+    - A2: a post that edits existing objects or writes by absolute path goes undetected; only fake posts do this, so it is left open.
+  - B1, A1, A3 and A4 are fixed test-first.
+- **Code outside the bundled set was being loaded (S4).** Found by the verifier and the follow-ups:
+  - 26.3's `Job.Create` runs every `*_post.py` in the user post and Macro dirs to classify them.
+  - It builds its default "TC: 5mm Endmill" from the user's `CamAssets/Tools/Shape/endmill.fcstd` before the bundled one.
+  - Bundled bits and shape ids resolve their shapes the same way.
+  - All are now bundled-only: `cam_common.bundled_posts_only()` and `bundled_shapes_only()` around `Job.Create`, `bundled_toolbit()` for every bit, and `cam.post` runs inside `bundled_posts_only()`. Tests plant files that write a marker, or same-named shapes, and watch which files are opened.
+- **Through-the-part cuts (S4):**
+  - `cam.vcarve` kept 26.3's default final depth, the stock bottom, and carved through the part. `final_depth` is now required.
+  - `cam.vcarve`, `cam.engrave` and `cam.deburr` refuse a depth below the part's bottom under the geometry.
+- **Open, minor:**
+  - opening a saved document with a Job runs user posts and resolves user shapes; that is 26.3's own restore, outside the tools;
+  - `cam.simulate` does not detect gouges;
+  - Array Points and Custom from a file are not covered;
+  - view providers when the GUI is up are to be checked in T10.
+- **Suites with the whole batch:** FreeCAD 1071 OK, host 647 OK.

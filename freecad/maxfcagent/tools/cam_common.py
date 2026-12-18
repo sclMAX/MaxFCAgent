@@ -12,10 +12,23 @@ Profile safety (S4, T2): nothing here creates or writes a file in the user's Fre
   ``<UserAppData>/CamAssets``; ``cam_module`` runs CAM imports with that ``mkdir`` left out.
 - ``MachineFactory.get_config_directory`` (it creates ``<CamAssets>/Machines``) is never reached: no tool
   sets a Job ``Machine``, and job templates that name one are refused.
+
+Post-processor safety (S4): 26.3 runs ``*_post.py`` files from ``Path.Preferences.searchPathsPost()`` (the
+user's default post directory and Macro directory first) when it lists the posts for a new Job's
+``PostProcessor`` (``classifyPostProcessor`` runs every one it finds) and when that property is set
+(``Job.onChanged``, through ``PostProcessorFactory``, which also searches ``sys.path``); ``bundled_posts_only``
+limits both to the bundled scripts directory.
+
+Shape safety (S4): 26.3's asset manager (``cam_assets``) resolves a tool-bit shape id from the user's
+``<CamAssets>/Tools/Shape`` before the bundled store, and a user ``.FCStd`` can run Python on load. ``Job.Create``
+builds its default tool controller with ``ToolBit.from_shape_id`` and a template's tool controllers with
+``ToolBit.from_dict``; ``bundled_shapes_only`` limits that resolution to the bundled store.
 """
 
 import contextlib
 import importlib
+import json
+import os
 import pathlib
 import re
 import sys
@@ -172,9 +185,46 @@ def operation(job, ref, path):
     return found
 
 
+def post_scripts_dir():
+    """``Mod/CAM/Path/Post/scripts``: the bundled post-processors, read-only."""
+    return os.path.join(os.path.dirname(cam_module("Path.Post.Processor").__file__), "scripts")
+
+
+@contextlib.contextmanager
+def bundled_posts_only():
+    """While it runs, CAM finds post-processors in ``post_scripts_dir`` only (see the module doc): the Job's
+    ``PostProcessor`` choices are the bundled posts, so the factory never reaches a later search path."""
+    prefs = cam_module("Path.Preferences")
+    saved, prefs.searchPathsPost = prefs.searchPathsPost, lambda: [post_scripts_dir()]
+    try:
+        yield
+    finally:
+        prefs.searchPathsPost = saved
+
+
 def bundled_assets_dir():
     """``Mod/CAM/Tools`` of the FreeCAD install (``Bit``, ``Library``, ``Shape``), read-only."""
     return cam_module("Path.Preferences").getBuiltinAssetPath()
+
+
+@contextlib.contextmanager
+def bundled_shapes_only():
+    """While it runs, CAM's asset manager reads assets (the shape behind a shape id) only from its bundled store,
+    ``bundled_assets_dir``, never from the user's ``<CamAssets>`` (see the module doc)."""
+    assets = cam_module("Path.Tool.camassets").cam_assets
+    names = ("get", "get_or_none")
+    saved = {name: vars(assets).get(name) for name in names}
+    for name in names:
+        method = getattr(assets, name)
+        setattr(assets, name, lambda uri, store=None, depth=None, _method=method: _method(uri, "builtin", depth))
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                delattr(assets, name)
+            else:
+                setattr(assets, name, value)
 
 
 def bundled_bits():
@@ -182,9 +232,22 @@ def bundled_bits():
     return {p.stem: str(p) for p in sorted((bundled_assets_dir() / "Bit").glob("*.fctb"))}
 
 
+def bundled_toolbit(attrs):
+    """A ``ToolBit`` (not yet in a document) from ``attrs`` (a ``.fctb``'s content: ``shape``, ``parameter``...)
+    whose shape is read by path from the bundled ``Mod/CAM/Tools/Shape``. 26.3's ``ToolBit.from_dict`` (behind
+    ``from_shape_id`` and ``from_file``) resolves the shape id through its asset manager, which opens a same-named
+    user shape (``<CamAssets>/Tools/Shape/<id>.fcstd``, a document that can run Python on load) first."""
+    shape_id = attrs["shape"][:-6] if attrs["shape"].lower().endswith(".fcstd") else attrs["shape"]
+    shape = cam_module("Path.Tool.shape").ToolBitShape.from_file(bundled_assets_dir() / "Shape" / (shape_id + ".fcstd"))
+    shape_type = attrs.get("shape-type")
+    if shape_type is None or shape_type.lower() in type(shape).aliases:  # from_dict's alias normalization
+        shape_type = shape.name
+    return cam_module("Path.Tool.toolbit").ToolBit.from_shape(shape, dict(attrs, **{"shape-type": shape_type}))
+
+
 def load_bundled_bit(name, path):
     """A ``ToolBit`` (not yet in a document) from the bundled bit ``name`` (``5mm_Endmill`` or
-    ``5mm_Endmill.fctb``)."""
+    ``5mm_Endmill.fctb``), its shape from the bundled shapes only (``bundled_toolbit``)."""
     bits = bundled_bits()
     stem = name[:-5] if name.lower().endswith(".fctb") else name
     if stem not in bits:
@@ -192,7 +255,8 @@ def load_bundled_bit(name, path):
         raise ToolError(BAD_REFERENCE, "%s: no bundled tool bit %r%s; options: %s" % (path, name, "; closest: %s"
                         % ", ".join(near) if near else "", ", ".join(bits)), {"path": path, "options": list(bits)})  # fmt: skip
     try:
-        return cam_module("Path.Tool.toolbit").ToolBit.from_file(bits[stem])
+        with open(bits[stem], encoding="utf-8") as handle:
+            return bundled_toolbit(json.load(handle))
     except Exception as exc:  # a broken install; the message says which file
         raise ToolError(EXECUTION_ERROR, "%s: the bundled bit %s does not load: %s" % (path, bits[stem], exc)) from exc
 
