@@ -7,6 +7,7 @@ the later spreadsheet tasks.
 """
 
 import re
+import xml.etree.ElementTree as ET
 
 from .. import refs
 from ..errors import INVALID_PARAMS, ToolError
@@ -107,6 +108,29 @@ def sized_rows(sheet, text, path):
 def expand(sheet, text, path):
     """Every cell of a cell, range or alias, row by row; at most MAX_CELLS."""
     return [cell for row in sized_rows(sheet, text, path) for cell in row]
+
+
+def range_text(bounds):
+    """(1, 1, 2, 2) -> "A1:B2"."""
+    return "%s:%s" % (cell_name(bounds[0], bounds[1]), cell_name(bounds[2], bounds[3]))
+
+
+def merged_ranges(sheet):
+    """``{anchor: (first column, first row, last column, last row)}`` of every merged range of ``sheet``.
+
+    26.3 has no Python call that reads a merge (the hidden cells read as empty, with no style); the sheet's
+    Content XML stores it as rowSpan and colSpan on the anchor cell of the ``cells`` property.
+    """
+    found = {}
+    for prop in ET.fromstring(sheet.Content.strip()).iter("Property"):
+        if prop.get("name") != "cells":
+            continue
+        for node in prop.iter("Cell"):
+            rows, columns = int(node.get("rowSpan", 1)), int(node.get("colSpan", 1))
+            cell = parse_cell(node.get("address", ""))
+            if cell is not None and (rows > 1 or columns > 1):
+                found[node.get("address")] = (cell[0], cell[1], cell[0] + columns - 1, cell[1] + rows - 1)
+    return found
 
 
 def _json_value(value):
@@ -290,11 +314,14 @@ def clear_cells(params):
         cleared.extend(sorted(inside, key=lambda c: parse_cell(c)[::-1]))
     cleared = [c for c in dict.fromkeys(cleared) if everything or sheet.getContents(c)]
     before = snapshot(sheet, cleared)
+    merges = {} if everything else merged_ranges(sheet)
     for cell in cleared:
         kept = [] if everything else _attributes(sheet, cell)
-        sheet.clear(cell, True)  # 26.3 deletes the whole cell; a contents-only clear puts the rest back
+        sheet.clear(cell, True)  # 26.3 deletes the whole cell, merge included; a contents-only clear puts the rest back
         for setter, value in kept:
             setter(cell, value)
+        if cell in merges:
+            sheet.mergeCells(range_text(merges[cell]))
     check_recompute(sheet, before)
     return {"sheet": sheet.Name, "cleared": cleared}
 
@@ -351,8 +378,8 @@ CLEAR_INPUT = {
         "document": DOCUMENT_PARAM,
         "sheet": _SHEET_PARAM,
         "cells": _ADDRESSES,
-        "all": {"type": "boolean", "description": "Also remove alias, style, alignment, display unit and colors; "
-                "default false (only the contents)."},
+        "all": {"type": "boolean", "description": "Also remove alias, style, alignment, display unit and colors, "
+                "and split a merged cell; default false (only the contents)."},
     },
 }
 
@@ -382,9 +409,9 @@ GET_DOC = (
 
 CLEAR_DOC = (
     "Clear spreadsheet cells, ranges or aliases, one call, one undo step. By default only the contents go; alias, "
-    "style, alignment, display unit and colors stay. all: true removes them too. Clearing a cell that other cells "
-    "use (their formulas would fail) changes nothing and names those cells; clear or change them in the same "
-    "call. Returns the cells that held something."
+    "style, alignment, display unit, colors and a merge stay. all: true removes them too and splits a merged cell. "
+    "Clearing a cell that other cells use (their formulas would fail) changes nothing and names those cells; "
+    "clear or change them in the same call. Returns the cells that held something."
 )
 
 

@@ -2,6 +2,7 @@
 """spreadsheet.create/set/get/clear: cells, units, formulas, ranges and aliases (wave 2, T2, S2, S3)."""
 
 import json
+import xml.etree.ElementTree as ET
 
 from freecad.maxfcagent import schema
 
@@ -194,6 +195,24 @@ class ClearTest(SheetTestCase):
         self.set({"A1": 1})
         self.assertUnchangedError("spreadsheet.clear", {"sheet": self.sheet, "cells": ["A1", "1A"]}, "invalid_params",
                                   "params.cells[1]")  # fmt: skip
+
+    def merges(self):
+        root = ET.fromstring(self.obj.Content.strip())
+        return [(c.get("address"), c.get("rowSpan"), c.get("colSpan")) for c in root.iter("Cell") if c.get("rowSpan")]
+
+    def test_clear_contents_keeps_a_merge(self):
+        # 26.3 deletes the whole cell, merge span included (L6)
+        self.set({"A1": 1})
+        self.call("spreadsheet.merge", {"sheet": self.sheet, "range": "A1:B2"})
+        self.call("spreadsheet.clear", {"sheet": self.sheet, "cells": ["A1"]})
+        self.assertEqual(self.obj.getContents("A1"), "")
+        self.assertEqual(self.merges(), [("A1", "2", "2")])
+
+    def test_clear_all_also_splits_a_merge(self):
+        self.set({"A1": 1})
+        self.call("spreadsheet.merge", {"sheet": self.sheet, "range": "A1:B2"})
+        self.call("spreadsheet.clear", {"sheet": self.sheet, "cells": ["A1"], "all": True})
+        self.assertEqual(self.merges(), [])
 
     def test_clearing_a_referenced_cell_is_rejected(self):
         self.set({"A1": 1, "A2": "=A1 + 1"})
