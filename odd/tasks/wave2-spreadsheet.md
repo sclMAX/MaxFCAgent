@@ -117,3 +117,9 @@ L6: T2 was done by a worker. It wrote `spreadsheet.create`, `set`, `get` and `cl
   - `find_sheet`, `parse_cell`, `cell_name`, `column_letters`;
   - `parse_range`, `range_rows`, `sized_rows`, `expand`;
   - `read_cell`, `error_cells`, `snapshot`, `check_recompute`.
+
+L7: The parent created empty stubs, wired into `tools/__init__.py`, for T3, T4 and T5:
+- T3 in `tools/spreadsheet_structure.py`;
+- T4 in `tools/spreadsheet_format.py`;
+- T5 in `tools/spreadsheet_io.py`.
+Only T4 may also edit `tools/spreadsheet.py`, for the merge-aware clear.
