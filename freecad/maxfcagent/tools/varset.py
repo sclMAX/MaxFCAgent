@@ -7,9 +7,13 @@ property and then renamed, set or removed it, or added and then renamed one, lea
 and a second rename of the same property raises TypeError when a spreadsheet uses it. So a failing call never
 touches the real VarSet, and one call renames a property at most once.
 
+The copy carries the property status (LockDynamic, ReadOnly, Immutable, ...), so a locked property fails on the
+copy as on the real VarSet; a property of a type the tools do not add (constraints, vectors, links, ...) cannot be
+set, because the copy has no way to reproduce its constraints.
+
 Expressions that use a property are found by scanning the expressions of every open document (ExpressionEngine
 entries and spreadsheet cells) for references to this VarSet. The dependency graph only says which objects use the
-VarSet, not which of its properties, and it leaves out other documents.
+VarSet, not which of its properties, and it leaves out other documents. Closed documents cannot be scanned.
 """
 
 import re
@@ -77,9 +81,14 @@ def change(params):
     doc = refs.find_document(params.get("document"))
     varset = refs.find_object(doc, params["varset"], "params.varset", VARSET, "VarSet")
     operations = params["operations"]
+    scanned = sorted(App.listDocuments())
     references, bound = _dry_run(doc, varset, operations, "params.operations")
-    _apply(varset, operations, "params.operations", references, bound)
-    return _result(varset)
+    warnings = _apply(varset, operations, "params.operations", references, bound)
+    result = _result(varset)
+    result["scanned_documents"] = scanned
+    if warnings:
+        result["warnings"] = warnings
+    return result
 
 
 def get(params):
@@ -108,7 +117,9 @@ def _dry_run(doc, varset, operations, path):
 
 
 def _copy(source, target):
-    """The dynamic properties of ``source`` on ``target``; values only for the friendly types."""
+    """The label and dynamic properties of ``source`` on ``target``, with their status; values only for the friendly
+    types (the others cannot be set, see _set)."""
+    target.Label = source.Label  # error messages name the real VarSet
     for name in source.PropertiesList:
         if name in STATIC:
             continue
@@ -118,6 +129,7 @@ def _copy(source, target):
             setattr(target, name, source.getEnumerationsOfProperty(name))
         if type_id in _FRIENDLY and getattr(source, name) is not None:
             setattr(target, name, getattr(source, name))
+        target.setPropertyStatus(name, [s for s in source.getPropertyStatus(name) if isinstance(s, str)])
 
 
 def _check_fields(operation, path):
@@ -153,7 +165,9 @@ def _type_id(kind, path):
 
 
 def _apply(varset, operations, path, references, bound):
-    """Apply ``operations`` in order. ``references`` and ``bound`` use the names from before the call."""
+    """Apply ``operations`` in order. ``references`` and ``bound`` use the names from before the call. Returns the
+    warnings of renames that FreeCAD completed despite an error."""
+    warnings = []
     original = {}  # current name -> name before the call (None for a property this call added)
     touched = set()  # names this call added or renamed to
     for index, operation in enumerate(operations):
@@ -166,6 +180,7 @@ def _apply(varset, operations, path, references, bound):
             touched.add(name)
             continue
         _existing(varset, name, at + ".name")
+        _check_status(varset, name, kind, at + ".name")
         before = original.get(name, name)
         if kind == "set":
             if before in bound:
@@ -182,7 +197,9 @@ def _apply(varset, operations, path, references, bound):
                     "%s was added or renamed earlier in this call; give it its final name in one operation" % name,
                 )
             _check_rename(name, operation["to"], references.get(before, []) if before is not None else [], at + ".to")
-            _rename(varset, name, operation["to"], at + ".to")
+            warning = _rename(varset, name, operation["to"], at + ".to")
+            if warning:
+                warnings.append(warning)
             original.pop(name, None)
             original[operation["to"]] = before
             touched.add(operation["to"])
@@ -199,6 +216,17 @@ def _apply(varset, operations, path, references, bound):
             if not varset.removeProperty(name):
                 raise _invalid(at + ".name", "FreeCAD did not remove %s" % name)
             original.pop(name, None)
+    return warnings
+
+
+def _check_status(varset, name, kind, path):
+    """Refuse what the property status forbids: rename or remove a locked property, set a read-only one."""
+    status = varset.getPropertyStatus(name)
+    if kind in ("rename", "remove") and "LockDynamic" in status:
+        raise _invalid(path, "%s is locked (LockDynamic) and cannot be renamed or removed" % name)
+    if kind == "set" and ("ReadOnly" in status or "Immutable" in status):
+        flags = ", ".join(s for s in status if s in ("ReadOnly", "Immutable"))
+        raise _invalid(path, "%s is read-only (%s) and cannot be set" % (name, flags))
 
 
 def _existing(varset, name, path):
@@ -257,10 +285,15 @@ def _check_rename(name, to, users, path):
         )
 
 
+def _rename_property(varset, name, to):
+    varset.renameProperty(name, to)  # a function of its own so tests can stand in for the 26.3 TypeError
+
+
 def _rename(varset, name, to, path):
+    """Rename ``name`` to ``to``; returns a warning when FreeCAD raised TypeError but completed the rename."""
     _check_name(varset, to, path)
     try:
-        varset.renameProperty(name, to)
+        _rename_property(varset, name, to)
     except NameError as exc:
         raise _invalid(path, "%r is not a valid name (%s): %s" % (to, _NAME_RULE, exc)) from exc
     except TypeError as exc:
@@ -274,11 +307,22 @@ def _rename(varset, name, to, path):
                                          if stale else "the rename did not complete"),
                 {"path": path, "referenced_by": stale},
             ) from exc
+        warning = "FreeCAD raised TypeError (%s) while renaming %s to %s, but the rename completed: no expression " \
+            "uses %s any more" % (exc, name, to, name)
+        App.Console.PrintWarning("MaxFCAgent varset.property: %s\n" % warning)
+        return warning
+    return None
 
 
 def _set(varset, name, value, path):
     type_id = varset.getTypeIdOfProperty(name)
     kind = _FRIENDLY.get(type_id)
+    if kind is None:
+        raise _invalid(
+            path,
+            "%s is %s, which varset.property cannot set (types it sets: %s); change it in the property editor"
+            % (name, type_id, ", ".join(TYPES)),
+        )
     current = getattr(varset, name)
     unit = _unit(current)
     accepted = {
@@ -446,8 +490,12 @@ PROPERTY_DOC = (
     "because FreeCAD 26.3 can leave the document half-renamed; do it by hand: add the new property with the same "
     "type and value, repoint the references with expression.set and spreadsheet.set, then remove the old one. A remove of a property that an expression uses (another object, a spreadsheet cell or the VarSet itself) "
     "is refused with the list of those expressions, because FreeCAD would leave them pointing at nothing without an "
-    "error. A property computed by an expression cannot be set. Built-in properties (Label, ...) are not "
-    "changed here. %s" % _LISTING
+    "error. Expressions are looked for in the open documents only: a closed document that uses the property "
+    "(Doc#VarSet.Prop) is not seen, so open it first; scanned_documents in the result lists the documents searched. A property "
+    "computed by an expression cannot be set. A locked property (LockDynamic) cannot be renamed or removed, a "
+    "read-only one (ReadOnly, Immutable) cannot be set, and only the types of varset.create can be set. Built-in properties "
+    "(Label, ...) are not changed here. If FreeCAD raises an error during a rename that still completed, the "
+    "result has warnings. %s" % _LISTING
 )
 GET_DOC = "Read the properties of a VarSet without changing anything. %s" % _LISTING
 

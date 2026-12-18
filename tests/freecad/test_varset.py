@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """varset.create, varset.property and varset.get (wave 2, T7: S4, S3)."""
 
+import os
+import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 import FreeCAD as App
 from _support import DocTestCase
 
-from freecad.maxfcagent.errors import BAD_REFERENCE, INVALID_PARAMS
+from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS
+from freecad.maxfcagent.tools import varset as varset_tool
 
 # The properties every App::VarSet has in 26.3.
 STATIC = {"ExpressionEngine", "Label", "Label2", "Visibility"}
@@ -87,6 +92,9 @@ class AddTest(VarSetTestCase):
         ("area", "2 cm^2", "App::PropertyArea", 200.0, "mm^2"),
         ("volume", "1 cm^3", "App::PropertyVolume", 1000.0, "mm^3"),
         ("mass", "2 g", "App::PropertyMass", 0.002, "kg"),
+        ("force", "2 N", "App::PropertyForce", 2000.0, "mm*kg/s^2"),
+        ("pressure", "3 MPa", "App::PropertyPressure", 3000.0, "kg/(mm*s^2)"),
+        ("time", "2 min", "App::PropertyTime", 120.0, "s"),
         ("float", 2.5, "App::PropertyFloat", 2.5, None),
         ("integer", 3, "App::PropertyInteger", 3, None),
         ("bool", True, "App::PropertyBool", True, None),
@@ -194,11 +202,30 @@ class SetTest(VarSetTestCase):
                 self.assertIn("params.operations[0].%s" % field, error.message)
         self.assertUnchanged(varset, *before)
 
+    def test_force_pressure_time_are_signed_and_check_the_unit(self):
+        # 26.3 clamps none of them, so a negative value is stored as given; a wrong unit is refused.
+        varset = self.make_varset(*({"name": k.title(), "type": k} for k in ("force", "pressure", "time")))
+        result = self.ops(varset, *({"op": "set", "name": k, "value": -5} for k in ("Force", "Pressure", "Time")))
+        self.assertEqual([p["value"] for p in result["properties"]], [-5.0, -5.0, -5.0])
+        before = self.props(varset), self.snapshot()
+        for name in ("Force", "Pressure", "Time"):
+            with self.subTest(name=name):
+                error = self.op_error(varset, {"op": "set", "name": name, "value": "3 kg"})
+                self.assertEqual(error.code, INVALID_PARAMS)
+                self.assertIn("params.operations[0].value", error.message)
+        self.assertUnchanged(varset, *before)
+
     def test_set_unknown_property(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
         error = self.op_error(varset, {"op": "set", "name": "Widht", "value": 1})
         self.assertEqual(error.code, BAD_REFERENCE)
         self.assertIn("Width", error.message)
+
+    def test_errors_name_the_real_varset(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
+        error = self.op_error(varset, {"op": "set", "name": "Widht", "value": 1})
+        self.assertIn("Params has no property 'Widht'", error.message)
+        self.assertNotIn("VarSet has no property", error.message)
 
     def test_set_property_bound_to_expression(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Half", "type": "length"})
@@ -326,6 +353,28 @@ class RenameRemoveTest(VarSetTestCase):
         self.assertIn("Box.Length", error.message)
         self.assertUnchanged(varset, *before)
 
+    def test_remove_property_bound_by_own_expression(self):
+        # 26.3 drops the ExpressionEngine entry of a removed property; nothing dangles.
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Half", "type": "length"})
+        obj = self.doc.getObject(varset)
+        obj.setExpression("Half", "Width / 2")
+        self.doc.recompute()
+        result = self.ops(varset, {"op": "remove", "name": "Half"})
+        self.assertEqual(obj.ExpressionEngine, [])
+        self.assertEqual(list(self.props(varset)), ["Width"])
+        self.assertEqual(result["verification"]["recompute"], "ok")
+        self.assertEqual(obj.State, ["Up-to-date"])
+        self.assertTrue(obj.isValid())
+
+    def test_result_lists_the_scanned_documents(self):
+        # Only open documents can be scanned for references; the result says which ones were.
+        varset = self.make_varset({"name": "Width", "type": "length"})
+        result = self.ops(varset, {"op": "remove", "name": "Width"})
+        self.assertEqual(result["scanned_documents"], sorted(App.listDocuments()))
+        self.assertIn(self.doc_name, result["scanned_documents"])
+        self.assertIn("open documents", varset_tool.PROPERTY_DOC)
+        self.assertIn("closed", varset_tool.PROPERTY_DOC)
+
     def test_remove_unreferenced_with_similar_names_elsewhere(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
         self.box_using("Width * 2", prop="Height")  # the Box's own Width, not the VarSet's
@@ -352,6 +401,123 @@ class RollbackTest(VarSetTestCase):
         self.assertUnchanged(varset, *before)
         self.assertEqual(box.Length.Value, 100.0)
         self.assertEqual(sorted(App.listDocuments()), documents)  # the check's scratch document is closed
+
+
+class CrossDocumentTest(VarSetTestCase):
+    """References from a second open document (Doc#VarSet.Prop); 26.3 needs both documents saved."""
+
+    def setUp(self):
+        super().setUp()
+        folder = tempfile.mkdtemp(prefix="maxfcagent-varset-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.doc.saveAs(os.path.join(folder, "Main.FCStd"))
+        self.other = App.newDocument("MaxFCAgentVarSetOther")
+        self.addCleanup(App.closeDocument, self.other.Name)
+        self.other.saveAs(os.path.join(folder, "Other.FCStd"))
+        App.setActiveDocument(self.doc_name)
+        self.varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
+
+    def test_remove_used_from_another_document_is_refused(self):
+        box = self.other.addObject("Part::Box", "Box")
+        box.setExpression("Length", "%s#%s.Width * 2" % (self.doc_name, self.varset))
+        self.other.recompute()
+        before = self.props(self.varset), self.snapshot()
+        error = self.op_error(self.varset, {"op": "remove", "name": "Width"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(error.details["referenced_by"], ["%s#Box.Length" % self.other.Name])
+        self.assertUnchanged(self.varset, *before)
+        self.assertEqual(box.Length.Value, 100.0)
+
+    def test_rename_trigger_detected_across_documents(self):
+        sheet = self.other.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "=%s#%s.Width" % (self.doc_name, self.varset))
+        self.other.recompute()
+        self.box_using("<<Params>>.Width * 2")
+        before = self.props(self.varset), self.snapshot()
+        error = self.op_error(self.varset, {"op": "rename", "name": "Width", "to": "Thickness"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(sorted(error.details["referenced_by"]), ["Box.Length", "%s#Sheet.A1" % self.other.Name])
+        self.assertUnchanged(self.varset, *before)
+
+
+class StatusTest(VarSetTestCase):
+    """Property status and types the dry-run copy must reproduce, so a call never fails half-way on the real VarSet."""
+
+    def test_rename_then_remove_of_locked_property_is_refused(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Locked", "type": "length"})
+        self.doc.getObject(varset).setPropertyStatus("Locked", "LockDynamic")
+        before = self.props(varset), self.snapshot()
+        error = self.op_error(
+            varset, {"op": "rename", "name": "Width", "to": "W"}, {"op": "remove", "name": "Locked"}
+        )
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertIn("params.operations[1].name", error.message)
+        self.assertIn("locked", error.message)
+        self.assertUnchanged(varset, *before)
+
+    def test_locked_read_only_and_unsupported_properties_are_refused_up_front(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        obj = self.doc.getObject(varset)
+        for name, status in (("Locked", "LockDynamic"), ("Frozen", "ReadOnly"), ("Fixed", "Immutable")):
+            obj.addProperty("App::PropertyLength", name)
+            obj.setPropertyStatus(name, status)
+        obj.addProperty("App::PropertyFloatConstraint", "Ratio")
+        obj.Ratio = (5.0, 0.0, 10.0, 0.5)  # 26.3 would clamp 20 to 10 without a word
+        self.doc.recompute()
+        before = self.props(varset), self.snapshot()
+        for operation, words in (
+            ({"op": "rename", "name": "Locked", "to": "L2"}, "locked"),
+            ({"op": "set", "name": "Frozen", "value": 3}, "read-only"),
+            ({"op": "set", "name": "Fixed", "value": 3}, "read-only"),
+            ({"op": "set", "name": "Ratio", "value": 20}, "App::PropertyFloatConstraint"),
+        ):
+            with self.subTest(operation=operation):
+                error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "W"}, operation)
+                self.assertEqual(error.code, INVALID_PARAMS)
+                self.assertIn("params.operations[1]", error.message)
+                self.assertIn(words, error.message)
+        self.assertUnchanged(varset, *before)
+        self.assertEqual(obj.Ratio, 5.0)
+
+
+class RenameTypeErrorTest(VarSetTestCase):
+    """Stand-ins for the random 26.3 renameProperty TypeError (L9), raised only on the real VarSet."""
+
+    def rename_raising(self, complete):
+        real = varset_tool._rename_property
+
+        def stand_in(obj, name, to):
+            if obj.Document is not self.doc:
+                return real(obj, name, to)  # the dry-run copy renames normally
+            if complete:
+                real(obj, name, to)
+            raise TypeError("stand-in failure")
+
+        return mock.patch.object(varset_tool, "_rename_property", stand_in)
+
+    def test_type_error_leaving_old_references_is_an_execution_error(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        box = self.box_using("%s.Width * 2" % varset)
+        with self.rename_raising(complete=False):
+            error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertEqual(error.details["referenced_by"], ["Box.Length"])
+        self.assertIn("Box.Length", error.message)
+        self.assertEqual(list(self.props(varset)), ["Width"])
+        self.assertEqual(box.ExpressionEngine, [("Length", "%s.Width * 2" % varset)])
+
+    def test_type_error_after_a_complete_rename_is_recorded(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        box = self.box_using("%s.Width * 2" % varset)
+        with self.rename_raising(complete=True), mock.patch.object(App.Console, "PrintWarning") as console:
+            result = self.ops(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
+        self.assertEqual(list(self.props(varset)), ["Thickness"])
+        self.assertEqual(box.ExpressionEngine, [("Length", "%s.Thickness * 2" % varset)])
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("stand-in failure", result["warnings"][0])
+        self.assertIn("Width", result["warnings"][0])
+        console.assert_called_once()
+        self.assertIn("stand-in failure", console.call_args[0][0])
 
 
 class GetTest(VarSetTestCase):
