@@ -4,14 +4,16 @@
 import json
 import os
 import shutil
+import sys
 import tempfile
+from unittest import mock
 
 import FreeCAD as App
 
 from freecad.maxfcagent.errors import EXECUTION_ERROR, ToolError
 from freecad.maxfcagent.tools import cam_common, cam_job
 
-from _cam_support import CamTestCase
+from _cam_support import CamTestCase, planted_user_shapes
 
 
 def bbox(obj):
@@ -75,6 +77,93 @@ class JobCreateTest(CamTestCase):
         explicit = self.call("cam.job_create", {"models": ["Part"], "template": path, "stock": {"type": "from_base"}})
         self.assertEqual(explicit["stock"]["type"], "from_base")
         self.assertEqual(len([o for o in self.doc.Objects if o.Name.startswith("Stock")]), 3)  # replaced one removed
+
+    def test_job_create_and_its_template_run_no_post_outside_the_bundled_scripts(self):
+        planted = tempfile.mkdtemp(prefix="maxfcagent-cam-macro-")
+        self.addCleanup(shutil.rmtree, planted, True)
+        marker = os.path.join(planted, "ran")
+        code = "open(%r, 'a').write(__name__ + '\\n')\nPOST_TYPE = 'legacy'\n" % marker
+        for name in ("grbl_post.py", "planted_post.py"):
+            with open(os.path.join(planted, name), "w", encoding="utf-8") as handle:
+                handle.write(code)
+        template = os.path.join(planted, "job.json")
+        with open(template, "w", encoding="utf-8") as handle:
+            json.dump({"Version": 1, "Post": "grbl"}, handle)
+        prefs = cam_common.cam_module("Path.Preferences")
+        scripts = os.path.join(os.path.dirname(cam_common.cam_module("Path.Post.Processor").__file__), "scripts")
+        with mock.patch.object(prefs, "searchPathsPost", lambda: [planted, scripts]), \
+                mock.patch.object(prefs, "macroFilePath", lambda: planted), \
+                mock.patch.object(prefs, "defaultPostProcessor", lambda: "grbl"), \
+                mock.patch.object(sys, "path", [planted] + sys.path):  # fmt: skip
+            plain = self.call("cam.job_create", {"models": ["Part"]})
+            templated = self.call("cam.job_create", {"models": ["Part"], "template": template})
+        self.assertFalse(os.path.exists(marker), "a planted post ran")
+        for result in (plain, templated):
+            job = self.doc.getObject(result["name"])
+            self.assertEqual((result["post_processor"], job.Proxy.tooltipArgs != ""), ("grbl", True))
+            self.assertNotIn("planted", job.getEnumerationsOfProperty("PostProcessor"))
+
+    def test_job_create_and_its_template_never_open_a_user_shape(self):
+        folder = tempfile.mkdtemp(prefix="maxfcagent-cam-template-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        template = os.path.join(folder, "job.json")
+        with open(template, "w", encoding="utf-8") as handle:
+            json.dump({"Version": 1, "ToolController": [{"version": 1, "name": "TC: Templated", "nr": 2,
+                       "tool": {"version": 2, "name": "Templated", "shape": "endmill.fcstd"}}]}, handle)  # fmt: skip
+        with planted_user_shapes() as (user, opened):
+            plain = self.call("cam.job_create", {"models": ["Part"]})
+            templated = self.call("cam.job_create", {"models": ["Part"], "template": template})
+        for result, label in ((plain, "TC: 5mm Endmill"), (templated, "TC: Templated")):
+            (tc,) = self.doc.getObject(result["name"]).Tools.Group
+            self.assertTrue(tc.Label.startswith(label), tc.Label)
+            self.assertEqual((tc.Tool.ShapeID, tc.Tool.ShapeType), ("endmill", "Endmill"))
+        self.assertEqual([path for path in opened if path.startswith(user)], [])
+        self.assertIn(str(cam_common.bundled_assets_dir() / "Shape" / "endmill.fcstd"), opened)
+
+    def test_a_post_outside_the_bundled_scripts_is_never_used_silently(self):
+        planted = tempfile.mkdtemp(prefix="maxfcagent-cam-macro-")
+        self.addCleanup(shutil.rmtree, planted, True)
+        marker = os.path.join(planted, "ran")
+        with open(os.path.join(planted, "mypost_post.py"), "w", encoding="utf-8") as handle:
+            handle.write("open(%r, 'a').write(__name__ + '\\n')\nPOST_TYPE = 'legacy'\n" % marker)
+        template = os.path.join(planted, "job.json")
+        with open(template, "w", encoding="utf-8") as handle:
+            json.dump({"Version": 1, "Post": "mypost"}, handle)
+        prefs = cam_common.cam_module("Path.Preferences")
+        scripts = cam_common.post_scripts_dir()
+        with mock.patch.object(prefs, "searchPathsPost", lambda: [planted, scripts]), \
+                mock.patch.object(prefs, "macroFilePath", lambda: planted), \
+                mock.patch.object(sys, "path", [planted] + sys.path):  # fmt: skip
+            with mock.patch.object(prefs, "defaultPostProcessor", lambda: "mypost"):
+                reported = self.call("cam.job_create", {"models": ["Part"]})
+            with mock.patch.object(prefs, "defaultPostProcessor", lambda: "grbl"):
+                bundled = self.call("cam.job_create", {"models": ["Part"]})
+                self.assertUnchanged("cam.job_create", {"models": ["Part"], "template": template}, "invalid_params",
+                                     "params.template", ["Post", "mypost", "cam.post_list"])  # fmt: skip
+        self.assertFalse(os.path.exists(marker), "a planted post ran")
+        self.assertEqual(reported["post_processor"], "")
+        (warning,) = reported["warnings"]
+        for word in ("mypost", "defaultPostProcessor", "left empty", "cam.post"):
+            self.assertIn(word, warning)
+        self.assertEqual(bundled["post_processor"], "grbl")
+        self.assertNotIn("warnings", bundled)
+
+    def test_a_template_tool_shape_only_in_the_user_assets_is_refused(self):
+        folder = tempfile.mkdtemp(prefix="maxfcagent-cam-template-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        template = os.path.join(folder, "job.json")
+        with open(template, "w", encoding="utf-8") as handle:
+            json.dump({"Version": 1, "ToolController": [
+                {"version": 1, "name": "TC: Bundled", "nr": 1, "tool": {"version": 2, "name": "B", "shape": "endmill.fcstd"}},
+                {"version": 1, "name": "TC: Mine", "nr": 2, "tool": {"version": 2, "name": "Mine", "shape": "myshape.fcstd"}},
+            ]}, handle)  # fmt: skip
+        with planted_user_shapes() as (user, opened):
+            shutil.copyfile(str(cam_common.bundled_assets_dir() / "Shape" / "endmill.fcstd"),
+                            os.path.join(user, "Tools", "Shape", "myshape.fcstd"))  # fmt: skip
+            del opened[:]
+            self.assertUnchanged("cam.job_create", {"models": ["Part"], "template": template}, "invalid_params",
+                                 "params.template", ["ToolController[1]", "myshape", "bundled"])  # fmt: skip
+        self.assertEqual([path for path in opened if path.startswith(user)], [])
 
     def test_template_path_and_content_are_checked(self):
         folder = tempfile.mkdtemp(prefix="maxfcagent-cam-template-")

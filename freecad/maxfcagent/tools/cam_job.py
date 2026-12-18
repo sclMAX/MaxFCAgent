@@ -208,7 +208,8 @@ def job_info_of(job):
 
 
 def _template(path):
-    """The parsed job template at ``path``: an absolute .json file that CAM_ExportTemplate could have written."""
+    """The parsed job template at ``path``: an absolute .json file that CAM_ExportTemplate could have written,
+    whose tool controllers use bundled tool shapes only (26.3 would read a user shape, which is never loaded)."""
     field = "params.template"
     if not os.path.isabs(path):
         raise invalid(field, "give an absolute file path, got %r" % path)
@@ -230,7 +231,15 @@ def _template(path):
     if attrs.get("Machine"):
         raise invalid(field, "%r sets Machine %r; machine configurations are not supported (they are read from and "
                       "created in the FreeCAD profile): remove the Machine key" % (path, attrs["Machine"]))  # fmt: skip
-    return path
+    shapes = sorted(p.stem for p in (cam.bundled_assets_dir() / "Shape").glob("*.fcstd"))
+    for index, tc in enumerate(attrs.get("ToolController") or []):
+        shape = (tc.get("tool") or {}).get("shape") if isinstance(tc, dict) else None
+        if isinstance(shape, str) and (shape[:-6] if shape.lower().endswith(".fcstd") else shape) not in shapes:
+            raise invalid(field, "%r: ToolController[%d] uses tool shape %r, which is not a bundled shape (only "
+                          "bundled shapes are loaded, never the user's CamAssets); use one of %s in the template, "
+                          "or remove that tool controller and add it with cam.tool_controller"
+                          % (path, index, shape, ", ".join(shapes)))  # fmt: skip
+    return attrs
 
 
 def _models(doc, refs_list):
@@ -253,12 +262,25 @@ def _models(doc, refs_list):
 def job_create(params):
     doc = refs.find_document(params.get("document"))
     models = _models(doc, params["models"])
-    template = _template(params["template"]) if "template" in params else None
+    template = params.get("template")
+    attrs = _template(template) if template else {}
     stock = params.get("stock")
     values = _check_stock(stock) if stock else None
     Job = cam.cam_module("Path.Main.Job")
-    with cam.active(doc):
+    # Create and its template set the Job's PostProcessor and load the tool controllers' bit shapes.
+    with cam.active(doc), cam.bundled_posts_only(), cam.bundled_shapes_only():
         job = Job.Create("Job", models, template)
+    # 26.3 keeps the default post when the template's is not found, and leaves PostProcessor empty when the
+    # defaultPostProcessor preference names a post outside the bundled scripts: refuse the one, report the other.
+    if attrs.get("Post") and job.PostProcessor != attrs["Post"]:
+        raise invalid("params.template", "%r: Post %r is not a bundled post processor (cam.post_list lists them); "
+                      "remove the Post key or name a bundled post" % (template, attrs["Post"]))  # fmt: skip
+    preferred = cam.cam_module("Path.Preferences").defaultPostProcessor()
+    warnings = []
+    if not attrs.get("Post") and preferred and job.PostProcessor != preferred:
+        warnings.append("post_processor: the defaultPostProcessor preference names %r, which is not a bundled post "
+                        "processor; the Job's PostProcessor is left empty. cam.post takes the post by name "
+                        "(cam.post_list)" % preferred)  # fmt: skip
     if "label" in params:
         job.Label = params["label"]
     if stock:
@@ -267,7 +289,7 @@ def job_create(params):
     if len(job.Model.Group) != len(models) or not job.Tools.Group:
         raise ToolError(EXECUTION_ERROR, "cam.job_create: the Job got %d of %d models and %d tool controllers"
                         % (len(job.Model.Group), len(models), len(job.Tools.Group)))  # fmt: skip
-    return job_info_of(job)
+    return dict(job_info_of(job), **({"warnings": warnings} if warnings else {}))
 
 
 def stock(params):
@@ -397,8 +419,9 @@ _TOOLS = (
         "CAM Job (Path::FeaturePython, CAM_Job): machine one or more models. The Job keeps its own clones of "
         "the models (operations use them; refs to the original model still work), a stock, a SetupSheet of "
         "defaults and the default tool controller TC: 5mm Endmill. stock picks from_base, box or cylinder; "
-        "template is an absolute .json Job template (CAM_ExportTemplate). Nothing is sent to a machine. The "
-        "result is the cam.job_info of the new Job.",
+        "template is an absolute .json Job template (CAM_ExportTemplate) whose Post and tool shapes must be "
+        "bundled. Nothing is sent to a machine. The result is the cam.job_info of the new Job, plus warnings "
+        "when the defaultPostProcessor preference names a post that is not bundled (PostProcessor left empty).",
         {"models": ["Part"], "stock": {"type": "from_base", "extent_neg": [2, 2, 0], "extent_pos": [2, 2, 1]}},
     ), _schema(["models"], {
         "models": {"type": "array", "items": {"type": "string"}, "description": "Objects to machine (name or "
