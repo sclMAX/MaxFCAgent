@@ -66,8 +66,8 @@ without a sheet.
   - `add {name, type, value?, group?, tooltip?, options?}` (options: the values of an `enumeration`, required for
     it and refused for other types);
   - `set {name, value}`;
-  - `rename {name, to}`: FreeCAD rewrites every expression and sheet cell that uses it; at most one rename of a
-    property per call;
+  - `rename {name, to}`: FreeCAD rewrites every expression that uses it; at most one rename of a property per
+    call. A property a sheet cell uses cannot be renamed (see the errors below);
   - `remove {name}`.
 - `varset.get {varset}`: read-only; each property's name, type, value, unit, group, tooltip, options and the
   expression that computes it, if any.
@@ -146,7 +146,10 @@ Every refused call changes nothing.
   cells or at nothing: ...`, or `changing rows 2 breaks these formulas: ...` (a formula that used an alias of a
   removed cell): FreeCAD would silently point them at the wrong cell or at nothing. Change those formulas
   (`spreadsheet.set`) or bindings (`expression.set`) first, or remove other lines. An insert that would push a cell
-  past ZZ16384 is refused too.
+  past ZZ16384 is refused too. Removing lines inside a range (not its first or last cell) shrinks the range, as
+  in any spreadsheet (`=sum(A1:A5)` becomes `=sum(A1:A4)`), listed in `rewritten`. `FreeCAD 26.3 cannot remove
+  rows 1 while these cells in them hold formulas that use cells of the removed lines: B1 (=sum(A1:A5))`: those
+  cells go with the lines anyway, so `spreadsheet.clear` them first.
 - **Merge.** A one-cell or backwards range (give the top-left cell first), a range that overlaps a merge (split it
   first), or hidden cells that hold contents or an alias (`the merge would delete what the hidden cells hold`:
   move it to the anchor or `spreadsheet.clear` it, `all: true` for an alias) are refused. `spreadsheet.split` on a
@@ -154,11 +157,14 @@ Every refused call changes nothing.
 - **Format.** A `display_unit` on a cell that is empty, holds a plain number or text, or a quantity of another
   kind is refused; store a quantity first (`"10 mm"`). A color component outside 0..1, `style_mode` without
   `style`, or nothing to change is refused.
-- **VarSet rename refused.** `X is used by spreadsheet cells (...) and by other expressions (...); FreeCAD 26.3 can
-  break the document when it renames such a property, so this rename is refused`. Do it by hand: `varset.property`
-  `add` the new name with the same type and value, repoint each binding with `expression.set` and each cell with
-  `spreadsheet.set`, then `varset.property` `remove` the old one. A rename used only by expressions, or only by
-  sheet cells, works.
+- **VarSet rename refused.** FreeCAD 26.3 renames half-way and cannot undo it in two cases, so both are refused
+  and nothing changes: `X is used by spreadsheet cells (...)`, and `FreeCAD 26.3 cannot rename X now ...: an undo
+  or redo step of an open document holds spreadsheet cells` (a property expressions use, after any
+  `spreadsheet.set`). Do it by hand: `varset.property` `add` the new name with the same type and value, repoint
+  each binding with `expression.set` and each cell with `spreadsheet.set`, then `varset.property` `remove` the old
+  one. A rename used only by expressions works while no sheet cell sits in the undo history. If a rename still
+  fails half-way it is undone: `the rename was undone and nothing was changed`; an `execution_error` that says
+  `undoing it failed too` names what is left, so check it with `varset.get` and `expression.list`.
 - **VarSet remove refused.** `X is used by the expressions of ...; removing it would leave them pointing at nothing`
   (FreeCAD itself reports no error): change or clear those expressions first (`expression.clear`,
   `spreadsheet.set`), or rename instead. The check sees expressions in the documents that are open; a closed
@@ -167,8 +173,9 @@ Every refused call changes nothing.
   with a unit such as "20 mm"`, `give one of: Steel, Aluminium`). A value FreeCAD would clamp (a negative length,
   a percent over 100, an angle over 360) is refused: use `distance` for a signed length. A property computed by
   an expression cannot be `set`: clear the expression or set the properties it uses. An unknown type lists the
-  types and the closest; an existing name, a bad name (`1bad`) and built-in properties (`Label`, `Visibility`,
-  ...) are refused; an unknown property lists the closest.
+  types and the closest; a name starts with a letter (accented letters too) or `_`, then letters, digits or `_`;
+  duplicate enumeration options, an empty `operations` list, an existing name, a bad name (`1bad`) and built-in
+  properties (`Label`, `Visibility`, ...) are refused; an unknown property lists the closest.
 - **Dangling expressions.** `expression.set` `... does not evaluate: ...`: a reference to an object, property or
   alias that does not exist. FreeCAD would accept it and only mark the object invalid later, so the call is
   refused; reference an existing object by Name or `<<Label>>` and one of its properties or aliases. A cyclic

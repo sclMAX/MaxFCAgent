@@ -254,6 +254,18 @@ class RemoveTest(StructureTestCase):
         self.assertEqual(result["rewritten"],
                          [{"object": self.sheet, "cell": "B1", "before": "=sum(A1:A3)", "after": "=sum(A1:A2)"}])
 
+    def test_a_removed_formula_over_the_removed_lines_is_named_with_the_fix(self):
+        # 26.3 raises "Invalid cell address 'A0'" while it rewrites B1, which goes with the rows anyway.
+        self.set({"A1": 1, "A2": 2, "A3": 3, "A4": 4, "A5": 5, "B1": "=sum(A1:A5)"})
+        err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 1, "count": 5}]}, "params.operations[0]", "B1 (=sum(A1:A5))",
+            "spreadsheet.clear")  # fmt: skip
+        self.assertNotIn("A0", err.message)
+        self.assertEqual(err.details["users"], ["B1 (=sum(A1:A5))"])
+        self.call("spreadsheet.clear", {"sheet": self.sheet, "cells": ["B1"]})  # the fix the error gives
+        self.structure({"action": "remove_rows", "at": 1, "count": 5})
+        self.assertEqual(self.contents(), {})
+
 
 class SizeTest(StructureTestCase):
     def test_column_width_and_row_height(self):

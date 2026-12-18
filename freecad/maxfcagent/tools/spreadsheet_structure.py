@@ -274,10 +274,7 @@ def _users(sheet, action, index, count):
         other, local = document != sheet.Document.Name, key[:3] == local_key
         if local and remove and in_band(parse_cell(cell)):
             continue  # removed with the band
-        hits = [_position(ref) for pair in _references(sheet, document, text) for ref in pair]
-        if local:
-            plain = re.sub(r"<<[^>]*>>(?!\.)", "", text)  # string literals
-            hits += [parse_cell(letters + row) for letters, row in _LOCAL_RE.findall(plain)]
+        hits = _hits(sheet, key, text)
         if other:
             hit = any(p and p[axis] >= index for p in hits)
         else:
@@ -285,6 +282,29 @@ def _users(sheet, action, index, count):
         if hit:
             found.append((key, text, other))
     return found
+
+
+def _hits(sheet, key, text):
+    """Positions of the cells of ``sheet`` that the formula or binding ``key`` refers to."""
+    document, name, kind, _ = key
+    hits = [_position(ref) for pair in _references(sheet, document, text) for ref in pair]
+    if (document, name, kind) == (sheet.Document.Name, sheet.Name, "cell"):
+        plain = re.sub(r"<<[^>]*>>(?!\.)", "", text)  # string literals
+        hits += [parse_cell(letters + row) for letters, row in _LOCAL_RE.findall(plain)]
+    return hits
+
+
+def _held(sheet, action, index, count):
+    """``[(key, text)]`` of the formulas in the band ``action`` removes that refer to cells of that band: 26.3 can
+    fail to rewrite them ("Invalid cell address 'A0'") although they go with the band."""
+    axis = 1 if action.endswith("rows") else 0
+
+    def in_band(position):
+        return position is not None and index <= position[axis] < index + count
+
+    local_key = (sheet.Document.Name, sheet.Name, "cell")
+    return [(key, text) for key, text in sorted(_formulas().items())
+            if key[:3] == local_key and in_band(parse_cell(key[3])) and any(map(in_band, _hits(sheet, key, text)))]  # fmt: skip
 
 
 def _invalid_objects(doc):
@@ -383,9 +403,15 @@ def restructure(params):
             raise refuse(path, "removing %d from %s would leave these formulas pointing at other cells or at "
                          "nothing: %s. Change them first (spreadsheet.set, expression.set), or remove other "
                          "lines" % (count, lines, "; ".join(listed)), users=listed)  # fmt: skip
+        held = _held(sheet, action, index, count) if action.startswith("remove") else []
         try:
             _apply(sheet, echo, index)
         except (RuntimeError, ValueError) as exc:
+            if held:
+                listed = [label(key, text) for key, text in held]
+                raise refuse(path, "FreeCAD 26.3 cannot remove %s while these cells in them hold formulas that use "
+                             "cells of the removed lines: %s. Clear those cells first (spreadsheet.clear), then remove "
+                             "the lines" % (lines, "; ".join(listed)), users=listed)  # fmt: skip
             raise refuse(path, "FreeCAD 26.3 could not change %s: %s" % (lines, str(exc).replace("\n", " ")))
         places = {c: p and _move(action, index, count, p) for c, p in places.items()}
         doc.recompute()
@@ -473,7 +499,10 @@ STRUCTURE_DOC = (
     "rewritten lists each one "
     "(cell, was: its address before the call, before and after). A remove that a formula or binding elsewhere "
     "uses (it would point at another cell or at nothing), or an insert that pushes a cell past ZZ16384, changes "
-    "nothing and names the cells; change those formulas first. Removing inside a range shrinks the range. "
+    "nothing and names the cells; change those formulas first. Removing lines inside a range a formula uses (not "
+    "its first or last cell) shrinks the range, as in any spreadsheet: removing row 3 turns =sum(A1:A5) into "
+    "=sum(A1:A4), listed in rewritten. A remove that FreeCAD cannot do because formulas in the removed lines use "
+    "cells of those lines (=sum(A1:A5) in B1 when removing rows 1 to 5) names them; clear them first. "
     "FreeCAD does not rewrite references from other documents (Doc#Spreadsheet.A5), so a change that moves or "
     "removes a cell another open document uses by address is refused and names them; point them at an alias, "
     "which follows its cell. Closed documents cannot be checked, and their references are not rewritten."

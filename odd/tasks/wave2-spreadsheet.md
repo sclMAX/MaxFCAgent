@@ -215,3 +215,35 @@ L17: T3's review advisories were fixed in d774a88, and the fix went into the str
   - each refusal checks that the rollback restored the sheet and its bindings, and raises execution_error if not.
 - **Tests:** 17 new tests, 44 in the file. FreeCAD 791 OK, host 647 OK.
 - **Skill:** the parent updated the alias and structure paragraphs in `skills/spreadsheet.md` to match.
+
+L18: Independent verify of T3 and T7 (risk item 1, parent escalation) at f2cc2d6. FreeCAD 791 OK, host 647 OK.
+- **T3 / S2: met.** Alias rules, alias move, cross-document refusals, references into removed bands, multi-operation rollback and strict column letters all held under adversarial probes.
+- **T7 / S4: not met, BLOCKER.** In a SAVED document, a rename of a VarSet property that a cell written by `spreadsheet.set` uses fails 5 out of 5 times. 26.3 renameProperty raises TypeError. The VarSet keeps the new name, the cell dangles (`=<<Params>>.Width`), the sheet stays Up-to-date, and no undo step exists.
+- **Why the tests missed it:** they used an unsaved document and a raw `sheet.set`. T7 is already merged (PR #45), so the fix ships in the final PR.
+- **Advisories:**
+  - the scratch document name leaks into enumeration errors;
+  - the dry run prints a misleading console warning;
+  - duplicate enumeration options are accepted;
+  - unicode names do not match `_NAME_RULE`;
+  - an empty `operations` list is accepted;
+  - FreeCAD's raw "Invalid cell address 'A0'" error reaches the agent;
+  - removing a row inside `=sum(A1:A5)` shrinks the range.
+- **L14 correction:** a row inside a referenced range is accepted, and the range shrinks. That is standard spreadsheet behaviour, listed in `rewritten`. Only references to the removed cells themselves, or to a range endpoint, are refused.
+- **Next:** a worker fixes the blocker and the advisories. T3 ships as PR #48.
+
+L19: The worker fixed the L18 blocker and the advisories.
+- **Spike: the real 26.3 cause.** renameProperty raises TypeError whenever an undo or redo step of ANY open document holds changed spreadsheet cells, which is always true once `spreadsheet.set` has run. It stops before rewriting the remaining expressions. Renaming back also raises, but it restores the name and every expression, and abort then gives the state from before the call. The dry-run copy hits the same TypeError, so it predicts the failure.
+- **The fix, in three layers:**
+  1. a rename of a property that a sheet cell uses is refused up front, with the manual route;
+  2. a TypeError in the dry run refuses the call before the real document is touched;
+  3. a TypeError on the real VarSet is undone by renaming back and rewriting the references back, then verified. If the undo fails, execution_error states exactly what remains.
+- **Advisories fixed:**
+  - the real label appears in enumeration errors;
+  - the dry run prints nothing to the console;
+  - duplicate enumeration options are refused;
+  - accented names agree in the rule, the schema and the scanner (an in-use `Ñu` could be removed before);
+  - an empty `operations` list is refused;
+  - `spreadsheet.structure` names the in-range formulas and the fix in place of FreeCAD's raw "Invalid cell address 'A0'";
+  - STRUCTURE_DOC states the range shrink.
+- **Tests:** RED with 12 failures, then GREEN with 93 focused tests. FreeCAD 801 OK, host 647 OK.
+- **Known limit:** while a spreadsheet change sits in the undo history, a property that expressions use cannot be renamed in place. The tool gives the add, repoint, remove route, and notes that closing and reopening the document clears the condition.

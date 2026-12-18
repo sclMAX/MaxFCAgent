@@ -7,6 +7,12 @@ property and then renamed, set or removed it, or added and then renamed one, lea
 and a second rename of the same property raises TypeError when a spreadsheet uses it. So a failing call never
 touches the real VarSet, and one call renames a property at most once.
 
+26.3 renameProperty raises TypeError ("Property must be owned by a document object") half-way through, leaving
+expressions on the old name, whenever an undo or redo step of any open document holds spreadsheet cells (always for
+cells the tools wrote). The rename on the copy fails the same way, so such a rename is refused before the real
+VarSet is touched; a rename that a sheet cell uses is refused too. If the real rename still fails, it is undone and
+checked.
+
 The copy carries the property status (LockDynamic, ReadOnly, Immutable, ...), so a locked property fails on the
 copy as on the real VarSet; a property of a type the tools do not add (constraints, vectors, links, ...) cannot be
 set, because the copy has no way to reproduce its constraints.
@@ -59,7 +65,8 @@ _FIELDS = {
     "rename": (("name", "to"), ()),
     "remove": (("name",), ()),
 }
-_NAME_RULE = "a property name starts with a letter and has only letters, digits and _"
+_NAME_RULE = "a property name starts with a letter (accented letters too) or _, and has only letters, digits and _"
+_PROPERTY = r"[^\W\d]\w*"  # what 26.3 accepts as a property name and expressions can reference
 
 
 def _invalid(path, message, **details):
@@ -69,7 +76,7 @@ def _invalid(path, message, **details):
 def create(params):
     doc = refs.find_document(params.get("document"))
     operations = [dict(item, op="add") for item in params.get("properties", [])]
-    _dry_run(doc, None, operations, "params.properties")
+    _dry_run(doc, None, operations, "params.properties", params.get("label"))
     varset = doc.addObject(VARSET, "VarSet")
     if "label" in params:
         varset.Label = params["label"]
@@ -81,6 +88,8 @@ def change(params):
     doc = refs.find_document(params.get("document"))
     varset = refs.find_object(doc, params["varset"], "params.varset", VARSET, "VarSet")
     operations = params["operations"]
+    if not operations:
+        raise _invalid("params.operations", "give at least one operation")
     scanned = sorted(App.listDocuments())
     references, bound = _dry_run(doc, varset, operations, "params.operations")
     warnings = _apply(varset, operations, "params.operations", references, bound)
@@ -96,8 +105,9 @@ def get(params):
     return _result(refs.find_object(doc, params["varset"], "params.varset", VARSET, "VarSet"))
 
 
-def _dry_run(doc, varset, operations, path):
-    """Check the fields, then apply ``operations`` to a copy of ``varset``; returns (references, bound)."""
+def _dry_run(doc, varset, operations, path, label=None):
+    """Check the fields, then apply ``operations`` to a copy of ``varset`` (labelled ``label`` for a new one);
+    returns (references, bound)."""
     for index, operation in enumerate(operations):
         _check_fields(operation, "%s[%d]" % (path, index))
     references = _references(varset) if varset is not None else {}
@@ -108,7 +118,9 @@ def _dry_run(doc, varset, operations, path):
         scratch = scratch_doc.addObject(VARSET, "VarSet")
         if varset is not None:
             _copy(varset, scratch)
-        _apply(scratch, operations, path, references, bound)
+        elif label:
+            scratch.Label = label  # error messages name the real VarSet
+        _apply(scratch, operations, path, references, bound, scratch=True)
     finally:
         App.closeDocument(scratch_doc.Name)
         if active is not None and (App.ActiveDocument is None or App.ActiveDocument.Name != active):
@@ -151,6 +163,10 @@ def _check_fields(operation, path):
             raise _invalid(path + ".options", "an enumeration needs its options, e.g. [\"Steel\", \"Aluminium\"]")
         if not is_enumeration and "options" in operation:
             raise _invalid(path + ".options", "only an enumeration has options; type is %r" % operation["type"])
+        twice = sorted({o for o in operation.get("options", []) if operation["options"].count(o) > 1})
+        if twice:
+            raise _invalid(path + ".options", "lists %s more than once; give each option once"
+                           % ", ".join(repr(o) for o in twice))  # fmt: skip
 
 
 def _type_id(kind, path):
@@ -164,9 +180,9 @@ def _type_id(kind, path):
     )
 
 
-def _apply(varset, operations, path, references, bound):
-    """Apply ``operations`` in order. ``references`` and ``bound`` use the names from before the call. Returns the
-    warnings of renames that FreeCAD completed despite an error."""
+def _apply(varset, operations, path, references, bound, scratch=False):
+    """Apply ``operations`` in order. ``references`` and ``bound`` use the names from before the call; ``scratch``
+    is True for the dry-run copy. Returns the warnings of renames that FreeCAD completed despite an error."""
     warnings = []
     original = {}  # current name -> name before the call (None for a property this call added)
     touched = set()  # names this call added or renamed to
@@ -196,8 +212,9 @@ def _apply(varset, operations, path, references, bound):
                     at + ".name",
                     "%s was added or renamed earlier in this call; give it its final name in one operation" % name,
                 )
-            _check_rename(name, operation["to"], references.get(before, []) if before is not None else [], at + ".to")
-            warning = _rename(varset, name, operation["to"], at + ".to")
+            users = references.get(before, []) if before is not None else []
+            _check_rename(name, operation["to"], users, at + ".to")
+            warning = _rename(varset, name, operation["to"], at + ".to", [where for where, _ in users], scratch)
             if warning:
                 warnings.append(warning)
             original.pop(name, None)
@@ -267,21 +284,23 @@ def _add(varset, operation, path):
         _set(varset, name, operation["value"], path + ".value")
 
 
+def _by_hand(name, to):
+    return ("Do it by hand instead: varset.property add %s with the same type and value, repoint each expression "
+            "with expression.set and each cell with spreadsheet.set, then varset.property remove %s" % (to, name))  # fmt: skip
+
+
 def _check_rename(name, to, users, path):
-    """Refuse the case where 26.3 renameProperty can fail half-way: a transaction (always, here), a spreadsheet
-    cell and another expression using the property. It then raises TypeError with the property and the sheet
-    renamed but not the other expressions, and abortTransaction does not undo it (about 1 in 200 calls; no failure
-    in 3000 calls with only one of the two kinds of use)."""
+    """Refuse a rename that a spreadsheet cell uses: 26.3 renameProperty raises TypeError for it, half-way and
+    leaving the cell on the old name when the cell was written in a transaction (as the tools do), and abort does
+    not undo it."""
     cells = [where for where, in_sheet in users if in_sheet]
-    others = [where for where, in_sheet in users if not in_sheet]
-    if cells and others:
+    if cells:
         raise _invalid(
             path,
-            "%s is used by spreadsheet cells (%s) and by other expressions (%s); FreeCAD 26.3 can break the document "
-            "when it renames such a property, so this rename is refused. Do it by hand instead: varset.property add "
-            "%s with the same type and value, repoint each expression with expression.set and each cell with "
-            "spreadsheet.set, then varset.property remove %s" % (name, ", ".join(cells), ", ".join(others), to, name),
-            referenced_by=cells + others,
+            "%s is used by spreadsheet cells (%s); FreeCAD 26.3 fails half-way when it renames a property a cell "
+            "uses and leaves the cells pointing at nothing, so this rename is refused and nothing was changed. %s"
+            % (name, ", ".join(cells), _by_hand(name, to)),
+            referenced_by=[where for where, _ in users],
         )
 
 
@@ -289,29 +308,95 @@ def _rename_property(varset, name, to):
     varset.renameProperty(name, to)  # a function of its own so tests can stand in for the 26.3 TypeError
 
 
-def _rename(varset, name, to, path):
-    """Rename ``name`` to ``to``; returns a warning when FreeCAD raised TypeError but completed the rename."""
+def _rename(varset, name, to, path, users, scratch):
+    """Rename ``name`` (used by the expressions ``users``) to ``to``; returns a warning when FreeCAD raised
+    TypeError but completed the rename. A half-done rename is refused on the copy and undone on the real VarSet."""
     _check_name(varset, to, path)
+    before = None if scratch else _expression_texts()
     try:
         _rename_property(varset, name, to)
     except NameError as exc:
         raise _invalid(path, "%r is not a valid name (%s): %s" % (to, _NAME_RULE, exc)) from exc
     except TypeError as exc:
-        # 26.3 can stop half-way (see _check_rename); never report that as a success.
+        complete = name not in varset.PropertiesList and to in varset.PropertiesList
+        if scratch:
+            if users or not complete:  # the real rename would stop half-way too
+                raise _invalid(
+                    path,
+                    "FreeCAD 26.3 cannot rename %s now (FreeCAD: %s): an undo or redo step of an open document holds "
+                    "spreadsheet cells, and the rename would stop half-way%s, so it is refused and nothing was changed "
+                    "(closing and reopening the documents clears those steps). %s"
+                    % (name, exc, " and leave %s pointing at nothing" % ", ".join(users) if users else "",
+                       _by_hand(name, to)),
+                    referenced_by=users,
+                ) from exc  # fmt: skip
+            return None  # nothing uses it: the copy is renamed, and the real rename reports the error
         stale = [where for where, _ in _references(varset).get(name, [])]
-        if stale or name in varset.PropertiesList or to not in varset.PropertiesList:
+        if stale or not complete:
+            left = _undo_rename(varset, name, to, before)
+            if left:
+                raise ToolError(
+                    EXECUTION_ERROR,
+                    "FreeCAD 26.3 failed to rename %s to %s (%s), and undoing it failed too: %s. Check the VarSet "
+                    "and those expressions with varset.get and expression.list" % (name, to, exc, "; ".join(left)),
+                    {"path": path, "referenced_by": users, "remaining": left},
+                ) from exc
             raise ToolError(
                 EXECUTION_ERROR,
-                "FreeCAD failed to rename %s to %s (%s); %s. Check those expressions and the VarSet with varset.get "
-                "and expression.list" % (name, to, exc, "these expressions still use %s: %s" % (name, ", ".join(stale))
-                                         if stale else "the rename did not complete"),
-                {"path": path, "referenced_by": stale},
+                "FreeCAD 26.3 failed to rename %s to %s (%s)%s; the rename was undone and nothing was changed. %s"
+                % (name, to, exc, "; it is used by %s" % ", ".join(users) if users else "", _by_hand(name, to)),
+                {"path": path, "referenced_by": users},
             ) from exc
         warning = "FreeCAD raised TypeError (%s) while renaming %s to %s, but the rename completed: no expression " \
             "uses %s any more" % (exc, name, to, name)
         App.Console.PrintWarning("MaxFCAgent varset.property: %s\n" % warning)
         return warning
     return None
+
+
+def _undo_rename(varset, name, to, before):
+    """Put back a half-done rename of ``name`` to ``to`` and the expressions ``before`` it; returns what is still
+    different (empty when everything is back)."""
+    if to in varset.PropertiesList and name not in varset.PropertiesList:
+        try:
+            _rename_property(varset, to, name)
+        except TypeError:
+            pass  # 26.3 raises again for the same reason, after it renamed back; checked below
+    now = _expression_texts()
+    for key, text in before.items():
+        if now.get(key) != text:
+            document, obj_name, path, in_sheet = key
+            obj = App.getDocument(document).getObject(obj_name)
+            try:
+                obj.set(path, "=" + text) if in_sheet else obj.setExpression(path, text)
+            except Exception:  # noqa: BLE001 - reported below as still different
+                pass
+    now = _expression_texts()
+    left = []
+    if name not in varset.PropertiesList or to in varset.PropertiesList:
+        left.append("the VarSet has %s instead of %s" % (to, name))
+        stale = [where for where, _ in _references(varset).get(name, [])]
+        if stale:
+            left.append("these expressions still use %s: %s" % (name, ", ".join(stale)))
+    changed = sorted(_where(varset, k[0], k[1], k[2]) for k in set(before) | set(now) if before.get(k) != now.get(k))
+    if changed:
+        left.append("these expressions differ from before the call: %s" % ", ".join(changed))
+    return left
+
+
+def _expression_texts():
+    """{(document, object, path, in a sheet cell): expression} of every open document."""
+    return {
+        (doc.Name, obj.Name, path, in_sheet): text
+        for doc in App.listDocuments().values()
+        for obj in doc.Objects
+        for path, text, in_sheet in _expressions(obj)
+    }
+
+
+def _where(varset, document, obj_name, path):
+    """How results name an expression: Object.path, with Document# in front for another document."""
+    return "%s.%s" % (obj_name, path) if document == varset.Document.Name else "%s#%s.%s" % (document, obj_name, path)
 
 
 def _set(varset, name, value, path):
@@ -338,8 +423,9 @@ def _set(varset, name, value, path):
     try:
         setattr(varset, name, value)
     except Exception as exc:
+        reason = str(exc).replace("%s#%s." % (varset.Document.Name, varset.Name), "%s." % varset.Label)  # not the copy's
         raise _invalid(
-            path, "cannot set %s (%s) to %r: %s; %s" % (name, kind or type_id, value, exc, _value_hint(kind, unit, varset, name))
+            path, "cannot set %s (%s) to %r: %s; %s" % (name, kind or type_id, value, reason, _value_hint(kind, unit, varset, name))
         ) from exc
     stored = getattr(varset, name)
     stored = getattr(stored, "Value", stored)
@@ -409,9 +495,9 @@ def _references(varset):
         qualifiers.append(re.escape(varset.Label))
     # 26.3 stores Doc#Object.Prop, <<Label>>.Prop and, inside the VarSet itself, a bare Prop or .Prop.
     external = re.compile(
-        r"(?<![\w.#<>])(?:(?P<doc>\w+|<<[^<>]*>>)#)?(?:%s)\.(?P<prop>[A-Za-z_]\w*)" % "|".join(qualifiers)
+        r"(?<![\w.#<>])(?:(?P<doc>\w+|<<[^<>]*>>)#)?(?:%s)\.(?P<prop>%s)" % ("|".join(qualifiers), _PROPERTY)
     )
-    own = re.compile(r"(?<![\w.#<>])\.?(?P<prop>[A-Za-z_]\w*)(?![\w(])")
+    own = re.compile(r"(?<![\w.#<>])\.?(?P<prop>%s)(?![\w(])" % _PROPERTY)
     found = {}
     for other in App.listDocuments().values():
         for obj in other.Objects:
@@ -423,7 +509,7 @@ def _references(varset):
                         props.add(match.group("prop"))
                 if obj is varset:
                     props.update(m.group("prop") for m in own.finditer(expression))
-                where = "%s.%s" % (obj.Name, path) if other is doc else "%s#%s.%s" % (other.Name, obj.Name, path)
+                where = _where(varset, other.Name, obj.Name, path)
                 for prop in props:
                     found.setdefault(prop, []).append((where, in_sheet))
     return found
@@ -446,7 +532,8 @@ _VALUE = {
     'such as "2 cm"; enumeration: one of its options.',
 }
 _FIELD_SCHEMAS = {
-    "name": {"type": "string", "description": "Property name: a letter, then letters, digits or _."},
+    "name": {"type": "string", "description": "Property name: a letter (accented letters too) or _, then letters, "
+             "digits or _."},  # fmt: skip
     "type": {"type": "string", "description": "One of: %s." % ", ".join(TYPES)},
     "value": _VALUE,
     "group": {"type": "string", "description": "Group shown in the property editor."},
@@ -486,9 +573,12 @@ PROPERTY_DOC = (
     "none is applied. add {name, type, value?, group?, tooltip?, options?} (options: the values of an "
     "enumeration); set {name, value}; rename {name, to}; remove {name}. Types as in varset.create. A rename "
     "rewrites every expression that uses the property (FreeCAD does this); a property is renamed at most once per "
-    "call. Limitation: a rename of a property used both by a spreadsheet cell and by another expression is refused, "
-    "because FreeCAD 26.3 can leave the document half-renamed; do it by hand: add the new property with the same "
-    "type and value, repoint the references with expression.set and spreadsheet.set, then remove the old one. A remove of a property that an expression uses (another object, a spreadsheet cell or the VarSet itself) "
+    "call. Limitations of FreeCAD 26.3, which fails half-way and cannot undo it: a rename of a property a spreadsheet "
+    "cell uses is refused, and so is a rename of a property any expression uses while an undo or redo step of an "
+    "open document holds spreadsheet cells (as after spreadsheet.set); do it by hand: add the new property with the "
+    "same type and value, repoint the references with expression.set and spreadsheet.set, then remove the old one. "
+    "If a rename still fails half-way, it is undone and the call fails; an execution_error says what could not be "
+    "undone. A remove of a property that an expression uses (another object, a spreadsheet cell or the VarSet itself) "
     "is refused with the list of those expressions, because FreeCAD would leave them pointing at nothing without an "
     "error. Expressions are looked for in the open documents only: a closed document that uses the property "
     "(Doc#VarSet.Prop) is not seen, so open it first; scanned_documents in the result lists the documents searched. A property "

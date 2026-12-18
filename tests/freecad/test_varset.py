@@ -54,6 +54,20 @@ class VarSetTestCase(DocTestCase):
         self.doc.recompute()
         return box
 
+    def save(self):
+        folder = tempfile.mkdtemp(prefix="maxfcagent-varset-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.doc.saveAs(os.path.join(folder, "Main.FCStd"))
+
+    def tool_sheet(self, cells):
+        """A sheet made and filled by the tools, so its cells sit in undo steps as they do for the agent."""
+        sheet = self.call("spreadsheet.create", {})["name"]
+        self.call("spreadsheet.set", {"sheet": sheet, "cells": cells})
+        return self.doc.getObject(sheet)
+
+    def assertEvaluates(self, obj, expression):
+        obj.evalExpression(expression)  # raises when it points at nothing
+
 
 class CreateTest(VarSetTestCase):
     def test_create_with_label(self):
@@ -138,6 +152,42 @@ class AddTest(VarSetTestCase):
         entry = self.by_name(result)["Material"]
         self.assertEqual((entry["value"], entry["options"]), ("Aluminium", ["Steel", "Aluminium"]))
 
+    def test_enumeration_error_names_the_real_varset(self):
+        varset = self.make_varset(label="Params")
+        error = self.op_error(
+            varset, {"op": "add", "name": "M", "type": "enumeration", "options": ["a", "b"], "value": "c"}
+        )
+        self.assertIn("params.operations[0].value", error.message)
+        self.assertIn("Params", error.message)
+        self.assertNotIn("MaxFCAgentVarSetCheck", error.message)
+
+    def test_duplicate_enumeration_options_are_refused(self):
+        varset = self.make_varset()
+        before = self.props(varset), self.snapshot()
+        error = self.op_error(varset, {"op": "add", "name": "M", "type": "enumeration", "options": ["a", "b", "a"]})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertIn("params.operations[0].options", error.message)
+        self.assertIn("'a'", error.message)
+        self.assertUnchanged(varset, *before)
+
+    def test_accented_and_underscore_names(self):
+        # 26.3 accepts them and expressions can use them, so they are valid names.
+        varset = self.make_varset(label="Params")
+        self.ops(varset, {"op": "add", "name": "Ñu", "type": "length", "value": 7},
+                 {"op": "add", "name": "_x", "type": "length", "value": 3})  # fmt: skip
+        box = self.box_using("<<Params>>.Ñu + <<Params>>._x")
+        self.assertEqual(box.Length.Value, 10.0)
+        self.assertIn("accented", varset_tool._NAME_RULE)
+
+    def test_remove_of_an_accented_name_in_use_is_refused(self):
+        varset = self.make_varset({"name": "Ñu", "type": "length", "value": 7}, label="Params")
+        box = self.box_using("<<Params>>.Ñu * 2")
+        before = self.props(varset), self.snapshot(), "Box", box.ExpressionEngine
+        error = self.op_error(varset, {"op": "remove", "name": "Ñu"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(error.details["referenced_by"], ["Box.Length"])
+        self.assertUnchanged(varset, *before)
+
     def test_enumeration_needs_options_and_a_listed_value(self):
         varset = self.make_varset()
         error = self.op_error(varset, {"op": "add", "name": "M", "type": "enumeration"})
@@ -215,6 +265,15 @@ class SetTest(VarSetTestCase):
                 self.assertIn("params.operations[0].value", error.message)
         self.assertUnchanged(varset, *before)
 
+    def test_empty_operations_are_refused(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        before = self.props(varset), self.snapshot()
+        error = self.op_error(varset)
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertIn("params.operations", error.message)
+        self.assertIn("at least one", error.message)
+        self.assertUnchanged(varset, *before)
+
     def test_set_unknown_property(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
         error = self.op_error(varset, {"op": "set", "name": "Widht", "value": 1})
@@ -247,6 +306,7 @@ class RenameRemoveTest(VarSetTestCase):
 
     def test_rename_rewrites_referencing_expressions(self):
         # 26.3 rewrites every expression that uses the property, so a rename is accepted.
+        self.save()
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Half", "type": "length"},
                                   label="Params")  # fmt: skip
         obj = self.doc.getObject(varset)
@@ -258,28 +318,16 @@ class RenameRemoveTest(VarSetTestCase):
         self.assertEqual(result["verification"]["recompute"], "ok")
         self.assertEqual((box.Length.Value, obj.Half.Value), (100.0, 25.0))
 
-    def test_rename_rewrites_spreadsheet_cells(self):
-        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
-        sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
-        sheet.set("A1", "=%s.Width + 1 mm" % varset)
-        self.doc.recompute()
-        result = self.ops(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
-        self.assertEqual(sheet.getContents("A1"), "=%s.Thickness + 1 mm" % varset)
-        self.assertEqual(result["verification"]["recompute"], "ok")
-        self.assertEqual(sheet.A1.Value, 51.0)
-
     def test_rename_used_by_sheet_and_expression_is_refused(self):
         # 26.3 renameProperty can fail half-way in this case and abortTransaction does not undo it.
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
         box = self.box_using("<<Params>>.Width * 2")
-        sheet = self.doc.addObject("Spreadsheet::Sheet", "Sheet")
-        sheet.set("A1", "=%s.Width + 1 mm" % varset)
-        self.doc.recompute()
+        sheet = self.tool_sheet({"A1": "=%s.Width + 1 mm" % varset})
         before = self.props(varset), self.snapshot(), "Box", box.ExpressionEngine
         error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
         self.assertEqual(error.code, INVALID_PARAMS)
         self.assertIn("params.operations[0].to", error.message)
-        self.assertEqual(sorted(error.details["referenced_by"]), ["Box.Length", "Sheet.A1"])
+        self.assertEqual(sorted(error.details["referenced_by"]), ["Box.Length", "%s.A1" % sheet.Name])
         for step in ("varset.property add", "expression.set", "spreadsheet.set", "varset.property remove"):
             self.assertIn(step, error.message)
         self.assertUnchanged(varset, *before)
@@ -380,6 +428,55 @@ class RenameRemoveTest(VarSetTestCase):
         self.box_using("Width * 2", prop="Height")  # the Box's own Width, not the VarSet's
         self.ops(varset, {"op": "remove", "name": "Width"})
         self.assertEqual(self.props(varset), {})
+
+
+class SavedDocumentRenameTest(VarSetTestCase):
+    """26.3 renameProperty raises TypeError half-way while an undo step of an open document holds spreadsheet cells
+    (always, for cells the tools wrote): a failed call must change nothing and leave no reference dangling."""
+
+    def setUp(self):
+        super().setUp()
+        self.save()
+        self.varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
+
+    def test_rename_used_by_a_tool_written_cell_in_a_saved_document(self):
+        sheet = self.tool_sheet({"A1": "=Params.Width"})
+        before = self.props(self.varset), self.snapshot()
+        error = self.op_error(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertIn("params.operations[0].to", error.message)
+        self.assertEqual(error.details["referenced_by"], ["%s.A1" % sheet.Name])
+        for step in ("varset.property add", "spreadsheet.set", "varset.property remove"):
+            self.assertIn(step, error.message)
+        self.assertUnchanged(self.varset, *before)  # a failed call changes nothing
+        self.assertEqual(sheet.getContents("A1"), "=<<Params>>.Width")
+        self.assertEvaluates(sheet, sheet.getContents("A1")[1:])  # never left dangling
+
+    def test_rename_used_by_expressions_while_an_undo_step_holds_sheet_cells(self):
+        # The sheet does not use the VarSet; 26.3 still fails, and leaves Box.Length on the old name.
+        self.tool_sheet({"A1": "=1 + 1"})
+        box = self.box_using("<<Params>>.Width * 2")
+        before = self.props(self.varset), self.snapshot(), "Box", box.ExpressionEngine
+        error = self.op_error(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertIn("params.operations[0].to", error.message)
+        self.assertIn("undo", error.message)
+        self.assertEqual(error.details["referenced_by"], ["Box.Length"])
+        for step in ("varset.property add", "expression.set", "varset.property remove"):
+            self.assertIn(step, error.message)
+        self.assertUnchanged(self.varset, *before)
+        self.assertEvaluates(box, box.ExpressionEngine[0][1])
+        self.doc.recompute()
+        self.assertEqual(box.Length.Value, 100.0)
+
+    def test_rename_of_an_unused_property_while_an_undo_step_holds_sheet_cells(self):
+        # Nothing uses Width, so the rename completes despite the TypeError; only the real rename reports it.
+        self.tool_sheet({"A1": "=1 + 1"})
+        with mock.patch.object(App.Console, "PrintWarning") as console:
+            result = self.ops(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(list(self.props(self.varset)), ["W2"])
+        self.assertEqual(len(result["warnings"]), 1)
+        console.assert_called_once()  # no output from the check on the copy
 
 
 class RollbackTest(VarSetTestCase):
@@ -498,13 +595,64 @@ class RenameTypeErrorTest(VarSetTestCase):
     def test_type_error_leaving_old_references_is_an_execution_error(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
         box = self.box_using("%s.Width * 2" % varset)
+        before = self.props(varset), self.snapshot(), "Box", box.ExpressionEngine
         with self.rename_raising(complete=False):
             error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
         self.assertEqual(error.code, EXECUTION_ERROR)
         self.assertEqual(error.details["referenced_by"], ["Box.Length"])
         self.assertIn("Box.Length", error.message)
-        self.assertEqual(list(self.props(varset)), ["Width"])
-        self.assertEqual(box.ExpressionEngine, [("Length", "%s.Width * 2" % varset)])
+        self.assertIn("nothing was changed", error.message)
+        self.assertUnchanged(varset, *before)
+
+    def test_half_done_rename_is_undone(self):
+        # The real 26.3 failure on the real VarSet only: the check on the copy is made to pass, as it would if the
+        # cause appeared between the check and the rename.
+        real = varset_tool._rename_property
+
+        def stand_in(obj, name, to):
+            try:
+                real(obj, name, to)
+            except TypeError:
+                if obj.Document is self.doc:
+                    raise
+
+        self.save()
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
+        self.tool_sheet({"A1": "=1 + 1"})
+        box = self.box_using("<<Params>>.Width * 2")
+        before = self.props(varset), self.snapshot(), "Box", box.ExpressionEngine
+        with mock.patch.object(varset_tool, "_rename_property", stand_in):
+            error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertIn("nothing was changed", error.message)
+        self.assertUnchanged(varset, *before)
+        self.assertEvaluates(box, box.ExpressionEngine[0][1])
+        self.doc.recompute()
+        self.assertEqual(box.State, ["Up-to-date"])
+
+    def test_rename_that_cannot_be_undone_names_what_remained(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        box = self.box_using("%s.Width * 2" % varset)
+        real = varset_tool._rename_property
+        calls = []
+
+        def stand_in(obj, name, to):
+            if obj.Document is not self.doc:
+                return real(obj, name, to)
+            calls.append((name, to))
+            if len(calls) == 1:  # renames, but leaves Box on the old name
+                real(obj, name, to)
+                box.setExpression("Length", "%s.Width * 2" % varset)
+            raise TypeError("stand-in failure")  # and the rename back does nothing
+
+        with mock.patch.object(varset_tool, "_rename_property", stand_in):
+            error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
+        self.assertEqual(calls, [("Width", "Thickness"), ("Thickness", "Width")])
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertNotIn("nothing was changed", error.message)
+        self.assertIn("Thickness instead of Width", error.message)
+        self.assertIn("Box.Length", error.message)
+        self.assertEqual(error.details["referenced_by"], ["Box.Length"])
 
     def test_type_error_after_a_complete_rename_is_recorded(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
