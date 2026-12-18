@@ -123,3 +123,27 @@ L7: The parent created empty stubs, wired into `tools/__init__.py`, for T3, T4 a
 - T4 in `tools/spreadsheet_format.py`;
 - T5 in `tools/spreadsheet_io.py`.
 Only T4 may also edit `tools/spreadsheet.py`, for the merge-aware clear.
+
+L8: 2026-12-18. The user, verbatim: "Me voy a la oficina, cuando termines commit push y merge , cierra la sesion en engram, corre "engram export /home/max/GoogleDrive/PERSONAL/DESARROLLO/engram/max-pc_export.json --all" espera 5minutos y apaga la pc, asi puedo seguir desde la pc."
+- **Plan:** finish wave 2 through T8, including the GUI macro check, and ship every slice with a push, a PR and a merge when CI is green.
+- **Then:**
+  1. run `mem_session_summary`;
+  2. run the engram export with exactly that command;
+  3. wait 5 minutes;
+  4. shut the PC down.
+- **Left for the user:** the try from the chat (S3).
+
+L9: T7 worker, first pass. It wrote `varset.create`, `varset.property` (add, set, rename, remove) and a read-only `varset.get`.
+- **Dry run:** every operation list runs first on a copy in a hidden scratch document. 26.3 abortTransaction does not restore a rename, a set after a rename, or a setGroupOfProperty.
+- **Value check:** values are compared after they are set, because 26.3 clamps some of them silently (length -5 becomes 0, percent 150 becomes 100, angle 400 becomes 360).
+- **Rename:** 26.3 renameProperty rewrites every reference, including sheet cells and other documents.
+- **Remove:** a property that is still in use is refused with `referenced_by`.
+- **26.3 bug:** inside a transaction, with the property used by a sheet cell and another expression, renameProperty sometimes raises TypeError. It does so in 0.1-5.5% of 3000 trials. It leaves the document half-renamed, and abort does not repair it.
+- **Parent decision, option B:** refuse a rename in exactly that trigger case. The error gives the safe route with the existing tools: add the new property, repoint each reference with expression.set or spreadsheet.set, then remove the old one. Any other TypeError that leaves references to the old name is an execution_error.
+- **Rejected options:** a reimplemented rename by text rewriting (A) is larger and has no spike. Documenting the corruption (C) is unsafe.
+
+L10: T7 finished with option B.
+- **Trigger refusal:** `_check_rename` refuses the trigger case in the dry run, so the document is never touched. The reference scanner now flags sheet cells apart from expressions.
+- **TypeError guard:** after a TypeError, the document is scanned again. If uses of the old name remain, the call raises execution_error. This guard cannot be tested on demand, because the 26.3 bug is random.
+- **Tests:** 29 tests, which pass 5 runs out of 5. The flaky test was replaced by three deterministic ones: the trigger case is refused, and a rename through expressions only and through sheet cells only is rewritten. Host 647 OK.
+- **RED evidence:** a stand-in. With `_check_rename` stubbed out, the refusal test fails.
