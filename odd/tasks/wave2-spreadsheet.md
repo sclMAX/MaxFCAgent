@@ -103,3 +103,23 @@ L5: T6 was done by a worker.
   - a stored dangling binding in `list`;
   - an object that was already Invalid before the call.
 - **Note:** 26.3 detects cycles per object. `Length = Length + 1` is refused.
+
+L6: T2 was done by a worker. It wrote `spreadsheet.create`, `set`, `get` and `clear`.
+- **Quantities:** a quantity reads back as `{value, unit}` in internal units. The display string follows the locale (`6,00 mm^2`), so it is not used.
+- **`get`:** each cell is `{cell, value, contents}`, with `alias` and `error` only when there is one.
+- **Error cells:** an error cell that the call introduces (ERR, a cycle, the sheet Invalid) refuses the call. The cells are restored and the sheet recomputes before the error is raised. Errors that were already in the sheet do not block unrelated edits.
+- **Syntax errors:** a formula that 26.3 stored as text is refused before the recompute.
+- **Addresses:** A1 to ZZ16384, upper case only, because `a1` is a valid alias in 26.3.
+- **Limits:** at most 10,000 cells per range. An empty string is refused, and the error points to `spreadsheet.clear`.
+- **Tests:** RED with 22 errors, then GREEN with 22 tests. Host 647 OK. The FreeCAD suite then had 27 failures, all in the in-progress `test_varset`.
+- **Open for T4:** clearing only the contents of a merged cell splits the merge. 26.3 deletes the whole cell, and the Python API cannot read merge spans.
+- **Helpers for T3-T5:**
+  - `find_sheet`, `parse_cell`, `cell_name`, `column_letters`;
+  - `parse_range`, `range_rows`, `sized_rows`, `expand`;
+  - `read_cell`, `error_cells`, `snapshot`, `check_recompute`.
+
+L7: The parent created empty stubs, wired into `tools/__init__.py`, for T3, T4 and T5:
+- T3 in `tools/spreadsheet_structure.py`;
+- T4 in `tools/spreadsheet_format.py`;
+- T5 in `tools/spreadsheet_io.py`.
+Only T4 may also edit `tools/spreadsheet.py`, for the merge-aware clear.
