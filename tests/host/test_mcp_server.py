@@ -162,6 +162,30 @@ class ProtocolTests(Base):
         with mock.patch.object(module, "skill_index", None):
             self.assertEqual(module._instructions(), module.TOOL_INSTRUCTIONS)
 
+    def test_initialize_without_a_loadable_skill_index_still_answers_with_the_tool_instructions(self):
+        # The server copied into a tree whose freecad/maxfcagent/skill_index.py is missing, or raises on load.
+        cases = {"missing": None, "raises": "raise RuntimeError('broken index')\n"}
+        for case, source in cases.items():
+            with self.subTest(case=case):
+                root = os.path.join(self.tmp, case)
+                os.makedirs(os.path.join(root, "mcp"))
+                os.makedirs(os.path.join(root, "freecad", "maxfcagent"))
+                server = os.path.join(root, "mcp", "maxfcagent_mcp.py")
+                shutil.copy(SERVER, server)
+                if source is not None:
+                    with open(os.path.join(root, "freecad", "maxfcagent", "skill_index.py"), "w") as fh:
+                        fh.write(source)
+                mcp = McpProcess(self.env, server=server)
+                try:
+                    resp = mcp.request("initialize", {"protocolVersion": "2025-06-18"})
+                    self.assertIn("result", resp, "".join(mcp.stderr))
+                    self.assertEqual(resp["result"]["instructions"], "Drive FreeCAD through its command registry: "
+                                     "find_commands to discover commands and their params schema, call_command to "
+                                     "run them, inspect_document and screenshot to check results.")
+                finally:
+                    mcp.close()
+                self.assertIn("maxfcagent_mcp: no skill index", "".join(mcp.stderr))
+
     def test_initialize_unknown_version_falls_back(self):
         mcp = self.start(with_bridge=False)
         for version in ("2024-11-05", "2025-06-18"):
