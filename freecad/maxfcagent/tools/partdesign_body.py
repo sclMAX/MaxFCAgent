@@ -120,11 +120,15 @@ def boolean(params):
         if not obj.isDerivedFrom(refs.BODY):
             raise _invalid(path, "%s is not a body; give a PartDesign Body" % obj.Name)
         # FreeCAD 26.3 takes the body from an App::Part or group, and lets two Booleans share it, without a word.
+        # A body in the receiving body's own App::Part stays there (L20 spike), so that holder is allowed.
         holder = obj.getParentGroup() or obj.getParentGeoFeatureGroup()
+        if holder is not None and holder == owner.getParentGeoFeatureGroup():
+            holder = None
         holder = holder or next((o for o in obj.InList if o.isDerivedFrom("PartDesign::Boolean")), None)
         if holder is not None:
             raise _invalid(path, "%s already belongs to %s, which a Boolean would take it from; give a body at the "
-                           "document root, or a partdesign.clone of it" % (obj.Name, holder.Name))  # fmt: skip
+                           "document root or in %s's App::Part, or a partdesign.clone of it"
+                           % (obj.Name, holder.Name, owner.Name))  # fmt: skip
         if obj.Shape.isNull() or not obj.Shape.Solids:
             raise ToolError(BAD_REFERENCE, "%s: %s has no solid; give a body with a solid" % (path, obj.Name),
                             {"path": path})  # fmt: skip
@@ -442,8 +446,8 @@ def _number(description):
 
 BOOLEAN_INPUT = _schema(["body", "bodies"], {
     "body": {"type": "string", "description": "Body that receives the result."},
-    "bodies": dict(_NAMES, description="Other bodies at the document root to combine with it; not itself, nor a body "
-                   "already in a Boolean, App::Part or group."),
+    "bodies": dict(_NAMES, description="Other bodies at the document root, or in this body's App::Part, to combine "
+                   "with it; not itself, nor a body already in a Boolean, another App::Part or a group."),
     "operation": {"type": "string", "enum": list(_OPERATIONS), "description": "Default fuse."},
 })  # fmt: skip
 

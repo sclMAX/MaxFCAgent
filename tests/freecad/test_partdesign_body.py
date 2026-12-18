@@ -135,6 +135,35 @@ class BooleanTest(BodyToolsTestCase):
                 self.assertIn(holder.Name, err.message)
                 self.assertIn(self.doc.getObject(held), holder.Group)
 
+    def in_part(self, *bodies):
+        part = self.doc.addObject("App::Part", "Part")
+        part.Placement.Base.x = 100
+        for body in bodies:
+            part.addObject(self.doc.getObject(body))
+        self.doc.recompute()
+        return part
+
+    def test_a_body_in_the_same_part_is_taken_and_stays_in_the_part(self):
+        self.box(self.body)
+        tool = self.call("partdesign.body", {})["name"]
+        self.box(tool, x0=5)
+        part = self.in_part(self.body, tool)
+        result = self.call("partdesign.boolean", {"body": self.body, "bodies": [tool]})
+        self.assertEqual(self.tip(self.body), result["name"])
+        self.assertSolid(self.body)
+        self.assertAlmostEqual(self.volume(self.body), 1500, places=3)
+        self.assertIn(self.doc.getObject(tool), part.Group)
+
+    def test_a_body_in_another_part_is_refused(self):
+        self.box(self.body)
+        tool = self.call("partdesign.body", {})["name"]
+        self.box(tool, x0=5)
+        self.in_part(self.body)
+        other = self.in_part(tool)
+        params = {"body": self.body, "bodies": [tool]}
+        err = self.assertUnchangedError("partdesign.boolean", params, "invalid_params", "params.bodies[0]")
+        self.assertIn(other.Name, err.message)
+
 
 class MoveTipTest(BodyToolsTestCase):
     def test_tip_back_one_feature_gives_the_earlier_shape(self):
