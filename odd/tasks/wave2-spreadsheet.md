@@ -181,3 +181,11 @@ L13: The escalated review `review-2f0ca7ddfa161fb6` of T7 (item 1, parent judgme
 - R3-006: removing a property that is bound by the VarSet's own expression is neither guarded nor tested.
 - R4-001: the dry-run copy leaves out property status (locked or read-only) and constraints, so a call can pass on the copy and fail halfway on the real VarSet, which abort cannot undo.
 - R4-002: a swallowed TypeError must be recorded in the result.
+
+L14: T3 was done by a worker. It wrote `spreadsheet.alias` and `spreadsheet.structure`.
+- **Alias names:** 26.3 already refuses unit and constant names as aliases. The tool also refuses object names and labels, because `=Box.Length` breaks in the sheet. An empty string is refused, and clears run before sets.
+- **The 26.3 trap:** removing rows silently retargets references (`=A2` becomes `=A1`, with a wrong value). Bindings in other objects keep the old address.
+- **What `spreadsheet.structure` does:** before a remove, it scans this sheet, the other sheets and every object's bindings, and refuses with their names when anything references the removed lines. It recomputes after each operation and returns `rewritten` (before, after, was).
+- **Rollback:** a refusal aborts the transaction itself, recomputes, and reopens one for the registry.
+- **Tests:** RED with 15 failures and 12 errors, then GREEN with 27 tests. FreeCAD 763 OK, host 647 OK.
+- **Untested:** the `_apply` mid-change exception catch, and renaming an alias in place.
