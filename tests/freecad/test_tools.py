@@ -328,6 +328,71 @@ class SketchToolTest(DocTestCase):
         self.assertEqual(err.code, "invalid_params")
         self.assertIn("params.constraints[0].value", err.message)
 
+    def test_angle_constraints_in_degrees(self):
+        # S8: sketch.create takes angle, as sketch.edit does: one line from +X, and between two lines.
+        result = self.call(
+            "sketch.create",
+            {
+                "body": self.body,
+                "plane": "XY",
+                "geometry": [{"type": "line", "start": [0, 0], "end": [10, 3]}, {"type": "line", "start": [0, 0], "end": [2, 10]}],
+                "constraints": [
+                    {"type": "coincident", "geo1": 0, "pos1": "start", "geo2": 1, "pos2": "start"},
+                    {"type": "angle", "geo1": 0, "value": 20},
+                    {"type": "angle", "geo1": 0, "geo2": 1, "value": 60},
+                ],
+            },
+        )
+        self.assertEqual(result["constraint_map"], ["constraints[0]", "constraints[1]", "constraints[2]"])
+        info = result["verification"]["sketches"][0]
+        self.assertEqual(info["conflicting"] + info["redundant"], [])
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual([c.Type for c in obj.Constraints], ["Coincident", "Angle", "Angle"])
+        self.assertAlmostEqual(math.degrees(obj.Constraints[2].Value), 60, places=6)
+        first, second = obj.Geometry
+        a = first.EndPoint - first.StartPoint
+        b = second.EndPoint - second.StartPoint
+        self.assertAlmostEqual(math.degrees(math.atan2(a.y, a.x)), 20, places=6)
+        self.assertAlmostEqual(math.degrees(a.getAngle(b)), 60, places=6)
+
+    def snell_rays(self, value):
+        return {
+            "body": self.body,
+            "plane": "XY",
+            "geometry": [
+                {"type": "line", "start": [0, 10], "end": [5, 0]},
+                {"type": "line", "start": [5, 0], "end": [8, -10]},
+                {"type": "line", "start": [-5, 0], "end": [15, 0]},
+            ],
+            "constraints": [
+                {"type": "horizontal", "geo1": 2},
+                {"type": "snell", "geo1": 0, "pos1": "end", "geo2": 1, "pos2": "start", "geo3": 2, "value": value},
+            ],
+        }
+
+    def test_snell_constraint_refracts_the_ray(self):
+        # S8: snell adds the GUI's coincident and point on boundary; all three name the request item.
+        result = self.call("sketch.create", self.snell_rays(1.5))
+        self.assertEqual(result["constraint_map"], ["constraints[0]"] + ["constraints[1]"] * 3)
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual([c.Type for c in obj.Constraints], ["Horizontal", "Coincident", "PointOnObject", "SnellsLaw"])
+        incoming, outgoing, boundary = obj.Geometry
+        self.assertLess((incoming.EndPoint - outgoing.StartPoint).Length, 1e-6)
+        self.assertAlmostEqual(incoming.EndPoint.y, boundary.StartPoint.y, places=6)
+        sin_in = abs((incoming.EndPoint - incoming.StartPoint).normalize().x)
+        sin_out = abs((outgoing.EndPoint - outgoing.StartPoint).normalize().x)
+        self.assertAlmostEqual(sin_in / sin_out, 1.5, places=6)
+
+    def test_snell_ratio_must_be_positive(self):
+        for value in (0, -1.5):
+            with self.subTest(value=value):
+                before = self.snapshot()
+                err = self.call_error("sketch.create", self.snell_rays(value))
+                self.assertEqual(err.code, "invalid_params")
+                self.assertEqual(err.message, "params.constraints[1].value: the ratio n2/n1 must be > 0")
+                self.assertEqual(err.details["path"], "params.constraints[1].value")
+                self.assertEqual(self.snapshot(), before)
+
     def test_plane_or_face_required(self):
         err = self.call_error("sketch.create", {"body": self.body, "geometry": []})
         self.assertEqual(err.code, "invalid_params")
