@@ -117,7 +117,9 @@ Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
   rim circle, picked with `shape.topology`). Do not fillet or chamfer loft edges: in 26.3 that gives no valid
   solid, so the call fails. Round a loft in its sections instead.
 - **Check the volume.** Pad, pocket, revolution, groove, loft, pipe, fillet and chamfer reject a feature with no
-  valid solid or a volume of 0 or less, and roll it back. Some wrong inputs still give a solid: compare
+  valid solid or a volume of 0 or less, and roll it back. A pocket, groove, hole, subtractive loft, pipe, helix
+  or primitive that removes no material from the solid is rejected too (`removes no material: the cut misses the
+  solid`): fix where the cut is, its direction (`reversed`) or its depth. Some wrong inputs still give a solid: compare
   `document.inspect`'s volume with an estimate (a pipe is about profile area x path length). The bbox of
   B-spline shapes is loose: for the radius 4 B-spline tube below it reports Y from -7.6 to 7.6 (YLength 15.2,
   not 8), so judge the size by the volume, not the bbox.

@@ -46,7 +46,12 @@ def _extrude(kind, params):
     if params.get("midplane", False):
         # Midplane is deprecated in 26.3 in favour of SideType.
         feature.SideType = "Symmetric"
-    _checked_solid("partdesign." + kind.lower(), feature, _EXTRUDE_HINTS[kind])
+    _checked_solid(
+        "partdesign." + kind.lower(),
+        feature,
+        _EXTRUDE_HINTS[kind],
+        "the sketch placement, reversed and the length" if kind == "Pocket" else None,
+    )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
@@ -71,8 +76,14 @@ def pocket(params):
 _MIN_VOLUME = 1e-6
 
 
-def _checked_solid(tool, feature, hint):
-    """Recompute ``feature`` now; a missing, invalid or empty solid raises, so the call's transaction rolls back."""
+def _checked_solid(tool, feature, hint, misses=None):
+    """Recompute ``feature`` now; a missing, invalid or empty solid raises, so the call's transaction rolls back.
+
+    ``misses`` marks a subtractive feature: it names what to check when the cut removes no material from the
+    solid it builds on (its BaseFeature). Without a base solid nothing is compared.
+    """
+    base = getattr(feature, "BaseFeature", None) if misses else None
+    before = base.Shape.Volume if base is not None and base.Shape.Solids else None
     feature.recompute()
     shape = feature.Shape
     status = feature.getStatusString()
@@ -88,6 +99,13 @@ def _checked_solid(tool, feature, hint):
         raise ToolError(
             EXECUTION_ERROR,
             "%s: gives no valid solid: %s. %s" % (tool, "; ".join(reasons), hint),
+            {"status": status},
+        )
+    if before is not None and before - volume <= _MIN_VOLUME:
+        raise ToolError(
+            EXECUTION_ERROR,
+            "%s: removes no material: the cut misses the solid (volume %g mm³ before and %g mm³ after). Check %s, "
+            "so the cut overlaps the solid." % (tool, before, volume, misses),
             {"status": status},
         )
 
@@ -118,7 +136,12 @@ def _revolve(kind, params):
     feature.Reversed = params.get("reversed", False)
     if params.get("symmetric", False):
         feature.SideType = "Symmetric"
-    _checked_solid("partdesign." + kind.lower(), feature, _REVOLVE_HINT)
+    _checked_solid(
+        "partdesign." + kind.lower(),
+        feature,
+        _REVOLVE_HINT,
+        "the sketch placement, the axis, the angle and reversed" if kind == "Groove" else None,
+    )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
 
@@ -133,6 +156,11 @@ def groove(params):
 
 def _add_or_subtract(params, kind):
     return ("Subtractive" if params.get("subtractive", False) else "Additive") + kind
+
+
+def _misses(params, what):
+    """What to check when a subtractive feature misses the solid; None for an additive one."""
+    return what if params.get("subtractive", False) else None
 
 
 def loft(params):
@@ -159,6 +187,7 @@ def loft(params):
         feature,
         "Each sketch must be one closed profile on its own plane (e.g. offset sketches), listed in order along "
         "the loft; a closed loft needs at least three sections that go around.",
+        _misses(params, "where the sketches lie (plane, offset)"),
     )
     for sketch in sketches:
         sketch.Visibility = False
@@ -192,6 +221,7 @@ def pipe(params):
         feature,
         "The profile must be closed and cross the path (not lie in the path's plane); the path must be one "
         "connected chain of edges whose bends are wider than the profile.",
+        _misses(params, "where the profile and the path lie"),
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -236,7 +266,12 @@ def helix(params):
     feature.LeftHanded = params.get("left_handed", False)
     feature.Reversed = params.get("reversed", False)
     feature.HasBeenEdited = True  # else the GUI's edit dialog proposes its own pitch
-    _checked_solid("partdesign.helix", feature, _HELIX_HINT)
+    _checked_solid(
+        "partdesign.helix",
+        feature,
+        _HELIX_HINT,
+        _misses(params, "the profile placement, the axis, the height and reversed"),
+    )
     _check_turns_apart(feature, sketch)
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -382,6 +417,7 @@ def hole(params):
         feature,
         "The sketch must lie on or above a face of the solid and drill into it (reversed drills the other way); "
         "a tapered hole needs a depth, not through_all.",
+        "the sketch placement (on or above a face of the solid), reversed and the depth",
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
