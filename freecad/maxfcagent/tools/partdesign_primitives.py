@@ -6,7 +6,7 @@ import FreeCAD as App
 from .. import fmt, refs
 from ..errors import INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
-from .partdesign import _checked_solid, _with_example
+from .partdesign import _checked_solid, _miss_hint, _with_example
 from .sketch import PLANES, _support
 
 # Required and optional fields of each shape; every field is the snake_case name of its FreeCAD 26.3 property.
@@ -125,7 +125,12 @@ def primitive(params):
     feature.AttachmentSupport = [(support, [sub])]
     feature.MapMode = "FlatFace"
     feature.AttachmentOffset = offset
-    _checked_solid("partdesign.primitive", feature, _hint(params))
+    _checked_solid(
+        "partdesign.primitive",
+        feature,
+        _hint(params),
+        _miss_hint(params.get("subtractive", False), "the plane or face, position and rotation"),
+    )
     return {
         "name": feature.Name,
         "label": feature.Label,

@@ -95,7 +95,7 @@ class ContextTest(DocTestCase):
         _, sketch, pad = self.make_plate()
         results = [
             self.call("object.set", {"object": pad, "property": "Length", "value": 12}),
-            self.call("partdesign.pocket", {"sketch": sketch, "length": 1}),
+            self.call("partdesign.pocket", {"sketch": sketch, "length": 1, "reversed": True}),
             self.call("document.undo", {}),
             self.call("batch", {"steps": [{"command": "partdesign.body", "params": {}}]}),
             self.call("object.delete", {"object": "Body001"}),

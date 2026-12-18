@@ -78,11 +78,11 @@ S8. **Verbatim, the user (2026-12-18):** chose "Pendientes chicos de la wave 1",
 | T10b | S4 | (dcf5c8b) Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
-| T13 | S8 | Inline, after T14: `skills/sketcher.md` teaches rotate, scale, `sketch.merge`, and angle/snell in `sketch.create` | |
-| T14 | S8 | Worker, test-first: `sketch.create` accepts angle and snell through one path shared with `sketch.edit` (L21) | |
-| T15 | S8 | Worker, test-first: a subtractive feature (pocket, groove, subtractive loft/pipe/helix, hole, subtractive primitives) that removes no volume is rejected and rolled back (L8, L10, L15). Risk: item 3 | |
-| T16 | S8 | Inline, spike first: `partdesign.boolean` accepts a tool body inside the same App::Part as the receiving body (L20); every other holder is still refused | |
-| T17 | S8 | Worker, test-first: the SKX advisories of L27 | |
+| T13 | S8 | Inline, after T14: `skills/sketcher.md` teaches rotate, scale, `sketch.merge`, and angle/snell in `sketch.create` | 6bedc2c |
+| T14 | S8 | Worker, test-first: `sketch.create` accepts angle and snell through one path shared with `sketch.edit` (L21) | 6be2a77 |
+| T15 | S8 | Worker, test-first: a subtractive feature (pocket, groove, subtractive loft/pipe/helix, hole, subtractive primitives) that removes no volume is rejected and rolled back (L8, L10, L15). Risk: item 3 | 9fb36e1 |
+| T16 | S8 | Inline, spike first: `partdesign.boolean` accepts a tool body inside the same App::Part as the receiving body (L20); every other holder is still refused | 2b8019d |
+| T17 | S8 | Worker, test-first: the SKX advisories of L27 | 842a0cf |
 
 ## Log
 
@@ -413,3 +413,66 @@ L32: T17 was done by a worker. It fixed every L27 advisory.
   - initialize without the index, when it is missing or raises.
 - **L26 correction (R3-004):** the R3-001/R4-001 fix means a bad skill file or a missing `skill_index.py` no longer stops the MCP server. The chat imports `skill_index` directly from the package (`chat/controller.py:34`), so a missing `skill_index.py` would still stop the chat.
 - **Open, not an L27 advisory:** `skill_reference` (`tools/skills.py`) still calls summary() with no guard, so a non-UTF-8 skill makes its listing raise.
+
+L33: T14 was done by a worker.
+- **Code:** `EXTRA_FORMS` and `extra_constraints` moved into `sketch.py`. `build_constraints` (sketch.create) and `sketch.edit` `add_constraints` share them, with no second copy. Snell's 3 constraints map to one item.
+- **Tests:** RED with 2 failures and 2 errors, then GREEN with 3 new tests. The sketch.edit angle and snell tests are unchanged and pass.
+- **Open:** `sketch.diagnose` reports these constraints as "Angle" and "SnellsLaw", not as the form names.
+
+L34: T15 was done by a worker.
+- **Code:** `_checked_solid(tool, feature, hint, misses)` reads the BaseFeature volume before the recompute. The feature is rejected when it removes ≤ `_MIN_VOLUME` (1e-6 mm³), with the message `<tool>: removes no material: the cut misses the solid (volume X mm³ before and X mm³ after). Check <what>, so the cut overlaps the solid.`
+- **Scope:** pocket, groove and hole always pass `misses`. Loft, pipe, helix and primitive pass it only when they are subtractive (the `_misses` helper). With no base solid, nothing is compared (L8).
+- **Tests:** a new file, `tests/freecad/test_partdesign_subtractive.py`. RED with 15 failures, then GREEN with 10 tests, 2 of them preserve tests.
+- **Fixture:** `test_context` pocketed with a cut that missed (72000 mm³ before and after). The parent added `reversed: true` so that the cut lands in the plate.
+- **Not tested:** a subtractive feature on top of a clone's BaseFeature.
+- **Skill:** "Check the volume" in `skills/partdesign.md` names the new error.
+
+L35: T16 was done inline.
+- **Spike (26.3):** with both bodies in one App::Part (placed at x 100), the Boolean fuse is valid at 1500 mm³, and the tool body stays in the Part.
+- **Code:** `boolean` allows a holder equal to `owner.getParentGeoFeatureGroup()`. A body in another Part, in a group, or already in a Boolean is still refused.
+- **Tests:** two new tests, same Part accepted and another Part refused. RED with 1 error, then GREEN with 7 BooleanTest tests.
+- **Docs:** the schema text and the skill say "at the document root or in the receiving body's App::Part".
+
+L36: T13 was done inline. `skills/sketcher.md` teaches:
+- rotate, with copies;
+- scale;
+- `sketch.merge`, in a new section and in 3 rows of the which-tool table;
+- angle and snell in sketch.create.
+The frontmatter lists `sketch.merge`.
+
+L37: The S8 suites pass: FreeCAD 603 OK and host 647 OK. The slice is 522 lines, so it ships as two chained PRs:
+- (a) T17 and T14, up to 6be2a77;
+- (b) T15, T16 and T13. T15 (risk item 3) gets an escalated review.
+
+L38: Slice (a) shipped as PR #41, merge e711a11.
+- **Review:** `review-595de5f1ac272b74` was approved. 1cee77c fixed its 4 advisories:
+  - a shared `_matched_form`;
+  - create tests for invalid angle and snell items;
+  - the initialize test compares against TOOL_INSTRUCTIONS.
+- **Tests:** FreeCAD 593 OK, host 647 OK.
+
+L39: The escalated review `review-86d054bdec8011db` of slice (b) (item 3) was approved with 10 advisories, all fixed by a worker.
+- **Boolean refusal:** the App::Part hint appears only when the receiving body is in a Part. A same-Part tool body that is already in a Boolean is still refused (new test).
+- **Miss check:** `misses` became `miss_hint` (checked with `is not None`), and every subtractive caller goes through `_miss_hint`.
+- **R3-001, absolute 1e-6 mm³ threshold kept on evidence:** on a B-spline loft and on a revolved cylinder, a touching miss removes -9.09e-13 mm³ and is rejected, while a 0.02 mm cube cut removes 4.0e-6 mm³ and is accepted. `CurvedBaseTest` pins both on each base.
+- **R3-002:** a pocket in an empty body is accepted by 26.3 and makes a cylinder. `NoBaseSolidTest` pins this L8 behaviour. Additive loft, pipe and helix are unaffected.
+- **Tests:** FreeCAD 608 OK, host 647 OK.
+
+L40: Independent verify of slice (b) (risk item 3), comparing e711a11 with f631acf. S3 and S8 are met, with no regressions.
+- **Probes:** 65 probes in isolated documents. In-scope misses are rejected with full rollback, including:
+  - a cut inside an existing hole;
+  - a pocket on a clone;
+  - a batch with a hit and then a miss.
+- **Unchanged from baseline:** normal cuts; additive features; out-of-scope features (patterns, boolean cut, thickness, draft); a body with no base solid.
+- **Boolean, same Part:** accepted. A group or nested Part inside the Part is still refused.
+- **Suites:** FreeCAD 610 OK, host 647 OK.
+- **Two wording fixes, done inline:**
+  - a pocket miss hint now also names `through_all`;
+  - rotate docs (skill and tool DOC) say that geometry turned in place also drops horizontal, vertical and `distance_x`/`distance_y`, and that the limit is copies × selected geometry ≤ 1000.
+- **Unverified:** the external MaxProFrame adapter, which is not installed locally.
+- **Regression tests suggested, not added:** the probes proved these cases, and the slice was kept as is.
+  - a cut inside a hole;
+  - a batch rollback;
+  - a clone base;
+  - a group or nested Part inside the same Part;
+  - the root-body hint.

@@ -1,6 +1,6 @@
 ---
 name: sketcher
-description: "Trigger: drawing, changing, constraining or fixing a sketch (sketch.create, sketch.edit, sketch.diagnose, sketch.bspline). Teaches sketch shapes and constraints to DoF 0, editing by constraint name, the Sketcher tools, reading a sketch's diagnosis, B-spline editing and the sketch failures."
+description: "Trigger: drawing, changing, constraining or fixing a sketch (sketch.create, sketch.edit, sketch.diagnose, sketch.bspline, sketch.merge). Teaches sketch shapes and constraints to DoF 0, editing by constraint name, the Sketcher tools, reading a sketch's diagnosis, B-spline editing and the sketch failures."
 ---
 
 # Sketcher workflow
@@ -44,6 +44,9 @@ sketches into solids.
 | Round or bevel one sketch corner | `sketch.edit` `fillet`, `chamfer` |
 | Wall outline at a constant distance | `sketch.edit` `offset` |
 | Mirror, copy, move or grid of sketch geometry | `sketch.edit` `symmetric`, `copy`, `move`, `array` |
+| Turn sketch geometry, or a ring of copies of it | `sketch.edit` `rotate` (with `copies`) |
+| Resize part of a sketch about a point | `sketch.edit` `scale` |
+| Combine several sketches into one | `sketch.merge` |
 | Use an edge of the solid in the sketch | `sketch.edit` `external` |
 
 ## Sketches outside a body
@@ -106,8 +109,8 @@ operations left it, so geometry added by one operation can be constrained by the
   snell). `set_driving {constraint, driving: false}` turns a dimension into a reference that only measures and
   frees its degree of freedom: use it instead of deleting a dimension the solver reports as redundant when you
   still want to see the size.
-- **Add and delete.** `add_geometry` and `add_constraints` take items as in `sketch.create`; `add_constraints` also
-  takes `angle` and `snell`. `delete_geometry` renumbers the later geometry down and removes (and reports) the
+- **Add and delete.** `add_geometry` and `add_constraints` take items as in `sketch.create`, `angle` (degrees) and
+  `snell` (n2/n1) included; `sketch.create` takes them too. `delete_geometry` renumbers the later geometry down and removes (and reports) the
   constraints on it; `delete_constraints` takes indexes. `set_construction` moves geometry in or out of
   the profile. `reattach {plane | face, offset}` moves the sketch to another plane or face of its body.
 - **The Sketcher tools.** `trim`, `split`, `extend` (a line or arc, by `length` or `to` a point), `fillet` and
@@ -116,12 +119,30 @@ operations left it, so geometry added by one operation can be constrained by the
   1000 geometries), `external` (an edge, vertex or face of another object: external geometry is -3, -4, ... in
   constraints), `carbon_copy` (another sketch's geometry and constraints) and `join` (two curves into one
   B-spline). Each reports `geometry` (new indexes), `removed_geometry` (indexes before) and `renumbered`
-  [[before, after]]: re-read them before using an index again. Rotate, scale and merging sketches are not
-  available.
+  [[before, after]]: re-read them before using an index again.
+- **Rotate and scale.** `rotate {geometry, center, angle, copies}` turns geometry counter-clockwise (degrees, not
+  a multiple of 360) about `center` ([x, y] or `{geometry, pos}`). Without `copies` (0) it turns the geometry
+  itself; with `copies` n it adds n copies, copy i turned by angle x i / n, so angle 270 with copies 3 is a
+  4-fold ring with the original. Turned geometry, in place or copied, keeps the constraints within the geometry
+  except horizontal, vertical and `distance_x`/`distance_y`, which are dropped; copies x selected geometry is at
+  most 1000. `scale {geometry, center, factor}` (factor > 0)
+  scales in place: lengths and radii are multiplied by the factor, and constraints to the axes, external or
+  other geometry are dropped, so constrain the scaled geometry again. Both take shown B-spline poles and
+  ellipse axes along. An empty `geometry` list is refused.
 - **Fillets and chamfers drop dimensions.** A trimming fillet or chamfer removes the corner's coincident constraint
   and the length dimensions (`distance` on one line) of the two lines it trims, and the result does not list them.
   Fillet corners whose lines carry no dimension, or dimension again with `distance_x`/`distance_y` between points;
   then add a `radius` on the new arc. The solver state in the result (`dof`) tells you what is left.
+
+## Merging sketches: sketch.merge
+
+`sketch.merge {sketches: [2 or more]}` makes a new sketch with the geometry of each sketch in order, then their
+constraints; the given sketches stay as they are. It goes into the body when all the sketches are in one body,
+and takes the first sketch's placement. The sketches must lie on the first one's plane with the same axes (a
+parallel plane is allowed, its geometry is moved onto the first plane); otherwise the merge is refused, because
+each sketch's own coordinates are copied. Read `geometry_map` and `constraint_map` for the new indexes, and
+`skipped_constraints` for constraints on external geometry from another body, which are left out. A merge whose
+constraints conflict or are redundant is rejected.
 
 ## Diagnosing a sketch: sketch.diagnose
 

@@ -117,7 +117,9 @@ Smooth parts come from smooth profiles revolved, lofted or swept, not from pads.
   rim circle, picked with `shape.topology`). Do not fillet or chamfer loft edges: in 26.3 that gives no valid
   solid, so the call fails. Round a loft in its sections instead.
 - **Check the volume.** Pad, pocket, revolution, groove, loft, pipe, fillet and chamfer reject a feature with no
-  valid solid or a volume of 0 or less, and roll it back. Some wrong inputs still give a solid: compare
+  valid solid or a volume of 0 or less, and roll it back. A pocket, groove, hole, subtractive loft, pipe, helix
+  or primitive that removes no material from the solid is rejected too (`removes no material: the cut misses the
+  solid`): fix where the cut is, its direction (`reversed`) or its depth. Some wrong inputs still give a solid: compare
   `document.inspect`'s volume with an estimate (a pipe is about profile area x path length). The bbox of
   B-spline shapes is loose: for the radius 4 B-spline tube below it reports Y from -7.6 to 7.6 (YLength 15.2,
   not 8), so judge the size by the volume, not the bbox.
@@ -238,7 +240,8 @@ Common failures and fixes:
 - **Clone.** `partdesign.clone` makes a new body whose base feature is the source's shape; add features on top.
 - **Boolean.** `partdesign.boolean` with `body` (receives the result), `bodies` and `operation` fuse (default), cut
   or common. The other bodies stay in the document and drive the result. Each must be a body at the document
-  root, not the body itself, not inside an App::Part, and not already used by another Boolean: clone it first.
+  root or in the receiving body's App::Part, not the body itself, not inside another App::Part or a group, and
+  not already used by another Boolean: clone it first.
   A 10 mm cube cut by a 6 mm cylinder through it leaves 1000 - pi 3² x 10 = 717.26 mm³.
 
 ## Feature order and copies
@@ -273,7 +276,8 @@ Common failures and fixes:
 - Clone `params.source: Body has no solid to clone`: add a solid feature first.
 - Boolean `params.bodies[0]: Body is body Body itself, one of its features or depends on it; give another body`.
 - Boolean `Body001 already belongs to Boolean, which a Boolean would take it from; give a body at the document root,
-  or a partdesign.clone of it`.
+  or a partdesign.clone of it`. When the receiving body is in an App::Part, the message says "at the document root
+  or in Body's App::Part".
 - Boolean common `gives no valid solid: leaves no material (volume 0 mm³)`: the bodies do not overlap.
 - Move tip `Sketch is not a solid feature of body Body; give one of: Box, Fillet, Pocket`.
 - Move feature `Pocket would come before Sketch, which it uses; place it after Sketch, or move both`.

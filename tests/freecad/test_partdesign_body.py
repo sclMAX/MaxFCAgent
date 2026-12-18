@@ -122,6 +122,9 @@ class BooleanTest(BodyToolsTestCase):
         params = {"body": second, "bodies": [tool]}
         err = self.assertUnchangedError("partdesign.boolean", params, "invalid_params", "params.bodies[0]")
         self.assertIn(first, err.message)
+        # The receiving body is at the document root, so there is no App::Part to offer.
+        self.assertIn("give a body at the document root, or a partdesign.clone of it", err.message)
+        self.assertNotIn("App::Part", err.message)
         self.assertEqual([o.Name for o in self.doc.getObject(tool).InList], [first])
         for container in ("App::Part", "App::DocumentObjectGroup"):
             with self.subTest(container=container):
@@ -134,6 +137,50 @@ class BooleanTest(BodyToolsTestCase):
                 err = self.assertUnchangedError("partdesign.boolean", params, "invalid_params", "params.bodies[0]")
                 self.assertIn(holder.Name, err.message)
                 self.assertIn(self.doc.getObject(held), holder.Group)
+
+    def in_part(self, *bodies):
+        part = self.doc.addObject("App::Part", "Part")
+        part.Placement.Base.x = 100
+        for body in bodies:
+            part.addObject(self.doc.getObject(body))
+        self.doc.recompute()
+        return part
+
+    def test_a_body_in_the_same_part_is_taken_and_stays_in_the_part(self):
+        self.box(self.body)
+        tool = self.call("partdesign.body", {})["name"]
+        self.box(tool, x0=5)
+        part = self.in_part(self.body, tool)
+        result = self.call("partdesign.boolean", {"body": self.body, "bodies": [tool]})
+        self.assertEqual(self.tip(self.body), result["name"])
+        self.assertSolid(self.body)
+        self.assertAlmostEqual(self.volume(self.body), 1500, places=3)
+        self.assertIn(self.doc.getObject(tool), part.Group)
+
+    def test_a_body_in_another_part_is_refused(self):
+        self.box(self.body)
+        tool = self.call("partdesign.body", {})["name"]
+        self.box(tool, x0=5)
+        self.in_part(self.body)
+        other = self.in_part(tool)
+        params = {"body": self.body, "bodies": [tool]}
+        err = self.assertUnchangedError("partdesign.boolean", params, "invalid_params", "params.bodies[0]")
+        self.assertIn(other.Name, err.message)
+        self.assertIn("give a body at the document root or in %s's App::Part, or a partdesign.clone of it"
+                      % self.body, err.message)
+
+    def test_a_body_in_the_same_part_already_in_a_boolean_is_refused(self):
+        self.box(self.body)
+        tool = self.call("partdesign.body", {})["name"]
+        self.box(tool, x0=5)
+        second = self.call("partdesign.body", {})["name"]
+        self.box(second, x0=3)
+        part = self.in_part(self.body, tool, second)
+        first = self.call("partdesign.boolean", {"body": self.body, "bodies": [tool]})["name"]
+        params = {"body": second, "bodies": [tool]}
+        err = self.assertUnchangedError("partdesign.boolean", params, "invalid_params", "params.bodies[0]")
+        self.assertIn("already belongs to %s" % first, err.message)
+        self.assertIn(self.doc.getObject(tool), part.Group)
 
 
 class MoveTipTest(BodyToolsTestCase):
