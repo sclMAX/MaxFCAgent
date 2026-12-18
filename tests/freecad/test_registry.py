@@ -118,7 +118,7 @@ class FindTest(unittest.TestCase):
         self.reg = build_registry()
 
     def test_all_s7_tools_registered(self):
-        ids = {t["id"] for t in self.reg.find("", 100)}
+        ids = {t["id"] for t in self.reg.find("", 1000)}
         self.assertTrue(S7_TOOLS.issubset(ids), S7_TOOLS - ids)
 
     def test_extrude_sketch_ranks_pad_first(self):
