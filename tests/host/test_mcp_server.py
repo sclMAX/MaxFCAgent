@@ -179,9 +179,7 @@ class ProtocolTests(Base):
                 try:
                     resp = mcp.request("initialize", {"protocolVersion": "2025-06-18"})
                     self.assertIn("result", resp, "".join(mcp.stderr))
-                    self.assertEqual(resp["result"]["instructions"], "Drive FreeCAD through its command registry: "
-                                     "find_commands to discover commands and their params schema, call_command to "
-                                     "run them, inspect_document and screenshot to check results.")
+                    self.assertEqual(resp["result"]["instructions"], load_server_module().TOOL_INSTRUCTIONS)
                 finally:
                     mcp.close()
                 self.assertIn("maxfcagent_mcp: no skill index", "".join(mcp.stderr))
