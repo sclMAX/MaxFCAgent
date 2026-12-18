@@ -147,3 +147,37 @@ L10: T7 finished with option B.
 - **TypeError guard:** after a TypeError, the document is scanned again. If uses of the old name remain, the call raises execution_error. This guard cannot be tested on demand, because the 26.3 bug is random.
 - **Tests:** 29 tests, which pass 5 runs out of 5. The flaky test was replaced by three deterministic ones: the trigger case is refused, and a rename through expressions only and through sheet cells only is rewritten. Host 647 OK.
 - **RED evidence:** a stand-in. With `_check_rename` stubbed out, the refusal test fails.
+
+L11: T5 was done by a worker. It wrote `spreadsheet.import` (.csv, .tsv, .xlsx) and `spreadsheet.export` (CSV/TSV, read-only).
+- **CSV parsing:** done with Python's csv module plus `sheet.set` per field, not with 26.3 importFile/exportFile. In 26.3:
+  - `importFile` empties the sheet, aliases included;
+  - `importFile` breaks `""` quoting;
+  - `importFile` returns True for a directory;
+  - `exportFile` writes computed values, so units and formulas are lost.
+- **Import into an existing sheet:** the fields are laid over the sheet, and empty fields leave their cells as they are.
+- **Errors:** error cells follow the T2 rule.
+- **XLSX:** it works headless through `importXLSX.insert`, with one new sheet per worksheet. It brings no units. Shared formulas are left empty.
+- **Export paths:** follow `techdraw_export._check_path`.
+- **Tests:** RED with 22 failures and 12 errors, then GREEN with 34 tests.
+
+L12: T4 was done by a worker. It wrote `spreadsheet.format`, `spreadsheet.merge` and `spreadsheet.split`.
+- **Merge detection:** a merge is detected through the `sheet.Content` XML (`rowSpan`/`colSpan`) with the new helper `merged_ranges`. 26.3 has no Python call for it.
+- **Clear:** a contents-only `spreadsheet.clear` now merges the cell again (fixes the L6 issue).
+- **Refused:**
+  - every case 26.3 ignores silently;
+  - a merge over cells with content, which 26.3 deletes without a word;
+  - a reversed range, which 26.3 stores as a broken span 0 cell.
+- **Colors:** an `[r,g,b]` color is accepted with alpha 1. L2's "ignored" note did not reproduce.
+- **Crash (exit 139):** not reproduced in 15 processes. The reversed merge, the likeliest cause, is now refused.
+- **Tests:** 22 new and 2 PRESERVE clear tests.
+- **Open:** `spreadsheet.set` on a hidden cell of a merge writes the anchor silently.
+
+L13: The escalated review `review-2f0ca7ddfa161fb6` of T7 (item 1, parent judgment; native assess did not mark it due) was approved with 8 advisories. They are fixed before T7 ships:
+- R3-001: errors name the scratch label, not the real VarSet's label.
+- R3-002: the in-use guard sees only open documents. Document this, or report it.
+- R3-003: the TypeError guard needs a stand-in test.
+- R3-004: force, pressure and time have no test cases.
+- R3-005: no test of a cross-document reference.
+- R3-006: removing a property that is bound by the VarSet's own expression is neither guarded nor tested.
+- R4-001: the dry-run copy leaves out property status (locked or read-only) and constraints, so a call can pass on the copy and fail halfway on the real VarSet, which abort cannot undo.
+- R4-002: a swallowed TypeError must be recorded in the result.
