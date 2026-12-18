@@ -90,3 +90,16 @@ L3: VarSet spike (parent, 26.3).
 - **Trap:** after `removeProperty("Width")`, the Box whose expression used it stays Up-to-date and Valid, with no error. T7 must not let that pass silently.
 
 L4: The parent created empty `register()` stubs in `tools/spreadsheet.py`, `tools/expressions.py` and `tools/varset.py` and wired them into `tools/__init__.py`. Parallel workers then never touch the same file. T2, T6 and T7 are independent and run in parallel. T3, T4 and T5 follow T2.
+
+L5: T6 was done by a worker.
+- **Tools:** `expression.set`, `expression.clear` and `expression.list`.
+- **Behaviour:**
+  - Every target is checked before anything is set. Unknown properties and sub-paths are refused with the closest names.
+  - A ParserError or a cycle is an invalid param.
+  - A dangling reference after the recompute fails the call and names the binding, using `evalExpression`.
+  - Before the error is raised, the previous expressions are put back and the document recomputes. abortTransaction alone leaves the object Touched/Invalid in 26.3.
+- **Tests:** RED with 6 failures and 8 errors, then GREEN with 14 tests. FreeCAD 624 OK, host 647 OK.
+- **Untested:**
+  - a stored dangling binding in `list`;
+  - an object that was already Invalid before the call.
+- **Note:** 26.3 detects cycles per object. `Length = Length + 1` is refused.
