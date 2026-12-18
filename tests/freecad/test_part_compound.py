@@ -173,6 +173,48 @@ class CopyTest(CompoundTestCase):
         self.assertUnchanged("part.copy", {"object": group.Name}, "bad_reference", "params.object")
 
 
+class VisibilityTest(CompoundTestCase):
+    """As the Part GUI commands: Part_Compound (its view provider), Part_ExplodeCompound, Part_CompoundFilter and
+    Part_RefineShape hide their inputs; Part_ReverseShape and the copy commands leave them shown."""
+
+    def test_compound_explode_filter_and_refine_hide_their_inputs(self):
+        compound = self.compound(("Box", "Box001"))
+        self.assertEqual([self.doc.getObject(n).Visibility for n in ("Box", "Box001", "Box002")], [False, False, True])
+        sphere = self.doc.addObject("Part::Sphere", "Sphere")
+        sphere.Radius, sphere.Placement.Base = 2, App.Vector(25, 5, 5)
+        self.doc.recompute()
+        self.call("part.compound_filter", {"object": compound, "filter": "collision", "stencil": "Sphere"})
+        self.assertEqual((self.doc.getObject(compound).Visibility, sphere.Visibility), (False, False))
+        self.doc.getObject(compound).Visibility = True
+        self.call("part.explode", {"object": compound})
+        self.assertFalse(self.doc.getObject(compound).Visibility)
+        fusion = self.doc.addObject("Part::Fuse", "Fusion")
+        fusion.Base, fusion.Tool, fusion.Refine = self.doc.getObject("Box001"), self.doc.getObject("Box002"), False
+        self.doc.getObject("Box002").Placement.Base = App.Vector(30, 0, 0)
+        self.doc.recompute()
+        self.call("part.refine", {"object": "Fusion"})
+        self.assertFalse(fusion.Visibility)
+
+    def test_reverse_and_copy_leave_the_source_shown(self):
+        self.call("part.reverse", {"object": "Box"})
+        for mode in ("simple", "transformed"):
+            self.call("part.copy", {"object": "Box001", "mode": mode})
+        self.call("part.copy", {"object": "Box002", "mode": "element", "sub": "Face6"})
+        self.assertEqual([self.doc.getObject(n).Visibility for n in ("Box", "Box001", "Box002")], [True] * 3)
+
+    def test_a_failed_call_leaves_the_inputs_shown(self):
+        compound = self.compound(("Box", "Box001"))
+        self.doc.getObject(compound).Visibility = True
+        far = self.doc.addObject("Part::Sphere", "Far")
+        far.Placement.Base = App.Vector(0, 100, 0)
+        self.doc.recompute()
+        self.assertUnchanged("part.compound_filter", {"object": compound, "filter": "collision", "stencil": "Far"},
+                             "execution_error")  # fmt: skip
+        self.assertEqual((self.doc.getObject(compound).Visibility, far.Visibility), (True, True))
+        self.assertUnchanged("part.refine", {"object": "Box002"}, "execution_error")
+        self.assertTrue(self.doc.getObject("Box002").Visibility)
+
+
 class CatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (

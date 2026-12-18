@@ -172,6 +172,41 @@ class ThicknessTest(PartDressUpTestCase):
                 self.assertUnchangedError("part.thickness", params, "execution_error", words=("part.thickness",))
 
 
+class VisibilityTest(PartDressUpTestCase):
+    """As the Part GUI commands (FreeCAD src/Mod/Part/Gui): DlgFilletEdges and Part_Thickness hide the source,
+    Part_Offset and Part_Offset2D leave it shown."""
+
+    def assertShown(self, tool, params, shown):
+        source = self.doc.getObject(params["object"])
+        self.assertTrue(source.Visibility)
+        self.call(tool, params)
+        self.assertEqual(source.Visibility, shown, tool)
+
+    def test_fillet_chamfer_and_thickness_hide_the_source(self):
+        for tool, params in (
+            ("part.fillet", {"object": self.box, "edges": ["Edge1"], "radius": 1}),
+            ("part.chamfer", {"object": self.box, "edges": ["Edge1"], "size": 1}),
+            ("part.thickness", {"object": self.box, "faces": ["Face6"], "value": -1}),
+        ):
+            with self.subTest(tool=tool):
+                self.doc.getObject(self.box).Visibility = True
+                self.assertShown(tool, params, False)
+
+    def test_offset_and_offset2d_leave_the_source_shown(self):
+        self.assertShown("part.offset", {"object": self.box, "value": 1}, True)
+        self.assertShown("part.offset2d", {"object": self.plane, "value": 1}, True)
+
+    def test_a_failed_call_leaves_the_source_shown(self):
+        for tool, params in (
+            ("part.fillet", {"object": self.box, "edges": ["Edge1"], "radius": 12}),
+            ("part.chamfer", {"object": self.box, "edges": ["Edge1"], "size": 10}),
+            ("part.thickness", {"object": self.box, "faces": ["Face6"], "value": -6}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertUnchangedError(tool, params, "execution_error")
+                self.assertTrue(self.doc.getObject(self.box).Visibility)
+
+
 class PartDressUpCatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (

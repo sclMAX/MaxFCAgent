@@ -55,7 +55,7 @@ class LoftTest(SurfaceTestCase):
         result, shape = self.made("part.loft", {"profiles": profiles, "solid": True})
         self.assertEqual((len(shape.Solids), result["shape"]["solids"]), (1, 1))
         self.assertAlmostEqual(shape.BoundBox.ZMax, 10, places=6)
-        self.assertFalse(self.doc.getObject("A").Visibility)
+        self.assertTrue(self.doc.getObject("A").Visibility)  # as TaskLoft leaves it
         _, shell = self.made("part.loft", {"profiles": profiles})
         self.assertEqual((shell.ShapeType, len(shell.Solids)), ("Shell", 0))
         _, ruled = self.made("part.loft", {"profiles": profiles, "ruled": True, "solid": True, "max_degree": 3})
@@ -199,6 +199,32 @@ class ProjectOnSurfaceTest(SurfaceTestCase):
             with self.subTest(path=path):
                 self.assertUnchanged("part.project_on_surface", dict({"support": self.top, "sources": ["P"]}, **params), "invalid_params", path)
         self.assertUnchanged("part.project_on_surface", {"support": {"object": "Box", "sub": "Edge1"}, "sources": ["P"]}, "bad_reference", "params.support.sub")
+
+
+class VisibilityTest(SurfaceTestCase):
+    """As the Part GUI commands: TaskLoft, TaskSweep, Part_MakeFace, Part_RuledSurface and
+    DlgProjectionOnSurface leave their inputs shown."""
+
+    def test_every_tool_leaves_its_inputs_shown(self):
+        square, circle = self.square("A"), self.circle("B", 4, z=10)
+        spine = self.sketch("S", [Part.LineSegment(V(0, 0, 0), V(0, 20, 0))], rotation=App.Rotation(V(1, 0, 0), 90))
+        line1, line2 = self.doc.addObject("Part::Line", "Line1"), self.doc.addObject("Part::Line", "Line2")
+        line1.X2, line1.Z2, line2.X2, line2.Z1, line2.Z2 = 10, 0, 10, 5, 5
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        self.call("part.loft", {"profiles": [square, circle], "solid": True})
+        self.call("part.sweep", {"profiles": [self.circle("P", 1, center=(0, 0))], "spine": spine, "solid": True})
+        self.call("part.make_face", {"profiles": [square]})
+        self.call("part.ruled_surface", {"curve1": "Line1", "curve2": "Line2"})
+        self.call("part.project_on_surface", {"support": {"object": "Box", "sub": "Face6"}, "sources": [circle]})
+        names = ("A", "B", "S", "P", "Line1", "Line2", "Box")
+        self.assertEqual({n: self.doc.getObject(n).Visibility for n in names}, dict.fromkeys(names, True))
+
+    def test_a_failed_call_leaves_visibility_unchanged(self):
+        square = self.square("A")
+        self.doc.getObject(square).Visibility = False
+        self.assertUnchanged("part.loft", {"profiles": [square, square]}, "execution_error")
+        self.assertFalse(self.doc.getObject(square).Visibility)
 
 
 class CatalogTest(DocTestCase):

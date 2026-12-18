@@ -59,9 +59,9 @@ def _children(shape):
     return len(shape.childShapes(False, False)) if shape.ShapeType == "Compound" else 1
 
 
-def _result(feature, inputs, extra=None):
-    for obj in inputs:
-        obj.Visibility = False  # the Part commands hide their inputs
+def _result(feature, inputs, extra=None, hide=True):
+    for obj in inputs if hide else ():
+        obj.Visibility = False  # as the Part GUI commands do
     shape = feature.Shape
     result = {
         "name": feature.Name,
@@ -160,6 +160,8 @@ def compound_filter(params):
     if _children(shape) == count:
         raise ToolError(EXECUTION_ERROR, "part.compound_filter: every piece passes, so nothing is filtered; narrow "
                         "the items or the window, or use invert")  # fmt: skip
+    if stencil is not None:
+        stencil.Visibility = False  # as Part_CompoundFilter does
     return _result(feature, [obj], {"pieces": {"before": count, "after": _children(shape)}})
 
 
@@ -183,7 +185,7 @@ def refine(params):
 def reverse(params):
     obj, feature = _source_feature(params, "Part::Reverse", "Reverse")
     _checked("part.reverse", feature, "Give a shape with valid geometry.")
-    return _result(feature, [obj])
+    return _result(feature, [obj], hide=False)  # Part_ReverseShape leaves the source shown
 
 
 def copy(params):
