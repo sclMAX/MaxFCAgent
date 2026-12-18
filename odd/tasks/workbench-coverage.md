@@ -44,8 +44,9 @@ S3. **User decisions (2026-12-17):**
 
 | Task | Specs | Route | Commit |
 |---|---|---|---|
-| W1 | S1, S2, S3 | Wave 1 feature doc, then PRs | |
-| W2–W10 | S2, S3 | One feature per wave, in order | |
+| W1 | S1, S2, S3 | Wave 1 feature doc (`odd/tasks/wave1-partdesign-sketcher.md`), then PRs | PRs #22-#42 |
+| W2 | S2, S3 | Wave 2 feature doc (`odd/tasks/wave2-spreadsheet.md`): Spreadsheet, expressions, and VarSet (added by the user) | PRs #43-#49 |
+| W3–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
 
@@ -55,3 +56,5 @@ L1: The user's request is S2.
 - The workbenches in the bundled 26.3 `Mod/` are: Assembly, BIM, CAM, Draft, Fem, Import, Inspection, Material, Measure, Mesh, MeshPart, OpenSCAD, Part, PartDesign, Plot, Points, ReverseEngineering, Robot, Sketcher, Spreadsheet, Surface and TechDraw.
 
 L2: The user set the order and scope in the plan table and chose exhaustive coverage without the legacy workbenches (S3).
+
+L3: 2026-12-18. Wave 2 is done. The user added `App::VarSet` to it (wave 2 S4), which is not part of the Spreadsheet workbench. The wave delivered 17 core tools: `spreadsheet.*`, `expression.*` and `varset.*`, plus the skill `skills/spreadsheet.md`. The chat try is the user's. Next is wave 3, Part.

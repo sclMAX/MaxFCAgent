@@ -247,3 +247,15 @@ L19: The worker fixed the L18 blocker and the advisories.
   - STRUCTURE_DOC states the range shrink.
 - **Tests:** RED with 12 failures, then GREEN with 93 focused tests. FreeCAD 801 OK, host 647 OK.
 - **Known limit:** while a spreadsheet change sits in the undo history, a property that expressions use cannot be renamed in place. The tool gives the add, repoint, remove route, and notes that closing and reopening the document clears the condition.
+
+L20: Independent re-verify of 5e03e03 (risk item 1): S3 and S4 met, with no corruption in any probe. FreeCAD 801 OK, host 647 OK.
+- **Blocker:** the L18 reproduction is refused 80 out of 80 times with nothing changed. The f2cc2d6 baseline corrupted it 4 times out of 5.
+- **Expression-only renames after `spreadsheet.set`:** refused cleanly 80 out of 80. This covers the same document, another document, the VarSet's own expression, the redo stack, and the `<<Label>>` and `Doc#` forms.
+- **Renames that must work:** a rename with no sheet change in the history, and one after a close and reopen, rewrites the references 80 out of 80.
+- **Rollback and advisories:** rollback, enumeration labels, duplicate options, empty operations, accented names, the structure held-cells message and range shrink all behave as L19 says.
+- **Skill:** advisory 3 is fixed; the skill now says that closing and reopening clears the condition.
+- **Open (minor):**
+  - a multi-row refusal says "rows 1" (only `at`);
+  - FreeCAD prints its own "Invalid cell address 'A0'" to the console;
+  - suggested regression tests are not added: the redo stack, the VarSet's own expression after a sheet set, a rename after reopen, and the held-columns message;
+  - the layer-3 undo is reachable only through the stand-in tests.

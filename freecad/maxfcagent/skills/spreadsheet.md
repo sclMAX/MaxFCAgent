@@ -162,7 +162,8 @@ Every refused call changes nothing.
   or redo step of an open document holds spreadsheet cells` (a property expressions use, after any
   `spreadsheet.set`). Do it by hand: `varset.property` `add` the new name with the same type and value, repoint
   each binding with `expression.set` and each cell with `spreadsheet.set`, then `varset.property` `remove` the old
-  one. A rename used only by expressions works while no sheet cell sits in the undo history. If a rename still
+  one. A rename used only by expressions works while no sheet cell sits in the undo history; saving, closing and
+  reopening the documents clears that history, so the plain rename works again. If a rename still
   fails half-way it is undone: `the rename was undone and nothing was changed`; an `execution_error` that says
   `undoing it failed too` names what is left, so check it with `varset.get` and `expression.list`.
 - **VarSet remove refused.** `X is used by the expressions of ...; removing it would leave them pointing at nothing`
