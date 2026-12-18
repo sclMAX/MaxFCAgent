@@ -14,6 +14,7 @@ A skill is a markdown file that starts with frontmatter::
 
 import glob
 import os
+import sys
 
 CORE_SKILLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
 
@@ -66,8 +67,9 @@ def index_text(skills=None):
         for name, path in core_skills().items():
             try:
                 skills[name] = summary(read(path))
-            except (OSError, UnicodeError):  # advisory text: a bad skill file is left out, never fatal
-                continue
+            except Exception as exc:  # advisory text: a bad skill file is left out and logged, never fatal
+                sys.stderr.write("maxfcagent skill index: left out %s (%s: %s)\n"
+                                 % (os.path.basename(path), type(exc).__name__, exc))
     lines = [
         "Skills are modelling guides with worked examples. Before you work on a task, read the skill whose trigger "
         'matches it: call_command {"command": "skill_reference", "params": {"name": "<name>"}}. skill_reference '

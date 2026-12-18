@@ -80,6 +80,12 @@ CONSTRAINT_FORMS = {
     "fix": ("Block", [("geo1",)]),
     "lock": (None, [("geo1", "pos1")]),
 }
+# Constraint types built by extra_constraints, shared by sketch.create and sketch.edit: Angle (degrees) and
+# SnellsLaw (n2/n1).
+EXTRA_FORMS = {
+    "angle": ("Angle", [("geo1", "value"), ("geo1", "geo2", "value")]),
+    "snell": ("SnellsLaw", [("geo1", "pos1", "geo2", "pos2", "geo3", "value")]),
+}
 _ARG_ORDER = ("geo1", "pos1", "geo2", "pos2", "geo3", "pos3", "value")
 
 
@@ -646,11 +652,12 @@ def build_constraints(items, geometry):
     for index, item in enumerate(items):
         path = "params.constraints[%d]" % index
         kind = item["type"]
+        source = "constraints[%d]" % index
+        if kind in EXTRA_FORMS:
+            built += [(c, source) for c in extra_constraints(item, count, path)]
+            continue
         sketcher_type, forms = CONSTRAINT_FORMS[kind]
-        given = {f for f in item if f != "type" and item[f] != "edge"}
-        form = next((f for f in forms if set(f) == given), None)
-        if form is None:
-            raise _form_error(path, kind, forms, item, given)
+        form = _matched_form(item, kind, forms, path)
         args = []
         for field in _ARG_ORDER:
             if field not in form:
@@ -667,7 +674,6 @@ def build_constraints(items, geometry):
             else:
                 value = float(value)
             args.append(value)
-        source = "constraints[%d]" % index
         if kind == "lock":
             point = _point(geometry, args[0], args[1], path)
             built.append((Sketcher.Constraint("DistanceX", args[0], args[1], point.x), source))
@@ -675,6 +681,40 @@ def build_constraints(items, geometry):
         else:
             built.append((Sketcher.Constraint(sketcher_type, *args), source))
     return built
+
+
+def extra_constraints(item, count, path):
+    """The Sketcher constraints of an angle or snell item; snell adds the GUI's coincident and point on boundary."""
+    kind = item["type"]
+    sketcher_type, forms = EXTRA_FORMS[kind]
+    form = _matched_form(item, kind, forms, path)
+    for field in form:
+        if field.startswith("geo") and not -2 <= item[field] < count:
+            raise _invalid(
+                "%s.%s" % (path, field),
+                "geometry index %d out of range (0..%d; -1 is the X axis, -2 the Y axis)" % (item[field], count - 1),
+            )
+    geos = [item[f] for f in form if f.startswith("geo")]
+    if kind == "angle":
+        return [Sketcher.Constraint(sketcher_type, *geos, math.radians(item["value"]))]
+    if item["value"] <= 0:
+        raise _invalid("%s.value" % path, "the ratio n2/n1 must be > 0")
+    first, second, boundary = geos
+    pos1, pos2 = POSITIONS[item["pos1"]], POSITIONS[item["pos2"]]
+    return [
+        Sketcher.Constraint("Coincident", first, pos1, second, pos2),
+        Sketcher.Constraint("PointOnObject", first, pos1, boundary),
+        Sketcher.Constraint(sketcher_type, first, pos1, second, pos2, boundary, float(item["value"])),
+    ]
+
+
+def _matched_form(item, kind, forms, path):
+    """The form of ``forms`` whose fields are exactly those of ``item`` ("edge" positions left out)."""
+    given = {f for f in item if f != "type" and item[f] != "edge"}
+    form = next((f for f in forms if set(f) == given), None)
+    if form is None:
+        raise _form_error(path, kind, forms, item, given)
+    return form
 
 
 def _form_error(path, kind, forms, item, given):
@@ -909,14 +949,14 @@ INPUT = {
                 "additionalProperties": False,
                 "required": ["type"],
                 "properties": {
-                    "type": {"type": "string", "enum": list(CONSTRAINT_FORMS)},
+                    "type": {"type": "string", "enum": list(CONSTRAINT_FORMS) + list(EXTRA_FORMS)},
                     "geo1": _GEO,
                     "pos1": _POS,
                     "geo2": _GEO,
                     "pos2": _POS,
                     "geo3": _GEO,
                     "pos3": _POS,
-                    "value": {"type": "number", "description": "Length in mm."},
+                    "value": {"type": "number", "description": "Length in mm; angle in degrees; snell n2/n1."},
                 },
             },
         },
@@ -971,7 +1011,11 @@ DOC = (
     "horizontal, vertical, distance, distance_x, distance_y, radius, diameter, equal, parallel, perpendicular, "
     "tangent, symmetric (about line geo3 or point geo3/pos3), point_on_object (point geo1/pos1 on the line, curve "
     "or axis geo2; pos2 is edge or left out, e.g. a circle center on the X axis: geo1 0, pos1 center, geo2 -1), "
-    "fix (block a whole geometry) and lock (hold a point where it is). An arc needs different start and end "
+    "fix (block a whole geometry), lock (hold a point where it is), angle {geo1, value} (a line from +X, or an "
+    "arc's span) or {geo1, geo2, value} (from line geo1 to line geo2), value in degrees, and snell {geo1, pos1, "
+    "geo2, pos2, geo3, value} (refraction of ray geo1 into ray geo2 at their joined ends pos1/pos2 on the boundary "
+    "geo3, value the ratio n2/n1 > 0; it also adds the coincident and the point on the boundary, so the three "
+    "constraints map to the same item). An arc needs different start and end "
     "angles less than 360 degrees apart. The result maps sketch geometry and constraint indices to the request "
     "and gives the sketch axes in body coordinates. With standalone: true the sketch is at document level, outside "
     "any body (e.g. a path for frame profiles), on the XY/XZ/YZ origin plane with the same axes as a body plane; "

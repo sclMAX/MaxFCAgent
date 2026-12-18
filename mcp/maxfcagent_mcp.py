@@ -64,8 +64,8 @@ def _load_skill_index():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
-    except (OSError, ImportError, SyntaxError) as exc:
-        sys.stderr.write("maxfcagent_mcp: no skill index (%s)\n" % exc)
+    except Exception as exc:
+        sys.stderr.write("maxfcagent_mcp: no skill index (%s: %s)\n" % (type(exc).__name__, exc))
         return None
 
 

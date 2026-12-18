@@ -2,8 +2,11 @@
 no FreeCAD)."""
 
 import glob
+import io
 import os
+import shutil
 import sys
+import tempfile
 import unittest
 import unittest.mock
 
@@ -50,6 +53,63 @@ class SkillFrontmatterTests(unittest.TestCase):
             text = skill_index.index_text()
         self.assertIn("\n- partdesign: Trigger: ", text)
         self.assertNotIn("broken", text)
+
+
+class DroppedSkillTests(unittest.TestCase):
+    """A bad skill file is left out of the index, never fatal, and its file name and reason go to stderr."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="maxfcagent-skills-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.good = self.write("good.md", b'---\nname: good\ndescription: "Trigger: good. Fine."\n---\n# Good\n')
+
+    def write(self, name, data):
+        path = os.path.join(self.tmp, name)
+        with open(path, "wb") as handle:
+            handle.write(data)
+        return path
+
+    def index_with(self, skills):
+        with unittest.mock.patch.object(skill_index, "core_skills", return_value=skills), \
+                unittest.mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+            text = skill_index.index_text()
+        return text, err.getvalue()
+
+    def test_a_non_utf8_skill_is_left_out_and_logged(self):
+        latin1 = self.write("latin1.md", '---\nname: latin1\ndescription: "Trigger: diseño."\n---\n'.encode("latin-1"))
+        text, err = self.index_with({"good": self.good, "latin1": latin1})
+        self.assertIn("\n- good: Trigger: good. Fine.", text)
+        self.assertNotIn("latin1", text)
+        self.assertIn("latin1.md", err)
+        self.assertIn("UnicodeDecodeError", err)
+
+    def test_an_unexpected_error_from_summary_leaves_the_skill_out_and_is_logged(self):
+        odd = self.write("odd.md", b"# Odd\nexplodes\n")
+        real = skill_index.summary
+
+        def summary(markdown):
+            if "explodes" in markdown:
+                raise RuntimeError("parser bug")
+            return real(markdown)
+
+        with unittest.mock.patch.object(skill_index, "summary", side_effect=summary):
+            text, err = self.index_with({"good": self.good, "odd": odd})
+        self.assertIn("\n- good: Trigger: good. Fine.", text)
+        self.assertNotIn("odd", text)
+        self.assertIn("odd.md", err)
+        self.assertIn("RuntimeError: parser bug", err)
+
+    def test_a_missing_skill_is_logged_with_its_file_name(self):
+        missing = os.path.join(self.tmp, "gone.md")
+        text, err = self.index_with({"good": self.good, "gone": missing})
+        self.assertNotIn("gone", text)
+        self.assertIn("gone.md", err)
+        self.assertIn("FileNotFoundError", err)
+
+    def test_good_skills_log_nothing(self):
+        text, err = self.index_with({"good": self.good})
+        self.assertIn("\n- good: Trigger: good. Fine.", text)
+        self.assertEqual(err, "")
 
 
 class AgentContextIndexTests(unittest.TestCase):

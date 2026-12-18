@@ -11,13 +11,18 @@ from .. import fmt, refs, schema
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from ..executor import sketch_info
 from .document import DOCUMENT_PARAM
-from .sketch import CONSTRAINT_FORMS, INPUT as CREATE_INPUT, PLANES, POSITIONS, _form_error, _support, _xy, build_constraints, build_geometry
+from .sketch import (
+    EXTRA_FORMS,
+    INPUT as CREATE_INPUT,
+    PLANES,
+    POSITIONS,
+    _support,
+    _xy,
+    build_constraints,
+    build_geometry,
+    extra_constraints,
+)
 
-# Constraint types sketch.edit adds to sketch.create's: Angle (degrees) and SnellsLaw (n2/n1).
-EXTRA_FORMS = {
-    "angle": ("Angle", [("geo1", "value"), ("geo1", "geo2", "value")]),
-    "snell": ("SnellsLaw", [("geo1", "pos1", "geo2", "pos2", "geo3", "value")]),
-}
 # Dimensions set_value may change; True when the value must be > 0.
 DIMENSIONS = {"Distance": True, "Radius": True, "Diameter": True, "SnellsLaw": True, "DistanceX": False, "DistanceY": False, "Angle": False}
 
@@ -27,8 +32,6 @@ _REF = {"type": ["integer", "string"], "description": "Constraint index, or its 
 _CONSTRAINT_ITEM = dict(CREATE_INPUT["properties"]["constraints"]["items"])
 _CONSTRAINT_ITEM["properties"] = dict(
     _CONSTRAINT_ITEM["properties"],
-    type={"type": "string", "enum": list(CONSTRAINT_FORMS) + list(EXTRA_FORMS)},
-    value={"type": "number", "description": "Length in mm; angle in degrees; snell n2/n1."},
     **{
         field: {"type": "integer", "description": "Geometry index; -1 X axis, -2 Y axis, -3, -4, ... external geometry."}
         for field in _GEO_ATTRS
@@ -159,34 +162,6 @@ def _constraint(sketch, ref, path):
     return [c.Name for c in constraints].index(ref)
 
 
-def _extra_constraint(item, count, path):
-    """The Sketcher constraints of an angle or snell item; snell adds the GUI's coincident and point on boundary."""
-    kind = item["type"]
-    sketcher_type, forms = EXTRA_FORMS[kind]
-    given = {f for f in item if f != "type" and item[f] != "edge"}
-    form = next((f for f in forms if set(f) == given), None)
-    if form is None:
-        raise _form_error(path, kind, forms, item, given)
-    for field in form:
-        if field.startswith("geo") and not -2 <= item[field] < count:
-            raise _invalid(
-                "%s.%s" % (path, field),
-                "geometry index %d out of range (0..%d; -1 is the X axis, -2 the Y axis)" % (item[field], count - 1),
-            )
-    geos = [item[f] for f in form if f.startswith("geo")]
-    if kind == "angle":
-        return [Sketcher.Constraint("Angle", *geos, math.radians(item["value"]))]
-    if item["value"] <= 0:
-        raise _invalid("%s.value" % path, "the ratio n2/n1 must be > 0")
-    first, second, boundary = geos
-    pos1, pos2 = POSITIONS[item["pos1"]], POSITIONS[item["pos2"]]
-    return [
-        Sketcher.Constraint("Coincident", first, pos1, second, pos2),
-        Sketcher.Constraint("PointOnObject", first, pos1, boundary),
-        Sketcher.Constraint("SnellsLaw", first, pos1, second, pos2, boundary, float(item["value"])),
-    ]
-
-
 def _add_geometry(sketch, op, path, sources):
     try:
         geometry, geometry_map, construction, helpers = build_geometry(op["geometry"])
@@ -259,7 +234,8 @@ def _add_constraints(sketch, op, path, sources):
     for index, item in enumerate(op["constraints"]):
         item_path = "%s.constraints[%d]" % (path, index)
         if item["type"] in EXTRA_FORMS:
-            constraints = _extra_constraint(item, sketch.GeometryCount, item_path)
+            # Through extra_constraints directly: angle and snell take no external geometry here.
+            constraints = extra_constraints(item, sketch.GeometryCount, item_path)
         else:
             item, linked = _external_refs(item, sketch.ExternalGeo, item_path)
             try:
@@ -987,7 +963,7 @@ INPUT = {
                     },
                     "constraints": {
                         "type": "array",
-                        "description": "add_constraints: items as in sketch.create, plus angle and snell; "
+                        "description": "add_constraints: items as in sketch.create, angle and snell included; "
                         "delete_constraints: constraint indexes.",
                     },
                     "constraint": _REF,
@@ -1016,7 +992,7 @@ DOC = (
     "it (geometry added by an earlier operation can be constrained by a later one). Operations: add_geometry "
     "{geometry: items as in sketch.create, with their helper constraints}; delete_geometry {geometry: indexes} "
     "(later geometry is renumbered down, and the constraints on the deleted geometry are removed and reported); "
-    "add_constraints {constraints: items as in sketch.create, plus angle {geo1, value} (a line from +X, or an "
+    "add_constraints {constraints: items as in sketch.create, including angle {geo1, value} (a line from +X, or an "
     "arc's span) or {geo1, geo2, value} (from line geo1 to line geo2), in degrees, and snell {geo1, pos1, geo2, "
     "pos2, geo3, value}: a ray geo1 ending at pos1 refracts into ray geo2 from pos2 at boundary geo3, value = n2/n1; "
     "like the GUI it also joins the two points and puts them on the boundary}; delete_constraints {constraints: "

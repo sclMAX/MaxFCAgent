@@ -49,6 +49,8 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 - `skill_reference` without a name returns the same index.
 - A test checks that every skill has frontmatter and appears in the index.
 
+S8. **Verbatim, the user (2026-12-18):** chose "Pendientes chicos de la wave 1", which the option described as: "El skill sketcher enseña rotate/scale/merge; sketch.create gana angle y snell; rechazar features sustractivos que no quitan nada; boolean dentro de un App::Part; advisories SKX (L27)". Branch `feat/wave1-followups` from `main` at `bb81c9f`.
+
 ## Tasks
 
 | Task | Specs | Route | Commit |
@@ -76,6 +78,11 @@ S7. **Verbatim, the user:** "y si le pasamos unskill index? puedes revisar como 
 | T10b | S4 | (dcf5c8b) Sketcher rotate and scale (no SketchObject API in 26.3; port the GUI handlers), merge sketches | |
 | T11 | S4 | (45c6bdf) Sketcher B-spline tools: degree, knot multiplicity, insert knot, pole weight, convert to NURBS | |
 | T12 | S4 | (23706cd) Sketcher diagnostics as data: solver status, degrees of freedom, conflicting, redundant and malformed constraints, validate | |
+| T13 | S8 | Inline, after T14: `skills/sketcher.md` teaches rotate, scale, `sketch.merge`, and angle/snell in `sketch.create` | |
+| T14 | S8 | Worker, test-first: `sketch.create` accepts angle and snell through one path shared with `sketch.edit` (L21) | |
+| T15 | S8 | Worker, test-first: a subtractive feature (pocket, groove, subtractive loft/pipe/helix, hole, subtractive primitives) that removes no volume is rejected and rolled back (L8, L10, L15). Risk: item 3 | |
+| T16 | S8 | Inline, spike first: `partdesign.boolean` accepts a tool body inside the same App::Part as the receiving body (L20); every other holder is still refused | |
+| T17 | S8 | Worker, test-first: the SKX advisories of L27 | |
 
 ## Log
 
@@ -392,3 +399,17 @@ L29: The escalated review `review-5c6288427ac3459a` of T10b (item 1) required on
 L30: T10d fixed every L29 advisory.
 - **Tests:** RED with 10 failures and 1 error, then GREEN with 39 tests. Full suite 588 OK, host 642 OK.
 - **26.3 trap:** addCopy and addRectangularArray add stray geometry for an empty list. Empty selections are now refused for rotate, scale, copy, move and array.
+
+L31: 2026-12-18. The user asked "en que estabamos?" and chose "Pendientes chicos de la wave 1" (S8), which became T13-T17.
+- **T15 scope (parent decision):** the "removes nothing" rule covers only subtractive features. Boolean cut, thickness, draft, and pattern copies that miss the solid are left as they are. A subtractive feature in a body with no base solid keeps the L8 behaviour.
+- **T17 scope:** only the L27 advisories. The L26 leftovers (R2-001, R2-002, R3-002) stay open.
+
+L32: T17 was done by a worker. It fixed every L27 advisory.
+- **Code:** `skill_index.index_text` leaves out a skill that fails for any reason and logs "maxfcagent skill index: left out <file> (<type>: <message>)" to stderr. `_load_skill_index` in the MCP server catches any exception and logs its type.
+- **Tests:** RED with 3 failures and 1 error, then GREEN with 18 tests. Host suite 647 OK. The new tests cover:
+  - a non-UTF-8 skill;
+  - an exception raised by summary();
+  - a missing skill, which is logged;
+  - initialize without the index, when it is missing or raises.
+- **L26 correction (R3-004):** the R3-001/R4-001 fix means a bad skill file or a missing `skill_index.py` no longer stops the MCP server. The chat imports `skill_index` directly from the package (`chat/controller.py:34`), so a missing `skill_index.py` would still stop the chat.
+- **Open, not an L27 advisory:** `skill_reference` (`tools/skills.py`) still calls summary() with no guard, so a non-UTF-8 skill makes its listing raise.
