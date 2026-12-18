@@ -140,6 +140,22 @@ class LinkArrayErrorsTest(LinkArrayTestCase):
                 self.assertUnchanged(params, "execution_error", words=("part.link_array",) + words)
 
 
+class LinkArrayContainerTest(LinkArrayTestCase):
+    """26.3: the shape of an object inside a Body or App::Part is local to it, so a root array of it would lose the
+    container placement (probe: a box in a Part at x = 100 was repeated from x = 0)."""
+
+    def test_a_source_inside_a_part_is_refused_and_the_part_itself_works(self):
+        part = self.doc.addObject("App::Part", "Part")
+        part.addObject(self.box)
+        part.Placement.Base = App.Vector(0, 0, 50)
+        self.doc.recompute()
+        self.assertUnchanged({"kind": "linear", "count": 2, "spacing": 5}, "invalid_params", "params.source",
+                             ("'Box' is inside 'Part'", "give 'Part' itself", "part.copy with mode transformed"))
+        result = self.call("part.link_array", {"source": "Part", "kind": "linear", "count": 2, "spacing": 5})
+        box = self.shape(result["name"]).BoundBox
+        self.assertEqual((result["copies"], round(box.XMin, 6), round(box.ZMin, 6)), (2, 20, 50))
+
+
 class LinkArrayCatalogTest(DocTestCase):
     def test_found_with_doc_schema_and_example(self):
         found = self.reg.find("link array copies", 1)[0]

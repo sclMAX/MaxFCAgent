@@ -9,6 +9,7 @@ from CompoundTools import Explode
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
+from .part_compound import outside_containers
 from .partdesign import _with_example
 
 # operation: (FreeCAD type of two objects, of three or more or None, object name)
@@ -48,7 +49,7 @@ def _objects(doc, params):
             raise _invalid(path, "%r has no shape; give a Part or PartDesign object (a box, a body, a feature)" % obj.Name)
         if obj in found:
             raise _invalid(path, "%r is given twice (also objects[%d]); give each object once" % (obj.Name, found.index(obj)))
-        found.append(obj)
+        found.append(outside_containers(obj, path))
     operation = params["operation"]
     if len(found) < 2:  # the schema validator does not check minItems
         raise _invalid("params.objects", "%s takes at least 2 objects, got %d" % (operation, len(found)))
@@ -205,8 +206,8 @@ JOIN_INPUT = _schema(("connect", "embed", "cutout"), "Names or labels. connect: 
                      "[base, tool].", {"refine": _REFINE})
 
 BOOLEAN_DOC = (
-    "Part boolean of whole objects (not inside a PartDesign body): cut removes the tool from the base, fuse "
-    "unites, common keeps the shared volume, section gives the intersection edges. The inputs are hidden and "
+    "Part boolean of whole objects (not inside a Body or App::Part: give the Body itself): cut removes the tool "
+    "from the base, fuse unites, common keeps the shared volume, section gives the intersection edges. The inputs are hidden and "
     "stay linked, so the result follows their changes. A result that is empty or equal to an input, or a fuse "
     "of objects that do not touch, is an error."
 )

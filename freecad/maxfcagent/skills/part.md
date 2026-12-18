@@ -28,11 +28,10 @@ sketches, pads, pockets, holes and patterns. Use Part for the rest:
 Part tools do not work inside a Body; use the `partdesign.*` twin there (`partdesign.primitive`,
 `partdesign.fillet`, `partdesign.datum`, ...). How the two meet:
 
-- **A Body is given as itself.** It is a document-root object with the global shape of its tip: give `"Body"` to
-  `part.boolean`, `part.compound` or `part.link_array`, and `{object: "Body", sub: "Face6"}` as an attachment
-  reference (`part.primitive`, `part.datum`, `part.attachment`). A feature inside it (`Pad`) is refused there, or
-  would lose the body placement: 26.3 ignores the placement of a Body or App::Part between a reference and the
-  attached object.
+- **A Body (or App::Part) is given as itself.** It is a root object with the global shape: give `"Body"` to the
+  booleans, split, join, fillet, chamfer, offsets, thickness, compound tools, `part.link_array` and `part.copy`,
+  and `{object: "Body", sub: "Face6"}` as an attachment reference. A feature inside it (`Pad`) is refused there
+  (`invalid_params`): in 26.3 its shape is local to the container, so the result would lose its placement.
 - **Sources inside a Body go through a hidden SubShapeBinder.** `part.extrude`, `part.revolve`, `part.mirror`,
   `part.scale`, `part.loft`, `part.sweep`, `part.ruled_surface`, `part.make_face` and `part.project_on_surface`
   take a sketch or feature inside a Body (or a face or edge `{object, sub}`) and link it through a binder that keeps
@@ -152,8 +151,8 @@ Part tools do not work inside a Body; use the `partdesign.*` twin there (`partde
   (from 0); `collision` keeps pieces touching `stencil`; `volume`, `area`, `length`, `distance` keep pieces within
   `window` [from, to] percent (default [80, 100]) of the largest piece, or of the stencil.
 - `part.refine {object}`: a parametric copy with seams merged. `part.reverse {object}`: orientation flipped.
-- `part.copy {object, mode?, sub?}`: a plain, **non-parametric** copy: simple, transformed (global placement of an
-  object inside a Body or App::Part) or element (one face, edge or vertex `sub`).
+- `part.copy {object, mode?, sub?}`: a plain, **non-parametric** copy: simple (root objects only), transformed
+  (global placement of an object inside a Body or App::Part) or element (one face, edge or vertex `sub`).
 - Errors: `'Pad' is inside 'Body', whose placement would be lost; give 'Body' itself, or first make a part.copy
   with mode transformed`; `give 2 or more objects; a compound of one adds nothing`; `is a Solid, not a compound`
   (explode, filter); `every piece passes, so nothing is filtered`; an index out of range;
@@ -211,7 +210,7 @@ Part tools do not work inside a Body; use the `partdesign.*` twin there (`partde
 
 ## Pitfalls (FreeCAD 26.3)
 
-- Part results at the root ignore a Body or App::Part placement unless the tool says otherwise; give the Body
+- A feature inside a Body or App::Part has a shape local to it; tools without a binder refuse it: give the Body
   itself or make a `part.copy` transformed.
 - A boolean result is a Compound holding one solid; `part.check` shows `solids: 1`.
 - Booleans refine by default, so `part.refine` on their result has nothing to merge.

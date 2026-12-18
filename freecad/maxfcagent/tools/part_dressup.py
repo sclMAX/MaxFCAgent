@@ -4,6 +4,7 @@
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
+from .part_compound import outside_containers
 from .partdesign import _with_example
 from .partdesign_reference import _checked_attached
 
@@ -39,7 +40,7 @@ def _source(doc, params):
     shape = getattr(obj, "Shape", None)
     if not hasattr(shape, "isNull") or shape.isNull():
         raise ToolError(BAD_REFERENCE, "params.object: %r has no shape" % obj.Name, {"path": "params.object"})
-    return obj
+    return outside_containers(obj, "params.object")
 
 
 def _value(params):
@@ -186,7 +187,8 @@ def thickness(params):
     return result
 
 
-_OBJECT = {"type": "string", "description": "Name or label of the object whose shape is used (any Part shape)."}
+_OBJECT = {"type": "string", "description": "Name or label of the object whose shape is used (any Part shape; "
+           "not inside a Body or App::Part: give the Body itself)."}  # fmt: skip
 _SIZE = {"type": "number", "description": "mm > 0."}
 _JOIN = {
     "type": "string",

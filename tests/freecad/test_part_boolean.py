@@ -132,6 +132,25 @@ class JoinTest(BooleanTestCase):
                                   "invalid_params", "params.objects", ["exactly 2"])
 
 
+class ContainerTest(BooleanTestCase):
+    """26.3: the shape of a feature inside a Body or App::Part is local to it, so a root boolean of it would lose
+    the container placement (probe: a box in a Body at z = 50 was cut at z = 0..10)."""
+
+    def test_a_feature_inside_a_body_is_refused_and_the_body_itself_works(self):
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.addObject(self.doc.addObject("PartDesign::AdditiveBox", "Inner"))  # 10 mm cube
+        body.Placement.Base = App.Vector(0, 0, 50)
+        self.doc.getObject("Box001").Placement.Base = App.Vector(5, 0, 50)
+        self.doc.recompute()
+        for tool, operation in (("part.boolean", "cut"), ("part.split", "slice"), ("part.join", "cutout")):
+            with self.subTest(tool=tool):
+                self.assertUnchangedError(tool, {"operation": operation, "objects": ["Box001", "Inner"]},
+                                          "invalid_params", "params.objects[1]",
+                                          ["'Inner' is inside 'Body'", "give 'Body' itself", "part.copy with mode transformed"])
+        result = self.checked("part.boolean", {"operation": "cut", "objects": ["Body", "Box001"]}, 500)
+        self.assertAlmostEqual(self.shape(result["name"]).BoundBox.ZMin, 50, places=6)
+
+
 class CatalogTest(BooleanTestCase):
     def test_each_tool_has_doc_schema_and_a_working_example(self):
         for tool in ("part.boolean", "part.split", "part.join"):
