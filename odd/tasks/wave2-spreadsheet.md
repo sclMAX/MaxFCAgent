@@ -203,3 +203,15 @@ L16: T8 was done by a worker.
 - **Skill:** `freecad/maxfcagent/skills/spreadsheet.md` (VarSet vs Spreadsheet, every tool, errors and fixes, 2 worked examples that run in test_skills).
 - **GUI check:** a macro run through `tools/freecad-dev.py` passed. A box bound to a VarSet and a sheet changed from 36000 to 63000 mm³ when the parameter changed. Merge and format show in the sheet view, and the CSV export keeps formulas. Removing an in-use property and removing a referenced row were both refused.
 - **Bug found in the check:** a failing `expression.set` binding named the wrong property. When the second binding of one object failed, the message named the first one's property. The parent fixed it inline: RED in `test_dangling_reference_rolls_the_whole_call_back`, then GREEN with 14 tests.
+
+L17: T3's review advisories were fixed in d774a88, and the fix went into the structure PR as cherry-pick fc2adbb.
+- **Spike, which corrects L14:** in 26.3, references in the sheet's own document follow their cell on insert and remove, by cell and by alias. A reference in another document by cell address (`Doc#Sheet.A5`) keeps its old address and reads a wrong value. One by alias follows.
+- **Decision, refuse rather than rewrite:** a rewrite in another document falls outside this document's undo, so the tool refuses and tells the agent to reference an alias.
+- **Other fixes:**
+  - every open document is scanned;
+  - column letters are strict;
+  - an alias move keeps references on the alias;
+  - clearing or renaming an alias that another document uses is refused;
+  - each refusal checks that the rollback restored the sheet and its bindings, and raises execution_error if not.
+- **Tests:** 17 new tests, 44 in the file. FreeCAD 791 OK, host 647 OK.
+- **Skill:** the parent updated the alias and structure paragraphs in `skills/spreadsheet.md` to match.

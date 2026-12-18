@@ -88,12 +88,15 @@ without a sheet.
 - `spreadsheet.clear {sheet, cells, all?}`: by default only the contents; alias, style, alignment, display unit,
   colors and a merge stay. `all: true` removes them too and splits a merged cell.
 - `spreadsheet.alias {sheet, aliases}`: map a cell (or its current alias) to an alias, or to `null` to clear it.
-  Clears run first, so an alias can move to another cell in one call. Returns `rewritten`: formulas and bindings
-  FreeCAD changed (clearing `w` turns `=w * 2` into `=A1 * 2`).
+  Clears run first, so an alias can move to another cell in one call (`{A1: null, A2: "w"}`): formulas and
+  bindings keep using `w`. Clearing an alias for good is different: FreeCAD turns `=w * 2` into `=A1 * 2`, listed
+  in `rewritten`. Clearing or renaming an alias that another open document uses is refused.
 - `spreadsheet.structure {sheet, operations}`: `insert_rows`, `remove_rows`, `insert_columns`, `remove_columns`
   (`at` a row number or column letters, `count`), `column_width` and `row_height` (`size` in pixels; leave it out
   to reset to 100 / 30). Inserted lines go before `at`. FreeCAD moves cells and rewrites formulas and bindings in
-  every object; `rewritten` lists each one with `was` (its address before).
+  this document; `rewritten` lists each one with `was` (its address before). A reference from another open
+  document by cell address (`Doc#Sheet.A5`) would not follow, so that change is refused: give the cell an alias
+  and reference the alias instead. Closed documents cannot be checked.
 - `spreadsheet.format {sheet, cells, ...}`: `style` (bold, italic, underline) with `style_mode` replace, add or
   remove; `horizontal` (left, center, right) and `vertical` (top, vcenter, bottom), an axis left out stays;
   `display_unit` (how a quantity is shown, e.g. 25.4 mm as `in`; the value does not change); `background` and
