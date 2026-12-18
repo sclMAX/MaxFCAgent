@@ -191,6 +191,9 @@ def _build(job, base, module, how):
     elif base in group:
         group.remove(base)
         job.Operations.Group = group
+    base.Visibility = False  # the 26.3 dressup commands hide the dressed base, Boundary also its own stock
+    if getattr(obj, "Stock", None) is not None and obj.Stock is not job.Stock:
+        obj.Stock.Visibility = False
     return obj
 
 

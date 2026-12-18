@@ -87,6 +87,7 @@ class DressupTest(CamTestCase):
             with self.subTest(kind=kind):
                 result, obj = self.dressed(kind, params, base and base())
                 self.assertEqual({k: result["settings"][k] for k in settings}, settings)
+                self.assertFalse(obj.Base.Visibility, "the 26.3 GUI hides the dressed base")
                 made[kind] = obj
         lead = made["lead_in_out"]  # the given radius replaces 26.3's expression; the other one keeps it
         self.assertEqual((lead.RadiusIn.Value, [e[0] for e in lead.ExpressionEngine]), (5, ["RadiusOut"]))
@@ -95,6 +96,7 @@ class DressupTest(CamTestCase):
         array, _ = self.dressed("array", {"copies": 1, "offset": [30, 0, 0]}, self.pocket_profile())
         self.assertEqual(array["path"]["moves"], 2 * cam_common.path_info(self.doc.getObject(array["base"]))["moves"])
         result, obj = self.dressed("boundary", {}, self.doc.getObject(array["name"]))
+        self.assertEqual((obj.Base.Visibility, obj.Stock.Visibility), (False, False))  # as CAM_DressupPathBoundary
         box = obj.Stock.Shape.BoundBox
         for command in obj.Path.Commands:
             self.assertLessEqual(command.Parameters.get("X", 0), box.XMax)
