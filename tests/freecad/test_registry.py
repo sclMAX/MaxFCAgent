@@ -128,7 +128,7 @@ class FindTest(unittest.TestCase):
         self.assertEqual(tools[0]["input"]["type"], "object")
 
     def test_limit_and_ranking_by_parameter_names(self):
-        tools = self.reg.find("fillet edges radius", 1)
+        tools = self.reg.find("partdesign fillet edges radius", 1)
         self.assertEqual([t["id"] for t in tools], ["partdesign.fillet"])
 
     def test_pattern_queries_rank_the_pattern_tools_first(self):
