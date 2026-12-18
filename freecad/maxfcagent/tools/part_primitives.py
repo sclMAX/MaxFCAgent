@@ -7,6 +7,7 @@ from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import partdesign_primitives as pd
 from .document import DOCUMENT_PARAM
+from .part_attach import _links
 from .partdesign import _with_example
 from .partdesign_reference import _TOOL_MODES, MODES, _checked_attached
 
@@ -106,14 +107,9 @@ def _attachment(doc, params):
     if params["shape"] == "polyline":
         raise _invalid("attachment", "a polyline cannot be attached; give its points in place, or use position "
                        "and rotation")  # fmt: skip
-    items = attachment["references"]
-    if not 1 <= len(items) <= 4:
-        raise _invalid("attachment.references", "give 1 to 4 references")
-    links = []
-    for i, ref in enumerate(items):
-        path = "params.attachment.references[%d]" % i
-        obj = refs.feature(refs.find_object(doc, ref["object"], path + ".object"))
-        links.append((obj, refs.subelement(obj, ref["sub"], path + ".sub") if "sub" in ref else ""))
+    # The primitive is at the document root; 26.3 would ignore a Body or App::Part placement between it and a
+    # reference (a body's Tip included), so such a reference is refused and a body is given as itself.
+    links = _links(doc, attachment["references"], None, "params.attachment.references")
     engine = Part.AttachEngine("Attacher::AttachEngine3D")
     engine.References = links
     suggested = engine.suggestModes()
@@ -240,7 +236,8 @@ INPUT = {
                                     "whole object."},
                         },
                     },
-                    "description": "1 to 4 references.",
+                    "description": "1 to 4 references at the document root, like the primitive; a body is "
+                                   "given as itself, not its features.",
                 },
                 "mode": {"type": "string", "enum": list(MODES), "description": "Default: FreeCAD's best fit; a "
                          "mode that does not fit is an error listing those that do."},
