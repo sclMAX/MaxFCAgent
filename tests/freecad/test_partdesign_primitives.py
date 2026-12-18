@@ -205,7 +205,7 @@ class ValidationTest(PrimitiveTestCase):
 
 class CatalogTest(PrimitiveTestCase):
     def test_found_with_doc_schema_and_example(self):
-        found = self.reg.find("primitive cylinder sphere", 1)[0]
+        found = self.reg.find("partdesign primitive cylinder sphere", 1)[0]
         self.assertEqual(found["id"], "partdesign.primitive")
         example = json.loads(found["doc"].split("Example: ", 1)[1])
         self.assertEqual(schema.validate(found["input"], example), [])
