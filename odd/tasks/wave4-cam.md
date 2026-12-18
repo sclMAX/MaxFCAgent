@@ -23,15 +23,15 @@ S4. **Safety (`workbench-coverage.md`, wave 4 risk column, verbatim):** "**High:
 | Task | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S2, S4 | Read-only inventory of the CAM commands and their Python API in 26.3 (job, stock, tools and controllers, every operation, dressups, simulation, post-processors), plus anything in 26.3 that could send G-code to a machine. The result goes into the Log, and the later tasks are derived from it | (L2) |
-| T2 | S2, S3, S4 | Worker, test-first, lands first: `tools/cam_common.py` (find a job; tool-bit assets; create an op, recompute it and reject a near-empty path, L2; faces of the job's model clone) and `tools/cam_job.py`: `cam.job_create` (models; stock box, cylinder or from-base; optional template), `cam.stock`, `cam.setup_sheet`, `cam.job_info`, `cam.workplane`. Asset and machine directories must never be created or written in the user's FreeCAD profile: the probe left an empty `CamAssets/Machines` there (L2), so the tool uses the bundled assets read-only and the tests point every CAM directory into a temp dir | |
-| T3 | S2, S3 | Worker, test-first, after T2: `tools/cam_tools.py`: `cam.toolbit` (bundled `.fctb` or shape id plus parameters), `cam.tool_controller` (create and edit: tool number, feeds, spindle), `cam.library_list` (bundled bits and library, read-only) | |
-| T4 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_2d.py`: profile, pocket (3D), pocket_shape, mill_face, mill_facing, adaptive, slot, helix. A slot that collides with the model is an error | |
-| T5 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_holes.py`: drilling, tapping, thread_milling, engrave, vcarve, deburr, probe. Each refuses a tool controller whose bit is the wrong type (26.3 silently makes a 2-command path, L2) | |
-| T6 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_3d.py`: surface, waterline, planar_surface, rotary_surface (refused without a rotary machine), plus custom, comment, stop, fixture, copy, simple_copy, op array, active toggle and start point | |
-| T7 | S2, S3 | Worker, test-first, after T2: `tools/cam_dressup.py`: all 12 dressups; the GUI-only ones are built by hand (L2). A dressup that leaves no path (Boundary2 gave 0) is an error. z-correct reads its probe file through a read-path check | |
-| T8 | S2, S3, S4 | Worker, test-first, after T2. **High risk (S4): independent verify and an escalated review.** `tools/cam_post.py`: `cam.post_list` and `cam.post`. Only the bundled post-processors directory, never the user Macro directory or `sys.path`. smoothie, `--ip-addr` and `remote_post` are refused, and `Machine` is never set. The sections returned by `export()` are written only through `_check_path`; free-form arguments are refused or allow-listed; SystemExit, fablin's dialog and dxf's stray `-` file are guarded. Plus `cam.export_template`. Nothing ever reaches a network, a serial port or an external program | |
-| T9 | S2, S3 | Worker, test-first, after T2: `tools/cam_check.py`: `cam.sanity` (squawks, optional HTML file, never opened in a browser), `cam.inspect` (an op's G-code, read-only), `cam.simulate` (the `PathSim` voxel engine; its result must be shown to be meaningful first, L2) | |
-| T10 | S3, S4 | `freecad/maxfcagent/skills/cam.md` (Trigger; every `cam.*` tool; the S4 warnings: files only, check every program in the simulator before running it on a machine), the skill index, and a GUI macro check through `tools/freecad-dev.py`. Then the user tries it from the chat | |
+| T2 | S2, S3, S4 | Worker, test-first, lands first: `tools/cam_common.py` (find a job; tool-bit assets; create an op, recompute it and reject a near-empty path, L2; faces of the job's model clone) and `tools/cam_job.py`: `cam.job_create` (models; stock box, cylinder or from-base; optional template), `cam.stock`, `cam.setup_sheet`, `cam.job_info`, `cam.workplane`. Asset and machine directories must never be created or written in the user's FreeCAD profile: the probe left an empty `CamAssets/Machines` there (L2), so the tool uses the bundled assets read-only and the tests point every CAM directory into a temp dir || PR #63 |
+| T3 | S2, S3 | Worker, test-first, after T2: `tools/cam_tools.py`: `cam.toolbit` (bundled `.fctb` or shape id plus parameters), `cam.tool_controller` (create and edit: tool number, feeds, spindle), `cam.library_list` (bundled bits and library, read-only) || PR #65 |
+| T4 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_2d.py`: profile, pocket (3D), pocket_shape, mill_face, mill_facing, adaptive, slot, helix. A slot that collides with the model is an error || PR #66 |
+| T5 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_holes.py`: drilling, tapping, thread_milling, engrave, vcarve, deburr, probe. Each refuses a tool controller whose bit is the wrong type (26.3 silently makes a 2-command path, L2) || PR #69 |
+| T6 | S2, S3 | Worker, test-first, after T2: `tools/cam_ops_3d.py`: surface, waterline, planar_surface, rotary_surface (refused without a rotary machine), plus custom, comment, stop, fixture, copy, simple_copy, op array, active toggle and start point || PR #67 |
+| T7 | S2, S3 | Worker, test-first, after T2: `tools/cam_dressup.py`: all 12 dressups; the GUI-only ones are built by hand (L2). A dressup that leaves no path (Boundary2 gave 0) is an error. z-correct reads its probe file through a read-path check || PR #70 |
+| T8 | S2, S3, S4 | Worker, test-first, after T2. **High risk (S4): independent verify and an escalated review.** `tools/cam_post.py`: `cam.post_list` and `cam.post`. Only the bundled post-processors directory, never the user Macro directory or `sys.path`. smoothie, `--ip-addr` and `remote_post` are refused, and `Machine` is never set. The sections returned by `export()` are written only through `_check_path`; free-form arguments are refused or allow-listed; SystemExit, fablin's dialog and dxf's stray `-` file are guarded. Plus `cam.export_template`. Nothing ever reaches a network, a serial port or an external program || PR #64 |
+| T9 | S2, S3 | Worker, test-first, after T2: `tools/cam_check.py`: `cam.sanity` (squawks, optional HTML file, never opened in a browser), `cam.inspect` (an op's G-code, read-only), `cam.simulate` (the `PathSim` voxel engine; its result must be shown to be meaningful first, L2) || PR #68 |
+| T10 | S3, S4 | `freecad/maxfcagent/skills/cam.md` (Trigger; every `cam.*` tool; the S4 warnings: files only, check every program in the simulator before running it on a machine), the skill index, and a GUI macro check through `tools/freecad-dev.py`. Then the user tries it from the chat || this PR |
 
 ## Log
 
@@ -101,3 +101,26 @@ L4: 2026-12-18. T2 merged (#63, `62346a6`). T3-T9 ran as seven parallel workers 
   - Array Points and Custom from a file are not covered;
   - view providers when the GUI is up are to be checked in T10.
 - **Suites with the whole batch:** FreeCAD 1071 OK, host 647 OK.
+
+L5: 2026-12-18. Batch merged in order with `gh pr update-branch` before each CI: #64 (bundled-only loading and `cam.post`), then #65, #66, #67, #68, #69 and #70; main `d15ffc5`.
+- **#64's escalated native review** (risk, resilience and reliability lenses, plus a refuter):
+  - It found 2 CRITICAL issues, the same defect: a write that failed after the target was opened (a full disk) left a truncated G-code program, and with overwrite it truncated the previous one.
+  - The correction (`9d72dea`) writes every output in full to a synced temp file first, then links or replaces it into place. The targeted validator approved it, and the authority was burned.
+  - The advisories were fixed before merge (`8d25dd0`).
+
+L6: 2026-12-18. T10.
+- **GUI macro check** (`tools/freecad-dev.py`: box, job, bundled 5 mm endmill, tool controller, profile, lead-in/out, sanity, simulate, post to grbl):
+  - no modal dialog;
+  - no Invalid object;
+  - every Path object has its view provider;
+  - the post wrote only `job.nc`;
+  - `CamAssets` still holds only `Tools`.
+
+  It found the dressed base still visible; every 26.3 dressup command hides it, so the tools now do too (`2a24ed4`, test-first).
+- **Skill:** `skills/cam.md` puts the S4 safety rules first, then the workflow, the 54 `cam.*` tools by job with their errors, and two worked batches. The tests run those batches. A test pins the Trigger list.
+- **Suites:** FreeCAD 1078 OK, host 647 OK.
+- **Open, minor:**
+  - `cam.simulate` does not detect gouges;
+  - op Array Points and Custom from a file are not covered;
+  - opening a saved document with a Job runs 26.3's own post classification and shape lookup;
+  - the chat try is the user's (S3).
