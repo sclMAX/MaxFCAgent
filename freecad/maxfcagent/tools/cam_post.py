@@ -150,11 +150,14 @@ def _check_target(path, ext, overwrite):
     _check_path(path, ext, overwrite)
 
 
-def _outputs(path, sections, overwrite):
-    """``[(file, section, text)]``: ``path`` for one section, else ``<stem>-<n>-<section><ext>`` per section,
-    with no stale ``<stem>-<n>-*<ext>`` file of an earlier run beside them."""
+def _outputs(path, sections, split, overwrite):
+    """``[(file, section, text)]``: ``path``, or with the Job's ``SplitOutput`` ``<stem>-<n>-<section><ext>``
+    per section (even for one), with no stale ``<stem>-<n>-*<ext>`` file of an earlier run beside them."""
     stem, ext = os.path.splitext(path)
-    if len(sections) == 1:
+    if not split:
+        if len(sections) != 1:
+            raise ToolError(EXECUTION_ERROR, "cam.post: the post returned %d sections without SplitOutput; nothing "
+                            "was written" % len(sections))  # fmt: skip
         targets = [path]
     else:
         targets = ["%s-%d-%s%s" % (stem, i, re.sub(r"[^\w.-]+", "_", str(s))[:40], ext) for i, (s, _) in enumerate(sections, 1)]
@@ -211,9 +214,12 @@ def _write_all(outputs, overwrite):
         if not overwrite:
             for path in placed:
                 os.remove(path)
-        changed = "; already replaced: %s" % ", ".join(placed) if overwrite and placed else ""
-        raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; no output file was written%s"
-                        % (target, exc, changed)) from exc  # fmt: skip
+        if overwrite and placed:
+            rest = [t for t, _, _ in outputs if t not in placed]
+            result = "already replaced: %s; left as they were: %s" % (", ".join(placed), ", ".join(rest))
+        else:
+            result = "no output file was written"
+        raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; %s" % (target, exc, result)) from exc
     return [{"path": t, "section": s, "bytes": len(g.encode("utf-8"))} for t, s, g in outputs]
 
 
@@ -277,7 +283,7 @@ def post(params):
     if not sections or any(not isinstance(g, str) or not g.strip() for _, g in sections):
         raise ToolError(EXECUTION_ERROR, "cam.post: %s returned no G-code for %s; nothing was written" % (name, job.Name))
     overwrite = params.get("overwrite", False)
-    files = _write_all(_outputs(path, sections, overwrite), overwrite)
+    files = _write_all(_outputs(path, sections, job.SplitOutput, overwrite), overwrite)
     return {"job": job.Name, "post": name, "args": " ".join(used), "operations": [op.Name for op in ops], "files": files}
 
 
