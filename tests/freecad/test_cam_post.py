@@ -276,6 +276,20 @@ class PostTest(CamPostCase):
         self.assertIn("No space left", err.message)
         self.assertEqual((len(seen), os.listdir(self.out)), (2, []))
 
+    def test_a_write_that_fails_after_opening_leaves_every_target_as_it_was(self):
+        old = self.file("job.nc")
+        with open(old, "w") as handle:
+            handle.write("G0 X1 (previous program)\n")
+        for params in ({"post": "grbl", "path": self.file("new.nc")},
+                       {"post": "grbl", "path": old, "overwrite": True}):  # fmt: skip
+            with self.subTest(path=params["path"]):
+                with mock.patch.object(os, "fsync", side_effect=OSError(28, "No space left on device")):
+                    err = self.assertUnchanged("cam.post", params, "execution_error")
+                self.assertIn("No space left", err.message)
+                self.assertEqual(os.listdir(self.out), ["job.nc"])
+                with open(old) as handle:
+                    self.assertEqual(handle.read(), "G0 X1 (previous program)\n")
+
     def test_an_operation_that_is_not_up_to_date_is_refused(self):
         self.op.touch()
         self.assertUnchanged("cam.post", {"post": "grbl", "path": self.file("x.nc")}, "invalid_params", "params.job",
