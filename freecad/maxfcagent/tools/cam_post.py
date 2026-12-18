@@ -18,7 +18,8 @@ exclusively (``O_EXCL``) unless ``overwrite``, never following a link (``O_NOFOL
 ``SplitOutput`` only ``<stem>-<n>-<section><ext>`` names are written and must be free, not ``path`` itself;
 an existing ``<stem>-<n>-*<ext>`` file that this run would not write (left by an earlier run with more
 sections) is refused, with or without ``overwrite``, so the set on disk is exactly this run's; MaxFCAgent never
-deletes it. If a write fails, the files this call already wrote are removed.
+deletes it. Every file is written in full and synced to a hidden temp file beside it before any target is
+touched, so a failed write (a full disk) leaves every target as it was, never a truncated program.
 """
 
 import importlib.util
@@ -149,11 +150,14 @@ def _check_target(path, ext, overwrite):
     _check_path(path, ext, overwrite)
 
 
-def _outputs(path, sections, overwrite):
-    """``[(file, section, text)]``: ``path`` for one section, else ``<stem>-<n>-<section><ext>`` per section,
-    with no stale ``<stem>-<n>-*<ext>`` file of an earlier run beside them."""
+def _outputs(path, sections, split, overwrite):
+    """``[(file, section, text)]``: ``path``, or with the Job's ``SplitOutput`` ``<stem>-<n>-<section><ext>``
+    per section (even for one), with no stale ``<stem>-<n>-*<ext>`` file of an earlier run beside them."""
     stem, ext = os.path.splitext(path)
-    if len(sections) == 1:
+    if not split:
+        if len(sections) != 1:
+            raise ToolError(EXECUTION_ERROR, "cam.post: the post returned %d sections without SplitOutput; nothing "
+                            "was written" % len(sections))  # fmt: skip
         targets = [path]
     else:
         targets = ["%s-%d-%s%s" % (stem, i, re.sub(r"[^\w.-]+", "_", str(s))[:40], ext) for i, (s, _) in enumerate(sections, 1)]
@@ -168,28 +172,55 @@ def _outputs(path, sections, overwrite):
     return [(t, str(s), g) for t, (s, g) in zip(targets, sections)]
 
 
-def _write(target, text, overwrite):
-    """Write ``text`` to ``target`` without following a symbolic link; a new file unless ``overwrite``."""
-    flags = os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW | (os.O_TRUNC if overwrite else os.O_EXCL)
-    with os.fdopen(os.open(target, flags, 0o666), "w", encoding="utf-8", newline="") as handle:
-        handle.write(text)
+def _write_temp(target, text):
+    """A new hidden file beside ``target`` holding all of ``text``, synced to disk (``O_EXCL``, no link)."""
+    fd, temp = tempfile.mkstemp(prefix=".%s." % os.path.basename(target), suffix=".part",
+                                dir=os.path.dirname(target))  # fmt: skip
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        size, expected = os.path.getsize(temp), len(text.encode("utf-8"))
+        if size != expected:
+            raise OSError("%r has %d bytes, expected %d" % (temp, size, expected))
+    except BaseException:
+        os.remove(temp)
+        raise
+    return temp
 
 
 def _write_all(outputs, overwrite):
-    """``[{path, section, bytes}]`` of the written outputs; on a failure the files written so far are removed."""
-    files = []
+    """``[{path, section, bytes}]`` of the written outputs. Every output is first written in full to a temp file
+    beside it; only then are they put in place, a new name with ``os.link`` (it never replaces a file), with
+    ``overwrite`` with ``os.replace``. A failure leaves every target as it was and no temp file behind; only a
+    failure while putting them in place can have replaced some, and the error names them."""
+    temps, placed, target = [], [], outputs[0][0]
     try:
-        for target, section, text in outputs:
-            _write(target, text, overwrite)
-            files.append({"path": target, "section": section, "bytes": os.path.getsize(target)})
-            if files[-1]["bytes"] != len(text.encode("utf-8")):
-                raise OSError("%r has %d bytes, expected %d" % (target, files[-1]["bytes"], len(text.encode("utf-8"))))
+        for target, _, text in outputs:
+            temps.append(_write_temp(target, text))
+        for (target, _, _), temp in zip(outputs, temps):
+            if overwrite:
+                os.replace(temp, target)
+            else:
+                os.link(temp, target)
+                os.remove(temp)
+            placed.append(target)
     except OSError as exc:
-        for written in files:
-            os.remove(written["path"])
-        raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; the %d file(s) this call wrote were removed"
-                        % (target, exc, len(files))) from exc  # fmt: skip
-    return files
+        for temp in temps:
+            if os.path.lexists(temp):
+                os.remove(temp)
+        if not overwrite:
+            for path in placed:
+                os.remove(path)
+        if overwrite and placed:
+            rest = [t for t, _, _ in outputs if t not in placed]
+            result = "already replaced: %s; left as they were: %s" % (", ".join(placed), ", ".join(rest))
+        else:
+            result = "no output file was written"
+        raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; %s" % (target, exc, result)) from exc
+    return [{"path": t, "section": s, "bytes": len(g.encode("utf-8"))} for t, s, g in outputs]
 
 
 def post(params):
@@ -252,7 +283,7 @@ def post(params):
     if not sections or any(not isinstance(g, str) or not g.strip() for _, g in sections):
         raise ToolError(EXECUTION_ERROR, "cam.post: %s returned no G-code for %s; nothing was written" % (name, job.Name))
     overwrite = params.get("overwrite", False)
-    files = _write_all(_outputs(path, sections, overwrite), overwrite)
+    files = _write_all(_outputs(path, sections, job.SplitOutput, overwrite), overwrite)
     return {"job": job.Name, "post": name, "args": " ".join(used), "operations": [op.Name for op in ops], "files": files}
 
 
@@ -277,7 +308,7 @@ def export_template(params):
             attrs["SetupSheet"] = sheet
             sections.append("SetupSheet")
     text = json.dumps(job.Proxy.setupSheet.encodeTemplateAttributes(attrs), sort_keys=True, indent=2)
-    _write(path, text, params.get("overwrite", False))
+    _write_all([(path, "template", text)], params.get("overwrite", False))
     return {"job": job.Name, "path": path, "bytes": os.path.getsize(path), "sections": sections}
 
 
