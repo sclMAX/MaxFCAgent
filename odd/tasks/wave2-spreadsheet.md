@@ -259,3 +259,15 @@ L20: Independent re-verify of 5e03e03 (risk item 1): S3 and S4 met, with no corr
   - FreeCAD prints its own "Invalid cell address 'A0'" to the console;
   - suggested regression tests are not added: the redo stack, the VarSet's own expression after a sheet set, a rename after reopen, and the held-columns message;
   - the layer-3 undo is reachable only through the stand-in tests.
+
+L21: The final escalated review `review-84543add8f2609aa` (item 1) was approved with 11 advisories, all fixed by a worker.
+- **Structure messages:**
+  - every message now names the whole band (`rows 1-5`);
+  - the held-cells refusal is given only when FreeCAD's text says "Invalid cell address", and `details.freecad_error` is always kept;
+  - `_held` and `_users` share `_band`.
+- **VarSet:**
+  - layer 3 rolls back the whole call, recomputes, and compares every property and expression with the state before the call. It says "nothing was changed" only when that is true; otherwise it raises with `details.remaining`;
+  - the sheet-cell restore branch is kept, with a stand-in test;
+  - the verifier's 3 regression tests are added.
+- **Flaky test fixed (parent):** `test_half_done_rename_is_undone` depended on 26.3 raising at random, and it failed once. Its stand-in now leaves the half-done state itself when 26.3 does not raise, so it passes 5 out of 5.
+- **Tests:** RED with 8 failures, then GREEN with 101 focused tests. FreeCAD 809 OK, host 647 OK.

@@ -31,6 +31,7 @@ from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError, 
 from .document import DOCUMENT_PARAM
 from .objects import _json_value
 from .partdesign import _with_example
+from .spreadsheet_structure import _rollback
 
 VARSET = "App::VarSet"
 SHEET = "Spreadsheet::Sheet"
@@ -92,7 +93,8 @@ def change(params):
         raise _invalid("params.operations", "give at least one operation")
     scanned = sorted(App.listDocuments())
     references, bound = _dry_run(doc, varset, operations, "params.operations")
-    warnings = _apply(varset, operations, "params.operations", references, bound)
+    initial = _state(varset)
+    warnings = _apply(varset, operations, "params.operations", references, bound, initial=initial)
     result = _result(varset)
     result["scanned_documents"] = scanned
     if warnings:
@@ -180,9 +182,10 @@ def _type_id(kind, path):
     )
 
 
-def _apply(varset, operations, path, references, bound, scratch=False):
+def _apply(varset, operations, path, references, bound, scratch=False, initial=None):
     """Apply ``operations`` in order. ``references`` and ``bound`` use the names from before the call; ``scratch``
-    is True for the dry-run copy. Returns the warnings of renames that FreeCAD completed despite an error."""
+    is True for the dry-run copy; ``initial`` is the _state from before the call, to check a failed rename's
+    rollback. Returns the warnings of renames that FreeCAD completed despite an error."""
     warnings = []
     original = {}  # current name -> name before the call (None for a property this call added)
     touched = set()  # names this call added or renamed to
@@ -214,21 +217,22 @@ def _apply(varset, operations, path, references, bound, scratch=False):
                 )
             users = references.get(before, []) if before is not None else []
             _check_rename(name, operation["to"], users, at + ".to")
-            warning = _rename(varset, name, operation["to"], at + ".to", [where for where, _ in users], scratch)
+            user_names = [where for where, _ in users]
+            warning = _rename(varset, name, operation["to"], at + ".to", user_names, scratch, initial)
             if warning:
                 warnings.append(warning)
             original.pop(name, None)
             original[operation["to"]] = before
             touched.add(operation["to"])
         else:
-            users = [where for where, _ in references.get(before, [])] if before is not None else []
-            if users:
+            user_names = [where for where, _ in references.get(before, [])] if before is not None else []
+            if user_names:
                 raise _invalid(
                     at + ".name",
                     "%s is used by the expressions of %s; removing it would leave them pointing at nothing (26.3 "
                     "reports no error). Change or clear those expressions first, or rename the property instead"
-                    % (name, ", ".join(users)),
-                    referenced_by=users,
+                    % (name, ", ".join(user_names)),
+                    referenced_by=user_names,
                 )
             if not varset.removeProperty(name):
                 raise _invalid(at + ".name", "FreeCAD did not remove %s" % name)
@@ -308,9 +312,10 @@ def _rename_property(varset, name, to):
     varset.renameProperty(name, to)  # a function of its own so tests can stand in for the 26.3 TypeError
 
 
-def _rename(varset, name, to, path, users, scratch):
-    """Rename ``name`` (used by the expressions ``users``) to ``to``; returns a warning when FreeCAD raised
-    TypeError but completed the rename. A half-done rename is refused on the copy and undone on the real VarSet."""
+def _rename(varset, name, to, path, user_names, scratch, initial):
+    """Rename ``name`` (used by the expressions ``user_names``) to ``to``; returns a warning when FreeCAD raised
+    TypeError but completed the rename. A half-done rename is refused on the copy; on the real VarSet it is undone,
+    the call rolled back, and the result checked against ``initial`` (the _state from before the call)."""
     _check_name(varset, to, path)
     before = None if scratch else _expression_texts()
     try:
@@ -320,32 +325,36 @@ def _rename(varset, name, to, path, users, scratch):
     except TypeError as exc:
         complete = name not in varset.PropertiesList and to in varset.PropertiesList
         if scratch:
-            if users or not complete:  # the real rename would stop half-way too
+            if user_names or not complete:  # the real rename would stop half-way too
                 raise _invalid(
                     path,
                     "FreeCAD 26.3 cannot rename %s now (FreeCAD: %s): an undo or redo step of an open document holds "
                     "spreadsheet cells, and the rename would stop half-way%s, so it is refused and nothing was changed "
                     "(closing and reopening the documents clears those steps). %s"
-                    % (name, exc, " and leave %s pointing at nothing" % ", ".join(users) if users else "",
+                    % (name, exc, " and leave %s pointing at nothing" % ", ".join(user_names) if user_names else "",
                        _by_hand(name, to)),
-                    referenced_by=users,
+                    referenced_by=user_names,
                 ) from exc  # fmt: skip
             return None  # nothing uses it: the copy is renamed, and the real rename reports the error
         stale = [where for where, _ in _references(varset).get(name, [])]
         if stale or not complete:
-            left = _undo_rename(varset, name, to, before)
+            _undo_rename(varset, name, to, before)
+            # Earlier operations of the call too; recompute so nothing is left Touched or Invalid.
+            _rollback(varset.Document, "varset.property")
+            left = _changes(varset, initial)
             if left:
                 raise ToolError(
                     EXECUTION_ERROR,
-                    "FreeCAD 26.3 failed to rename %s to %s (%s), and undoing it failed too: %s. Check the VarSet "
-                    "and those expressions with varset.get and expression.list" % (name, to, exc, "; ".join(left)),
-                    {"path": path, "referenced_by": users, "remaining": left},
+                    "FreeCAD 26.3 failed to rename %s to %s (%s), and undoing the call failed too: %s. Check the "
+                    "VarSet and those expressions with varset.get and expression.list" % (name, to, exc, "; ".join(left)),
+                    {"path": path, "referenced_by": user_names, "remaining": left},
                 ) from exc
             raise ToolError(
                 EXECUTION_ERROR,
-                "FreeCAD 26.3 failed to rename %s to %s (%s)%s; the rename was undone and nothing was changed. %s"
-                % (name, to, exc, "; it is used by %s" % ", ".join(users) if users else "", _by_hand(name, to)),
-                {"path": path, "referenced_by": users},
+                "FreeCAD 26.3 failed to rename %s to %s (%s)%s; the call was undone and nothing was changed. %s"
+                % (name, to, exc, "; it is used by %s" % ", ".join(user_names) if user_names else "",
+                   _by_hand(name, to)),
+                {"path": path, "referenced_by": user_names},
             ) from exc
         warning = "FreeCAD raised TypeError (%s) while renaming %s to %s, but the rename completed: no expression " \
             "uses %s any more" % (exc, name, to, name)
@@ -355,8 +364,8 @@ def _rename(varset, name, to, path, users, scratch):
 
 
 def _undo_rename(varset, name, to, before):
-    """Put back a half-done rename of ``name`` to ``to`` and the expressions ``before`` it; returns what is still
-    different (empty when everything is back)."""
+    """Put back a half-done rename of ``name`` to ``to`` and the expressions ``before`` it, as far as it can; a
+    sheet cell of another document, which the rollback of this one does not reach, is put back here too."""
     if to in varset.PropertiesList and name not in varset.PropertiesList:
         try:
             _rename_property(varset, to, name)
@@ -369,16 +378,37 @@ def _undo_rename(varset, name, to, before):
             obj = App.getDocument(document).getObject(obj_name)
             try:
                 obj.set(path, "=" + text) if in_sheet else obj.setExpression(path, text)
-            except Exception:  # noqa: BLE001 - reported below as still different
+            except Exception:  # noqa: BLE001 - reported by _changes as still different
                 pass
-    now = _expression_texts()
+
+
+def _state(varset):
+    """What a failed call must leave as it was: ({property: (type, value, group, tooltip, status)} of ``varset``,
+    _expression_texts())."""
+    properties = {
+        name: (varset.getTypeIdOfProperty(name), str(getattr(varset, name)), varset.getGroupOfProperty(name),
+               varset.getDocumentationOfProperty(name),
+               sorted(s for s in varset.getPropertyStatus(name) if isinstance(s, str) and s != "Touched"))
+        for name in varset.PropertiesList if name not in STATIC
+    }  # fmt: skip
+    return properties, _expression_texts()
+
+
+def _changes(varset, initial):
+    """What differs from ``initial`` (a _state); empty when everything is as before the call."""
+    properties, expressions = initial
+    now_properties, now_expressions = _state(varset)
     left = []
-    if name not in varset.PropertiesList or to in varset.PropertiesList:
-        left.append("the VarSet has %s instead of %s" % (to, name))
-        stale = [where for where, _ in _references(varset).get(name, [])]
-        if stale:
-            left.append("these expressions still use %s: %s" % (name, ", ".join(stale)))
-    changed = sorted(_where(varset, k[0], k[1], k[2]) for k in set(before) | set(now) if before.get(k) != now.get(k))
+    differ = sorted(n for n in set(properties) | set(now_properties) if properties.get(n) != now_properties.get(n))
+    if differ:
+        left.append("these properties of the VarSet differ from before the call (missing, added, or another type, "
+                    "value, group, tooltip or status): %s" % ", ".join(differ))  # fmt: skip
+    lost = sorted(set(properties) - set(now_properties))
+    stale = sorted(where for name in lost for where, _ in _references(varset).get(name, []))
+    if stale:
+        left.append("these expressions use %s, which the VarSet no longer has: %s" % (", ".join(lost), ", ".join(stale)))
+    changed = sorted(_where(varset, k[0], k[1], k[2]) for k in set(expressions) | set(now_expressions)
+                     if expressions.get(k) != now_expressions.get(k))  # fmt: skip
     if changed:
         left.append("these expressions differ from before the call: %s" % ", ".join(changed))
     return left

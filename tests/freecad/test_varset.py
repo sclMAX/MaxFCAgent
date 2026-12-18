@@ -478,6 +478,48 @@ class SavedDocumentRenameTest(VarSetTestCase):
         self.assertEqual(len(result["warnings"]), 1)
         console.assert_called_once()  # no output from the check on the copy
 
+    def test_rename_while_a_redo_step_holds_sheet_cells_changes_nothing(self):
+        self.tool_sheet({"A1": "=1 + 1"})
+        self.doc.undo()  # the spreadsheet.set step moves to the redo stack
+        self.assertEqual(self.doc.RedoCount, 1)
+        box = self.box_using("<<Params>>.Width * 2")
+        before = self.props(self.varset), self.snapshot(), "Box", box.ExpressionEngine
+        error = self.op_error(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(error.details["referenced_by"], ["Box.Length"])
+        self.assertUnchanged(self.varset, *before)
+        self.assertEvaluates(box, box.ExpressionEngine[0][1])
+
+    def test_rename_used_by_the_varsets_own_expression_after_a_sheet_set_changes_nothing(self):
+        obj = self.doc.getObject(self.varset)
+        self.ops(self.varset, {"op": "add", "name": "Half", "type": "length"})
+        obj.setExpression("Half", "Width / 2")
+        self.doc.recompute()
+        self.tool_sheet({"A1": "=1 + 1"})
+        before = self.props(self.varset), self.snapshot(), self.varset, obj.ExpressionEngine
+        error = self.op_error(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertEqual(error.code, INVALID_PARAMS)
+        self.assertEqual(error.details["referenced_by"], ["%s.Half" % self.varset])
+        self.assertUnchanged(self.varset, *before)
+        self.assertEqual(obj.ExpressionEngine, [("Half", "Width / 2")])
+
+    def test_rename_after_save_close_and_reopen_rewrites_the_binding(self):
+        # Reopening clears the undo steps that hold sheet cells, so the rename works.
+        self.tool_sheet({"A1": "=1 + 1"})
+        self.box_using("<<Params>>.Width * 2")
+        self.doc.save()
+        path = self.doc.FileName
+        App.closeDocument(self.doc_name)
+        self.doc = App.openDocument(path)
+        self.doc_name = self.doc.Name
+        App.setActiveDocument(self.doc_name)
+        result = self.ops(self.varset, {"op": "rename", "name": "Width", "to": "W2"})
+        self.assertNotIn("warnings", result)
+        self.assertEqual(list(self.props(self.varset)), ["W2"])
+        box = self.doc.getObject("Box")
+        self.assertEqual(box.ExpressionEngine, [("Length", "<<Params>>.W2 * 2")])
+        self.assertEqual(box.Length.Value, 100.0)
+
 
 class RollbackTest(VarSetTestCase):
     def test_later_failure_rolls_back_every_operation(self):
@@ -608,13 +650,23 @@ class RenameTypeErrorTest(VarSetTestCase):
         # The real 26.3 failure on the real VarSet only: the check on the copy is made to pass, as it would if the
         # cause appeared between the check and the rename.
         real = varset_tool._rename_property
+        calls = []
 
         def stand_in(obj, name, to):
+            first = obj.Document is self.doc and not calls
+            if obj.Document is self.doc:
+                calls.append((name, to))
             try:
                 real(obj, name, to)
             except TypeError:
-                if obj.Document is self.doc:
+                if first:
                     raise
+                return
+            if first:
+                # 26.3 raises here only most of the time; leave the same half-done state it leaves when it does:
+                # the property renamed, the Box binding still on the old name.
+                self.doc.getObject("Box").setExpression("Length", "<<Params>>.Width * 2")
+                raise TypeError("Property must be owned by a document object.")
 
         self.save()
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, label="Params")
@@ -627,8 +679,73 @@ class RenameTypeErrorTest(VarSetTestCase):
         self.assertIn("nothing was changed", error.message)
         self.assertUnchanged(varset, *before)
         self.assertEvaluates(box, box.ExpressionEngine[0][1])
-        self.doc.recompute()
-        self.assertEqual(box.State, ["Up-to-date"])
+        for obj in self.doc.Objects:  # the tool recomputes after the undo; no recompute here
+            self.assertEqual(obj.State, ["Up-to-date"], obj.Name)
+
+    def test_earlier_operations_of_the_call_are_undone_too(self):
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Other", "type": "length"})
+        box = self.box_using("%s.Width * 2" % varset)
+        before = self.props(varset), self.snapshot(), "Box", box.ExpressionEngine
+        with self.rename_raising(complete=False):
+            error = self.op_error(varset, {"op": "add", "name": "New", "type": "angle", "value": 10},
+                                  {"op": "set", "name": "Other", "value": 7},
+                                  {"op": "rename", "name": "Width", "to": "Thickness"})  # fmt: skip
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertIn("params.operations[2].to", error.details["path"])
+        self.assertIn("nothing was changed", error.message)
+        self.assertNotIn("remaining", error.details)
+        self.assertUnchanged(varset, *before)
+        for obj in self.doc.Objects:
+            self.assertEqual(obj.State, ["Up-to-date"], obj.Name)
+
+    def test_what_the_rollback_cannot_undo_is_named(self):
+        # 26.3 abortTransaction does not undo setGroupOfProperty: the claim must come from the state after it.
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50}, {"name": "Other", "type": "length"})
+        box = self.box_using("%s.Width * 2" % varset)
+        real = varset_tool._rename_property
+
+        def stand_in(obj, name, to):
+            if obj.Document is not self.doc:
+                return real(obj, name, to)
+            obj.setGroupOfProperty("Other", "Moved")
+            raise TypeError("stand-in failure")
+
+        with mock.patch.object(varset_tool, "_rename_property", stand_in):
+            error = self.op_error(varset, {"op": "set", "name": "Other", "value": 7},
+                                  {"op": "rename", "name": "Width", "to": "Thickness"})  # fmt: skip
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertNotIn("nothing was changed", error.message)
+        self.assertIn("Other", error.message)
+        self.assertEqual(len(error.details["remaining"]), 1)
+        self.assertIn("Other", error.details["remaining"][0])
+        self.assertEqual(self.doc.getObject(varset).Other.Value, 0.0)  # the set itself was undone
+        self.assertEqual(box.ExpressionEngine, [("Length", "%s.Width * 2" % varset)])
+
+    def test_a_rewritten_sheet_cell_is_restored(self):
+        # A cell of another document (which the abort of this one cannot touch) rewritten by the failed rename is
+        # put back with its leading "=".
+        other = App.newDocument("MaxFCAgentVarSetOther")
+        self.addCleanup(App.closeDocument, other.Name)
+        sheet = other.addObject("Spreadsheet::Sheet", "Sheet")
+        sheet.set("A1", "=1 + 1")
+        other.recompute()
+        App.setActiveDocument(self.doc_name)
+        varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
+        before = self.props(varset), self.snapshot()
+        real = varset_tool._rename_property
+
+        def stand_in(obj, name, to):
+            if obj.Document is not self.doc:
+                return real(obj, name, to)
+            sheet.set("A1", "=1 + 2")
+            raise TypeError("stand-in failure")
+
+        with mock.patch.object(varset_tool, "_rename_property", stand_in):
+            error = self.op_error(varset, {"op": "rename", "name": "Width", "to": "Thickness"})
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertIn("nothing was changed", error.message)
+        self.assertEqual(sheet.getContents("A1"), "=1 + 1")
+        self.assertUnchanged(varset, *before)
 
     def test_rename_that_cannot_be_undone_names_what_remained(self):
         varset = self.make_varset({"name": "Width", "type": "length", "value": 50})
@@ -642,6 +759,7 @@ class RenameTypeErrorTest(VarSetTestCase):
             calls.append((name, to))
             if len(calls) == 1:  # renames, but leaves Box on the old name
                 real(obj, name, to)
+                setattr(obj, to, 70)  # 26.3 cannot abort a rename followed by a set of the property
                 box.setExpression("Length", "%s.Width * 2" % varset)
             raise TypeError("stand-in failure")  # and the rename back does nothing
 
@@ -650,8 +768,12 @@ class RenameTypeErrorTest(VarSetTestCase):
         self.assertEqual(calls, [("Width", "Thickness"), ("Thickness", "Width")])
         self.assertEqual(error.code, EXECUTION_ERROR)
         self.assertNotIn("nothing was changed", error.message)
-        self.assertIn("Thickness instead of Width", error.message)
-        self.assertIn("Box.Length", error.message)
+        # The rollback of the call puts the name back, but not the value set after the rename.
+        self.assertEqual(list(self.props(varset)), ["Width"])
+        self.assertEqual(error.details["remaining"], [
+            "these properties of the VarSet differ from before the call (missing, added, or another type, value, group, "
+            "tooltip or status): Width"])
+        self.assertIn(error.details["remaining"][0], error.message)
         self.assertEqual(error.details["referenced_by"], ["Box.Length"])
 
     def test_type_error_after_a_complete_rename_is_recorded(self):

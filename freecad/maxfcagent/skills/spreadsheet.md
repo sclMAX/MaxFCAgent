@@ -142,14 +142,15 @@ Every refused call changes nothing.
   unit (`mm`, `in`), a constant (`pi`), an alias another cell already has (clear it in the same call: clears run
   first), the name or label of any object in the document (`=Box.Length` would then read the cell), an empty
   string (give `null` to clear), and a range (an alias names one cell).
-- **Removing rows or columns others use.** `removing 1 from rows 3 would leave these formulas pointing at other
-  cells or at nothing: ...`, or `changing rows 2 breaks these formulas: ...` (a formula that used an alias of a
+- **Removing rows or columns others use.** `removing row 3 would leave these formulas pointing at other
+  cells or at nothing: ...`, or `changing row 2 breaks these formulas: ...` (a formula that used an alias of a
   removed cell): FreeCAD would silently point them at the wrong cell or at nothing. Change those formulas
   (`spreadsheet.set`) or bindings (`expression.set`) first, or remove other lines. An insert that would push a cell
   past ZZ16384 is refused too. Removing lines inside a range (not its first or last cell) shrinks the range, as
   in any spreadsheet (`=sum(A1:A5)` becomes `=sum(A1:A4)`), listed in `rewritten`. `FreeCAD 26.3 cannot remove
-  rows 1 while these cells in them hold formulas that use cells of the removed lines: B1 (=sum(A1:A5))`: those
-  cells go with the lines anyway, so `spreadsheet.clear` them first.
+  rows 1-5 while these cells in them hold formulas that use cells of the removed lines: B1 (=sum(A1:A5))`: those
+  cells go with the lines anyway, so `spreadsheet.clear` them first. Any other FreeCAD failure reads `FreeCAD 26.3
+  could not change rows 1-5: ...`, with FreeCAD's own text, also in `details.freecad_error`.
 - **Merge.** A one-cell or backwards range (give the top-left cell first), a range that overlaps a merge (split it
   first), or hidden cells that hold contents or an alias (`the merge would delete what the hidden cells hold`:
   move it to the anchor or `spreadsheet.clear` it, `all: true` for an alias) are refused. `spreadsheet.split` on a
