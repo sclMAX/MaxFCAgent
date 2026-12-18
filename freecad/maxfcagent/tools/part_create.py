@@ -72,9 +72,10 @@ def _checked(tool, feature, hint, solid=False):
     raise ToolError(EXECUTION_ERROR, "%s: %s. %s" % (tool, reason, hint), {"status": status})
 
 
-def _result(tool, feature, source, binder, hint, solid=False):
+def _result(tool, feature, source, binder, hint, solid=False, hide=True):
+    """Check ``feature``; a whole-object source is hidden when ``hide``, as the Part GUI command does."""
     _checked(tool, feature, hint, solid)
-    if binder is None:
+    if hide and binder is None:
         source.Visibility = False
     shape = feature.Shape
     result = {
@@ -188,7 +189,7 @@ def mirror(params):
     else:
         feature.Normal, feature.Base = normal, point
     hint = "The mirror plane face must be planar."
-    return _result("part.mirror", feature, source, binder, hint)
+    return _result("part.mirror", feature, source, binder, hint, hide=False)  # Part_Mirror leaves it shown
 
 
 def scale(params):

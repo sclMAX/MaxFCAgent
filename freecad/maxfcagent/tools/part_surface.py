@@ -34,16 +34,13 @@ def _links(doc, params, field, least):
     return [_link(doc, ref, "params.%s[%d]" % (field, i)) for i, ref in enumerate(params[field])]
 
 
-def _finish(tool, feature, links, hint, solid=False, hide=True):
-    """part_create._result for several inputs: check the result, hide the consumed objects, list the binders."""
-    result = _result(tool, feature, None, [], hint, solid)  # [] tells _result there is nothing for it to hide
-    del result["binder"]
+def _finish(tool, feature, links, hint, solid=False):
+    """part_create._result for several inputs: check the result and list the binders. The inputs stay shown, as
+    the Part GUI loft, sweep, make face, ruled surface and projection commands leave them."""
+    result = _result(tool, feature, None, None, hint, solid, hide=False)
     binders = [binder for _, binder in links if binder is not None]
     if binders:
         result["binders"] = binders
-    for obj, binder in links:
-        if hide and binder is None:
-            obj.Visibility = False
     return result
 
 
@@ -88,7 +85,7 @@ def ruled_surface(params):
     feature.Curve1, feature.Curve2 = [(obj, []) for obj, _ in links]
     feature.Orientation = _ORIENTATIONS[params.get("orientation", "auto")]
     hint = "Give two different edges or wires apart from each other (both open or both closed)."
-    return _finish("part.ruled_surface", feature, links, hint, hide=False)
+    return _finish("part.ruled_surface", feature, links, hint)
 
 
 def make_face(params):
@@ -127,7 +124,7 @@ def project_on_surface(params):
     feature.Height, feature.Offset = height, params.get("offset", 0)
     hint = ("The sources must land on the support face along direction (a direction parallel to the face, or "
             "sources beside it, give an empty shape); mode faces needs faces, not wires.")
-    return _finish("part.project_on_surface", feature, links + [(face, binder)], hint, height > 0, hide=False)
+    return _finish("part.project_on_surface", feature, links + [(face, binder)], hint, height > 0)
 
 
 def _refs(description, least=1):

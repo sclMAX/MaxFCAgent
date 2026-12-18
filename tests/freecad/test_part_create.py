@@ -196,6 +196,33 @@ class ScaleTest(PartCreateTestCase):
                 self.assertUnchanged("part.scale", dict({"source": "Box"}, **params), "invalid_params", path)
 
 
+class VisibilityTest(PartCreateTestCase):
+    """As the Part GUI commands: DlgExtrusion, DlgRevolution and DlgScale hide a whole-object source; Mirroring
+    leaves it shown."""
+
+    def test_extrude_revolve_and_scale_hide_the_source(self):
+        for tool, params in (
+            ("part.extrude", {"length": 5, "solid": True}),
+            ("part.revolve", {"axis": [0, 1, 0], "center": [-1, 0, 0], "solid": True}),
+            ("part.scale", {"factor": 2}),
+        ):
+            with self.subTest(tool=tool):
+                sketch = self.sketch()
+                self.call(tool, dict({"source": sketch}, **params))
+                self.assertFalse(self.doc.getObject(sketch).Visibility)
+
+    def test_mirror_leaves_the_source_shown(self):
+        self.call("part.mirror", {"source": "Box", "plane": "YZ"})
+        sketch = self.sketch()
+        self.call("part.mirror", {"source": sketch, "plane": "XZ"})
+        self.assertEqual((self.box.Visibility, self.doc.getObject(sketch).Visibility), (True, True))
+
+    def test_a_failed_call_leaves_the_source_shown(self):
+        sketch = self.sketch(corner=(-5, 0))
+        self.assertUnchanged("part.revolve", {"source": sketch, "axis": [0, 1, 0], "solid": True}, "execution_error")
+        self.assertTrue(self.doc.getObject(sketch).Visibility)
+
+
 class CatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (

@@ -119,7 +119,9 @@ def _dress_up(kind, params, first, second, hint):
     feature = doc.addObject("Part::" + kind, kind)
     feature.Base = source
     feature.Edges = edges
-    return _checked("part." + kind.lower(), feature, source, hint)
+    result = _checked("part." + kind.lower(), feature, source, hint)
+    source.Visibility = False  # as the Part GUI fillet and chamfer dialog does
+    return result
 
 
 def fillet(params):
@@ -179,7 +181,9 @@ def thickness(params):
     feature.Join = _JOINS[params.get("join", "arc")]
     feature.Intersection = params.get("intersection", False)
     feature.SelfIntersection = params.get("self_intersection", False)
-    return _checked("part.thickness", feature, source, _THICKNESS_HINT)
+    result = _checked("part.thickness", feature, source, _THICKNESS_HINT)
+    source.Visibility = False  # as Part_Thickness does
+    return result
 
 
 _OBJECT = {"type": "string", "description": "Name or label of the object whose shape is used (any Part shape)."}

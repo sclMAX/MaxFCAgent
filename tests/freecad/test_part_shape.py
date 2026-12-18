@@ -240,6 +240,30 @@ class MovedContainerTest(PartShapeTestCase):
         self.assertUnchanged("part.cross_sections", params, "invalid_params", "params.positions[0]", ("50..60",))
 
 
+class VisibilityTest(PartShapeTestCase):
+    """As the Part GUI commands: Part_Defeaturing and Part_ToleranceSet hide their source; Part_MakeSolid,
+    Part_CrossSections and the Shape builder leave it shown."""
+
+    def test_defeaturing_and_tolerance_set_hide_the_source(self):
+        holed = self.fixed("Holed", self.shape("Box").cut(Part.makeCylinder(2, 10, App.Vector(5, 5, 0))))
+        self.call("part.defeaturing", {"object": holed, "faces": ["Face7"]})
+        self.call("part.tolerance_set", {"objects": ["Box"], "min_tolerance": 0.001})
+        self.assertEqual((self.doc.getObject(holed).Visibility, self.doc.getObject("Box").Visibility), (False, False))
+
+    def test_make_solid_cross_sections_and_build_leave_the_source_shown(self):
+        faces = self.fixed("Faces", Part.Compound([f.copy() for f in self.shape("Box").Faces]))
+        self.call("part.make_solid", {"object": faces})
+        self.call("part.cross_sections", {"object": "Box", "plane": "XY", "positions": [5]})
+        self.call("part.build", {"kind": "edge", "elements": [{"object": "Box", "sub": "Vertex1"},
+                                                              {"object": "Box", "sub": "Vertex2"}]})  # fmt: skip
+        self.assertEqual((self.doc.getObject(faces).Visibility, self.doc.getObject("Box").Visibility), (True, True))
+
+    def test_a_failed_call_leaves_the_source_shown(self):
+        holed = self.fixed("Holed", self.shape("Box").cut(Part.makeCylinder(2, 10, App.Vector(5, 5, 0))))
+        self.assertUnchanged("part.defeaturing", {"object": holed, "faces": ["Face1"]}, "execution_error")
+        self.assertTrue(self.doc.getObject(holed).Visibility)
+
+
 class PartShapeCatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (
