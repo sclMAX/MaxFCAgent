@@ -189,3 +189,17 @@ L14: T3 was done by a worker. It wrote `spreadsheet.alias` and `spreadsheet.stru
 - **Rollback:** a refusal aborts the transaction itself, recomputes, and reopens one for the registry.
 - **Tests:** RED with 15 failures and 12 errors, then GREEN with 27 tests. FreeCAD 763 OK, host 647 OK.
 - **Untested:** the `_apply` mid-change exception catch, and renaming an alias in place.
+
+L15: T7's advisories were fixed in 36d9a36, which went into PR #45 as cherry-pick 90b181b.
+- **Fixes:**
+  - errors use the real label;
+  - results include `scanned_documents`;
+  - the dry run copies property status, so locked, read-only and immutable properties are refused up front;
+  - types that cannot be copied are refused;
+  - a TypeError that the rename survived is recorded in `warnings` and on the console.
+- **Tests:** cross-document, force, pressure and time, and the TypeError stand-ins. 39 tests; FreeCAD 774 OK.
+
+L16: T8 was done by a worker.
+- **Skill:** `freecad/maxfcagent/skills/spreadsheet.md` (VarSet vs Spreadsheet, every tool, errors and fixes, 2 worked examples that run in test_skills).
+- **GUI check:** a macro run through `tools/freecad-dev.py` passed. A box bound to a VarSet and a sheet changed from 36000 to 63000 mm³ when the parameter changed. Merge and format show in the sheet view, and the CSV export keeps formulas. Removing an in-use property and removing a referenced row were both refused.
+- **Bug found in the check:** a failing `expression.set` binding named the wrong property. When the second binding of one object failed, the message named the first one's property. The parent fixed it inline: RED in `test_dangling_reference_rolls_the_whole_call_back`, then GREEN with 14 tests.
