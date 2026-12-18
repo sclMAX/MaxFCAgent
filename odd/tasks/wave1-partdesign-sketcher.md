@@ -443,3 +443,17 @@ The frontmatter lists `sketch.merge`.
 L37: The S8 suites pass: FreeCAD 603 OK and host 647 OK. The slice is 522 lines, so it ships as two chained PRs:
 - (a) T17 and T14, up to 6be2a77;
 - (b) T15, T16 and T13. T15 (risk item 3) gets an escalated review.
+
+L38: Slice (a) shipped as PR #41, merge e711a11.
+- **Review:** `review-595de5f1ac272b74` was approved. 1cee77c fixed its 4 advisories:
+  - a shared `_matched_form`;
+  - create tests for invalid angle and snell items;
+  - the initialize test compares against TOOL_INSTRUCTIONS.
+- **Tests:** FreeCAD 593 OK, host 647 OK.
+
+L39: The escalated review `review-86d054bdec8011db` of slice (b) (item 3) was approved with 10 advisories, all fixed by a worker.
+- **Boolean refusal:** the App::Part hint appears only when the receiving body is in a Part. A same-Part tool body that is already in a Boolean is still refused (new test).
+- **Miss check:** `misses` became `miss_hint` (checked with `is not None`), and every subtractive caller goes through `_miss_hint`.
+- **R3-001, absolute 1e-6 mm³ threshold kept on evidence:** on a B-spline loft and on a revolved cylinder, a touching miss removes -9.09e-13 mm³ and is rejected, while a 0.02 mm cube cut removes 4.0e-6 mm³ and is accepted. `CurvedBaseTest` pins both on each base.
+- **R3-002:** a pocket in an empty body is accepted by 26.3 and makes a cylinder. `NoBaseSolidTest` pins this L8 behaviour. Additive loft, pipe and helix are unaffected.
+- **Tests:** FreeCAD 608 OK, host 647 OK.
