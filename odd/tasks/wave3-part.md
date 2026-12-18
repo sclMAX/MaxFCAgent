@@ -57,3 +57,8 @@ L3: 2026-12-18. Batch 1: T2, T3, T4 and T6 ran as four parallel workers on stub 
 - **Suites with all four:** FreeCAD 865 OK, host 647 OK.
 
 L4: 2026-12-18. Batch 1 merged: #50 (`9823b90`), #51, #52, #53; main `5b8e94c`, CI green. Review assess: not due on any of them (under budget). Batch 2 (T5, T7, T8, T9, T10, T11) runs as six parallel workers on stub modules wired on `feat/wave3-batch2`.
+
+L5: 2026-12-18. Batch 2 workers done. Focused runs: T5 15/15, T7 14/14, T8 19/19, T9 9/9, T10 10/10, T11 7/7. Each worker's 26.3 traps are in its commit message.
+- **Container placement:** in 26.3, `obj.Shape` of an object inside a Body or App::Part is local to it, and an attachment to a body's Tip ignores the body placement. The T8 and T9 workers found it. T8 now builds every root result from the global shape. A follow-up fixes `part.primitive`, which attached to the Tip; it now uses T9's same-container rule, so a body is given as itself.
+- **`test_registry` cap:** `find("", 100)` listed only the first 100 tool ids, and the registry now has more. The test asks for 1000. The bridge takes any limit, so this is test-only.
+- **Suites with all of batch 2:** FreeCAD 941 OK, host 647 OK.
