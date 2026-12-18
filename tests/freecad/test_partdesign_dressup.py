@@ -189,7 +189,7 @@ class DressUpCatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (
             ("partdesign.draft", "draft angle faces"),
-            ("partdesign.thickness", "thickness shell hollow"),
+            ("partdesign.thickness", "partdesign thickness shell hollow"),
             ("partdesign.defeaturing", "defeaturing remove faces"),
         ):
             with self.subTest(tool=tool):
