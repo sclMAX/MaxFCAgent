@@ -3,14 +3,14 @@
 
 from .. import adapters, context
 from ..registry import Registry
-from . import annotations, batch, describe, document, gui, objects, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_boolean, part_create, part_dressup, part_primitives, sketch, sketch_bspline, sketch_edit, skills, spreadsheet, spreadsheet_format, spreadsheet_io, spreadsheet_structure, expressions, varset, techdraw, techdraw_export, topology
+from . import annotations, batch, describe, document, gui, objects, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_boolean, part_create, part_dressup, part_primitives, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, skills, spreadsheet, spreadsheet_format, spreadsheet_io, spreadsheet_structure, expressions, varset, techdraw, techdraw_export, topology
 
 
 def build_registry():
     """A registry with every core tool and the workbench adapters' tools (S11); installs the S10 observer once."""
     context.install()
     registry = Registry()
-    for module in (document, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_primitives, part_boolean, part_create, part_dressup, sketch, sketch_bspline, sketch_edit, spreadsheet, spreadsheet_structure, spreadsheet_format, spreadsheet_io, expressions, varset, techdraw, techdraw_export, topology, objects, gui, batch, annotations):
+    for module in (document, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_primitives, part_boolean, part_create, part_dressup, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, spreadsheet, spreadsheet_structure, spreadsheet_format, spreadsheet_io, expressions, varset, techdraw, techdraw_export, topology, objects, gui, batch, annotations):
         module.register(registry)
     loaded = adapters.register(registry)
     describe.register(registry, loaded)
