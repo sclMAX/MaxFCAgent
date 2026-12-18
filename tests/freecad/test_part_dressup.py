@@ -4,6 +4,8 @@
 import json
 import math
 
+import FreeCAD as App
+
 from freecad.maxfcagent import schema
 
 from _support import DocTestCase
@@ -205,6 +207,32 @@ class VisibilityTest(PartDressUpTestCase):
             with self.subTest(tool=tool):
                 self.assertUnchangedError(tool, params, "execution_error")
                 self.assertTrue(self.doc.getObject(self.box).Visibility)
+
+
+class ContainerTest(PartDressUpTestCase):
+    """26.3: the shape of an object inside a Body or App::Part is local to it, so a root fillet, offset or thickness
+    of it would lose the container placement (probe: a box in a Part at x = 100 was filleted at x = 0..10)."""
+
+    def test_an_object_inside_a_part_is_refused_and_the_part_itself_works(self):
+        part, sketch = self.doc.addObject("App::Part", "Part"), self.doc.addObject("App::Part", "Part001")
+        part.addObject(self.doc.getObject(self.box))
+        sketch.addObject(self.doc.getObject(self.plane))
+        part.Placement.Base = sketch.Placement.Base = App.Vector(100, 0, 0)
+        self.doc.recompute()
+        for tool, params in (
+            ("part.fillet", {"object": self.box, "edges": ["Edge1"], "radius": 1}),
+            ("part.chamfer", {"object": self.box, "edges": ["Edge1"], "size": 1}),
+            ("part.offset", {"object": self.box, "value": 1}),
+            ("part.offset2d", {"object": self.plane, "value": 1}),
+            ("part.thickness", {"object": self.box, "faces": ["Face6"], "value": -1}),
+        ):
+            with self.subTest(tool=tool):
+                self.assertUnchangedError(tool, params, "invalid_params", "params.object",
+                                          ("is inside 'Part", "itself", "part.copy with mode transformed"))
+        obj = self.feature(self.call("part.fillet", {"object": "Part", "edges": ["Edge1"], "radius": 1}))
+        self.assertAlmostEqual(obj.Shape.BoundBox.XMin, 100, places=6)
+        obj = self.feature(self.call("part.offset2d", {"object": "Part001", "value": 1}))
+        self.assertAlmostEqual(obj.Shape.BoundBox.XMin, 99, places=6)
 
 
 class PartDressUpCatalogTest(DocTestCase):

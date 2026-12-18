@@ -7,6 +7,7 @@ import Part
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, ToolError
 from .document import DOCUMENT_PARAM
+from .part_compound import outside_containers
 from .part_create import _invalid
 from .partdesign import _with_example
 
@@ -188,7 +189,7 @@ def _checked(feature, params):
 def link_array(params):
     _fields(params)
     doc = refs.find_document(params.get("document"))
-    source = _shape_of(doc, params["source"], "source")
+    source = outside_containers(_shape_of(doc, params["source"], "source"), "params.source")
     kind = params["kind"]
     feature = doc.addObject("Part::LinkArray" + kind.title(), "Array" + kind.title())
     feature.LinkedObject, feature.ShowElement = source, False
@@ -225,7 +226,8 @@ INPUT = {
     "required": ["source", "kind"],
     "properties": {
         "document": DOCUMENT_PARAM,
-        "source": {"type": "string", "description": "Object to repeat (name or label); it is hidden, not moved."},
+        "source": {"type": "string", "description": "Object to repeat (name or label); it is hidden, not moved. Not "
+                   "inside a Body or App::Part: give the Body itself."},  # fmt: skip
         "kind": {"type": "string", "enum": list(KINDS), "description": "Which array; its fields are in the doc."},
         "count": _number("linear, polar, path: copies, >= 2, the source included.", "integer"),
         "direction": dict(_REF, description='linear: "X" (default), "Y", "Z" (the source\'s own axes) or a straight '

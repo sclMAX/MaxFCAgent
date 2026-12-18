@@ -19,19 +19,24 @@ def _invalid(path, message):
     return ToolError(INVALID_PARAMS, "%s: %s" % (path, message), {"path": path})
 
 
+def outside_containers(obj, path, fix="first make a part.copy with mode transformed"):
+    """Refuse ``obj`` inside a Body or App::Part: in 26.3 its Shape is local to the container, so a root Part
+    feature of it would lose the container placement."""
+    container = obj.getParentGeoFeatureGroup()
+    if container is not None:
+        raise _invalid(path, "%r is inside %r, whose placement would be lost; give %r itself, or %s"
+                       % (obj.Name, container.Name, container.Name, fix))  # fmt: skip
+    return obj
+
+
 def _object(doc, ref, path, top_level=True):
-    """The object ``ref`` with a non-null shape. Part features link whole objects and ignore the placement of
-    the container they sit in (26.3), so ``top_level`` refuses objects inside a body or part."""
+    """The object ``ref`` with a non-null shape; ``top_level`` refuses objects inside a body or part."""
     obj = refs.find_object(doc, ref, path)
     shape = getattr(obj, "Shape", None)
     if not isinstance(shape, Part.Shape) or shape.isNull():
         raise ToolError(BAD_REFERENCE, "%s: %r has no shape; give a Part or PartDesign object" % (path, obj.Name),
                         {"path": path})  # fmt: skip
-    if top_level and obj.getParentGeoFeatureGroup() is not None:
-        raise _invalid(path, "%r is inside %r, whose placement would be lost; give %r itself, or first make a "
-                       "part.copy with mode transformed" % (obj.Name, obj.getParentGeoFeatureGroup().Name,
-                                                            obj.getParentGeoFeatureGroup().Name))  # fmt: skip
-    return obj
+    return outside_containers(obj, path) if top_level else obj
 
 
 def _compound_object(doc, params):
@@ -194,6 +199,8 @@ def copy(params):
     if (mode == "element") != ("sub" in params):
         raise _invalid("params.sub", "is required with mode element and ignored by the other modes")
     obj = _object(doc, params["object"], "params.object", top_level=False)
+    if mode == "simple":  # 26.3: a simple copy takes the shape local to the container
+        outside_containers(obj, "params.object", "use mode transformed")
     sub = refs.subelement(obj, params["sub"], "params.sub") if mode == "element" else ""
     top, path = obj, sub
     if mode != "simple":
@@ -257,12 +264,13 @@ _TOOLS = (
     ), _schema(["object"], {"object": _DOC})),
     ("part.copy", copy, (
         "Copy a shape into a plain, non-parametric Part::Feature that no longer follows the source. mode simple "
-        "copies the object's shape with its own placement; transformed also applies the placement of every body "
+        "copies the shape of a root object (one inside a body or part is refused); transformed also applies the placement of every body "
         "or part it sits in (its global position); element copies one face, edge or vertex (sub) as its own "
         "object, at its global position.",
         {"object": "Box", "mode": "element", "sub": "Face6"},
     ), _schema(["object"], {
-        "object": dict(_DOC, description="Name or label of an object with a shape (may sit in a body or part)."),
+        "object": dict(_DOC, description="Name or label of an object with a shape (transformed and element: may "
+                       "sit in a body or part)."),
         "mode": {"type": "string", "enum": list(_COPY_MODES), "description": "simple (default), transformed or "
                  "element."},
         "sub": {"type": "string", "description": 'mode element only: "Face6", "Edge1" or "Vertex2"; pick with '

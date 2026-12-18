@@ -151,7 +151,8 @@ class CopyTest(CompoundTestCase):
     def test_simple_transformed_and_element_copies(self):
         self.nested()
         for params, kind, zmin, xmin in (
-            ({}, "Solid", 0, 20),
+            ({"object": "Box"}, "Solid", 0, 0),
+            ({"object": "Part"}, "Compound", 100, 20),
             ({"mode": "transformed"}, "Solid", 100, 20),
             ({"mode": "element", "sub": "Face6"}, "Face", 110, 20),
             ({"object": "Box", "mode": "element", "sub": "Face6"}, "Face", 10, 0),
@@ -164,6 +165,14 @@ class CopyTest(CompoundTestCase):
                 self.assertAlmostEqual(shape.BoundBox.XMin, xmin, places=6)
         self.call("object.set", {"object": "Box", "property": "Height", "value": 30})
         self.assertAlmostEqual(self.shape(result["name"]).BoundBox.ZMax, 10, places=6)  # a copy does not follow
+
+    def test_a_simple_copy_inside_a_container_is_refused(self):
+        self.nested()  # 26.3: probe, a simple copy of a box in a Part at z = 100 landed at z = 0
+        for params in ({}, {"mode": "simple"}):
+            with self.subTest(params=params):
+                self.assertUnchanged("part.copy", dict({"object": "Box001"}, **params), "invalid_params",
+                                     "params.object", ("'Box001' is inside 'Part'", "give 'Part' itself",
+                                                       "use mode transformed"))  # fmt: skip
 
     def test_errors_name_the_field(self):
         self.assertUnchanged("part.copy", {"object": "Box", "mode": "element"}, "invalid_params", "params.sub")
