@@ -457,3 +457,22 @@ L39: The escalated review `review-86d054bdec8011db` of slice (b) (item 3) was ap
 - **R3-001, absolute 1e-6 mm³ threshold kept on evidence:** on a B-spline loft and on a revolved cylinder, a touching miss removes -9.09e-13 mm³ and is rejected, while a 0.02 mm cube cut removes 4.0e-6 mm³ and is accepted. `CurvedBaseTest` pins both on each base.
 - **R3-002:** a pocket in an empty body is accepted by 26.3 and makes a cylinder. `NoBaseSolidTest` pins this L8 behaviour. Additive loft, pipe and helix are unaffected.
 - **Tests:** FreeCAD 608 OK, host 647 OK.
+
+L40: Independent verify of slice (b) (risk item 3), comparing e711a11 with f631acf. S3 and S8 are met, with no regressions.
+- **Probes:** 65 probes in isolated documents. In-scope misses are rejected with full rollback, including:
+  - a cut inside an existing hole;
+  - a pocket on a clone;
+  - a batch with a hit and then a miss.
+- **Unchanged from baseline:** normal cuts; additive features; out-of-scope features (patterns, boolean cut, thickness, draft); a body with no base solid.
+- **Boolean, same Part:** accepted. A group or nested Part inside the Part is still refused.
+- **Suites:** FreeCAD 610 OK, host 647 OK.
+- **Two wording fixes, done inline:**
+  - a pocket miss hint now also names `through_all`;
+  - rotate docs (skill and tool DOC) say that geometry turned in place also drops horizontal, vertical and `distance_x`/`distance_y`, and that the limit is copies × selected geometry ≤ 1000.
+- **Unverified:** the external MaxProFrame adapter, which is not installed locally.
+- **Regression tests suggested, not added:** the probes proved these cases, and the slice was kept as is.
+  - a cut inside a hole;
+  - a batch rollback;
+  - a clone base;
+  - a group or nested Part inside the same Part;
+  - the root-body hint.

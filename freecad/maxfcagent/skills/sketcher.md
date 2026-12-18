@@ -123,8 +123,9 @@ operations left it, so geometry added by one operation can be constrained by the
 - **Rotate and scale.** `rotate {geometry, center, angle, copies}` turns geometry counter-clockwise (degrees, not
   a multiple of 360) about `center` ([x, y] or `{geometry, pos}`). Without `copies` (0) it turns the geometry
   itself; with `copies` n it adds n copies, copy i turned by angle x i / n, so angle 270 with copies 3 is a
-  4-fold ring with the original. Copies keep the constraints within the geometry except horizontal, vertical and
-  `distance_x`/`distance_y`; at most 1000 geometries in all. `scale {geometry, center, factor}` (factor > 0)
+  4-fold ring with the original. Turned geometry, in place or copied, keeps the constraints within the geometry
+  except horizontal, vertical and `distance_x`/`distance_y`, which are dropped; copies x selected geometry is at
+  most 1000. `scale {geometry, center, factor}` (factor > 0)
   scales in place: lengths and radii are multiplied by the factor, and constraints to the axes, external or
   other geometry are dropped, so constrain the scaled geometry again. Both take shown B-spline poles and
   ellipse axes along. An empty `geometry` list is refused.

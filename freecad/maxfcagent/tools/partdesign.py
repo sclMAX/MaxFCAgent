@@ -50,7 +50,7 @@ def _extrude(kind, params):
         "partdesign." + kind.lower(),
         feature,
         _EXTRUDE_HINTS[kind],
-        _miss_hint(kind == "Pocket", "the sketch placement, reversed and the length"),
+        _miss_hint(kind == "Pocket", "the sketch placement, reversed and the length or through_all"),
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}

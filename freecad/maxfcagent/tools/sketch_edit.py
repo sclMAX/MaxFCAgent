@@ -1021,7 +1021,7 @@ DOC = (
     "sketch's geometry and constraints; join {geo1, pos1, geo2, pos2}: one B-spline (smooth if a tangent constraint "
     "joins the ends); rotate {geometry, center [x, y] | {geometry, pos}, angle (degrees, counter-clockwise, not a "
     "multiple of 360), copies (default 0: turn the geometry itself; n: n copies, copy i turned by angle x i / n, so "
-    "angle 270 with copies 3 makes a 4-fold pattern with the original)}: each copy keeps the constraints within the "
+    "angle 270 with copies 3 makes a 4-fold pattern with the original)}: the turned geometry or each copy keeps the constraints within the "
     "geometry, except horizontal, vertical and DistanceX/Y; at most %d geometries, copies x geometry; scale "
     "{geometry, center, factor > 0}: the geometry is scaled in place and keeps its constraints, lengths and radii "
     "times the factor; constraints to the sketch axes, external or other geometry are dropped. Rotate and scale "
