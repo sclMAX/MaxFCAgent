@@ -50,7 +50,7 @@ def _extrude(kind, params):
         "partdesign." + kind.lower(),
         feature,
         _EXTRUDE_HINTS[kind],
-        "the sketch placement, reversed and the length" if kind == "Pocket" else None,
+        _miss_hint(kind == "Pocket", "the sketch placement, reversed and the length"),
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -76,13 +76,13 @@ def pocket(params):
 _MIN_VOLUME = 1e-6
 
 
-def _checked_solid(tool, feature, hint, misses=None):
+def _checked_solid(tool, feature, hint, miss_hint=None):
     """Recompute ``feature`` now; a missing, invalid or empty solid raises, so the call's transaction rolls back.
 
-    ``misses`` marks a subtractive feature: it names what to check when the cut removes no material from the
+    ``miss_hint`` marks a subtractive feature: it names what to check when the cut removes no material from the
     solid it builds on (its BaseFeature). Without a base solid nothing is compared.
     """
-    base = getattr(feature, "BaseFeature", None) if misses else None
+    base = getattr(feature, "BaseFeature", None) if miss_hint is not None else None
     before = base.Shape.Volume if base is not None and base.Shape.Solids else None
     feature.recompute()
     shape = feature.Shape
@@ -101,11 +101,14 @@ def _checked_solid(tool, feature, hint, misses=None):
             "%s: gives no valid solid: %s. %s" % (tool, "; ".join(reasons), hint),
             {"status": status},
         )
+    # The same tolerance bounds the removed volume. In FreeCAD 26.3 a cut touching a B-spline loft or a revolved
+    # cylinder removes -9.1e-13 mm³ and a 0.02 mm cube half into the wall removes 4e-6 mm³ (CurvedBaseTest in
+    # tests/freecad/test_partdesign_subtractive.py), so this absolute value separates them on curved bases too.
     if before is not None and before - volume <= _MIN_VOLUME:
         raise ToolError(
             EXECUTION_ERROR,
             "%s: removes no material: the cut misses the solid (volume %g mm³ before and %g mm³ after). Check %s, "
-            "so the cut overlaps the solid." % (tool, before, volume, misses),
+            "so the cut overlaps the solid." % (tool, before, volume, miss_hint),
             {"status": status},
         )
 
@@ -140,7 +143,7 @@ def _revolve(kind, params):
         "partdesign." + kind.lower(),
         feature,
         _REVOLVE_HINT,
-        "the sketch placement, the axis, the angle and reversed" if kind == "Groove" else None,
+        _miss_hint(kind == "Groove", "the sketch placement, the axis, the angle and reversed"),
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -158,9 +161,9 @@ def _add_or_subtract(params, kind):
     return ("Subtractive" if params.get("subtractive", False) else "Additive") + kind
 
 
-def _misses(params, what):
+def _miss_hint(subtractive, what):
     """What to check when a subtractive feature misses the solid; None for an additive one."""
-    return what if params.get("subtractive", False) else None
+    return what if subtractive else None
 
 
 def loft(params):
@@ -187,7 +190,7 @@ def loft(params):
         feature,
         "Each sketch must be one closed profile on its own plane (e.g. offset sketches), listed in order along "
         "the loft; a closed loft needs at least three sections that go around.",
-        _misses(params, "where the sketches lie (plane, offset)"),
+        _miss_hint(params.get("subtractive", False), "where the sketches lie (plane, offset)"),
     )
     for sketch in sketches:
         sketch.Visibility = False
@@ -221,7 +224,7 @@ def pipe(params):
         feature,
         "The profile must be closed and cross the path (not lie in the path's plane); the path must be one "
         "connected chain of edges whose bends are wider than the profile.",
-        _misses(params, "where the profile and the path lie"),
+        _miss_hint(params.get("subtractive", False), "where the profile and the path lie"),
     )
     sketch.Visibility = False
     return {"name": feature.Name, "label": feature.Label, "body": owner.Name}
@@ -270,7 +273,7 @@ def helix(params):
         "partdesign.helix",
         feature,
         _HELIX_HINT,
-        _misses(params, "the profile placement, the axis, the height and reversed"),
+        _miss_hint(params.get("subtractive", False), "the profile placement, the axis, the height and reversed"),
     )
     _check_turns_apart(feature, sketch)
     sketch.Visibility = False

@@ -275,8 +275,9 @@ Common failures and fixes:
 - Shape binder `a shape binder binds one object; set sub_shape to bind several`.
 - Clone `params.source: Body has no solid to clone`: add a solid feature first.
 - Boolean `params.bodies[0]: Body is body Body itself, one of its features or depends on it; give another body`.
-- Boolean `Body001 already belongs to Boolean, which a Boolean would take it from; give a body at the document root
-  or in Body's App::Part, or a partdesign.clone of it`.
+- Boolean `Body001 already belongs to Boolean, which a Boolean would take it from; give a body at the document root,
+  or a partdesign.clone of it`. When the receiving body is in an App::Part, the message says "at the document root
+  or in Body's App::Part".
 - Boolean common `gives no valid solid: leaves no material (volume 0 mm³)`: the bodies do not overlap.
 - Move tip `Sketch is not a solid feature of body Body; give one of: Box, Fillet, Pocket`.
 - Move feature `Pocket would come before Sketch, which it uses; place it after Sketch, or move both`.
