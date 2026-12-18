@@ -659,12 +659,13 @@ class RenameTypeErrorTest(VarSetTestCase):
             try:
                 real(obj, name, to)
             except TypeError:
-                if first:
-                    raise
-                return
+                if not first:
+                    return
             if first:
-                # 26.3 raises here only most of the time; leave the same half-done state it leaves when it does:
-                # the property renamed, the Box binding still on the old name.
+                # 26.3 sometimes raises half-way, sometimes raises after finishing, sometimes does not raise; always
+                # leave the half-done state it leaves when it fails: the property renamed, the Box on the old name.
+                if name in obj.PropertiesList:
+                    real(obj, name, to)
                 self.doc.getObject("Box").setExpression("Length", "<<Params>>.Width * 2")
                 raise TypeError("Property must be owned by a document object.")
 

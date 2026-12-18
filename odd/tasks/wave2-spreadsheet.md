@@ -271,3 +271,8 @@ L21: The final escalated review `review-84543add8f2609aa` (item 1) was approved 
   - the verifier's 3 regression tests are added.
 - **Flaky test fixed (parent):** `test_half_done_rename_is_undone` depended on 26.3 raising at random, and it failed once. Its stand-in now leaves the half-done state itself when 26.3 does not raise, so it passes 5 out of 5.
 - **Tests:** RED with 8 failures, then GREEN with 101 focused tests. FreeCAD 809 OK, host 647 OK.
+
+L22: CI on PR #49 failed 2 out of 2 times in `test_half_done_rename_is_undone` ("ToolError not raised"), while it passed locally.
+- **Cause:** on the CI runner, 26.3's renameProperty raised TypeError after finishing the rename. The tool correctly took the R4-002 "completed, warning" path, so no error was raised.
+- **Fix:** on its first call on the real VarSet, the stand-in now always leaves the half-done state, whatever 26.3 did. The property is renamed and the Box stays on the old name.
+- **Tests:** RenameTypeErrorTest passes 5 out of 5; test_varset 54 out of 54.
