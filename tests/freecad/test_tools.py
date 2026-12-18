@@ -355,6 +355,60 @@ class SketchToolTest(DocTestCase):
         self.assertAlmostEqual(math.degrees(math.atan2(a.y, a.x)), 20, places=6)
         self.assertAlmostEqual(math.degrees(a.getAngle(b)), 60, places=6)
 
+    def test_angle_on_an_arc_sets_its_span(self):
+        # S8: angle with geo1 alone on an arc constrains the arc's span, as in sketch.edit.
+        arc = {"type": "arc", "center": [0, 0], "radius": 5, "start_angle": 0, "end_angle": 90}
+        result = self.call(
+            "sketch.create",
+            {"body": self.body, "plane": "XY", "geometry": [arc], "constraints": [{"type": "angle", "geo1": 0, "value": 60}]},
+        )
+        self.assertEqual(result["constraint_map"], ["constraints[0]"])
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual([c.Type for c in obj.Constraints], ["Angle"])
+        span = obj.Geometry[0].LastParameter - obj.Geometry[0].FirstParameter
+        self.assertAlmostEqual(math.degrees(span), 60, places=6)
+
+    def test_angle_and_snell_invalid_items_are_rejected_and_rolled_back(self):
+        # S8: through sketch.create, an angle or snell item that matches no form, or names a geometry out of
+        # range, is an error at its request path and leaves the document unchanged.
+        two_lines = [{"type": "line", "start": [0, 0], "end": [10, 3]}, {"type": "line", "start": [0, 0], "end": [2, 10]}]
+        snell_without_boundary = self.snell_rays(1.5)
+        del snell_without_boundary["constraints"][1]["geo3"]
+        snell_out_of_range = self.snell_rays(1.5)
+        snell_out_of_range["constraints"][1]["geo3"] = 7
+        angle = {"body": self.body, "plane": "XY", "geometry": two_lines}
+        cases = {
+            "angle with a position": (
+                dict(angle, constraints=[{"type": "angle", "geo1": 0, "pos1": "start", "value": 20}]),
+                "params.constraints[0].pos1",
+                '"start" is not a valid position for angle here; this geometry is used as a whole curve: give "edge" '
+                "or leave pos1 out (forms: geo1+value | geo1+geo2+value)",
+            ),
+            "angle geometry out of range": (
+                dict(angle, constraints=[{"type": "angle", "geo1": 0, "geo2": 5, "value": 60}]),
+                "params.constraints[0].geo2",
+                "geometry index 5 out of range (0..1; -1 is the X axis, -2 the Y axis)",
+            ),
+            "snell without a boundary": (
+                snell_without_boundary,
+                "params.constraints[1].geo3",
+                "is required for snell (forms: geo1+pos1+geo2+pos2+geo3+value)",
+            ),
+            "snell boundary out of range": (
+                snell_out_of_range,
+                "params.constraints[1].geo3",
+                "geometry index 7 out of range (0..2; -1 is the X axis, -2 the Y axis)",
+            ),
+        }
+        for case, (params, path, message) in cases.items():
+            with self.subTest(case=case):
+                before = self.snapshot()
+                err = self.call_error("sketch.create", params)
+                self.assertEqual(err.code, "invalid_params")
+                self.assertEqual(err.message, "%s: %s" % (path, message))
+                self.assertEqual(err.details["path"], path)
+                self.assertEqual(self.snapshot(), before)
+
     def snell_rays(self, value):
         return {
             "body": self.body,

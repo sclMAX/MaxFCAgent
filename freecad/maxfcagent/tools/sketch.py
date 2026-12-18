@@ -657,10 +657,7 @@ def build_constraints(items, geometry):
             built += [(c, source) for c in extra_constraints(item, count, path)]
             continue
         sketcher_type, forms = CONSTRAINT_FORMS[kind]
-        given = {f for f in item if f != "type" and item[f] != "edge"}
-        form = next((f for f in forms if set(f) == given), None)
-        if form is None:
-            raise _form_error(path, kind, forms, item, given)
+        form = _matched_form(item, kind, forms, path)
         args = []
         for field in _ARG_ORDER:
             if field not in form:
@@ -690,10 +687,7 @@ def extra_constraints(item, count, path):
     """The Sketcher constraints of an angle or snell item; snell adds the GUI's coincident and point on boundary."""
     kind = item["type"]
     sketcher_type, forms = EXTRA_FORMS[kind]
-    given = {f for f in item if f != "type" and item[f] != "edge"}
-    form = next((f for f in forms if set(f) == given), None)
-    if form is None:
-        raise _form_error(path, kind, forms, item, given)
+    form = _matched_form(item, kind, forms, path)
     for field in form:
         if field.startswith("geo") and not -2 <= item[field] < count:
             raise _invalid(
@@ -712,6 +706,15 @@ def extra_constraints(item, count, path):
         Sketcher.Constraint("PointOnObject", first, pos1, boundary),
         Sketcher.Constraint(sketcher_type, first, pos1, second, pos2, boundary, float(item["value"])),
     ]
+
+
+def _matched_form(item, kind, forms, path):
+    """The form of ``forms`` whose fields are exactly those of ``item`` ("edge" positions left out)."""
+    given = {f for f in item if f != "type" and item[f] != "edge"}
+    form = next((f for f in forms if set(f) == given), None)
+    if form is None:
+        raise _form_error(path, kind, forms, item, given)
+    return form
 
 
 def _form_error(path, kind, forms, item, given):
