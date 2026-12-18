@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """spreadsheet.alias and spreadsheet.structure: aliases, rows, columns and sizes (wave 2, T3, S2, S3)."""
 
+import shutil
+import tempfile
+
+import FreeCAD as App
 from _support import DocTestCase
+
+from freecad.maxfcagent.tools import spreadsheet_structure
 
 
 class StructureTestCase(DocTestCase):
@@ -9,6 +15,32 @@ class StructureTestCase(DocTestCase):
         super().setUp()
         self.sheet = self.call("spreadsheet.create", {})["name"]
         self.obj = self.doc.getObject(self.sheet)
+        self.other = None
+
+    def tearDown(self):
+        if self.other is not None:
+            App.closeDocument(self.other.Name)
+            shutil.rmtree(self.folder)
+        super().tearDown()
+
+    def other_box(self, expression):
+        """A Part::Box in a second open document whose Height is bound to ``expression`` (prefixed with this
+        document's name); 26.3 needs both documents saved for a reference across them."""
+        self.folder = tempfile.mkdtemp(prefix="maxfcagent-t3-")
+        self.doc.saveAs("%s/main.FCStd" % self.folder)
+        self.other = App.newDocument("OtherDoc")
+        self.other.saveAs("%s/other.FCStd" % self.folder)
+        box = self.other.addObject("Part::Box", "Box2")
+        self.other.recompute()
+        self.call("expression.set", {"document": self.other.Name, "bindings": [
+            {"object": box.Name, "property": "Height", "expression": "%s#%s" % (self.doc.Name, expression)}]})  # fmt: skip
+        App.setActiveDocument(self.doc.Name)  # the calls without a document go to the sheet's
+        return box
+
+    def other_height(self, box):
+        self.other.recompute()
+        self.assertNotIn("Invalid", box.State)
+        return box.Height.Value
 
     def set(self, cells):
         return self.call("spreadsheet.set", {"sheet": self.sheet, "cells": cells})
@@ -245,3 +277,185 @@ class SizeTest(StructureTestCase):
     def test_size_needs_a_size_action(self):
         self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
             {"action": "insert_rows", "at": 1, "size": 20}]}, "params.operations[0].size")  # fmt: skip
+
+
+class AliasMoveTest(StructureTestCase):
+    def test_moving_an_alias_keeps_formulas_and_bindings_on_the_alias(self):
+        self.set({"A1": 5, "A2": 7})
+        self.alias({"A1": "w"})
+        self.set({"B1": "=w * 2"})
+        box = self.box(Height="%s.w" % self.sheet)
+        result = self.alias({"A1": None, "A2": "w"})
+        self.assertEqual((self.obj.getAlias("A1"), self.obj.getAlias("A2")), (None, "w"))
+        self.assertEqual(self.obj.getContents("B1"), "=w * 2")
+        self.assertEqual(box.ExpressionEngine, [("Height", "%s.w" % self.sheet)])
+        self.assertEqual((self.obj.get("B1"), box.Height.Value), (14, 7))
+        self.assertEqual(result["cleared"], [{"cell": "A1", "alias": "w"}])
+        self.assertEqual(result["aliases"], [{"cell": "A2", "alias": "w"}])
+        self.assertEqual(result["rewritten"], [])
+        self.assertEqual(self.doc.UndoCount, 6)  # create, set, alias, set, expression.set, and the move as one
+
+    def test_moving_an_alias_onto_a_cell_with_an_alias_is_invalid(self):
+        self.set({"A1": 5, "A2": 7})
+        self.alias({"A1": "w", "A2": "ht"})
+        self.assertRefused("spreadsheet.alias", {"sheet": self.sheet, "aliases": {"A1": None, "A2": "w"}},
+                           "params.aliases.A2", "'ht'")  # fmt: skip
+
+    def test_renaming_an_alias_in_place_rewrites_formulas_and_bindings(self):
+        self.set({"A1": 5})
+        self.alias({"A1": "w"})
+        self.set({"B1": "=w * 2"})
+        box = self.box(Height="%s.w" % self.sheet)
+        result = self.alias({"A1": "v"})
+        self.assertEqual(self.obj.getAlias("A1"), "v")
+        self.assertEqual((self.obj.getContents("B1"), self.obj.get("B1"), box.Height.Value), ("=v * 2", 10, 5))
+        self.assertEqual(result["rewritten"], [
+            {"object": self.sheet, "cell": "B1", "before": "=w * 2", "after": "=v * 2"},
+            {"object": box.Name, "property": "Height", "before": "%s.w" % self.sheet, "after": "%s.v" % self.sheet},
+        ])  # fmt: skip
+
+
+class CrossDocumentTest(StructureTestCase):
+    """26.3 rewrites references in the sheet's own document when cells move, but not those of other documents."""
+
+    def test_bindings_below_the_band_in_the_same_document_follow_their_cell(self):
+        self.set({"A%d" % r: r * 10 for r in range(1, 8)})
+        self.alias({"A6": "w"})
+        box = self.box(Height="%s.A5" % self.sheet, Length="%s.w" % self.sheet)
+        for op in ({"action": "remove_rows", "at": 2}, {"action": "insert_rows", "at": 2, "count": 2}):
+            with self.subTest(action=op["action"]):
+                self.structure(op)
+                self.assertEqual((box.Height.Value, box.Length.Value), (50, 60))
+
+    def test_a_binding_from_another_document_below_the_band_by_cell_is_refused(self):
+        self.set({"A%d" % r: r * 10 for r in range(1, 8)})
+        box = self.other_box("%s.A5" % self.sheet)
+        for op in ({"action": "remove_rows", "at": 2}, {"action": "insert_rows", "at": 2}):
+            with self.subTest(action=op["action"]):
+                self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [op]},
+                                   "params.operations[0]", "OtherDoc#Box2.Height", "other documents")  # fmt: skip
+                self.assertEqual(self.other_height(box), 50)
+                self.assertEqual(box.ExpressionEngine, [("Height", "%s#%s.A5" % (self.doc.Name, self.sheet))])
+
+    def test_a_binding_from_another_document_by_column_is_refused(self):
+        self.set({"C5": 500})
+        box = self.other_box("%s.C5" % self.sheet)
+        self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_columns", "at": "B"}]}, "params.operations[0]", "OtherDoc#Box2.Height")  # fmt: skip
+        self.assertEqual(self.other_height(box), 500)
+
+    def test_a_binding_from_another_document_into_the_removed_band_is_refused(self):
+        self.set({"A1": 5, "A2": 7})
+        box = self.other_box("%s.A1" % self.sheet)
+        self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 1}]}, "params.operations[0]", "OtherDoc#Box2.Height")  # fmt: skip
+        self.assertEqual(self.other_height(box), 5)
+
+    def test_a_binding_from_another_document_by_alias_follows_the_cell(self):
+        self.set({"A%d" % r: r * 10 for r in range(1, 8)})
+        self.alias({"A5": "w"})
+        box = self.other_box("%s.w" % self.sheet)
+        for op in ({"action": "remove_rows", "at": 2}, {"action": "insert_rows", "at": 2, "count": 2}):
+            with self.subTest(action=op["action"]):
+                self.structure(op)
+                self.assertEqual(self.other_height(box), 50)
+
+    def test_removing_an_aliased_cell_another_document_uses_is_refused(self):
+        self.set({"A1": 5, "A2": 7})
+        self.alias({"A1": "w"})
+        box = self.other_box("%s.w" % self.sheet)
+        self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 1}]}, "params.operations[0]", "OtherDoc#Box2.Height")  # fmt: skip
+        self.assertEqual(self.other_height(box), 5)
+
+    def test_clearing_or_renaming_an_alias_another_document_uses_is_refused(self):
+        self.set({"A1": 5, "A2": 7})
+        self.alias({"A1": "w"})
+        box = self.other_box("%s.w" % self.sheet)
+        for alias in (None, "v"):
+            with self.subTest(alias=alias):
+                self.assertRefused("spreadsheet.alias", {"sheet": self.sheet, "aliases": {"A1": alias}},
+                                   "params.aliases.A1", "OtherDoc#Box2.Height")  # fmt: skip
+                self.assertEqual(self.other_height(box), 5)
+
+    def test_moving_an_alias_another_document_uses_moves_its_reference(self):
+        self.set({"A1": 5, "A2": 7})
+        self.alias({"A1": "w"})
+        box = self.other_box("%s.w" % self.sheet)
+        self.alias({"A1": None, "A2": "w"})
+        self.assertEqual(self.other_height(box), 7)
+
+
+class ColumnLettersTest(StructureTestCase):
+    def test_a_cell_address_is_not_a_column(self):
+        self.set({"A1": 5, "B1": 6})
+        for action in ("insert_columns", "remove_columns", "column_width"):
+            with self.subTest(action=action):
+                self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+                    {"action": action, "at": "B2"}]}, "params.operations[0].at", "'B2'")  # fmt: skip
+
+
+class AllOrNothingTest(StructureTestCase):
+    """An earlier operation that applied is undone with the rest when a later one is refused."""
+
+    def test_insert_then_a_refused_remove_names_the_original_address(self):
+        self.set({"A1": 5, "A2": 3, "A3": 9, "B4": "=A2"})
+        err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "insert_rows", "at": 1}, {"action": "remove_rows", "at": 3}]},
+            "params.operations[1]", "B4 (=A3)")  # fmt: skip
+        self.assertEqual(err.details["users"], ["B4 (=A3)"])
+
+    def test_remove_then_a_refused_remove_names_the_original_address(self):
+        self.set({"A1": 5, "A2": 3, "A3": 9, "C5": "=A3"})
+        box = self.box(Height="%s.A3" % self.sheet)
+        self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 1}, {"action": "remove_rows", "at": 2}]},
+            "params.operations[1]", "C5 (=A2)", "%s.Height" % box.Name)  # fmt: skip
+        self.assertEqual(box.Height.Value, 9)
+
+    def test_column_width_then_a_refused_remove_resets_the_width(self):
+        self.set({"A1": 5, "B1": "=A1"})
+        self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "column_width", "at": "A", "size": 180}, {"action": "remove_columns", "at": "A"}]},
+            "params.operations[1]", "B1 (=A1)")  # fmt: skip
+        self.assertEqual(self.obj.getColumnWidth("A"), 100)
+
+
+class MidChangeFailureTest(StructureTestCase):
+    """A stand-in for a FreeCAD call that raises after it changed part of the sheet."""
+
+    def fail_after(self, change):
+        def apply(sheet, echo, index):
+            change(sheet)
+            raise RuntimeError("stand-in failure")
+
+        original = spreadsheet_structure._apply
+        spreadsheet_structure._apply = apply
+        self.addCleanup(setattr, spreadsheet_structure, "_apply", original)
+
+    def test_a_change_the_abort_undoes_is_reported_as_nothing_changed(self):
+        self.set({"A1": 5, "A2": 7})
+        self.fail_after(lambda sheet: sheet.set("A1", "99"))
+        err = self.assertRefused("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 3}]}, "params.operations[0]", "stand-in failure")  # fmt: skip
+        self.assertIn("nothing was changed", err.message)
+
+    def test_a_change_the_abort_cannot_undo_is_an_execution_error_naming_it(self):
+        self.set({"A1": 5, "A2": 7})
+        box = self.box(Height="%s.A2" % self.sheet)
+
+        def change(sheet):
+            sheet.Document.commitTransaction()  # outside any transaction, so the abort cannot undo it
+            sheet.set("A1", "99")
+            box.setExpression("Height", "%s.A1" % self.sheet)
+
+        self.fail_after(change)
+        err = self.call_error("spreadsheet.structure", {"sheet": self.sheet, "operations": [
+            {"action": "remove_rows", "at": 3}]})  # fmt: skip
+        self.assertEqual(err.code, "execution_error", err.message)
+        self.assertIn("stand-in failure", err.message)
+        self.assertIn("A1", err.message)
+        self.assertIn("%s.Height" % box.Name, err.message)
+        self.assertNotIn("nothing was changed", err.message)
+        self.assertEqual(err.details["cells"], ["A1"])
+        self.assertEqual(err.details["bindings"], ["%s.Height" % box.Name])
