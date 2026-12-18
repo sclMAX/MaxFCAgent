@@ -33,7 +33,7 @@ class SkillReferenceTest(unittest.TestCase):
 
     def test_lists_core_skills_with_their_frontmatter_descriptions(self):
         skills = {s["name"]: s for s in self.reg.call("skill_reference", {})["skills"]}
-        for name in ("partdesign", "sketcher", "techdraw", "spreadsheet"):
+        for name in ("partdesign", "sketcher", "techdraw", "spreadsheet", "part"):
             with open(os.path.join(SKILLS_DIR, name + ".md"), encoding="utf-8") as handle:
                 description = skill_index.frontmatter(handle.read())["description"]
             self.assertEqual(skills[name], {"name": name, "source": "core", "summary": description})
@@ -42,7 +42,7 @@ class SkillReferenceTest(unittest.TestCase):
     def test_the_index_names_skills_and_the_registry_description_does_not(self):
         doc = {c["id"]: c for c in self.reg.find("skill_reference")}["skill_reference"]["doc"]
         self.assertIn("Read the matching skill from the index before working", doc)
-        for name in ("partdesign", "techdraw", "sketcher", "spreadsheet"):
+        for name in ("partdesign", "techdraw", "sketcher", "spreadsheet", "part"):
             self.assertNotIn(name, doc)
 
     def test_returns_the_markdown(self):
@@ -68,6 +68,14 @@ class SkillExamplesTest(unittest.TestCase):
         self.assertIn(os.path.join(SKILLS_DIR, "techdraw.md"), paths)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "techdraw.md"))), 1)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "spreadsheet.md"))), 2)
+        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "part.md"))), 2)
+
+    def test_the_part_skill_names_every_part_tool(self):
+        description = skill_index.frontmatter(skill_index.read(os.path.join(SKILLS_DIR, "part.md")))["description"]
+        tools = [tool for tool in build_registry().ids() if tool.startswith("part.")]
+        self.assertGreaterEqual(len(tools), 30)
+        for tool in tools:
+            self.assertIn(tool, description)
 
     def test_every_example_runs_and_gives_a_valid_model(self):
         reg = build_registry()
@@ -81,6 +89,14 @@ class SkillExamplesTest(unittest.TestCase):
                         json.dumps(result)
                         verification = result["verification"]
                         self.assertEqual(verification["recompute"], "ok", verification)
+                        if os.path.basename(path) == "part.md":
+                            # Part examples build at the document root, without sketches or bodies.
+                            shown = [o.Shape for o in App.getDocument(doc_name).Objects
+                                     if o.Visibility and hasattr(o, "Shape") and not o.Shape.isNull()]
+                            self.assertTrue(shown)
+                            for shape in shown:
+                                self.assertTrue(shape.isValid())
+                            continue
                         self.assertTrue(verification["sketches"])
                         for sketch in verification["sketches"]:
                             self.assertEqual(sketch["dof"], 0, sketch)
