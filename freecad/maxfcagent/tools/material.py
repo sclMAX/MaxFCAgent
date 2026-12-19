@@ -1,6 +1,429 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Wave 5 (odd/tasks/wave5-measure-material-io.md): material tools."""
+"""material.libraries, material.list, material.get, material.assign, material.object and material.appearance
+(wave 5, T2: S3, S8 appearance).
+
+Probed in 26.3: ``Materials.MaterialManager()`` gives the libraries as (name, directory, icon) tuples and the
+cards as {uuid: Material}; a card's path in its library is "<Directory>/<Name>.FCMat" (true for every shipped
+card), and ``getMaterialByPath`` wants it with a leading "/". Every Part::Feature (Part and PartDesign features,
+bodies, sketches) has ``ShapeMaterial`` (Materials::PropertyMaterial); App::Part, groups, links, meshes and
+spreadsheets do not. A Body and its features share one material: setting it on any of them sets it on all.
+The appearance (``ShapeAppearance``, a list of App.Material) lives on the view provider, so it needs the GUI.
+"""
+
+import re
+
+import FreeCAD as App
+import Materials
+
+from .. import fmt, refs
+from ..errors import BAD_REFERENCE, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
+from .document import DOCUMENT_PARAM
+from .partdesign import _with_example
+
+EXTENSION = ".FCMat"
+DENSITY_UNIT = "kg/m^3"  # the unit of the Density model
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 200
+_SCALARS = ("Float", "Integer", "Boolean", "String", "URL", "MultiLineString")
+_APPEARANCE = ("AmbientColor", "DiffuseColor", "SpecularColor", "EmissiveColor", "Shininess", "Transparency")
+_NUMBER = re.compile(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?")
+
+
+def _invalid(path, message):
+    return ToolError(INVALID_PARAMS, "%s: %s" % (path, message), {"path": path})
+
+
+def _bad_reference(path, message, near, options=None):
+    details = {"path": path, "closest": near}
+    if options is not None:
+        details["options"] = options
+    return ToolError(BAD_REFERENCE, "%s: %s; closest: %s" % (path, message, ", ".join(near) or "none"), details)
+
+
+def _path(card):
+    """The card's file path in its library, e.g. Standard/Metal/Steel/CalculiX-Steel.FCMat."""
+    return "%s/%s%s" % (card.Directory, card.Name, EXTENSION) if card.Directory else card.Name + EXTENSION
+
+
+def _quantity(value, unit):
+    converted = value.getValueAs(unit)
+    return fmt.num(getattr(converted, "Value", converted))
+
+
+def _density(card):
+    text = card.PhysicalProperties.get("Density")
+    return {"value": _quantity(App.Units.Quantity(text), DENSITY_UNIT), "unit": DENSITY_UNIT} if text else None
+
+
+def _summary(card):
+    return {"uuid": card.UUID, "name": card.Name, "library": card.LibraryName, "path": _path(card),
+            "density": _density(card)}  # fmt: skip
+
+
+def _color(text):
+    """A card colour "(0.98, 0.98, 0.98, 1.0)" as [0.98, 0.98, 0.98, 1.0]."""
+    return [fmt.num(float(n)) for n in _NUMBER.findall(text)]
+
+
+def _property(prop):
+    entry = {"type": prop.Type}
+    if prop.Type == "Quantity":
+        entry.update(value=_quantity(prop.Value, prop.Units), unit=prop.Units)
+    elif prop.Type == "Color":
+        entry["value"] = _color(prop.Value)
+    elif prop.Type == "Float":
+        entry["value"] = fmt.num(prop.Value)
+    elif prop.Type in _SCALARS:
+        entry["value"] = prop.Value
+    return entry  # arrays, images, files and SVG patterns: the type only
+
+
+def _properties(card, names):
+    objects = card.PropertyObjects
+    return {name: _property(objects[name]) for name in sorted(names) if not objects[name].Empty}
+
+
+def _model_names(uuids):
+    models = Materials.ModelManager().Models
+    return sorted(models[uuid].Name for uuid in uuids if uuid in models)
+
+
+def _library_names(manager):
+    return [library[0] for library in manager.MaterialLibraries]
+
+
+def _check_library(manager, name, path="params.library"):
+    names = _library_names(manager)
+    if name not in names:
+        raise _bad_reference(path, "no material library %r (libraries: %s)" % (name, ", ".join(names)),
+                             closest(name, names), names)  # fmt: skip
+
+
+def _card_path(text):
+    """A card path as the tools report it: no leading "/", with the .FCMat extension."""
+    text = text.strip("/")
+    return text if text.endswith(EXTENSION) else text + EXTENSION
+
+
+def find_card(params):
+    """The card named by ``uuid``, or by ``library`` and ``path``."""
+    by_path = [key for key in ("library", "path") if key in params]
+    if "uuid" in params and by_path:
+        raise _invalid("params.uuid", "give a card by uuid, or by library and path, not both")
+    if "uuid" not in params and len(by_path) != 2:
+        missing = "params.path" if by_path == ["library"] else "params.library"
+        raise _invalid(missing if by_path else "params.uuid",
+                       "give a card by uuid, or by library and path (find them with material.list)")  # fmt: skip
+    manager = Materials.MaterialManager()
+    if "uuid" in params:
+        try:
+            return manager.getMaterial(params["uuid"])
+        except LookupError:
+            near = closest(params["uuid"], manager.Materials)
+            raise _bad_reference("params.uuid", "no material card has UUID %r (search cards by name with "
+                                 "material.list)" % params["uuid"], near) from None  # fmt: skip
+    library = params["library"]
+    _check_library(manager, library)
+    path = _card_path(params["path"])
+    try:
+        return manager.getMaterialByPath("/" + path, library)
+    except LookupError:
+        paths = sorted(_path(c) for c in manager.Materials.values() if c.LibraryName == library)
+        raise _bad_reference("params.path", "no card %r in library %s (search cards with material.list)"
+                             % (path, library), closest(path, paths)) from None  # fmt: skip
+
+
+def _shape_object(doc, ref, path):
+    obj = refs.find_object(doc, ref, path)
+    if "ShapeMaterial" not in obj.PropertiesList:
+        raise _invalid(
+            path,
+            "%s (%s) has no physical material (ShapeMaterial): only shapes have one (Part and PartDesign features, "
+            "bodies, sketches). For an App::Part or a group, give the shapes inside it" % (obj.Name, obj.TypeId),
+        )
+    return obj
+
+
+def libraries(params):
+    manager = Materials.MaterialManager()
+    counts = {}
+    for card in manager.Materials.values():
+        counts[card.LibraryName] = counts.get(card.LibraryName, 0) + 1
+    return {"libraries": [{"name": library[0], "directory": library[1], "cards": counts.get(library[0], 0)}
+                          for library in manager.MaterialLibraries]}  # fmt: skip
+
+
+def list_cards(params):
+    manager = Materials.MaterialManager()
+    if "model" in params:
+        models = {model.Name: uuid for uuid, model in Materials.ModelManager().Models.items()}
+        name = params["model"]
+        if name not in models:
+            options = sorted(models)
+            raise _bad_reference("params.model", "no material model %r" % name, closest(name, options), options)
+        cards = list(manager.materialsWithModel(models[name]).values())
+    else:
+        cards = list(manager.Materials.values())
+    if "library" in params:
+        _check_library(manager, params["library"])
+        cards = [c for c in cards if c.LibraryName == params["library"]]
+    if "path" in params:
+        folder = params["path"].strip("/")
+        cards = [c for c in cards if c.Directory == folder or c.Directory.startswith(folder + "/")]
+    if "name" in params:
+        cards = [c for c in cards if params["name"].lower() in c.Name.lower()]
+    cards.sort(key=lambda c: (c.LibraryName, _path(c)))
+    offset = params.get("offset", 0)
+    page = cards[offset : offset + params.get("limit", DEFAULT_LIMIT)]
+    following = offset + len(page)
+    return {
+        "total": len(cards),
+        "offset": offset,
+        "count": len(page),
+        "next_offset": following if following < len(cards) else None,
+        "cards": [_summary(c) for c in page],
+    }
+
+
+def get(params):
+    card = find_card(params)
+    result = _summary(card)
+    result.update(
+        parent=card.Parent or None,
+        description=card.Description,
+        author=card.Author,
+        license=card.License,
+        url=card.URL,
+        reference=card.Reference,
+        tags=list(card.Tags),
+        models={"physical": _model_names(card.PhysicalModels), "appearance": _model_names(card.AppearanceModels)},
+        physical=_properties(card, card.PhysicalProperties),
+        appearance=_properties(card, card.AppearanceProperties),
+    )
+    return result
+
+
+def _materials(doc):
+    return {o.Name: o.ShapeMaterial.UUID for o in doc.Objects if "ShapeMaterial" in o.PropertiesList}
+
+
+def assign(params):
+    doc = refs.find_document(params.get("document"))
+    if not params["objects"]:
+        raise _invalid("params.objects", "give at least one object")
+    objects = [_shape_object(doc, ref, "params.objects[%d]" % i) for i, ref in enumerate(params["objects"])]
+    card = find_card(params)
+    before = _materials(doc)
+    for obj in objects:
+        obj.ShapeMaterial = card
+    after = _materials(doc)
+    named = {obj.Name for obj in objects}
+    return {
+        "material": _summary(card),
+        "objects": [_object_material(obj) for obj in objects],
+        "also_changed": sorted(n for n in after if n not in named and after[n] != before.get(n)),
+    }
+
+
+def _object_material(obj):
+    return {"name": obj.Name, "label": obj.Label, "material": _summary(obj.ShapeMaterial)}
+
+
+def object_material(params):
+    doc = refs.find_document(params.get("document"))
+    return _object_material(_shape_object(doc, params["object"], "params.object"))
+
+
+def _view_object(obj):
+    return obj.ViewObject  # a function of its own so tests can stand in for the GUI
+
+
+def _from_card(card):
+    appearance = App.Material()
+    values = card.AppearanceProperties
+    for name in _APPEARANCE:
+        if name in values:
+            text = values[name]
+            setattr(appearance, name, tuple(_color(text)) if name.endswith("Color") else float(text))
+    return appearance
+
+
+def _copy(current):
+    appearance = App.Material()
+    for name in _APPEARANCE:
+        setattr(appearance, name, getattr(current, name))
+    return appearance
+
+
+def _appearance_result(appearance):
+    return {
+        "diffuse_color": [fmt.num(v) for v in appearance.DiffuseColor],
+        "transparency": fmt.num(appearance.Transparency * 100),
+        "shininess": fmt.num(appearance.Shininess),
+    }
+
+
+def appearance(params):
+    doc = refs.find_document(params.get("document"))
+    if not params["objects"]:
+        raise _invalid("params.objects", "give at least one object")
+    objects = [refs.find_object(doc, ref, "params.objects[%d]" % i) for i, ref in enumerate(params["objects"])]
+    card = find_card(params) if any(key in params for key in ("uuid", "library", "path")) else None
+    if card is None and "color" not in params and "transparency" not in params:
+        raise _invalid("params", "give an appearance card (uuid, or library and path), a color or a transparency")
+    if card is not None and not card.AppearanceProperties:
+        raise _invalid("params.uuid" if "uuid" in params else "params.path",
+                       "%s has no appearance (it is a physical-only card); pick a card from the Appearance folder or "
+                       "one listed by material.list with model \"Basic Rendering\"" % card.Name)  # fmt: skip
+    color = params.get("color")
+    if color is not None and len(color) != 3:
+        raise _invalid("params.color", "give [red, green, blue], each from 0 to 1")
+    if not App.GuiUp:
+        raise ToolError(
+            GUI_REQUIRED,
+            "material.appearance needs the FreeCAD GUI: the appearance (ShapeAppearance) belongs to the view "
+            "provider, which headless FreeCADCmd does not have, so nothing was changed. The physical material "
+            "(material.assign) works without the GUI",
+        )
+    views = []
+    for index, obj in enumerate(objects):
+        view = _view_object(obj)
+        if view is None or "ShapeAppearance" not in view.PropertiesList:
+            raise _invalid("params.objects[%d]" % index, "%s (%s) has no shape appearance; give a shape"
+                           % (obj.Name, obj.TypeId))  # fmt: skip
+        views.append(view)
+    result = []
+    for obj, view in zip(objects, views):
+        new = _from_card(card) if card is not None else _copy(view.ShapeAppearance[0])
+        if color is not None:
+            new.DiffuseColor = tuple(float(c) for c in color) + (new.DiffuseColor[3],)
+        if "transparency" in params:
+            new.Transparency = params["transparency"] / 100.0
+        view.ShapeAppearance = [new]
+        result.append({"name": obj.Name, "label": obj.Label, "appearance": _appearance_result(view.ShapeAppearance[0])})
+    return {"objects": result}
+
+
+_CARD_PARAMS = {
+    "uuid": {"type": "string", "description": "Card UUID (from material.list)."},
+    "library": {"type": "string", "description": "Library name, e.g. System or User; with path."},
+    "path": {"type": "string", "description": "Card path in the library, e.g. Standard/Metal/Steel/"
+             "CalculiX-Steel.FCMat (the .FCMat extension is optional); with library."},  # fmt: skip
+}
+_OBJECTS = {"type": "array", "items": {"type": "string"}, "description": "Object names or labels."}
+_SUMMARY = ("A card is {uuid, name, library, path, density}; density is {value, unit} in kg/m^3, or null when the "
+            "card has none.")  # fmt: skip
+
+LIBRARIES_DOC = ("List the material libraries: name (System is FreeCAD's read-only cards, User the user's own), "
+                 "directory and number of cards.")  # fmt: skip
+LIST_DOC = (
+    "List or search material cards, sorted by library and path, %d per page by default (up to %d; FreeCAD ships "
+    "about 200). Filters: library; path, a folder and its subfolders (Standard/Metal, Appearance, Machining, "
+    "Fluid); name, a case-insensitive part of the card name; model, the cards that carry a material model such as "
+    "Density (a card with it has a density for the measure tools), \"Basic Rendering\" (an appearance) or "
+    "\"Isotropic Linear Elastic\". The result has total, offset, count, next_offset (null on the last page) and "
+    "cards. %s" % (DEFAULT_LIMIT, MAX_LIMIT, _SUMMARY)
+)
+GET_DOC = (
+    "Read one material card by uuid, or by library and path: its summary, parent (the UUID it inherits from, or "
+    "null), description, author, license, url, reference, tags, models (physical and appearance model names) and "
+    "its properties, physical (Density, YoungsModulus, ...) and appearance (DiffuseColor, Transparency, ...): each "
+    "{type, value, unit} (unit only for quantities, in the card's unit, e.g. Density in kg/m^3; colours are [r, g, "
+    "b, a] from 0 to 1; arrays, images and patterns give the type only). Inherited values are included. %s"
+    % _SUMMARY
+)
+ASSIGN_DOC = (
+    "Assign a material card (by uuid, or library and path) to one or more shapes, as their physical material "
+    "(ShapeMaterial): Part and PartDesign features, bodies, sketches. Objects without it (App::Part, groups, "
+    "meshes, links) are refused; give the shapes inside. A Body and its features share one material, so "
+    "assigning it to either changes all of them; also_changed lists every other object whose material changed. "
+    "The measure tools take the density for the mass from this material. In the GUI, a card with an appearance "
+    "also recolours the shape. The result has material, objects ({name, label, material}) and also_changed. %s"
+    % _SUMMARY
+)
+OBJECT_DOC = ("Read the physical material (ShapeMaterial) of a shape: {name, label, material}. A new shape has "
+              "FreeCAD's Default card (Standard/Default.FCMat, no density). %s" % _SUMMARY)  # fmt: skip
+APPEARANCE_DOC = (
+    "Set the appearance (colour, transparency, shininess) of one or more shapes: from an appearance card (by "
+    "uuid, or library and path: the Appearance folder or any card with the Basic Rendering model), and/or a "
+    "diffuse color [r, g, b] from 0 to 1 and a transparency in percent; color and transparency override the card, "
+    "and without a card they change the current appearance. The whole shape gets one appearance. It does not change "
+    "the physical material (material.assign). Needs the FreeCAD GUI: without it the call fails with gui_required "
+    "and nothing is changed. The result lists each object's appearance: diffuse_color, transparency (percent) and "
+    "shininess."
+)
 
 
 def register(registry):
-    """No tools yet."""
+    registry.register(
+        "material.libraries",
+        _with_example(LIBRARIES_DOC, {}),
+        {"type": "object", "additionalProperties": False, "properties": {}},
+        libraries,
+    )
+    registry.register(
+        "material.list",
+        _with_example(LIST_DOC, {"library": "System", "path": "Standard/Metal", "model": "Density", "limit": 20}),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "library": {"type": "string", "description": "Only cards of this library."},
+                "path": {"type": "string", "description": "Only cards in this folder or below, e.g. Standard/Metal."},
+                "name": {"type": "string", "description": "Only cards whose name contains this text (any case)."},
+                "model": {"type": "string", "description": "Only cards with this material model, e.g. Density."},
+                "offset": {"type": "integer", "minimum": 0, "description": "Cards to skip; default 0."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT,
+                          "description": "Cards per page; default %d." % DEFAULT_LIMIT},  # fmt: skip
+            },
+        },
+        list_cards,
+    )
+    registry.register(
+        "material.get",
+        _with_example(GET_DOC, {"library": "System", "path": "Standard/Metal/Steel/CalculiX-Steel.FCMat"}),
+        {"type": "object", "additionalProperties": False, "properties": dict(_CARD_PARAMS)},
+        get,
+    )
+    registry.register(
+        "material.assign",
+        _with_example(ASSIGN_DOC, {"objects": ["Body"], "uuid": "92589471-a6cb-4bbc-b748-d425a17dea7d"}),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["objects"],
+            "properties": dict(_CARD_PARAMS, document=DOCUMENT_PARAM, objects=_OBJECTS),
+        },
+        assign,
+        mutating=True,
+    )
+    registry.register(
+        "material.object",
+        _with_example(OBJECT_DOC, {"object": "Body"}),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["object"],
+            "properties": {"document": DOCUMENT_PARAM, "object": {"type": "string", "description": "Name or label."}},
+        },
+        object_material,
+    )
+    registry.register(
+        "material.appearance",
+        _with_example(APPEARANCE_DOC, {"objects": ["Box"], "color": [0.8, 0.1, 0.1], "transparency": 30}),
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["objects"],
+            "properties": dict(
+                _CARD_PARAMS,
+                document=DOCUMENT_PARAM,
+                objects=_OBJECTS,
+                color={"type": "array", "items": {"type": "number", "minimum": 0, "maximum": 1},
+                       "description": "Diffuse colour [red, green, blue], each from 0 to 1."},
+                transparency={"type": "number", "minimum": 0, "maximum": 100, "description": "Percent, 0 to 100."},
+            ),  # fmt: skip
+        },
+        appearance,
+        mutating=True,
+    )
