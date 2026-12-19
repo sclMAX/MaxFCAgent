@@ -1,0 +1,75 @@
+# Wave 7: Draft
+
+This wave covers the wave 7 row of `odd/tasks/workbench-coverage.md`, exhaustively, for the bundled FreeCAD 26.3. It follows that plan's conventions:
+- core tools named `draft.<feature>`;
+- one transaction per mutating call;
+- test-first;
+- a GUI macro check;
+- the wave ends with a skill.
+
+Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked PRs are retargeted to `main` before their base branch is deleted (wave 6 lesson).
+
+## Specs
+
+- **S1 — scope (plan row, verbatim):** "2D objects (line, wire, fillet, arc, circle, ellipse, rectangle, polygon, B-spline, cubic Bézier, point, facebinder, shape string, text, label, dimensions, hatch), modifications (move, rotate, scale, mirror, offset, trim/extend, stretch, join, split, upgrade, downgrade, wire to B-spline, draft to sketch, clone), arrays (ortho, polar, circular, path, point, link arrays), working plane, layers, styles, annotation scales, DXF/SVG"
+  - The inventory (L2) widens this to every command it lists: 3-point arc, twisted path array, shape2dview, heal, draftify, the working plane proxy and flip dimension.
+  - Commands that are out of scope are listed in L2 with the reason.
+- **S2 — 2D objects:**
+  - Line, wire, arc and 3-point arc, circle, ellipse, rectangle, polygon, B-spline, Bézier and cubic Bézier, point and fillet.
+  - Each one takes coordinates and an optional `placement`, or a reference face (S8).
+- **S3 — annotations:**
+  - Text, label, linear, radial and angular dimensions, and flip dimension.
+  - ShapeString with a font path. A tool lists the bundled fonts.
+  - Hatch with a PAT file and pattern, and facebinder.
+- **S4 — modifications:**
+  - Move, rotate, scale and mirror, with copy.
+  - Offset, join and split, clone and copy, extrude and heal.
+  - Moving vertices and edges (subelements).
+  - Results report the real type and name of each object they create or change.
+- **S5 — conversions:** upgrade, downgrade, draftify, wire to B-spline, draft to sketch and shape2dview.
+- **S6 — trim, extend and stretch, user decision (verbatim):** "Trim/extend no interactivo; stretch con move (recomendado)". The option said: "Trim/extend por parámetros para líneas, wires y arcos, armado con get_extended_wire y findIntersection (código nuevo). Stretch se cubre con move de vértices y aristas."
+- **S7 — arrays:** ortho, polar, circular, path, twisted path and point arrays, each with the link variant (`use_link`).
+- **S8 — working plane, user decision (verbatim):** "Sin plano persistente (recomendado)". The option said: "Cada tool acepta placement o una cara de referencia, más una tool que calcula un plano desde geometría y el WorkingPlaneProxy. No depende de la GUI."
+- **S9 — layers, styles and annotation scale, user decision (verbatim):** "Requieren GUI, error claro sin ella (recomendado)". The option said: "Mismo criterio que las waves 5 y 6. Las capas se crean y se llenan headless; el estilo visual solo con GUI."
+  - Without the GUI, a style call is refused with a clear error and the document is unchanged.
+- **S10 — DXF/SVG, user decision (verbatim):** "Solo export SVG de Draft (recomendado)". The option said: "draft.export_svg con dirección de vista, relleno y grosor de línea (get_svg). DXF sigue por model.*."
+  - The SVG export uses the wave 5 safe-write rules.
+- **S11 — skill and checks:**
+  - The wave ends with `skills/draft.md`.
+  - A GUI macro check covers the GUI-only parts and the annotations.
+  - The chat try is the user's.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T0 | — | Inline: probe (L2), this document, and the empty modules `draft_create`, `draft_annotate`, `draft_modify`, `draft_convert`, `draft_array` and `draft_layer` registered in `tools/__init__.py`. | `feat/wave7-inventory` |
+| T1 | S2, S8 | Worker. `tools/draft_common.py`, the shared helpers (placement or face input, object lookup, the shape report after recompute), plus `tools/draft_create.py` and their tests. | |
+| T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | |
+| T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | |
+| T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | |
+| T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | |
+| T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | |
+| T7 | S11 | Worker. The skill, the GUI macro and the closing log. | |
+
+## Log
+
+L1: 2026-12-19. After wave 6 merged (#89-#91), the user said: "vamos con el 7". Wave 7, Draft, starts.
+
+L2: 2026-12-19. The explorer inventoried the bundled 26.3 `Mod/Draft` by reading its code: 73 commands plus 15 snap toggles. The parent then probed it headless, with an isolated profile.
+- **Headless API:** `Draft.make_*` (`draftmake/`) and `draftfunctions/`. `import Draft` works in freecadcmd.
+  - These are OK and valid after recompute: wire, line, circle, arc, 3-point arc, ellipse, rectangle, polygon, B-spline, Bézier, point, text, linear/radial/angular dimensions, label, ShapeString, hatch, facebinder, the five array types, layer, move, rotate, scale, mirror (`Part::Mirroring`), clone, shape2dview, the working plane proxy, `WorkingPlane.PlaneBase` and `get_svg`.
+  - These failed: `make_fillet` ("null shape"), `offset` ("NoneType has no Edges") and `downgrade` ("null shape"). `draftify` returned `[]` and `make_sketch` returned `None`.
+  - The probe chained objects without recomputing them first, so these failures may be its own. T1, T3 and T4 confirm them.
+- **Fonts:** 31 bundled under `<home>/fonts`, for example DejaVuSans and SourceCodePro. `make_shapestring` is deprecated; use `make_shape_string`.
+- **Hatch:** uses `Mod/TechDraw/PAT/FCPAT.pat` under the resource dir.
+- **Trim/extend and stretch:** they exist only as interactive classes (`gui_trimex.py`, `gui_stretch.py`). Reusable pieces are `draftgeoutils.wires.get_extended_wire` and `draftgeoutils.intersections.findIntersection`.
+- **Headless state:** annotation objects get no view provider. `make_layer` ignores the colour, width and style arguments (`make_layer.py:224`). Annotation styles and scale are preferences and GUI state.
+- **Out of scope:**
+  - the 15 snap toggles and `ShowSnapBar`;
+  - `Draft_Edit` and `Draft_SubelementHighlight` (interactive);
+  - `Draft_Hyperlink` (opens documents in the GUI);
+  - `Draft_ToggleGrid` and `Draft_SelectPlane` (GUI plane state; see S8);
+  - `Draft_AutoGroup` (GUI state);
+  - DXF (S10).
+- **`user.cfg`:** its md5 changed between sessions, from `c569655e…` to `73dbc906…`, before this probe. It is consistent with the user opening the FreeCAD GUI. The probe did not change it. From now on the check is "unchanged across the run", not a fixed hash.
