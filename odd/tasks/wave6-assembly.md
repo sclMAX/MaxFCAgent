@@ -51,8 +51,8 @@ Branches are `feat/wave6-*`, with one PR of about 400 lines per slice.
 | T1 | S2, S3, S5 | Worker. `tools/assembly.py` and its tests: create, insert link and new part, list, remove component, ground and unground, rigid group, solve. It also holds the shared reference helper (S3). | `feat/wave6-inventory` |
 | T2 | S3, S4 | Worker, after T1. `tools/assembly_joint.py` and its tests: create, edit and delete every joint type. | `feat/wave6-joints-output` |
 | T3 | S6 | Worker, after T1, in parallel with T2. `tools/assembly_output.py` and its tests: BOM, snapshot and ASMT export. | `feat/wave6-joints-output` |
-| T4 | S7, S8 | Worker, after T2. `tools/assembly_motion.py` and its tests: exploded view and simulation, GUI-only. | |
-| T5 | S9 | Inline or worker. The skill, the GUI macro and the closing log. | |
+| T4 | S7, S8 | Worker, after T2. `tools/assembly_motion.py` and its tests: exploded view and simulation, GUI-only. | `feat/wave6-motion` |
+| T5 | S9 | Inline or worker. The skill, the GUI macro and the closing log. | `feat/wave6-motion` |
 
 ## Log
 
@@ -102,3 +102,28 @@ L5: 2026-12-19. T3, by the worker. The tools are `assembly.bom_create`, `bom_rea
 - The BOM Name column uses the linked object's label.
 - BOM columns are limited to the five built-in names: Index, Name, Description, File Name and Quantity. The GUI's free-named custom columns are not offered.
 - `exportAsASMT` does not raise when it cannot write, and it writes any extension. `safe_write.check_target` and `write_atomic`'s empty-file check guard it.
+
+L6: 2026-12-19. T4, by the worker. Six GUI-only tools: `assembly.exploded_view_create`, `exploded_view_step`, `simulation_create`, `simulation_motion`, `simulation_generate` and `simulation_frame`.
+- Headless, each one validates its params, then refuses with `GUI_REQUIRED` and leaves the document unchanged. `CommandCreateView` and `CommandCreateSimulation` are imported only after the GUI check.
+- Frames are lost between calls, so `simulation_frame` regenerates the simulation in the same call. `updateForFrame` accepts out-of-range frames silently, so the tool checks the range.
+- Angular formulas are in radians.
+- Motions: Revolute takes Angular, Slider takes Linear, and Cylindrical takes both.
+- An exploded-view step moves top-level components as a whole, as the GUI's default does. A new step is hidden, and `explodeTemporarily` applies it.
+- Not offered: applying the exploded view as a tool (proxy-only, temporary state), and deleting a step or a view (that is `object.delete`).
+- GUI macro check (`/tmp/w6t4/gui_check.FCMacro`, through `tools/freecad-dev.py`): 18 PASS, among them a Revolute solve, both step types, a simulation with 102 frames, a frame that moves the part, undo/redo of each call, and a screenshot. The `user.cfg` md5 was unchanged.
+
+L7: 2026-12-19. T5, by a worker. Wave 6 is done: 23 `assembly.*` tools.
+- **Tools per module:** `assembly` 9 (create, insert_link, new_part, list, remove_component, ground, unground,
+  rigid_group, solve), `assembly_joint` 3 (create_joint, edit_joint, delete_joint, for the 13 joint types),
+  `assembly_output` 5 (bom_create, bom_read, snapshot_create, snapshot_restore, export_asmt) and `assembly_motion` 6
+  (GUI-only exploded views and simulation).
+- **Branches:** #89 = T0+T1, #90 = T2+T3, `feat/wave6-motion` = T4+T5.
+- **Skill:** `skills/assembly.md` teaches the workflow, the properties per joint type, dotted component paths,
+  the solver code and the ungrounded warning (L3), BOM, snapshots and ASMT export, and the GUI-only tools (L6),
+  with a Pitfalls section for the L3-L6 surprises. Its worked example (two links of a Body, a grounding, a
+  Revolute joint and a BOM) runs in `test_skills`.
+  - L6 first named `objects.delete` for deleting a step or view; the tool is `object.delete`, and L6 and the skill now say so.
+- **GUI macro check (S9):** the T4 macro of L6, 18 PASS. Video export stays out (S8).
+- **Suites:** FreeCAD 1375 OK (0 skipped); host 647 OK. The real `user.cfg` md5 was unchanged
+  (`c569655eaaa22c120b451936e5538c5d`).
+- The chat try is the user's. Next is wave 7, Draft.
