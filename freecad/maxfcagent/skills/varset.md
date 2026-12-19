@@ -6,8 +6,8 @@ description: "Trigger: model parameters, the main dimensions of a new part, a pa
 # Parameters and expressions (VarSet)
 
 Drive a model from named values: a VarSet (or a Spreadsheet, the spreadsheet skill) holds the values, and
-`expression.set` binds feature properties (a pad length, a placement, a box size) to them. Change the value once
-and every bound property follows after the recompute.
+`expression.set` binds feature properties (a pad length, a placement, a box size, a sketch dimension) to them.
+Change the value once and every bound property follows after the recompute.
 
 ## VarSet or Spreadsheet
 
@@ -76,10 +76,12 @@ without a sheet. For a Spreadsheet, read the spreadsheet skill.
 ### Expressions
 
 - `expression.set {bindings: [{object, property, expression}]}`: any property of any object, or a sub-path such
-  as `Placement.Base.x` or `Placement.Rotation.Angle` (degrees). Every binding is checked after the recompute and
-  the whole call is rolled back on any error. Returns each binding with its value.
+  as `Placement.Base.x` or `Placement.Rotation.Angle` (degrees). A sketch dimension is `Constraints.<name>`: a
+  named, driving dimension (name it with `sketch.edit` `rename_constraint`; the sketcher skill). Every binding
+  is checked after the recompute and the whole call is rolled back on any error. Returns each binding with its value.
 - `expression.clear {bindings: [{object, property}]}`: the property keeps its last value; set it again with
-  `object.set`.
+  `object.set`. It clears any binding as `expression.list` names it, also a sketch's `Constraints[3]` that the
+  FreeCAD GUI made for an unnamed constraint.
 - `expression.list {object?}`: read-only; object, property, expression and current value. A binding that no
   longer evaluates has `value` null and an `error`.
 - `object.set` sets plain values; it does not bind.

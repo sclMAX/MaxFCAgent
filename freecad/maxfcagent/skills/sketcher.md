@@ -30,8 +30,11 @@ sketches into solids.
 
 **Main dimensions go to a `Params` VarSet by default** (the partdesign skill, and the VarSet skill: `varset.*`,
 `expression.set`).
-Sketch constraints cannot be bound with `expression.set` yet; drive outline sizes from Params through feature
-properties or placements where possible.
+To drive an outline size from Params, name its dimension (`sketch.edit` `rename_constraint {constraint, name}`)
+and bind it: `expression.set {bindings: [{object: "Sketch", property: "Constraints.width", expression:
+"<<Params>>.Width"}]}`. Only a named, driving dimension (distance, distance_x/y, radius, diameter, angle) can be
+bound; an index (`Constraints[3]`), a reference dimension or a constraint without a value is refused, and so is a
+value the sketch cannot solve. `expression.clear` leaves the dimension at its last value.
 
 ## Which tool for which shape
 
