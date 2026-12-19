@@ -48,7 +48,7 @@ Branches are `feat/wave6-*`, with one PR of about 400 lines per slice.
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T0 | — | Inline: probes (L2), this document, and the empty modules `assembly`, `assembly_joint`, `assembly_output` and `assembly_motion` registered in `tools/__init__.py`, so the parallel writers don't share that file. | `feat/wave6-inventory` |
-| T1 | S2, S3, S5 | Worker. `tools/assembly.py` and its tests: create, insert link and new part, list, remove component, ground and unground, rigid group, solve. It also holds the shared reference helper (S3). | |
+| T1 | S2, S3, S5 | Worker. `tools/assembly.py` and its tests: create, insert link and new part, list, remove component, ground and unground, rigid group, solve. It also holds the shared reference helper (S3). | `feat/wave6-inventory` |
 | T2 | S3, S4 | Worker, after T1. `tools/assembly_joint.py` and its tests: create, edit and delete every joint type. | |
 | T3 | S6 | Worker, after T1, in parallel with T2. `tools/assembly_output.py` and its tests: BOM, snapshot and ASMT export. | |
 | T4 | S7, S8 | Worker, after T2. `tools/assembly_motion.py` and its tests: exploded view and simulation, GUI-only. | |
@@ -78,3 +78,14 @@ L2: 2026-12-19. Inventory by the explorer, from the bundled 26.3 `.freecad-test/
   - `UtilsAssembly.activeAssembly()` needs `Gui`, so the tools pass the assembly explicitly.
   - Solve and presolve run on joint property changes.
   - Joints made headless have no view provider.
+
+L3: 2026-12-19. T1, by the worker, with an inline fix by the parent.
+- **The solver never returns -6.** `AssemblyObject::getGroundedParts` always adds the assembly Origin, so an assembly with nothing grounded solves to 0.
+  - The worker first faked -6 without calling the solver. The parent changed that: the solver always runs, since joints to the Origin also ground parts. With no `GroundedJoint`, the report adds `UNGROUNDED_WARNING`.
+- Codes -1 to -5 could not be produced from simple over-constrained cases (Fixed+Fixed, Parallel+Perpendicular on the same faces). They are mapped but not tested.
+- A cross-document link needs both documents saved, so it is refused up front.
+- A link's label is made unique, so "Box" becomes "Box001".
+- Joints also appear in `assembly.Group`, so `assembly.list` filters to components.
+- `getSubObjects()` on a Body is empty, so a reference names the Body (`Body.Face1`), never a feature inside it.
+- Bundled code prints harmless tracebacks: `RigidGroupJoint` during construction, and `Joint.execute` on undo of `remove_component`.
+- Public helpers for T2 and T3 in `tools/assembly.py`: `component_reference(assembly, component, element, vertex=None, path="params")`, `find_assembly`, `find_component`, `components`, `solve_report` and `SOLVE_CODES`.
