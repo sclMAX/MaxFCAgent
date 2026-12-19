@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """Mesh and MeshPart tools. Wave 5, odd/tasks/wave5-measure-material-io.md.
 
-T6: mesh.from_shape, mesh.primitive, mesh.evaluate and mesh.repair. The shared helpers come first (mesh summary,
-evaluation, mesh feature creation), then one section per tool; later mesh tools reuse the helpers.
+T6: mesh.from_shape, mesh.primitive, mesh.evaluate and mesh.repair. T7: mesh.decimate, mesh.smooth, mesh.transform,
+mesh.demolding, mesh.boolean, mesh.merge, mesh.split_components, mesh.remove_components and mesh.segment. The shared
+helpers come first (mesh summary, evaluation, mesh feature creation), then one section per tool.
+
+In-place edits copy obj.Mesh (it carries the placement), change the copy and assign it back, as one undo step.
 """
 
 import math
@@ -344,6 +347,282 @@ def repair(params):
     return {"name": obj.Name, "label": obj.Label, "operations": steps, "before": before, "after": _evaluate(obj.Mesh)}
 
 
+# --- in-place edits: mesh.decimate (Mesh_Decimating), mesh.smooth (Mesh_Smoothing) --------------------------------
+
+
+def _edit(obj, mesh, extra=None):
+    """Assign the edited copy back and report the summary before and after."""
+    before = _info(obj.Mesh)
+    obj.Mesh = mesh
+    result = {"name": obj.Name, "label": obj.Label, "before": before, "after": _info(obj.Mesh)}
+    result.update(extra or {})
+    return result
+
+
+def decimate(params):
+    target, reduction = params.get("target_facets"), params.get("reduction")
+    if target is None and reduction is None:
+        raise _invalid("params.target_facets", "give target_facets or reduction")
+    if target is not None and reduction is not None:
+        raise _invalid("params.reduction", "give target_facets or reduction, not both")
+    if "tolerance" in params and reduction is None:
+        raise _invalid("params.tolerance", "is a setting of reduction, not of target_facets")
+    if reduction is not None and not 0 < reduction < 1:
+        raise _invalid("params.reduction", "must be between 0 and 1 (the fraction of facets to remove), got %s"
+                       % reduction)  # fmt: skip
+    tolerance = params.get("tolerance", 0.1)
+    if tolerance <= 0:
+        raise _invalid("params.tolerance", "must be > 0 mm, got %s" % tolerance)
+    if target is not None and target < 1:
+        raise _invalid("params.target_facets", "must be >= 1, got %s" % target)
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    count = obj.Mesh.CountFacets
+    if target is not None and target >= count:
+        raise _invalid("params.target_facets", "must be less than %d, the facets of %r" % (count, obj.Name))
+    mesh = obj.Mesh.copy()
+    if target is not None:
+        mesh.decimate(target)
+    else:
+        mesh.decimate(tolerance, reduction)
+    if mesh.CountFacets == count:
+        raise ToolError(EXECUTION_ERROR, "mesh.decimate: nothing to remove from %r within tolerance %s mm; give a "
+                        "larger tolerance or target_facets" % (obj.Name, tolerance))  # fmt: skip
+    return _edit(obj, mesh)
+
+
+_SMOOTHERS = {"laplace": "Laplace", "taubin": "Taubin", "plane_fit": "PlaneFit", "median_filter": "MedianFilter"}
+_SMOOTH_SETTINGS = {"lambda": ("Lambda", ("laplace", "taubin")), "micro": ("Micro", ("taubin",))}
+
+
+def smooth(params):
+    method = params.get("method", "laplace")
+    iterations = params.get("iterations", 1)
+    if iterations < 1:
+        raise _invalid("params.iterations", "must be >= 1, got %s" % iterations)
+    kwargs = {"Method": _SMOOTHERS[method], "Iteration": iterations}
+    for field, (keyword, methods) in _SMOOTH_SETTINGS.items():
+        if field not in params:
+            continue
+        if method not in methods:
+            raise _invalid("params." + field, "is a setting of %s, not %s" % (" and ".join(methods), method))
+        if params[field] <= 0:
+            raise _invalid("params." + field, "must be > 0, got %s" % params[field])
+        kwargs[keyword] = params[field]
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    mesh = obj.Mesh.copy()
+    mesh.smooth(**kwargs)
+    moved = max((a - b).Length for a, b in zip(obj.Mesh.Topology[0], mesh.Topology[0]))
+    return _edit(obj, mesh, {"method": method, "iterations": iterations, "max_displacement": fmt.num(moved)})
+
+
+# --- mesh.transform (Mesh_Scale, Mesh_Transform) -------------------------------------------------------------------
+
+
+def _transform_matrix(params):
+    """The document-coordinates matrix: matrix alone, or scale, then rotation, then position."""
+    if not any(f in params for f in ("scale", "matrix", "position", "rotation")):
+        raise _invalid("params", "give scale, matrix, or position and rotation")
+    if "matrix" in params:
+        if any(f in params for f in ("scale", "position", "rotation")):
+            raise _invalid("params.matrix", "is given alone; put the scale, rotation and position in it")
+        rows = params["matrix"]
+        if len(rows) != 4 or any(len(row) != 4 for row in rows):
+            raise _invalid("params.matrix", "give 4 rows of 4 numbers")
+        if [float(v) for v in rows[3]] != [0, 0, 0, 1]:
+            raise _invalid("params.matrix", "the last row must be [0, 0, 0, 1], got %s" % rows[3])
+        matrix = App.Matrix(*[v for row in rows for v in row])
+        if abs(matrix.determinant()) < 1e-12:
+            raise _invalid("params.matrix", "is singular (determinant 0); it would flatten the mesh")
+        return matrix
+    scale = params.get("scale", 1)
+    factors = scale if isinstance(scale, list) else [scale] * 3
+    if len(factors) != 3:
+        raise _invalid("params.scale", "give one factor or 3 factors [x, y, z], got %s" % scale)
+    if min(factors) <= 0:
+        raise _invalid("params.scale", "factors must be > 0, got %s" % scale)
+    matrix = App.Matrix()
+    matrix.scale(App.Vector(*factors))
+    return pd._offset(params).toMatrix().multiply(matrix)
+
+
+def transform(params):
+    matrix = _transform_matrix(params)
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    mesh = obj.Mesh.copy()
+    placement = obj.Placement.toMatrix()
+    mesh.transform(placement.inverse().multiply(matrix).multiply(placement))  # copy points are local; keep placement
+    obj.Mesh = mesh
+    return {"name": obj.Name, "label": obj.Label, "placement": fmt.placement(obj.Placement), "mesh": _info(obj.Mesh)}
+
+
+# --- mesh.demolding (Mesh_Demolding, without the interactive rotation) ---------------------------------------------
+
+
+def demolding(params):
+    direction = pd._vector(params.get("direction", [0, 0, 1]), "params.direction")
+    if direction.Length == 0:
+        raise _invalid("params.direction", "must not be [0, 0, 0]")
+    draft = params.get("draft_angle", 3)
+    if not 0 <= draft < 90:
+        raise _invalid("params.draft_angle", "must be >= 0 and < 90 degrees, got %s" % draft)
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    direction.normalize()
+    limit = math.sin(math.radians(draft))
+    faces = {name: {"facets": 0, "area": 0.0} for name in ("draws", "low_draft", "undercut")}
+    for facet in obj.Mesh.Facets:  # normals in document coordinates
+        along = facet.Normal.dot(direction)
+        face = faces["draws" if along > limit else "undercut" if along < -limit else "low_draft"]
+        face["facets"] += 1
+        face["area"] += facet.Area
+    for face in faces.values():
+        face["area"] = fmt.num(face["area"])
+    return {"name": obj.Name, "label": obj.Label, "direction": fmt.vec(direction), "draft_angle": draft,
+            "faces": faces}  # fmt: skip
+
+
+# --- mesh.boolean (Mesh_Union, Mesh_Difference, Mesh_Intersection) -------------------------------------------------
+
+# The GUI commands call OpenSCAD; these are FreeCAD's own mesh set operations, which need nothing external.
+_BOOLEANS = {"union": ("unite", "Union"), "difference": ("difference", "Difference"),
+             "intersection": ("intersect", "Intersection")}  # fmt: skip
+
+
+def _mesh_ref(doc, params, field):
+    try:
+        return _mesh(doc, {"mesh": params[field]})
+    except ToolError as err:
+        hint = "; tessellate a shape with mesh.from_shape first" if err.code == BAD_REFERENCE else ""
+        raise ToolError(err.code, err.message.replace("params.mesh", "params." + field) + hint,
+                        {"path": "params." + field})  # fmt: skip
+
+
+def boolean(params):
+    doc = refs.find_document(params.get("document"))
+    base, tool = _mesh_ref(doc, params, "base"), _mesh_ref(doc, params, "tool")
+    if base == tool:
+        raise _invalid("params.tool", "is the same mesh as base; give another mesh")
+    method, name = _BOOLEANS[params["operation"]]
+    mesh = getattr(base.Mesh, method)(tool.Mesh)  # in document coordinates
+    if not mesh.CountFacets:
+        raise ToolError(EXECUTION_ERROR, "mesh.boolean: the %s of %r and %r is empty; check that they overlap and "
+                        "are closed (mesh.evaluate)" % (params["operation"], base.Name, tool.Name))  # fmt: skip
+    feature = _new_feature(doc, mesh, name)
+    return {"name": feature.Name, "label": feature.Label, "operation": params["operation"], "base": base.Name,
+            "tool": tool.Name, "mesh": _info(feature.Mesh)}  # fmt: skip
+
+
+# --- mesh.merge (Mesh_Merge), mesh.split_components (Mesh_SplitComponents) ----------------------------------------
+
+
+def merge(params):
+    import Mesh
+
+    names = params["meshes"]
+    if len(names) < 2:
+        raise _invalid("params.meshes", "give at least two meshes")
+    doc = refs.find_document(params.get("document"))
+    objs = [_mesh_ref(doc, {"meshes[%d]" % i: n}, "meshes[%d]" % i) for i, n in enumerate(names)]
+    for obj in objs:
+        if objs.count(obj) > 1:
+            raise _invalid("params.meshes", "lists %r twice; give each mesh once" % obj.Name)
+    mesh = Mesh.Mesh()
+    for obj in objs:
+        part = Mesh.Mesh()
+        part.addFacets(obj.Mesh.Topology, False)  # Topology is in document coordinates; addMesh drops placements
+        mesh.addMesh(part)
+    feature = _new_feature(doc, mesh, "Mesh")
+    return {"name": feature.Name, "label": feature.Label, "sources": [o.Name for o in objs],
+            "components": feature.Mesh.countComponents(), "mesh": _info(feature.Mesh)}  # fmt: skip
+
+
+def split_components(params):
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    parts = obj.Mesh.getSeparateComponents()
+    if len(parts) < 2:
+        raise ToolError(EXECUTION_ERROR, "mesh.split_components: %r has one component; nothing to split" % obj.Name)
+    features = [_new_feature(doc, part, obj.Name + "_Component") for part in parts]
+    return {"source": obj.Name, "components": [{"name": f.Name, "label": f.Label, "mesh": _info(f.Mesh)}
+                                               for f in features]}  # fmt: skip
+
+
+# --- mesh.remove_components (Mesh_RemoveComponents, the non-interactive Mesh_RemoveCompByHand) ---------------------
+
+
+def remove_components(params):
+    limit = params["max_facets"]
+    if limit < 1:
+        raise _invalid("params.max_facets", "must be >= 1, got %s" % limit)
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    sizes = sorted(part.CountFacets for part in obj.Mesh.getSeparateComponents())
+    removed = sum(1 for size in sizes if size <= limit)
+    if not removed:
+        raise ToolError(EXECUTION_ERROR, "mesh.remove_components: no component of %r has at most %d facets; the "
+                        "smallest has %d" % (obj.Name, limit, sizes[0]))  # fmt: skip
+    if removed == len(sizes):
+        raise ToolError(EXECUTION_ERROR, "mesh.remove_components: every component of %r has at most %d facets; "
+                        "nothing would be left (sizes %s)" % (obj.Name, limit, sizes))  # fmt: skip
+    mesh = obj.Mesh.copy()
+    mesh.removeComponents(limit)  # removes the components with at most limit facets (26.3)
+    result = _edit(obj, mesh, {"removed_components": removed})
+    result["after"]["components"] = obj.Mesh.countComponents()
+    return result
+
+
+# --- mesh.segment (Mesh_Segmentation, Mesh_SegmentationBestFit) ----------------------------------------------------
+
+_SURFACES = {"plane": "Plane", "cylinder": "Cylinder", "sphere": "Sphere"}
+
+
+def _segments(mesh, params):
+    method, surface = params["method"], params.get("surface")
+    if method == "planar" and surface is not None:
+        raise _invalid("params.surface", "is a setting of best_fit and curvature, not planar")
+    if method != "planar" and surface is None:
+        raise _invalid("params.surface", "is required for %s: plane, cylinder or sphere" % method)
+    if "radius" in params and method != "curvature":
+        raise _invalid("params.radius", "is a setting of method curvature, not %s" % method)
+    if method == "curvature" and (surface == "plane") == ("radius" in params):
+        raise _invalid("params.radius", "is required for a curvature cylinder or sphere, and not for a plane")
+    if params.get("radius", 1) <= 0:
+        raise _invalid("params.radius", "must be > 0 mm, got %s" % params["radius"])
+    deviation = params.get("deviation", 0.01 if method != "curvature" else 0.1)
+    if deviation <= 0:
+        raise _invalid("params.deviation", "must be > 0, got %s" % deviation)
+    least = params.get("min_facets", 1)
+    if least < 1:
+        raise _invalid("params.min_facets", "must be >= 1, got %s" % least)
+    if method == "planar":
+        return mesh.getPlanarSegments(deviation, least)
+    if method == "best_fit":
+        return mesh.getSegmentsOfType(_SURFACES[surface], deviation, least)
+    k = 1.0 / params["radius"] if surface != "plane" else 0.0
+    return mesh.getSegmentsByCurvature([(k, k if surface == "sphere" else 0.0, deviation, deviation, least)])
+
+
+def segment(params):
+    doc = refs.find_document(params.get("document"))
+    obj = _mesh(doc, params)
+    found = [indices for indices in _segments(obj.Mesh, params) if indices]
+    if not found:
+        raise ToolError(EXECUTION_ERROR, "mesh.segment: no segment of %r matches; give a larger deviation or a "
+                        "smaller min_facets" % obj.Name)  # fmt: skip
+    group = doc.addObject("App::DocumentObjectGroup", obj.Name + "_Segments")
+    segments = []
+    for indices in found:
+        feature = _new_feature(doc, obj.Mesh.meshFromSegment(indices), obj.Name + "_Segment")
+        group.addObject(feature)
+        info = _info(feature.Mesh)
+        segments.append({"name": feature.Name, "label": feature.Label, "facets": info["facets"],
+                         "area": info["area"], "bbox": info["bbox"]})  # fmt: skip
+    return {"source": obj.Name, "method": params["method"], "group": group.Name, "segments": segments}
+
+
 # --- schemas and registration --------------------------------------------------------------------------------------
 
 
@@ -423,6 +702,66 @@ REPAIR_INPUT = {
         "needle_length": _number("remove_needles, required: collapse edges shorter than this, mm > 0."),
     },
 }  # fmt: skip
+_VEC3 = {"type": "array", "items": {"type": "number"}}
+
+
+def _schema(required, **properties):
+    properties = dict({"document": DOCUMENT_PARAM}, **properties)
+    return {"type": "object", "additionalProperties": False, "required": required, "properties": properties}
+
+
+DECIMATE_INPUT = _schema(
+    ["mesh"], mesh=_MESH_PARAM,
+    target_facets={"type": "integer", "description": "Facet count to reduce to, >= 1 and below the current count."},
+    reduction=_number("Instead of target_facets: fraction of facets to remove, between 0 and 1."),
+    tolerance=_number("reduction: largest allowed surface error, mm > 0; default 0.1."),
+)  # fmt: skip
+SMOOTH_INPUT = _schema(
+    ["mesh"], mesh=_MESH_PARAM,
+    method={"type": "string", "enum": list(_SMOOTHERS), "description": "laplace (default; shrinks), taubin "
+            "(keeps the volume better), plane_fit, median_filter."},
+    iterations={"type": "integer", "description": "Smoothing passes, >= 1; default 1."},
+    **{"lambda": _number("laplace, taubin: step size > 0."), "micro": _number("taubin: inflating step size > 0.")},
+)  # fmt: skip
+TRANSFORM_INPUT = _schema(
+    ["mesh"], mesh=_MESH_PARAM,
+    scale={"type": ["number", "array"], "items": {"type": "number"}, "description": "Factor > 0, or [x, y, z] "
+           "factors, about the document origin."},
+    rotation=dict(pd.INPUT["properties"]["rotation"], description="{axis, angle} about the document origin, "
+                  "after scale."),
+    position=dict(_VEC3, description="[x, y, z] move in mm, after scale and rotation."),
+    matrix={"type": "array", "items": {"type": "array", "items": {"type": "number"}}, "description": "4 rows of "
+            "4 numbers, the last [0, 0, 0, 1]; given alone."},
+)  # fmt: skip
+DEMOLDING_INPUT = _schema(
+    ["mesh"], mesh=_MESH_PARAM,
+    direction=dict(_VEC3, description="Pull direction [x, y, z]; default [0, 0, 1]."),
+    draft_angle=_number("Least draft angle in degrees, >= 0 and < 90; default 3."),
+)  # fmt: skip
+BOOLEAN_INPUT = _schema(
+    ["operation", "base", "tool"],
+    operation={"type": "string", "enum": list(_BOOLEANS), "description": "union, difference (base minus tool) "
+               "or intersection."},
+    base=dict(_MESH_PARAM, description="First mesh (name or label)."),
+    tool=dict(_MESH_PARAM, description="Second mesh (name or label)."),
+)  # fmt: skip
+MERGE_INPUT = _schema(["meshes"], meshes={"type": "array", "items": {"type": "string"}, "description": "Two or "
+                      "more meshes (names or labels)."})  # fmt: skip
+SPLIT_INPUT = _schema(["mesh"], mesh=_MESH_PARAM)
+REMOVE_COMPONENTS_INPUT = _schema(
+    ["mesh", "max_facets"], mesh=_MESH_PARAM,
+    max_facets={"type": "integer", "description": "Remove every component with at most this many facets, >= 1."},
+)  # fmt: skip
+SEGMENT_INPUT = _schema(
+    ["mesh", "method"], mesh=_MESH_PARAM,
+    method={"type": "string", "enum": ["planar", "best_fit", "curvature"], "description": "planar: flat "
+            "regions; best_fit: regions fitting surface; curvature: regions with the curvature of surface."},
+    surface={"type": "string", "enum": list(_SURFACES), "description": "best_fit, curvature, required."},
+    radius=_number("curvature cylinder or sphere, required: its radius, mm > 0."),
+    deviation=_number("Allowed deviation, > 0: planar and best_fit distance (default 0.01 mm), curvature "
+                      "tolerance (default 0.1)."),
+    min_facets={"type": "integer", "description": "Smallest segment, in facets, >= 1; default 1."},
+)  # fmt: skip
 
 FROM_SHAPE_DOC = (
     "Mesh from a shape (Mesh_FromPartShape, MeshPart_Mesher standard and Mefisto): triangulate the faces of a "
@@ -456,6 +795,53 @@ REPAIR_DOC = (
     "evaluation before and after. A call that changes nothing, or would remove every facet, is an error."
 )
 
+DECIMATE_DOC = (
+    "Decimate a mesh in place, one undo step (Mesh_Decimating): reduce to target_facets, or remove a reduction "
+    "fraction of the facets within tolerance (mm). The result gives the summary before and after. A call that "
+    "removes nothing is an error."
+)
+SMOOTH_DOC = (
+    "Smooth a mesh in place, one undo step (Mesh_Smoothing): method laplace (lambda), taubin (lambda, micro; "
+    "keeps the volume better), plane_fit or median_filter, with iterations. The result gives the summary before "
+    "and after and the largest vertex displacement."
+)
+TRANSFORM_DOC = (
+    "Transform a mesh's geometry in document coordinates, one undo step (Mesh_Scale, Mesh_Transform): scale "
+    "(one factor or [x, y, z]), then rotation, then position, all about the document origin; or a 4x4 matrix "
+    "alone. The object's placement is kept. To move the object instead, set its Placement with object.set."
+)
+DEMOLDING_DOC = (
+    "Check a mesh for demolding along a pull direction, read-only (Mesh_Demolding without the interactive "
+    "rotation). Each facet is classed by the angle of its normal to direction: draws (leaves the mold), "
+    "low_draft (within draft_angle of the pull direction's perpendicular, so it drags) or undercut (faces "
+    "against the pull; the other mold half or a slide). Gives facets and area per class."
+)
+BOOLEAN_DOC = (
+    "Mesh boolean into a new Mesh::Feature (Mesh_Union, Mesh_Difference, Mesh_Intersection): union, difference "
+    "(base minus tool) or intersection of two closed meshes, in document coordinates; the inputs are kept. Uses "
+    "FreeCAD's mesh set operations, not OpenSCAD. For Part shapes, tessellate with mesh.from_shape first, or use "
+    "part.boolean on the shapes. An empty result is an error."
+)
+MERGE_DOC = (
+    "Merge meshes into one new Mesh::Feature (Mesh_Merge), in document coordinates; the inputs are kept. The "
+    "result keeps each input as a separate component."
+)
+SPLIT_DOC = (
+    "Split a mesh into one new Mesh::Feature per connected component (Mesh_SplitComponents); the input is kept. "
+    "A mesh with one component is an error."
+)
+REMOVE_COMPONENTS_DOC = (
+    "Remove small components of a mesh in place, one undo step (Mesh_RemoveComponents; the non-interactive "
+    "Mesh_RemoveCompByHand): every component with at most max_facets facets goes. Removing none, or all, is an "
+    "error that gives the component sizes."
+)
+SEGMENT_DOC = (
+    "Segment a mesh into new Mesh::Features in a group (Mesh_Segmentation, Mesh_SegmentationBestFit): method "
+    "planar (flat regions), best_fit with surface plane, cylinder or sphere (regions within deviation of a fitted "
+    "surface), or curvature with surface and radius (regions with that curvature). min_facets drops small "
+    "segments. Gives facets, area and bounding box per segment; no match is an error."
+)
+
 
 def register(registry):
     registry.register("mesh.from_shape", _with_example(FROM_SHAPE_DOC, {"object": "Body", "linear_deflection": 0.05,
@@ -467,3 +853,19 @@ def register(registry):
     registry.register("mesh.repair", _with_example(REPAIR_DOC, {"mesh": "Mesh", "operations": [
                       "remove_duplicated_points", "harmonize_normals", "fill_holes"], "max_hole_edges": 20}),
                       REPAIR_INPUT, repair, mutating=True)  # fmt: skip
+    for tool, doc, example, schema, func, mutating in (
+        ("decimate", DECIMATE_DOC, {"mesh": "Mesh", "target_facets": 2000}, DECIMATE_INPUT, decimate, True),
+        ("smooth", SMOOTH_DOC, {"mesh": "Mesh", "method": "taubin", "iterations": 5}, SMOOTH_INPUT, smooth, True),
+        ("transform", TRANSFORM_DOC, {"mesh": "Mesh", "scale": 25.4}, TRANSFORM_INPUT, transform, True),
+        ("demolding", DEMOLDING_DOC, {"mesh": "Mesh", "direction": [0, 0, 1], "draft_angle": 2}, DEMOLDING_INPUT,
+         demolding, False),
+        ("boolean", BOOLEAN_DOC, {"operation": "difference", "base": "Mesh", "tool": "Mesh001"}, BOOLEAN_INPUT,
+         boolean, True),
+        ("merge", MERGE_DOC, {"meshes": ["Mesh", "Mesh001"]}, MERGE_INPUT, merge, True),
+        ("split_components", SPLIT_DOC, {"mesh": "Mesh"}, SPLIT_INPUT, split_components, True),
+        ("remove_components", REMOVE_COMPONENTS_DOC, {"mesh": "Mesh", "max_facets": 20}, REMOVE_COMPONENTS_INPUT,
+         remove_components, True),
+        ("segment", SEGMENT_DOC, {"mesh": "Mesh", "method": "planar", "min_facets": 2}, SEGMENT_INPUT, segment,
+         True),
+    ):  # fmt: skip
+        registry.register("mesh." + tool, _with_example(doc, example), schema, func, mutating=mutating)

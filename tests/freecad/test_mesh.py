@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""mesh.from_shape, mesh.primitive, mesh.evaluate and mesh.repair (wave 5, T6)."""
+"""mesh.* tools (wave 5): T6 from_shape, primitive, evaluate, repair; T7 decimate, smooth, transform, demolding,
+boolean, merge, split_components, remove_components, segment."""
 
 import json
 import math
@@ -384,6 +385,266 @@ class RepairTest(MeshTestCase):
                 self.assertUnchanged("mesh.repair", params, code, path, words)
 
 
+def sphere_mesh(radius=5, sampling=50):
+    return Mesh.createSphere(radius, sampling)
+
+
+class DecimateTest(MeshTestCase):
+    def test_target_count_and_reduction_keep_the_placement(self):
+        obj = self.feature(sphere_mesh(), "Ball", at=(0, 0, 50))
+        undo = self.doc.UndoCount
+        result = self.call("mesh.decimate", {"mesh": "Ball", "target_facets": 500})
+        self.assertEqual((result["before"]["facets"], result["after"]["facets"], obj.Mesh.CountFacets),
+                         (4900, 500, 500))  # fmt: skip
+        self.assertEqual((self.doc.UndoCount, obj.Placement.Base), (undo + 1, V(0, 0, 50)))
+        self.assertLess(abs(obj.Mesh.BoundBox.ZMin - 45), 0.2)
+        result = self.call("mesh.decimate", {"mesh": "Ball", "reduction": 0.5, "tolerance": 1})
+        self.assertLess(result["after"]["facets"], 500)
+        self.assertGreaterEqual(result["after"]["facets"], 250)
+        self.call("document.undo", {})
+        self.assertEqual(obj.Mesh.CountFacets, 500)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(sphere_mesh(), "Ball")
+        self.feature(box_mesh(), "Cube")
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"mesh": "Ball"}, INVALID_PARAMS, "params.target_facets", ("reduction",)),
+            ({"mesh": "Ball", "target_facets": 10, "reduction": 0.5}, INVALID_PARAMS, "params.reduction",
+             ("not both",)),
+            ({"mesh": "Ball", "target_facets": 4900}, INVALID_PARAMS, "params.target_facets", ("less than 4900",)),
+            ({"mesh": "Ball", "target_facets": 0}, INVALID_PARAMS, "params.target_facets", (">= 1",)),
+            ({"mesh": "Ball", "reduction": 1}, INVALID_PARAMS, "params.reduction", ("between 0 and 1",)),
+            ({"mesh": "Ball", "target_facets": 10, "tolerance": 1}, INVALID_PARAMS, "params.tolerance",
+             ("reduction",)),
+            ({"mesh": "Ball", "reduction": 0.5, "tolerance": 0}, INVALID_PARAMS, "params.tolerance", ("> 0",)),
+            ({"mesh": "Cube", "reduction": 0.5}, EXECUTION_ERROR, None, ("nothing", "tolerance")),
+            ({"mesh": "Box", "reduction": 0.5}, BAD_REFERENCE, "params.mesh", ("Mesh::Feature",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.decimate", params, code, path, words)
+
+
+class SmoothTest(MeshTestCase):
+    def test_each_method_moves_vertices_and_keeps_the_facets(self):
+        volumes = {}
+        for method, params in (("laplace", {"lambda": 0.6}), ("taubin", {"lambda": 0.6, "micro": 0.6}),
+                               ("plane_fit", {}), ("median_filter", {})):  # fmt: skip
+            with self.subTest(method=method):
+                obj = self.feature(sphere_mesh(5, 20), method)
+                result = self.call("mesh.smooth", dict(params, mesh=method, method=method, iterations=5))
+                self.assertEqual((result["after"]["facets"], obj.Mesh.CountFacets), (result["before"]["facets"],) * 2)
+                self.assertGreater(result["max_displacement"], 0)
+                volumes[method] = obj.Mesh.Volume
+        self.assertLess(volumes["laplace"], volumes["taubin"])  # Taubin's inflating step limits the shrinking
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(sphere_mesh(), "Ball")
+        for params, path, words in (
+            ({"mesh": "Ball", "method": "plane_fit", "lambda": 0.5}, "params.lambda", ("laplace", "taubin")),
+            ({"mesh": "Ball", "method": "laplace", "micro": 0.5}, "params.micro", ("taubin",)),
+            ({"mesh": "Ball", "iterations": 0}, "params.iterations", (">= 1",)),
+            ({"mesh": "Ball", "lambda": 0}, "params.lambda", ("> 0",)),
+            ({"mesh": "Ball", "method": "gauss"}, "params.method", ()),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.smooth", params, INVALID_PARAMS, path, words)
+
+
+class TransformTest(MeshTestCase):
+    def test_scale_in_document_coordinates_keeps_the_placement(self):
+        obj = self.feature(box_mesh(), "Cube", at=(5, 0, 0))
+        result = self.call("mesh.transform", {"mesh": "Cube", "scale": 2})
+        self.assertEqual(result["mesh"]["bbox"], {"min": [10, 0, 0], "max": [30, 20, 20]})
+        self.assertEqual((result["mesh"]["volume"], obj.Placement.Base), (8000, V(5, 0, 0)))
+        result = self.call("mesh.transform", {"mesh": "Cube", "scale": [0.5, 0.25, 1]})
+        self.assertEqual(result["mesh"]["bbox"], {"min": [5, 0, 0], "max": [15, 5, 20]})
+        self.call("document.undo", {})
+        self.assertEqual(_bbox_of(obj), ([10, 0, 0], [30, 20, 20]))
+
+    def test_rotation_position_and_matrix(self):
+        obj = self.feature(box_mesh(), "Cube")
+        result = self.call("mesh.transform", {"mesh": "Cube", "rotation": {"axis": [0, 0, 1], "angle": 90},
+                                               "position": [100, 0, 0]})  # fmt: skip
+        self.assertEqual(result["mesh"]["bbox"], {"min": [90, 0, 0], "max": [100, 10, 10]})
+        matrix = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 3, -5], [0, 0, 0, 1]]
+        result = self.call("mesh.transform", {"mesh": "Cube", "matrix": matrix})
+        self.assertEqual(result["mesh"]["bbox"], {"min": [90, 0, -5], "max": [100, 10, 25]})
+        self.assertEqual((result["mesh"]["volume"], obj.Placement.Base), (3000, V(0, 0, 0)))
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube")
+        for params, path, words in (
+            ({"mesh": "Cube"}, "params", ("scale", "matrix", "position", "rotation")),
+            ({"mesh": "Cube", "scale": 0}, "params.scale", ("> 0",)),
+            ({"mesh": "Cube", "scale": [1, 2]}, "params.scale", ("3",)),
+            ({"mesh": "Cube", "scale": 2, "matrix": [[1, 0, 0, 0]] * 4}, "params.matrix", ("alone",)),
+            ({"mesh": "Cube", "matrix": [[1, 0, 0]] * 4}, "params.matrix", ("4 rows of 4",)),
+            ({"mesh": "Cube", "matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 1]]}, "params.matrix",
+             ("singular",)),
+            ({"mesh": "Cube", "matrix": [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [1, 0, 0, 1]]}, "params.matrix",
+             ("[0, 0, 0, 1]",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.transform", params, INVALID_PARAMS, path, words)
+
+
+def _bbox_of(obj):
+    box = obj.Mesh.BoundBox
+    return [round(v, 6) for v in (box.XMin, box.YMin, box.ZMin)], [round(v, 6) for v in (box.XMax, box.YMax, box.ZMax)]
+
+
+class DemoldingTest(MeshTestCase):
+    def test_box_faces_by_pull_direction(self):
+        self.feature(box_mesh(), "Cube")
+        before = self.snapshot()
+        result = self.call("mesh.demolding", {"mesh": "Cube", "direction": [0, 0, 2], "draft_angle": 1})
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual({k: (v["facets"], v["area"]) for k, v in result["faces"].items()},
+                         {"draws": (2, 100), "low_draft": (8, 400), "undercut": (2, 100)})  # fmt: skip
+        self.assertEqual((result["direction"], result["draft_angle"]), ([0, 0, 1], 1))
+
+    def test_a_cone_draws_along_its_axis(self):
+        self.call("mesh.primitive", {"shape": "cone", "radius1": 5, "radius2": 0, "length": 10})
+        result = self.call("mesh.demolding", {"mesh": "Cone", "direction": [1, 0, 0]})
+        self.assertEqual((result["faces"]["low_draft"]["facets"], result["draft_angle"]), (0, 3))
+        self.assertLess(abs(result["faces"]["undercut"]["area"] - math.pi * 25) / (math.pi * 25), 0.01)
+        sides = result["faces"]["draws"]["facets"]
+        result = self.call("mesh.demolding", {"mesh": "Cone", "direction": [-1, 0, 0], "draft_angle": 20})
+        self.assertEqual((result["faces"]["undercut"]["facets"], result["faces"]["low_draft"]["facets"]), (sides, 0))
+
+    def test_bad_calls(self):
+        self.feature(box_mesh(), "Cube")
+        for params, path, words in (
+            ({"mesh": "Cube", "direction": [0, 0, 0]}, "params.direction", ("[0, 0, 0]",)),
+            ({"mesh": "Cube", "draft_angle": 90}, "params.draft_angle", ("< 90",)),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.demolding", params, INVALID_PARAMS, path, words)
+
+
+class BooleanTest(MeshTestCase):
+    def test_overlapping_boxes(self):
+        self.feature(box_mesh(), "A")
+        self.feature(box_mesh(), "B", at=(5, 5, 5))
+        for operation, volume, bbox in (
+            ("union", 1875, {"min": [0, 0, 0], "max": [15, 15, 15]}),
+            ("intersection", 125, {"min": [5, 5, 5], "max": [10, 10, 10]}),
+            ("difference", 875, {"min": [0, 0, 0], "max": [10, 10, 10]}),
+        ):
+            with self.subTest(operation=operation):
+                result = self.call("mesh.boolean", {"operation": operation, "base": "A", "tool": "B"})
+                obj = self.doc.getObject(result["name"])
+                self.assertEqual((obj.TypeId, result["base"], result["tool"]), ("Mesh::Feature", "A", "B"))
+                self.assertEqual(result["mesh"]["bbox"], bbox)
+                self.assertAlmostEqual(obj.Mesh.Volume, volume, places=3)
+        self.assertEqual([self.doc.getObject(n).Mesh.CountFacets for n in ("A", "B")], [12, 12])
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "A")
+        self.feature(box_mesh(), "Far", at=(50, 0, 0))
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"operation": "intersection", "base": "A", "tool": "Far"}, EXECUTION_ERROR, None, ("empty",)),
+            ({"operation": "union", "base": "A", "tool": "A"}, INVALID_PARAMS, "params.tool", ("same",)),
+            ({"operation": "union", "base": "A", "tool": "Box"}, BAD_REFERENCE, "params.tool", ("mesh.from_shape",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.boolean", params, code, path, words)
+
+
+class ComponentsTest(MeshTestCase):
+    def test_merge_then_split_in_document_coordinates(self):
+        self.feature(box_mesh(), "A")
+        self.feature(box_mesh(), "B", at=(20, 0, 0))
+        merged = self.call("mesh.merge", {"meshes": ["A", "B"]})
+        self.assertEqual((merged["mesh"]["facets"], merged["components"], merged["sources"]), (24, 2, ["A", "B"]))
+        self.assertEqual(merged["mesh"]["bbox"], {"min": [0, 0, 0], "max": [30, 10, 10]})
+        self.assertEqual(len(self.doc.Objects), 3)
+        split = self.call("mesh.split_components", {"mesh": merged["name"]})
+        self.assertEqual([(c["mesh"]["facets"], c["mesh"]["bbox"]["min"]) for c in split["components"]],
+                         [(12, [0, 0, 0]), (12, [20, 0, 0])])  # fmt: skip
+        self.assertEqual(self.doc.getObject(merged["name"]).Mesh.CountFacets, 24)
+
+    def test_remove_components_by_size(self):
+        mesh = sphere_mesh(5, 30)
+        for size, x in ((1, 20), (2, 30)):
+            small = MeshPart.meshFromShape(Shape=Part.makeBox(size, size, size, V(x, 0, 0)), LinearDeflection=0.1)
+            mesh.addMesh(small)
+        obj = self.feature(mesh, "Parts")
+        result = self.call("mesh.remove_components", {"mesh": "Parts", "max_facets": 12})
+        self.assertEqual((result["removed_components"], result["before"]["facets"], result["after"]["facets"]),
+                         (2, 1764, 1740))  # fmt: skip
+        self.assertEqual((obj.Mesh.countComponents(), result["after"]["components"]), (1, 1))
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "A")
+        self.feature(box_mesh(), "B", at=(20, 0, 0))
+        two = box_mesh()
+        two.addMesh(sphere_mesh(1, 10))
+        self.feature(two, "Two")
+        for tool, params, code, path, words in (
+            ("mesh.merge", {"meshes": ["A"]}, INVALID_PARAMS, "params.meshes", ("at least two",)),
+            ("mesh.merge", {"meshes": ["A", "B", "A"]}, INVALID_PARAMS, "params.meshes", ("twice",)),
+            ("mesh.split_components", {"mesh": "A"}, EXECUTION_ERROR, None, ("one component",)),
+            ("mesh.remove_components", {"mesh": "Two", "max_facets": 5}, EXECUTION_ERROR, None,
+             ("no component", "12")),
+            ("mesh.remove_components", {"mesh": "Two", "max_facets": 1000}, EXECUTION_ERROR, None,
+             ("every component",)),
+            ("mesh.remove_components", {"mesh": "Two", "max_facets": 0}, INVALID_PARAMS, "params.max_facets",
+             (">= 1",)),
+        ):  # fmt: skip
+            with self.subTest(tool=tool, params=params):
+                self.assertUnchanged(tool, params, code, path, words)
+
+
+class SegmentTest(MeshTestCase):
+    def test_planar_and_best_fit_segments_of_a_box(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        for params in ({"method": "planar"}, {"method": "best_fit", "surface": "plane"}):
+            with self.subTest(params=params):
+                result = self.call("mesh.segment", dict(params, mesh="Cube"))
+                self.assertEqual([(s["facets"], s["area"]) for s in result["segments"]], [(2, 100)] * 6)
+                group = self.doc.getObject(result["group"])
+                self.assertEqual(sorted(o.Name for o in group.Group), sorted(s["name"] for s in result["segments"]))
+                zs = {s["bbox"]["min"][2] for s in result["segments"]}
+                self.assertEqual(zs, {50, 60})
+
+    def test_best_fit_cylinder_and_curvature_sphere(self):
+        feature = self.doc.addObject("Part::Feature", "Cyl")
+        feature.Shape = Part.makeCylinder(5, 10)
+        self.doc.recompute()
+        mesh = self.call("mesh.from_shape", {"object": "Cyl", "linear_deflection": 0.01})["name"]
+        result = self.call("mesh.segment", {"mesh": mesh, "method": "best_fit", "surface": "cylinder",
+                                             "deviation": 0.01, "min_facets": 10})  # fmt: skip
+        self.assertEqual(len(result["segments"]), 1)
+        self.assertLess(abs(result["segments"][0]["area"] - 100 * math.pi) / (100 * math.pi), 0.01)
+        self.feature(sphere_mesh(), "Ball")
+        result = self.call("mesh.segment", {"mesh": "Ball", "method": "curvature", "surface": "sphere", "radius": 5,
+                                             "deviation": 0.1})  # fmt: skip
+        self.assertEqual([s["facets"] for s in result["segments"]], [4900])
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube")
+        for params, code, path, words in (
+            ({"mesh": "Cube", "method": "best_fit"}, INVALID_PARAMS, "params.surface", ("required",)),
+            ({"mesh": "Cube", "method": "planar", "surface": "plane"}, INVALID_PARAMS, "params.surface",
+             ("best_fit", "curvature")),
+            ({"mesh": "Cube", "method": "curvature", "surface": "cylinder"}, INVALID_PARAMS, "params.radius",
+             ("required",)),
+            ({"mesh": "Cube", "method": "curvature", "surface": "plane", "radius": 2}, INVALID_PARAMS,
+             "params.radius", ("cylinder", "sphere")),
+            ({"mesh": "Cube", "method": "best_fit", "surface": "plane", "radius": 2}, INVALID_PARAMS,
+             "params.radius", ("curvature",)),
+            ({"mesh": "Cube", "method": "planar", "deviation": 0}, INVALID_PARAMS, "params.deviation", ("> 0",)),
+            ({"mesh": "Cube", "method": "planar", "min_facets": 5}, EXECUTION_ERROR, None, ("no segment",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.segment", params, code, path, words)
+
+
 class CatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (
@@ -391,6 +652,15 @@ class CatalogTest(DocTestCase):
             ("mesh.primitive", "mesh regular solid primitive"),
             ("mesh.evaluate", "evaluate mesh holes self intersections"),
             ("mesh.repair", "repair mesh fill holes normals"),
+            ("mesh.decimate", "decimate mesh reduce facets"),
+            ("mesh.smooth", "smooth mesh laplace taubin"),
+            ("mesh.transform", "scale mesh matrix transform"),
+            ("mesh.demolding", "demolding draft angle mold pull direction"),
+            ("mesh.boolean", "mesh boolean union difference intersection"),
+            ("mesh.merge", "merge meshes into one"),
+            ("mesh.split_components", "split mesh components"),
+            ("mesh.remove_components", "remove small mesh components"),
+            ("mesh.segment", "mesh segmentation planar best fit"),
         ):
             with self.subTest(tool=tool):
                 found = self.reg.find(query, 1)[0]
@@ -399,6 +669,9 @@ class CatalogTest(DocTestCase):
                 self.assertEqual(schema.validate(found["input"], example), [])
 
     def test_read_only_and_mutating_tools(self):
-        self.assertFalse(self.reg._tools["mesh.evaluate"].mutating)
-        for tool in ("mesh.from_shape", "mesh.primitive", "mesh.repair"):
+        for tool in ("mesh.evaluate", "mesh.demolding"):
+            self.assertFalse(self.reg._tools[tool].mutating, tool)
+        for tool in ("mesh.from_shape", "mesh.primitive", "mesh.repair", "mesh.decimate", "mesh.smooth",
+                     "mesh.transform", "mesh.boolean", "mesh.merge", "mesh.split_components",
+                     "mesh.remove_components", "mesh.segment"):  # fmt: skip
             self.assertTrue(self.reg._tools[tool].mutating, tool)
