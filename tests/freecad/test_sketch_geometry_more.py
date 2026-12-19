@@ -103,6 +103,46 @@ class SketchGeometryMoreTest(DocTestCase):
         self.assertVectorAlmostEqual(list(circle.Axis), [0, 0, 1])
         self.assertAlmostEqual(self.area(result), math.pi * 16, places=6)
 
+    # Ellipse by 3 points (Sketcher_CreateEllipseBy3Points): two ends of one axis, then a point on the rim.
+
+    def test_ellipse_3points_from_the_major_axis_ends_and_a_rim_point(self):
+        a, b, t = 10.0, 4.0, math.radians(60)
+        u = App.Vector(math.cos(math.radians(30)), math.sin(math.radians(30)), 0)
+        v = App.Vector(-u.y, u.x, 0)
+        center = App.Vector(1, 2, 0)
+        rim = center + u * (a * math.cos(t)) + v * (b * math.sin(t))
+        points = [[p.x, p.y] for p in (center - u * a, center + u * a, rim)]
+        result = self.sketch([{"type": "ellipse_3points", "points": points}])
+        self.solver(result, dof=5)
+        self.assertEqual(result["geometry_map"], ["geometry[0]"])
+        self.assertEqual(result["constraint_map"], [])
+        ellipse = self.geometry(result)[0]
+        self.assertIsInstance(ellipse, Part.Ellipse)
+        self.assertVectorAlmostEqual(list(ellipse.Center), [1, 2, 0])
+        self.assertAlmostEqual(ellipse.MajorRadius, a)
+        self.assertAlmostEqual(ellipse.MinorRadius, b)
+        self.assertAlmostEqual(abs(ellipse.XAxis.dot(u)), 1)
+        self.assertVectorAlmostEqual(list(ellipse.Axis), [0, 0, 1])
+        self.assertLess(Part.Vertex(rim).distToShape(ellipse.toShape())[0], 1e-9)
+        self.assertAlmostEqual(self.area(result), math.pi * a * b, places=6)
+
+    def test_ellipse_3points_minor_axis_first_and_equal_radii(self):
+        # The first two points span the minor axis: the third point makes the other axis the major one.
+        rim = [6 * math.sin(math.radians(40)), 3 * math.cos(math.radians(40))]
+        result = self.sketch([{"type": "ellipse_3points", "points": [[0, -3], [0, 3], rim]}])
+        ellipse = self.geometry(result)[0]
+        self.assertIsInstance(ellipse, Part.Ellipse)
+        self.assertAlmostEqual(ellipse.MajorRadius, 6)
+        self.assertAlmostEqual(ellipse.MinorRadius, 3)
+        self.assertAlmostEqual(abs(ellipse.XAxis.x), 1)
+        # Equal radii: the GUI tool makes a circle.
+        circle = self.sketch([{"type": "ellipse_3points", "points": [[-5, 1], [5, 1], [0, 6]]}])
+        self.solver(circle, dof=3)
+        geometry = self.geometry(circle)[0]
+        self.assertIsInstance(geometry, Part.Circle)
+        self.assertVectorAlmostEqual(list(geometry.Center), [0, 1, 0])
+        self.assertAlmostEqual(geometry.Radius, 5)
+
     # Conic arcs (Sketcher_CreateHyperbolic_Arc, Sketcher_CreateParabolic_Arc).
 
     def test_hyperbola_arc_polar_angles_and_segment_area(self):
@@ -204,6 +244,96 @@ class SketchGeometryMoreTest(DocTestCase):
         self.assertEqual(err.code, "execution_error")
         self.assertIn("Wire is not closed", err.message)
         self.assertEqual(self.snapshot(), before)
+
+    # Polyline arc segments (Sketcher_CreatePolyline in Arc mode): tangent or perpendicular to the segment before.
+
+    def test_polyline_tangent_arc_closed_outline(self):
+        result = self.sketch(
+            [{"type": "polyline", "points": [[0, 0], [20, 0], [20, 20], [0, 20]], "closed": True,
+              "segments": ["line", "tangent_arc", "line", "line"]}]
+        )
+        self.solver(result, dof=8)
+        self.assertEqual(result["geometry_map"], ["geometry[0].segments[%d]" % k for k in range(4)])
+        self.assertEqual(result["constraint_map"], ["geometry[0]"] * 4)
+        self.assertEqual(self.constraint_types(result), ["Tangent", "Coincident", "Coincident", "Coincident"])
+        constraints = self.doc.getObject(result["name"]).Constraints
+        self.assertEqual(
+            [(c.First, c.FirstPos, c.Second, c.SecondPos) for c in constraints],
+            [(0, 2, 1, 1), (1, 2, 2, 1), (2, 2, 3, 1), (3, 2, 0, 1)],
+        )
+        arc = self.geometry(result)[1]
+        self.assertIsInstance(arc, Part.ArcOfCircle)
+        self.assertVectorAlmostEqual(list(arc.Center), [20, 10, 0])
+        self.assertAlmostEqual(arc.Radius, 10)
+        self.assertVectorAlmostEqual(list(arc.StartPoint) + list(arc.EndPoint), [20, 0, 0, 20, 20, 0])
+        self.assertAlmostEqual(self.area(result), 400 + math.pi * 50, places=6)
+
+    def test_polyline_perpendicular_arcs_left_and_right(self):
+        # Left of +X departs along +Y: the arc runs clockwise, so Sketcher stores it from the far end.
+        left = self.sketch(
+            [{"type": "polyline", "points": [[0, 0], [10, 0], [20, 0]], "segments": ["line", "left_arc"]}]
+        )
+        self.solver(left, dof=6)
+        constraint = self.doc.getObject(left["name"]).Constraints[0]
+        self.assertEqual(
+            (constraint.Type, constraint.First, constraint.FirstPos, constraint.Second, constraint.SecondPos),
+            ("Perpendicular", 0, 2, 1, 2),
+        )
+        arc = self.geometry(left)[1]
+        self.assertVectorAlmostEqual(list(arc.Center), [15, 0, 0])
+        self.assertVectorAlmostEqual(list(arc.StartPoint) + list(arc.EndPoint), [20, 0, 0, 10, 0, 0])
+        self.assertLess(Part.Vertex(App.Vector(15, 5, 0)).distToShape(arc.toShape())[0], 1e-9)
+        right = self.sketch(
+            [{"type": "polyline", "points": [[0, 0], [10, 0], [20, 0]], "segments": ["line", "right_arc"]}]
+        )
+        self.solver(right, dof=6)
+        constraint = self.doc.getObject(right["name"]).Constraints[0]
+        self.assertEqual(
+            (constraint.Type, constraint.First, constraint.FirstPos, constraint.Second, constraint.SecondPos),
+            ("Perpendicular", 0, 2, 1, 1),
+        )
+        arc = self.geometry(right)[1]
+        self.assertVectorAlmostEqual(list(arc.StartPoint) + list(arc.EndPoint), [10, 0, 0, 20, 0, 0])
+        self.assertLess(Part.Vertex(App.Vector(15, -5, 0)).distToShape(arc.toShape())[0], 1e-9)
+
+    def test_polyline_arc_after_an_arc_and_as_first_segment(self):
+        # After the clockwise left_arc the path leaves (20, 0) along -Y, from the arc's start point.
+        result = self.sketch(
+            [{"type": "polyline", "points": [[0, 0], [10, 0], [20, 0], [30, -10]],
+              "segments": ["line", "left_arc", "tangent_arc"]}]
+        )
+        self.solver(result, dof=8)
+        constraint = self.doc.getObject(result["name"]).Constraints[1]
+        self.assertEqual(
+            (constraint.Type, constraint.First, constraint.FirstPos, constraint.Second, constraint.SecondPos),
+            ("Tangent", 1, 1, 2, 1),
+        )
+        arc = self.geometry(result)[2]
+        self.assertVectorAlmostEqual(list(arc.Center), [30, 0, 0])
+        self.assertVectorAlmostEqual(list(arc.StartPoint) + list(arc.EndPoint), [20, 0, 0, 30, -10, 0])
+        # A first segment has no segment before it: its directions are taken from +X, with no constraint.
+        first = self.sketch([{"type": "polyline", "points": [[0, 0], [10, 10]], "segments": ["tangent_arc"]}])
+        self.solver(first, dof=5)
+        self.assertEqual(first["constraint_map"], [])
+        arc = self.geometry(first)[0]
+        self.assertVectorAlmostEqual(list(arc.Center), [0, 10, 0])
+        self.assertVectorAlmostEqual(list(arc.StartPoint) + list(arc.EndPoint), [0, 0, 0, 10, 10, 0])
+
+    def test_polyline_closing_arc(self):
+        # The closing arc leaves (20, 20) along +Y and turns 270 degrees back to the first point.
+        result = self.sketch(
+            [{"type": "polyline", "points": [[0, 0], [20, 0], [20, 20]], "closed": True,
+              "segments": ["line", "line", "tangent_arc"]}]
+        )
+        self.solver(result, dof=6)
+        self.assertEqual(self.constraint_types(result), ["Coincident", "Tangent", "Coincident"])
+        constraints = self.doc.getObject(result["name"]).Constraints
+        self.assertEqual((constraints[2].First, constraints[2].FirstPos), (2, 2))
+        self.assertEqual((constraints[2].Second, constraints[2].SecondPos), (0, 1))
+        arc = self.geometry(result)[2]
+        self.assertVectorAlmostEqual(list(arc.Center), [0, 20, 0])
+        self.assertAlmostEqual(arc.Radius, 20)
+        self.assertAlmostEqual(self.area(result), 400 + 300 * math.pi, places=6)
 
     # Rectangles (Sketcher_CreateRectangle, _Center, Rectangle3Points, Oblong, Frame).
 
@@ -308,6 +438,78 @@ class SketchGeometryMoreTest(DocTestCase):
         self.solver(result, dof=6)
         self.assertEqual(self.construction(result), [False] * 8 + [True] * 3)
         self.assertAlmostEqual(self.area(result), 800 - (4 - math.pi) * 25, places=6)
+
+    # Rectangle3Points_Center: the center, a corner, then a corner next to it.
+
+    def test_rectangle_3points_center_rotated(self):
+        u = App.Vector(math.cos(math.radians(30)), math.sin(math.radians(30)), 0)
+        v = App.Vector(-u.y, u.x, 0)
+        center = App.Vector(5, 5, 0)
+        corners = [center - u * 15 - v * 5, center + u * 15 - v * 5]
+        points = [[p.x, p.y] for p in [center] + corners]
+        result = self.sketch([{"type": "rectangle_3points_center", "points": points}])
+        self.solver(result, dof=5)
+        names = [n.split(".", 1)[1] for n in result["geometry_map"]]
+        self.assertEqual(names, ["bottom", "right", "top", "left", "center"])
+        self.assertEqual(self.construction(result), [False] * 4 + [True])
+        self.assertEqual(
+            self.constraint_types(result),
+            ["Coincident"] * 4 + ["Parallel"] * 2 + ["Perpendicular", "Symmetric"],
+        )
+        symmetric = self.doc.getObject(result["name"]).Constraints[-1]
+        self.assertEqual(
+            (symmetric.First, symmetric.FirstPos, symmetric.Second, symmetric.SecondPos, symmetric.Third),
+            (2, 1, 0, 1, 4),
+        )
+        bottom = self.geometry(result)[0]
+        self.assertVectorAlmostEqual(
+            list(bottom.StartPoint) + list(bottom.EndPoint), list(corners[0]) + list(corners[1])
+        )
+        point = self.geometry(result)[4]
+        self.assertVectorAlmostEqual([point.X, point.Y], [5, 5])
+        self.assertAlmostEqual(self.area(result), 300, places=6)
+
+    def test_rectangle_3points_center_clockwise_and_parallelogram(self):
+        # The third point clockwise from the corner is the fourth corner, so the corners stay counter-clockwise.
+        upright = self.sketch([{"type": "rectangle_3points_center", "points": [[0, 0], [-15, -5], [-15, 5]]}])
+        self.solver(upright, dof=4)
+        self.assertEqual(
+            self.constraint_types(upright),
+            ["Coincident"] * 4 + ["Horizontal"] * 2 + ["Vertical"] * 2 + ["Symmetric"],
+        )
+        bottom = self.geometry(upright)[0]
+        self.assertVectorAlmostEqual(list(bottom.StartPoint) + list(bottom.EndPoint), [-15, -5, 0, 15, -5, 0])
+        self.assertAlmostEqual(self.area(upright), 300, places=6)
+        parallelogram = self.sketch(
+            [{"type": "rectangle_3points_center", "points": [[0, 0], [-15, -5], [20, -5]]}]
+        )
+        self.solver(parallelogram, dof=6)
+        self.assertEqual(
+            self.constraint_types(parallelogram), ["Coincident"] * 4 + ["Parallel"] * 2 + ["Symmetric"]
+        )
+        self.assertVectorAlmostEqual(list(self.geometry(parallelogram)[2].StartPoint), [15, 5, 0])
+        self.assertAlmostEqual(self.area(parallelogram), 350, places=6)
+
+    def test_rounded_and_framed_rectangle_3points_center(self):
+        rounded = self.sketch(
+            [{"type": "rectangle_3points_center", "points": [[0, 0], [-20, -10], [20, -10]], "rounded": 5}]
+        )
+        self.solver(rounded, dof=5)
+        names = [n.split(".", 1)[1] for n in rounded["geometry_map"]]
+        self.assertEqual(names[8:], ["bottom_left_point", "bottom_right_point", "center"])
+        self.assertEqual(self.construction(rounded), [False] * 8 + [True] * 3)
+        types = self.constraint_types(rounded)
+        self.assertEqual(types[:8], ["Tangent"] * 8)
+        self.assertEqual(types[-5:], ["PointOnObject"] * 2 + ["Symmetric"] + ["PointOnObject"] * 2)
+        center = self.geometry(rounded)[10]
+        self.assertVectorAlmostEqual([center.X, center.Y], [0, 0])
+        self.assertAlmostEqual(self.area(rounded), 800 - (4 - math.pi) * 25, places=6)
+        framed = self.sketch(
+            [{"type": "rectangle_3points_center", "points": [[0, 0], [-20, -10], [20, -10]], "frame": 3}]
+        )
+        self.solver(framed, dof=5)
+        self.assertEqual(framed["geometry_map"][-1], "geometry[0].center")
+        self.assertAlmostEqual(self.area(framed), 46 * 26 - 800, places=6)
 
     # Regular polygon (Sketcher_CreateRegularPolygon and the triangle..octagon tools).
 
@@ -414,6 +616,63 @@ class SketchGeometryMoreTest(DocTestCase):
             ({"type": "polyline", "points": [[0, 0]]}, "params.geometry[1].points", "at least 2"),
             ({"type": "polyline", "points": [[0, 0], [5, 5]], "closed": True}, "params.geometry[1].points", "at least 3"),
             ({"type": "polyline", "points": [[0, 0], [5, 5], [5, 5]]}, "params.geometry[1].points[2]", "same as"),
+            (
+                {"type": "polyline", "points": [[0, 0], [10, 0], [10, 10]], "segments": ["line"]},
+                "params.geometry[1].segments",
+                "one entry per segment: expected 2, got 1",
+            ),
+            (
+                {"type": "polyline", "points": [[0, 0], [10, 0], [10, 10]], "closed": True,
+                 "segments": ["line", "line"]},
+                "params.geometry[1].segments",
+                "one entry per segment: expected 3, got 2",
+            ),
+            (
+                {"type": "polyline", "points": [[0, 0], [10, 0], [20, 0]], "segments": ["line", "tangent_arc"]},
+                "params.geometry[1].segments[1]",
+                "on the line",
+            ),
+            (
+                {"type": "polyline", "points": [[0, 0], [10, 0], [5, 0]], "segments": ["line", "tangent_arc"]},
+                "params.geometry[1].segments[1]",
+                "on the line",
+            ),
+            (
+                {"type": "polyline", "points": [[0, 0], [10, 0], [10, 10]], "segments": ["line", "zigzag"]},
+                "params.geometry[1].segments[1]",
+                "must be one of",
+            ),
+            (
+                {"type": "rectangle_3points_center", "points": [[0, 0], [5, 5], [10, 10]]},
+                "params.geometry[1].points",
+                "one line",
+            ),
+            (
+                {"type": "rectangle_3points_center", "points": [[0, 0], [0, 0], [10, 10]]},
+                "params.geometry[1].points",
+                "one line",
+            ),
+            (
+                {"type": "rectangle_3points_center", "points": [[0, 0], [5, 5]]},
+                "params.geometry[1].points",
+                "exactly 3",
+            ),
+            ({"type": "ellipse_3points", "points": [[0, 0], [10, 0]]}, "params.geometry[1].points", "exactly 3"),
+            (
+                {"type": "ellipse_3points", "points": [[3, 3], [3, 3], [5, 5]]},
+                "params.geometry[1].points",
+                "same point",
+            ),
+            (
+                {"type": "ellipse_3points", "points": [[0, 0], [10, 0], [7, 0]]},
+                "params.geometry[1].points[2]",
+                "on the line",
+            ),
+            (
+                {"type": "ellipse_3points", "points": [[0, 0], [10, 0], [12, 3]]},
+                "params.geometry[1].points[2]",
+                "between",
+            ),
             ({"type": "slot", "start": [1, 1], "end": [1, 1], "radius": 2}, "params.geometry[1]", "same point"),
             (
                 {"type": "arc_slot", "center": [0, 0], "radius": 5, "start_angle": 0, "end_angle": 90, "width": 10},
@@ -456,9 +715,12 @@ class SketchGeometryMoreTest(DocTestCase):
     def test_describe_lists_the_new_types(self):
         tool = [t for t in self.reg.find("sketch.create", limit=50) if t["id"] == "sketch.create"][0]
         item = tool["input"]["properties"]["geometry"]["items"]
-        for kind in ("arc_3points", "circle_3points", "hyperbola_arc", "parabola_arc", "polyline",
-                     "rectangle_3points", "regular_polygon", "slot", "arc_slot"):
+        for kind in ("arc_3points", "circle_3points", "ellipse_3points", "hyperbola_arc", "parabola_arc", "polyline",
+                     "rectangle_3points", "rectangle_3points_center", "regular_polygon", "slot", "arc_slot"):
             self.assertIn(kind, item["properties"]["type"]["enum"])
             self.assertIn(kind, tool["doc"])
-        for field in ("points", "closed", "rounded", "frame", "sides", "flat", "focus", "vertex"):
+        self.assertEqual(
+            item["properties"]["segments"]["items"]["enum"], ["line", "tangent_arc", "left_arc", "right_arc"]
+        )
+        for field in ("points", "closed", "segments", "rounded", "frame", "sides", "flat", "focus", "vertex"):
             self.assertIn(field, item["properties"])

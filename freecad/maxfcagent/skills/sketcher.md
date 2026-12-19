@@ -44,9 +44,9 @@ value the sketch cannot solve. `expression.clear` leaves the dimension at its la
 | Keyway, adjustment slot | `slot` (straight) or `arc_slot` (curved), then pocket |
 | Plate or cover with round corners | `rectangle` with `rounded` (and `center`) |
 | Frame, rim, window outline | `rectangle` with `frame` |
-| Tilted rectangle or parallelogram | `rectangle_3points` |
-| Outline of straight segments | `polyline` with `closed` |
-| Arc or circle through 3 known points | `arc_3points`, `circle_3points` |
+| Tilted rectangle or parallelogram | `rectangle_3points`, or `rectangle_3points_center` from its center |
+| Outline of straight segments and arcs | `polyline` with `closed` (and `segments` for arcs) |
+| Arc, circle or ellipse through 3 known points | `arc_3points`, `circle_3points`, `ellipse_3points` |
 | Hyperbolic or parabolic curve (reflector, horn) | `hyperbola_arc`, `parabola_arc` |
 | Smooth curve, organic profile or path | `bspline` (`through` or `poles`), then `sketch.bspline` |
 | Round or bevel one sketch corner | `sketch.edit` `fillet`, `chamfer` |
@@ -85,9 +85,18 @@ and leaves the DoF of its own position and sizes.
   half width and half height, `radius` on geo 4. `frame` adds `frame_bottom`.. at that offset (> 0 outside, < 0
   inside): padding it gives a frame, the area between the two outlines.
 - `rectangle_3points {points}`: the first side from corner 1 to 2, the third point sets the other side (a
-  parallelogram if the angle is not 90).
-- `polyline {points, closed}`: `segments[k]` joined end to start; `closed` adds the last segment. Lines only. An
-  open polyline is a path, not a profile: a pad of it fails.
+  parallelogram if the angle is not 90). `rectangle_3points_center {points: [center, corner, next corner]}`: the
+  other two corners are mirrored through the center, and a construction `center` point holds them symmetric; it
+  takes `rounded` and `frame` too.
+- `polyline {points, closed, segments}`: `segments[k]` joined end to start; `closed` adds the last segment. An
+  open polyline is a path, not a profile: a pad of it fails. `segments` gives one kind per segment (default all
+  `line`): `tangent_arc` leaves the end of the segment before it in the same direction (a tangent constraint),
+  `left_arc` and `right_arc` leave it at 90 degrees to that side (a perpendicular constraint); each arc ends on
+  the next point. A first arc starts along +X (`left_arc`: +Y), unconstrained. A slot-like outline:
+  `{points: [[0, 0], [20, 0], [20, 20], [0, 20]], closed: true, segments: [line, tangent_arc, line, line]}`. An
+  end point on the line of the arc's start direction is refused; use `line` there.
+- `ellipse_3points {points: [axis end, axis end, rim point]}`: the rim point must lie between the axis ends,
+  measured along them; that axis becomes the major or the minor one, and equal radii give a circle.
 - `arc_3points {points: [start, through, end]}` and `circle_3points`; `hyperbola_arc` and `parabola_arc` as in the
   `sketch.create` doc (angles inside the asymptotes for a hyperbola; polar about the focus for a parabola).
 
