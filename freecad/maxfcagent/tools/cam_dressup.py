@@ -292,7 +292,7 @@ def _schema(kind):
         required.append("boundary")
     if kind == "z_correct":
         props["probe_file"] = {"type": "string", "description": "Absolute path of the probe points file (.txt "
-                               "or .xyz, read only)."}  # fmt: skip
+                               "or .xyz, also after following symlinks; read only)."}  # fmt: skip
         required.append("probe_file")
     props.update({param: spec for param, (_, spec) in _DRESSUPS[kind][4].items()})
     return {"type": "object", "additionalProperties": False, "required": required, "properties": props}

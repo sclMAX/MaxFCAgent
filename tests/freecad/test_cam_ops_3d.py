@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """cam.surface, cam.waterline, cam.planar_surface, cam.rotary_surface and the supplemental CAM tools (wave 4, T6)."""
 
+import codecs
+import json
+import locale
 import os
 import shutil
 import tempfile
@@ -319,6 +322,17 @@ class CustomFileTest(CamTestCase):
         self.assertIn("FOO BAR", refused(self, "cam.custom", {"gcode": ["M8", "FOO BAR"]}, "invalid_params",
                                          "params.gcode[1]").message)  # inline lines are the caller's own text
 
+    def test_a_file_line_that_fails_gives_a_fixed_reason_without_its_content(self):
+        # 26.3 refuses each of these first lines; the reason must not depend on the parser's message
+        for index, first in enumerate(["sk-live-SecretToken123", "password=Secret42", "G1 XSecret", "{{Secret}}",
+                                       "!Secret", "#1=Secret", "M8 Secret"]):  # fmt: skip
+            with self.subTest(first=first):
+                err = refused(self, "cam.custom", {"gcode_file": self.write("f%d.ngc" % index, first + "\nM8\n")},
+                              "invalid_params", "params.gcode_file", ["line 1"])  # fmt: skip
+                self.assertEqual(err.message, "params.gcode_file: line 1 does not parse as G-code; 26.3 would drop "
+                                              "it silently")  # fmt: skip
+                self.assertNotIn("secret", json.dumps(err.to_dict()).lower())
+
     def test_a_blank_line_in_a_file_is_refused(self):
         # 26.3 Custom.py processLines does not skip it: Path.Command("") makes an empty command
         refused(self, "cam.custom", {"gcode_file": self.write("blank.ngc", "M8\n\nG0 Z15\n")}, "invalid_params",
@@ -336,24 +350,41 @@ class CustomFileTest(CamTestCase):
             os.symlink(target, path)
             return path
 
-        fifo = os.path.join(self.dir, "fifo.ngc")
-        os.mkfifo(fifo)
-        folder = os.path.join(self.dir, "x.ngc")
-        os.mkdir(folder)
-        with open(os.path.join(self.dir, "latin.ngc"), "wb") as fd:
-            fd.write(b"M8\n(caf\xe9)\n")
-        cases = [
-            (link("zero.ngc", "/dev/zero"), ["zero.ngc"]),
-            (folder, ["not a file"]),
-            (fifo, ["not a file"]),
-            (link("dangling.ngc", os.path.join(self.dir, "gone.ngc")), ["does not exist"]),
-            (os.path.join(self.dir, "latin.ngc"), []),
-            (link("notes.ngc", self.write("notes.md", "M8\n")), ["notes.md", ".ngc"]),
-        ]
-        if os.geteuid() != 0:  # root reads a mode 000 file
-            locked = self.write("locked.ngc", "M8\n")
-            os.chmod(locked, 0)
-            cases.append((locked, ["can not read"]))
-        for path, words in cases:
-            with self.subTest(path=path):
-                refused(self, "cam.custom", {"gcode_file": path}, "invalid_params", "params.gcode_file", words)
+        def fifo():
+            path = os.path.join(self.dir, "fifo.ngc")
+            os.mkfifo(path)
+            return path
+
+        def folder():
+            path = os.path.join(self.dir, "x.ngc")
+            os.mkdir(path)
+            return path
+
+        def latin():
+            path = os.path.join(self.dir, "latin.ngc")
+            with open(path, "wb") as fd:
+                fd.write(b"M8\n(caf\xe9)\n")
+            return path
+
+        def locked():
+            path = self.write("locked.ngc", "M8\n")
+            os.chmod(path, 0)
+            return path
+
+        symlinks = hasattr(os, "symlink") and os.name == "posix"
+        # open() decodes with the preferred encoding, as 26.3 does: \xe9 alone is only an error in UTF-8
+        utf8 = codecs.lookup(locale.getpreferredencoding(False)).name == "utf-8"
+        for name, available, make, words in (
+            ("zero", symlinks and os.path.exists("/dev/zero"), lambda: link("zero.ngc", "/dev/zero"), ["zero.ngc"]),
+            ("folder", True, folder, ["not a file"]),
+            ("fifo", hasattr(os, "mkfifo"), fifo, ["not a file"]),
+            ("dangling", symlinks, lambda: link("dangling.ngc", os.path.join(self.dir, "gone.ngc")),
+             ["does not exist"]),
+            ("latin", utf8, latin, []),
+            ("notes", symlinks, lambda: link("notes.ngc", self.write("notes.md", "M8\n")), ["notes.md", ".ngc"]),
+            ("locked", hasattr(os, "geteuid") and os.geteuid() != 0, locked, ["can not read"]),  # root reads mode 000
+        ):  # fmt: skip
+            with self.subTest(case=name):
+                if not available:
+                    self.skipTest("%s needs a POSIX file system, a UTF-8 locale or a non-root user" % name)
+                refused(self, "cam.custom", {"gcode_file": make()}, "invalid_params", "params.gcode_file", words)

@@ -93,7 +93,7 @@ def rotary_surface(params):
 
 def _gcode_lines(lines, path, in_file=False):
     """``lines`` stripped; each must parse. Errors name ``path[index]`` and echo the line, or for a file ``path``
-    and the line number only: the file's content is not echoed."""
+    and the line number only, with a fixed reason: neither the file's content nor the parser's message is echoed."""
     if not lines:
         raise invalid(path, "give at least one G-code line")
     for index, line in enumerate(lines):
@@ -105,8 +105,8 @@ def _gcode_lines(lines, path, in_file=False):
             Path.Command(line.strip(), {})
         except ValueError as exc:
             if in_file:
-                raise invalid(path, "line %d is not a G-code line 26.3 can parse (%s); 26.3 would drop it "
-                              "silently" % (index + 1, exc)) from exc  # fmt: skip
+                raise invalid(path, "line %d does not parse as G-code; 26.3 would drop it silently"
+                              % (index + 1)) from exc  # fmt: skip
             raise invalid("%s[%d]" % (path, index), "%r is not a G-code line 26.3 can parse (%s); 26.3 would drop "
                           "it silently" % (line, exc)) from exc  # fmt: skip
     return [line.strip() for line in lines]
@@ -435,7 +435,8 @@ _TOOLS = (
         {"gcode": ["M8", "G0 X0 Y0 Z15"]},
     ), _schema([], {"gcode": {"type": "array", "items": {"type": "string"}, "description": "G-code lines."},
        "gcode_file": {"type": "string", "description": "Absolute path of an existing %s file (also after "
-                      "following symlinks), at most 16 MiB; every line must parse (no blank lines)."
+                      "following symlinks), at most 16 MiB; every line must parse (no blank lines). These checks "
+                      "apply when the op is made; 26.3 re-reads the file on every recompute without them."
                       % "/".join(_GCODE_EXTENSIONS)}})),
     ("cam.comment", comment, (
         "CAM Comment: a (text) note line in the CNC program.", {"text": "clamp the part"},

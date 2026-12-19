@@ -157,9 +157,10 @@ of the Job's controllers with one (...) or add one with cam.tool_controller`.
 - `cam.custom {gcode: [lines]} | {gcode_file}`: every line must parse (26.3 drops a bad line silently; here it is
   an error). `gcode_file` is an absolute path to an existing regular .cnc, .g, .gc, .gco, .gcode, .nc, .ncc, .ngc,
   .tap or .txt file (a symlink's target must have one of those extensions too), at most 16 MiB, with no blank
-  lines, checked line by line when the op is made; an error names the line number, not its content. 26.3 re-reads
-  it on every recompute, so a later edit or deletion of the file changes the op; prefer inline `gcode` unless the
-  user keeps that file.
+  lines, checked line by line when the op is made; an error names the line number, not its content. These checks,
+  the size cap and the path rules apply only when the op is made: 26.3 re-reads the file on every recompute
+  without them, so a later edit or deletion of the file changes the op; prefer inline `gcode` unless the user
+  keeps that file.
 - `cam.copy {operation}`: linked duplicate. `cam.simple_copy {operations}`: a non-parametric Custom op with their
   G-code (same tool controller and coolant).
 - `cam.op_array {operations, type?, copies?, offset?, copies_x?, copies_y?, angle?, centre?, points?, origin?,
@@ -189,7 +190,8 @@ range`) is an error.
 - `boundary {inside?, offset?}` keeps moves inside the stock box; `boundary_shape {boundary: solid, side?, offset?}`.
 - `array {type?, copies?, offset?, ...}`, `mirror {mirror_axis?, keep_base_path?, ...}`.
 - `axis_map {axis_map?, radius?}`: wraps a linear axis onto a rotary one, for a 4th-axis machine only.
-- `z_correct {probe_file, segment_length?, arc_interpolate?}`: an absolute .txt or .xyz probe file, read only.
+- `z_correct {probe_file, segment_length?, arc_interpolate?}`: an absolute .txt or .xyz probe file (a symlink's target
+  too, else `resolves to`), read only.
 
 ### Check, simulate, post
 
