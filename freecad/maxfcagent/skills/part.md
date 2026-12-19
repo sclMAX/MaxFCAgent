@@ -52,6 +52,14 @@ Part tools do not work inside a Body; use the `partdesign.*` twin there (`partde
 5. **Check.** Read `verification` (`recompute` "ok", no `invalid_objects`), then `part.check` on the final object:
    `valid` true and no `problems`. Put the steps in one `batch` for one undo step.
 
+**Main dimensions go to Params by default**, even when the user did not say "parametric": the sizes the user would
+plausibly change (overall size, thickness, key hole diameters, counts, spacing) become properties of a VarSet
+labelled `Params` (reuse it if the document has one), and `expression.set` binds the primitives and arrays to them
+(box `Length`/`Width`/`Height`, cylinder `Radius`, `Placement.Base.x`). Small chamfers, fillets and clearances stay
+fixed values. To change a size later, change the Params property, not the object. Skip it for a quick throwaway
+shape or when the user wants fixed values. The VarSet skill (`varset.*`, `expression.set`) has the steps and the
+reference syntax.
+
 ## The tools
 
 ### Primitives

@@ -31,6 +31,14 @@ Model solid parts in a PartDesign Body: fully constrained sketches, then pads, p
    Then `document.inspect` (volume, bbox, solids) or `describe` confirms the shape. Undo a bad turn with
    `document.undo`.
 
+**Main dimensions go to Params by default**, even when the user did not say "parametric": the sizes the user would
+plausibly change (overall size, thickness, key hole diameters, counts, spacing) become properties of a VarSet
+labelled `Params` (reuse it if the document has one), and `expression.set` binds the features to them (pad
+`Length`, hole `Diameter`, pattern `Occurrences`). Small chamfers, fillets and clearances stay fixed values. To
+change a size later, change the Params property, not the feature. Skip it for a quick throwaway shape or when the
+user wants fixed values. The VarSet skill (`varset.*`, `expression.set`) has the steps and the
+`<<Params>>.Thickness` syntax.
+
 ## Which tool for which job
 
 | Job | Tool |

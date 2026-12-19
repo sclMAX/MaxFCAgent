@@ -35,7 +35,7 @@ class SkillReferenceTest(unittest.TestCase):
 
     def test_lists_core_skills_with_their_frontmatter_descriptions(self):
         skills = {s["name"]: s for s in self.reg.call("skill_reference", {})["skills"]}
-        for name in ("partdesign", "sketcher", "techdraw", "spreadsheet", "part", "cam"):
+        for name in ("partdesign", "sketcher", "techdraw", "spreadsheet", "varset", "part", "cam"):
             with open(os.path.join(SKILLS_DIR, name + ".md"), encoding="utf-8") as handle:
                 description = skill_index.frontmatter(handle.read())["description"]
             self.assertEqual(skills[name], {"name": name, "source": "core", "summary": description})
@@ -44,7 +44,7 @@ class SkillReferenceTest(unittest.TestCase):
     def test_the_index_names_skills_and_the_registry_description_does_not(self):
         doc = {c["id"]: c for c in self.reg.find("skill_reference")}["skill_reference"]["doc"]
         self.assertIn("Read the matching skill from the index before working", doc)
-        for name in ("partdesign", "techdraw", "sketcher", "spreadsheet", "part", "cam"):
+        for name in ("partdesign", "techdraw", "sketcher", "spreadsheet", "varset", "part", "cam"):
             self.assertNotIn(name, doc)
 
     def test_returns_the_markdown(self):
@@ -69,7 +69,8 @@ class SkillExamplesTest(unittest.TestCase):
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "sketcher.md"))), 2)
         self.assertIn(os.path.join(SKILLS_DIR, "techdraw.md"), paths)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "techdraw.md"))), 1)
-        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "spreadsheet.md"))), 2)
+        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "spreadsheet.md"))), 1)
+        self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "varset.md"))), 1)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "part.md"))), 2)
         self.assertGreaterEqual(len(examples(os.path.join(SKILLS_DIR, "cam.md"))), 2)
 
