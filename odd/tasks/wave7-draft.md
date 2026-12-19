@@ -47,7 +47,7 @@ Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked P
 | T1 | S2, S8 | Worker. `tools/draft_common.py`, the shared helpers (placement or face input, object lookup, the shape report after recompute), plus `tools/draft_create.py` and their tests. | `feat/wave7-inventory` |
 | T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | `feat/wave7-modify` |
 | T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | `feat/wave7-modify` |
-| T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | |
+| T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | `feat/wave7-modify` |
 | T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | |
 | T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | |
 | T7 | S11 | Worker. The skill, the GUI macro and the closing log. | |
