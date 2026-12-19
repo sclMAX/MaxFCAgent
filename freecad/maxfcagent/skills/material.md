@@ -61,8 +61,10 @@ current appearance. It does not change the physical material.
   nothing is changed.** Assign the physical material with `material.assign`, which works without the GUI, and tell
   the user the colour needs the GUI.
 - In the GUI, `material.assign` also recolours the shape: a card that has an appearance gives its colour, and a
-  physical-only card (`CalculiX-Steel`) turns the shape black in 26.3. Follow it with `material.appearance` when
-  the user wants another colour; undo of the assign restores the old colour too.
+  card without one (`Fluid/Air`, most Thermoplast and Glass cards) keeps the shape's colour. Every
+  `Standard/Metal/Steel` card, Iron-Generic and `Appearance/Steel` carry a near-black diffuse colour (a specular
+  metal look), so the shape looks black. Follow it with `material.appearance` when the user wants another colour;
+  undo of the assign restores the old colour too.
 - A physical-only card (`Fluid/Air.FCMat`) has no appearance and is refused for `material.appearance`.
 
 ## Your own cards (User library)

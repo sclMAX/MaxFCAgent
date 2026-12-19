@@ -160,7 +160,7 @@ L7: 2026-12-19. T8.
     as expected, with principal moments 115180, 317420 and 428767 g*mm^2.
   - `material.appearance` on the real view provider: colour [1, 0, 0] and transparency 40 changed
     `ShapeAppearance`; undo restored it exactly, redo applied it again. The `Appearance/Gold.FCMat` card works.
-  - Found: in the GUI, assigning the physical-only CalculiX-Steel card turns the Body's appearance black
+  - Found: in the GUI, assigning the CalculiX-Steel card turns the Body's appearance black (corrected in L9: the card carries a black appearance)
     ([0, 0, 0]); undo restores the grey. This is 26.3's own view provider; `skills/material.md` now says so.
   - `model.export` to `.glb` with the real `ImportGui`: 7544 bytes, bbox 100 x 60 x 8. `model.import` of it:
     an `App::Part` with 7 `Part::Feature` shells, one per face, no solid. `skills/import-export.md` now says so.
@@ -174,10 +174,24 @@ L7: 2026-12-19. T8.
     as the document's creation, the 3D view ignored the camera change and the image was the top view. Called
     in a later turn, as a chat call is, it gave the iso view.
 - **Skills:** measure, material, import-export, mesh and varset were checked against the final tools. Fixes:
-  - material: the black appearance after assigning a physical-only card in the GUI;
+  - material: the black appearance after assigning a steel card in the GUI (L9);
   - import-export: what a glTF import creates;
   - measure: points to `mesh.evaluate` for a mesh's volume, and to `material.list` `model: "Density"`;
   - mesh: `model.export` writes the mesh file;
   - varset: a `Material` enumeration does not set the density; `material.assign` does.
 - **Suites:** skill tests 9 OK; FreeCAD 1322 OK (0 skipped); host 647 OK.
 - **Open:** the chat try is the user's (S9); the `curve_on_mesh` flake stays not reproduced.
+
+L8: 2026-12-19. The user decided on the GUI finding that assigning a card with no colour turns the part black: "Conservar el color anterior (recomendado)". The option said: "Si la tarjeta no trae apariencia, material.assign restaura el color que tenía la pieza." It ships as a follow-up fix after #87.
+
+L9: 2026-12-19. The L8 fix was not implemented, because a probe showed its premise was wrong (worker report, headless and GUI through `tools/freecad-dev.py`; the real `user.cfg` md5 was unchanged).
+- In 26.3, a card with no appearance model already keeps the shape's colour. 25 of the 208 System cards have no appearance model, for example Fluid/Air, Thermoplast and Glass.
+- CalculiX-Steel carries the "Basic Rendering" appearance, inherited from Appearance/Steel. Its DiffuseColor is (0,0,0) and its specular is 0.98: a dark metallic look. 102 cards have a near-black diffuse colour (max RGB < 0.05): every Standard/Metal/Steel card, Iron-Generic, Machining/Steel-Generic, and Appearance/Steel, Metalized, Plastic and Satin.
+- The view provider changes only ShapeAppearance.
+
+So "si la tarjeta no trae apariencia, restaura el color" is FreeCAD's own behaviour, and it would not change the steel case. `skills/material.md` was corrected.
+
+**Pending user decision** (next session):
+- (A) keep the previous colour also when the card's diffuse colour is near-black;
+- (B) `material.assign` never changes the colour, and colour is left to `material.appearance`;
+- (C) keep FreeCAD's behaviour, docs only. This is what ships now.
