@@ -194,7 +194,9 @@ Part tools do not work inside a Body; use the `partdesign.*` twin there (`partde
   `linear`: count with length or spacing along direction (default "X"), count2 for a grid. `polar`: count about
   axis (default "Z") over angle (default 360) or spacing degrees. `circular`: rings with radial_distance,
   tangential_distance. `path`: along the edges of `path` by count and/or spacing, `align` to the tangent. `point`:
-  a copy on every vertex of `points`. "X", "Y", "Z" are the source's own axes through its origin; edges are global.
+  a copy on every vertex of `points`. "X", "Y", "Z" are the source's own axes through its origin. `path` and
+  `tangent_axis` may sit inside a Body or App::Part; `points` and edge directions or axes may not (26.3 drops
+  that container placement), so give root objects there.
 - Errors: a field of another kind; a count under 2 (one copy is the source itself); exactly one of length or
   spacing; `copies 0 and 5 coincide` (a direction repeats, or a closed path ends where it starts); `gives 3 copies, not 6` (the path is
   too short for spacing); a path or point source with a rotation (rotate the array afterwards).

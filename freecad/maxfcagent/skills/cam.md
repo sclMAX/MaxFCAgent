@@ -219,6 +219,11 @@ range`) is an error.
   `cam.dressup_tag`, or raise `final_depth`.
 - After `cam.dressup_*`, its base is no longer in the Job's operation list: `cam.inspect`, `cam.copy` and the next
   dressup take the dressup's name.
+- Only the tools' own calls are bundled-only. `bundled_posts_only` and `bundled_shapes_only` (in `cam_common.py`)
+  wrap `cam.job_create` and `cam.post`. Opening a saved document that holds a Job is 26.3's own restore, which runs
+  outside the tools. That restore classifies the user's `*_post.py` scripts and resolves tool shapes from the
+  user's CAM asset store first. If the user's CAM folders hold untrusted posts or shapes, say so before opening
+  such a document.
 
 ## Worked examples
 
