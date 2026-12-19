@@ -1,6 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """cam.surface, cam.waterline, cam.planar_surface, cam.rotary_surface and the supplemental CAM tools (wave 4, T6)."""
 
+import os
+import shutil
+import tempfile
+
+import FreeCAD as App
+import Part
+
 from freecad.maxfcagent.tools import cam_common
 
 from _cam_support import CamTestCase
@@ -132,6 +139,54 @@ class SupplementalTest(CamTestCase):
             with self.subTest(params=params):
                 self.assertUnchanged("cam.op_array", dict(params, operations=[profile.Name]), "invalid_params", path, words)
 
+    def points(self, name, *coords):
+        obj = self.doc.addObject("Part::Feature", name)
+        obj.Shape = Part.Compound([Part.Vertex(App.Vector(*c)) for c in coords])
+        self.doc.recompute()
+        return obj.Name
+
+    def test_op_array_points_repeats_once_per_vertex(self):
+        profile = self.profile()
+        count = len(profile.Path.Commands)
+        linear = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "copies": 2,
+                                                               "offset": [60, 0, 0]})["name"])  # fmt: skip
+        pts = self.points("Pts", (60, 0, 0), (120, 0, 0), (0, 70, 0))
+        result = self.call("cam.op_array", {"operations": [profile.Name], "type": "Points", "points": {"object": pts}})
+        array = self.doc.getObject(result["name"])
+        self.assertEqual((result["type"], array.Type, result["path"]["commands"]), ("Points", "Points", 3 * count))
+        self.assertEqual(array.PointsSource, [(self.doc.getObject(pts), ("Vertex1", "Vertex2", "Vertex3"))])
+        manual = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "type": "Points",
+                                    "points": {"object": pts, "vertices": ["Vertex1", "Vertex2"]},
+                                    "sorting": "Manual"})["name"])  # fmt: skip
+        self.assertEqual((manual.PointsSorting, gcode(manual)), ("Manual", gcode(linear)))
+        origin = self.points("Origin", (10, 5, 0))
+        shifted = self.points("Shifted", (70, 5, 0), (130, 5, 0))
+        moved = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "type": "Points",
+                                   "points": {"object": shifted}, "origin": {"object": origin, "vertex": "Vertex1"},
+                                   "sorting": "Manual"})["name"])  # fmt: skip
+        self.assertEqual(moved.PointsOrigin, (self.doc.getObject(origin), ["Vertex1"]))
+        self.assertEqual(gcode(moved), gcode(linear))
+
+    def test_op_array_points_without_a_usable_source_is_refused(self):
+        profile = self.profile()
+        pts = self.points("Pts", (60, 0, 0))
+        part = self.doc.addObject("App::Part", "Container")
+        inside = self.doc.getObject(self.points("Inside", (60, 0, 0)))
+        part.addObject(inside)
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"type": "Points"}, "invalid_params", "params.points", ["Points"]),
+            ({"type": "Points", "points": {"object": pts, "vertices": ["Edge1"]}}, "bad_reference",
+             "params.points.vertices[0]", []),
+            ({"type": "Points", "points": {"object": inside.Name}}, "invalid_params", "params.points.object",
+             ["Container"]),
+            ({"type": "Points", "points": {"object": pts}, "copies": 2}, "invalid_params", "params.copies", ["Points"]),
+            ({"copies": 2, "offset": [60, 0, 0], "sorting": "Manual"}, "invalid_params", "params.sorting",
+             ["Linear1D"]),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("cam.op_array", dict(params, operations=[profile.Name]), code, path, words)
+
     def test_op_active_toggles_and_refuses_no_change(self):
         profile = self.profile()
         moves = cam_common.path_info(profile)["moves"]
@@ -159,3 +214,41 @@ class SupplementalTest(CamTestCase):
         comment = self.call("cam.comment", {"text": "x"})["name"]
         self.assertUnchanged("cam.start_point", {"operation": comment, "point": [0, 0, 20]}, "invalid_params",
                              "params.operation")  # fmt: skip
+
+
+class CustomFileTest(CamTestCase):
+    LINES = ["M8", "G0 X0 Y0 Z15", "G1 Z5 F100"]
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp(prefix="maxfcagent-custom-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as fd:
+            fd.write(text)
+        return path
+
+    def test_custom_from_a_file_makes_the_inline_path(self):
+        path = self.write("insert.ngc", "\n".join(self.LINES) + "\n")
+        inline = self.doc.getObject(self.call("cam.custom", {"gcode": self.LINES})["name"])
+        result = self.call("cam.custom", {"gcode_file": path})
+        op = self.doc.getObject(result["name"])
+        self.assertEqual((op.Source, op.GcodeFile), ("File", path))
+        self.assertEqual(gcode(op)[1:], gcode(inline)[1:])  # [0] is the op's own (name) comment
+        self.assertEqual(result["path"]["commands"], len(self.LINES) + 3)
+
+    def test_bad_gcode_sources_are_refused(self):
+        good = self.write("insert.nc", "M8\n")
+        for params, path, words in (
+            ({"gcode": ["M8"], "gcode_file": good}, "params.gcode_file", ["one of"]),
+            ({}, "params.gcode", ["gcode_file"]),
+            ({"gcode_file": "insert.nc"}, "params.gcode_file", ["absolute"]),
+            ({"gcode_file": self.write("insert.py", "M8\n")}, "params.gcode_file", [".ngc"]),
+            ({"gcode_file": os.path.join(self.dir, "missing.ngc")}, "params.gcode_file", ["does not exist"]),
+            ({"gcode_file": self.write("bad.ngc", "M8\nFOO BAR\n")}, "params.gcode_file", ["line 2", "FOO BAR"]),
+            ({"gcode_file": self.write("empty.ngc", "")}, "params.gcode_file", []),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchanged("cam.custom", params, "invalid_params", path, words)
