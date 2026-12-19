@@ -1,6 +1,6 @@
 ---
 name: mesh
-description: "Trigger: triangle meshes (STL-like), tessellating a part for printing or export, checking a mesh for holes, flipped normals, self-intersections or non-manifolds, repairing it, mesh primitives (mesh.from_shape, mesh.primitive, mesh.evaluate, mesh.repair). Teaches the tessellation settings, how to read an evaluation, the repair order and each tool's errors."
+description: "Trigger: triangle meshes (STL-like), tessellating a part for printing or export, checking a mesh for holes, flipped normals, self-intersections or non-manifolds, repairing it, mesh primitives, decimating, smoothing, scaling, mesh booleans, merging and splitting meshes, segmentation, demolding checks (mesh.from_shape, mesh.primitive, mesh.evaluate, mesh.repair, mesh.decimate, mesh.smooth, mesh.transform, mesh.demolding, mesh.boolean, mesh.merge, mesh.split_components, mesh.remove_components, mesh.segment). Teaches the tessellation settings, how to read an evaluation, the repair order, the editing tools and each tool's errors."
 ---
 
 # Meshes
@@ -77,12 +77,68 @@ other; when they agree but point inside (`inward`), use `flip_normals`.
 Errors: a call where no operation changes anything (it names what `mesh.evaluate` finds), a call that would
 remove every facet, an empty or repeated operation list, a missing or misplaced setting.
 
+### Editing in place: mesh.decimate, mesh.smooth, mesh.transform, mesh.remove_components
+
+Each changes the mesh object itself as one undo step, keeps its placement and returns the summary `before` and
+`after`.
+
+- `mesh.decimate` (Mesh_Decimating): `target_facets` (below the current count), or `reduction` (fraction of facets
+  to remove, 0 to 1) with `tolerance` (largest surface error, mm, default 0.1). Removing nothing is an error: raise
+  the tolerance. Flat faces of a box are already minimal.
+- `mesh.smooth` (Mesh_Smoothing): `method` `laplace` (default, `lambda`; shrinks the mesh), `taubin` (`lambda`,
+  `micro`; keeps the volume better), `plane_fit`, `median_filter`; `iterations` (default 1). Returns
+  `max_displacement`.
+- `mesh.transform` (Mesh_Scale, Mesh_Transform): changes the geometry in document coordinates, about the document
+  origin: `scale` (factor or `[x, y, z]`), then `rotation` `{axis, angle}`, then `position` `[x, y, z]`; or a
+  `matrix` (4 rows of 4, last row `[0, 0, 0, 1]`) alone. Inch to mm: `scale: 25.4`. To move the object without
+  touching its geometry, set `Placement` with `object.set`.
+- `mesh.remove_components` (Mesh_RemoveComponents, the non-interactive Mesh_RemoveCompByHand): removes every
+  connected component with at most `max_facets` facets (loose debris after an import). Removing none or all is an
+  error that lists the component sizes; `mesh.evaluate` gives `components`.
+
+### New meshes: mesh.boolean, mesh.merge, mesh.split_components, mesh.segment
+
+These add new `Mesh::Feature` objects in document coordinates and keep the inputs.
+
+- `mesh.boolean` (Mesh_Union, Mesh_Difference, Mesh_Intersection): `operation` union, difference (base minus
+  tool) or intersection of the meshes `base` and `tool`. It uses FreeCAD's own mesh set operations (the GUI
+  commands need OpenSCAD). Both meshes should be closed solids (`mesh.evaluate`); an empty result is an error.
+  For Part shapes, prefer `part.boolean` on the shapes and tessellate the result.
+- `mesh.merge` (Mesh_Merge): `meshes`, two or more, into one mesh; each input stays a separate component.
+- `mesh.split_components` (Mesh_SplitComponents): one new mesh per connected component.
+- `mesh.segment` (Mesh_Segmentation, Mesh_SegmentationBestFit): new meshes in a group, one per region.
+  - `method: "planar"`: flat regions (a box gives 6); `deviation` (mm, default 0.01).
+  - `method: "best_fit"`, `surface` plane, cylinder or sphere: regions that fit that surface within `deviation`.
+  - `method: "curvature"`, `surface` with `radius` (cylinder, sphere): regions with that curvature; `deviation`
+    is the curvature tolerance (default 0.1).
+  - `min_facets` drops small segments. No match is an error.
+
+### mesh.demolding (Mesh_Demolding)
+
+Read-only. For a pull `direction` (default `[0, 0, 1]`) and a least `draft_angle` (degrees, default 3), each facet
+is `draws` (leaves the mold), `low_draft` (nearly parallel to the pull, it drags) or `undercut` (faces against the
+pull: the other mold half or a slide). Gives facets and area per class. Try several directions and pick the one
+with the least `low_draft` and `undercut` area. The GUI command only shows this while rotating the mesh.
+
+## Interactive commands and their equivalents
+
+Pick-on-screen commands are not tools: Mesh_Pipette, Mesh_AddFacet, Mesh_CursorFillInteractive, Mesh_Tree and the
+clicking of Mesh_RemoveCompByHand. Their non-interactive equivalents are `mesh.repair` `fill_holes`
+(Mesh_FillInteractiveHole), `mesh.remove_components` (Mesh_RemoveCompByHand), `mesh.evaluate` `facets`
+(Mesh_EvaluateFacet) and `mesh.demolding` with a `direction` (the Mesh_Demolding rotation).
+
+Not covered yet: trim by plane, cross sections, polygon cuts, MeshPart section, projection and curve on mesh,
+Gmsh remeshing and unwrapping. For sections of a solid, use `part.cross_sections` on the shape.
+
 ## Pitfalls (FreeCAD 26.3)
 
 - The mesh is not linked to its shape: re-run `mesh.from_shape` after editing the model, and delete the old mesh.
 - A repair can make a closed mesh open (`remove_non_manifolds`, `fix_self_intersections`): evaluate after it
   and fill the holes it left.
-- Editing a `mesh.primitive` solid's size rebuilds it and drops any repair made to it.
+- Editing a `mesh.primitive` solid's size rebuilds it and drops any repair or edit made to it.
+- Mesh booleans fail or give open results on coplanar or touching faces and on open meshes: offset the tool
+  slightly, check both with `mesh.evaluate`, and evaluate the result.
+- `mesh.transform` scales about the document origin, so a mesh away from the origin also moves.
 
 ## Worked example
 
