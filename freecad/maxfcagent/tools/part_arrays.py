@@ -77,13 +77,17 @@ def _fields(params):
         raise _invalid("params.origin_index", "must be >= 0, got %s" % params["origin_index"])
 
 
-def _axis(doc, value, field, kinds=("Edge",)):
-    """A LinkSub for a named axis of the source's own frame or an edge (or face, for a direction)."""
+def _axis(doc, value, field, kinds=("Edge",), contained=False):
+    """A LinkSub for a named axis of the source's own frame or an edge (or face, for a direction). Only
+    ``contained`` fields may name an object inside a Body or App::Part: 26.3 drops the container placement of the
+    others (probe in odd/tasks/minor-followups.md L2)."""
     if isinstance(value, str):
         if value not in _AXES:
             raise _invalid("params." + field, 'must be "X", "Y", "Z" or {object, sub}, got %r' % value)
         return (None, [value + "_Axis"])
     obj = refs.find_object(doc, value["object"], "params.%s.object" % field)
+    if not contained:
+        outside_containers(obj, "params.%s.object" % field)
     return (obj, [refs.subelement(obj, value["sub"], "params.%s.sub" % field, kinds)])
 
 
@@ -146,11 +150,11 @@ def _set(doc, feature, source, params):
         feature.StartOffset, feature.EndOffset = params.get("start_offset", 0), params.get("end_offset", 0)
         feature.ReversePath, feature.Align = params.get("reversed", False), params.get("align", False)
         if "tangent_axis" in params:
-            feature.TangentAxis = _axis(doc, params["tangent_axis"], "tangent_axis")
+            feature.TangentAxis = _axis(doc, params["tangent_axis"], "tangent_axis", contained=True)
         feature.FlipTangentAxis = params.get("flip_tangent", False)
         feature.RelativeToFirst = at_source  # True: the source is a copy
     else:
-        feature.PointObject = _shape_of(doc, params["points"], "points")
+        feature.PointObject = outside_containers(_shape_of(doc, params["points"], "points"), "params.points")
         feature.RelativeToFirst = not at_source  # inverted against the path array in 26.3
     if kind in ("path", "point"):
         feature.OriginPointIndex = params.get("origin_index", 0)
@@ -231,7 +235,7 @@ INPUT = {
         "kind": {"type": "string", "enum": list(KINDS), "description": "Which array; its fields are in the doc."},
         "count": _number("linear, polar, path: copies, >= 2, the source included.", "integer"),
         "direction": dict(_REF, description='linear: "X" (default), "Y", "Z" (the source\'s own axes) or a straight '
-                          "edge or planar face {object, sub}."),
+                          "edge or planar face {object, sub}, not inside a Body or App::Part."),
         "length": _number("linear: mm > 0 from the first to the last copy. Not with spacing."),
         "spacing": _number("linear, path: mm > 0 between copies; polar: degrees between copies (negative turns the "
                            "other way). Not with length / angle."),
@@ -242,15 +246,18 @@ INPUT = {
         "spacing2": _number("linear: mm > 0 between copies in the second direction."),
         "reversed2": dict(_BOOL, description="linear: flip the second direction."),
         "axis": dict(_REF, description='polar, circular: "Z" (default), "X", "Y" (the source\'s own axes through '
-                     "its origin) or an edge {object, sub} (a circle edge gives its center axis)."),
+                     "its origin) or an edge {object, sub} (a circle edge gives its center axis), not inside a Body "
+                     "or App::Part."),
         "angle": _number("polar: total degrees, != 0, -360..360; default 360 (evenly round)."),
         "radial_distance": _number("circular: mm > 0 between rings."),
         "tangential_distance": _number("circular: mm > 0 between copies on a ring."),
         "rings": _number("circular: rings around the center copy, >= 1.", "integer"),
-        "binormal": dict(_REF, description='circular: where each ring starts, default "X"; not parallel to axis.'),
+        "binormal": dict(_REF, description='circular: where each ring starts, default "X"; not parallel to axis; '
+                         "an edge not inside a Body or App::Part."),
         "flip_binormal": dict(_BOOL, description="circular: start the rings on the other side."),
         "symmetry": _number("circular: copies per ring rounded to a multiple of this, >= 1; default 1.", "integer"),
-        "path": {"type": "string", "description": "path: object whose edges are the path (wire, sketch, edge)."},
+        "path": {"type": "string", "description": "path: object whose edges are the path (wire, sketch, edge); it "
+                 "may sit inside a Body or App::Part."},
         "path_edges": {"type": "array", "items": {"type": "string"}, "description": 'path: only these connected '
                        'edges, such as ["Edge1", "Edge2"]; default all.'},  # fmt: skip
         "start_offset": _number("path: mm >= 0 skipped at the start."),
@@ -259,7 +266,8 @@ INPUT = {
         "align": dict(_BOOL, description="path: turn each copy to follow the path tangent."),
         "tangent_axis": dict(_REF, description='path, with align: source axis kept on the tangent, default "X".'),
         "flip_tangent": dict(_BOOL, description="path, with align: point that axis the other way."),
-        "points": {"type": "string", "description": "point: object whose vertices place the copies (all of them)."},
+        "points": {"type": "string", "description": "point: object whose vertices place the copies (all of them); "
+                   "not inside a Body or App::Part."},
         "start": {"type": "string", "enum": ["at_source", "on_points"], "description": 'path, point: "at_source" '
                   '(default: one copy stays on the source, the others keep their offsets) or "on_points" (the '
                   "source origin goes onto each position; the source position is dropped)."},
@@ -276,7 +284,8 @@ DOC = (
     "binormal, flip_binormal, symmetry). path: copies along the edges of path (path_edges) by count, spacing or "
     "both, start_offset, end_offset, cyclic_offset on a closed path, reversed, align with tangent_axis and "
     "flip_tangent. point: a copy on every vertex of points. path and point take start and origin_index. The "
-    "first copy sits on the source; X, Y, Z are the source's own axes, edges are global. One copy, coincident "
+    "first copy sits on the source; X, Y, Z are the source's own axes. path and tangent_axis may sit inside a Body "
+    "or App::Part; points and edge directions or axes may not (26.3 drops that placement). One copy, coincident "
     "copies, fewer copies than count or a field of another kind are errors. The result gives copies, solids, "
     "volume and the bounding box."
 )
