@@ -21,10 +21,23 @@ These close three small items still open from waves 1 and 4 and from the previou
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1 | Worker (background), test-first. `tools/sketch.py`, `tests/freecad/test_sketch*.py`, `skills/sketcher.md`. | |
-| T2 | S2 | Inline, test-first. `tools/cam_ops_3d.py`, `tests/freecad/test_cam_ops_3d.py`. | |
-| T3 | S3 | Worker (background), test-first. `tools/cam_post.py`, `tools/cam_common.py`, `tests/freecad/test_cam_post*.py`, `skills/cam.md`. Risk: item 2, so it gets a verify and an escalated review. | |
+| T1 | S1 | Worker (background), test-first. `tools/sketch.py`, `tests/freecad/test_sketch*.py`, `skills/sketcher.md`. | PR #77, `85a075e` |
+| T2 | S2 | Inline, test-first. `tools/cam_ops_3d.py`, `tests/freecad/test_cam_ops_3d.py`. | `6e99ab1` |
+| T3 | S3 | Worker (background), test-first. `tools/cam_post.py`, `tools/cam_common.py`, `tests/freecad/test_cam_post*.py`, `skills/cam.md`. Risk: item 2, so it gets a verify and an escalated review. | `5b63408`, `f415075` |
 
 ## Log
 
 L1: 2026-12-19. The user asked "como seguimos?", chose "Pendientes chicos", then selected all three: "A. sketch.create: 3 formas que faltan", "B. R3-004: coincidencias sin O(n²)" and "C. CAM A2: posts que editan/escriben fuera".
+
+L2: 2026-12-19. T1 shipped on its own (PR #77, about 455 lines) to keep this slice small. It has three deliberate departures from the GUI: a rim point outside the axis span is refused, there is no backward arc, and a first arc takes +X as its reference. The polyline fillet toggle was not ported.
+
+L3: 2026-12-19. T2 was profiled first. In 26.3, `getElement` costs O(n) per call and the pairwise scan was O(n²): 16000 vertices took 19.6 s. Both are fixed now. The cell size of 1e-12 is far above the tolerance of 26.3's `Vector ==`, which is about 2e-16.
+
+L4: 2026-12-19. T3. The escalated review `review-ce2ca52a10e6c223` approved it with 6 advisories, and the independent verify PASSED with advisories A1-A5. The fix commit applied all of them:
+- the refusal claims a rollback only when the abort can undo every recorded change;
+- dynamic properties, the property editor, extensions and saves are detected;
+- sqlite3 and ctypes are blocked;
+- one audit hook survives module reloads;
+- every allowed post is pinned by a test.
+
+Documented limits: writes made in C++, `os.mkfifo` and `os.mknod`, `_posixsubprocess.fork_exec`, `obj.touch()`, and in-process tampering. It is a guard against misbehaving posts, not a sandbox.
