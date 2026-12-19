@@ -6,6 +6,7 @@ from ..errors import INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
 from .objects import _json_value
 from .partdesign import _with_example
+from .sketch_edit import DIMENSIONS
 
 
 def _invalid(path, message, **details):
@@ -28,6 +29,8 @@ def _target(doc, binding, index):
     obj = refs.find_object(doc, binding["object"], path + ".object")
     prop = binding["property"].lstrip(".")
     parts = prop.split(".")
+    if obj.isDerivedFrom(refs.SKETCH) and parts[0].split("[")[0] == "Constraints":
+        return obj, _constraint(obj, parts, path + ".property")
     if parts[0] not in obj.PropertiesList:
         near = closest(parts[0], obj.PropertiesList)
         raise _invalid(
@@ -52,13 +55,58 @@ def _target(doc, binding, index):
     return obj, prop
 
 
+def _constraint(sketch, parts, path):
+    """``Constraints.<name>`` once it names a driving dimension of ``sketch``; FreeCAD also takes an index or
+    any named constraint, but an index shifts when constraints are added or deleted and only dimensions have
+    a value the solver uses."""
+    constraints = sketch.Constraints
+    dimensions = sorted(c.Name for c in constraints if c.Name and c.Type in DIMENSIONS and c.Driving)
+    listed = "named driving dimensions of %s: %s" % (sketch.Name, ", ".join(dimensions) or "none")
+    if parts[0] != "Constraints" or len(parts) != 2:
+        raise _invalid(
+            path,
+            "%s: bind a sketch dimension by name, as Constraints.<name>; name it first with sketch.edit "
+            "rename_constraint {constraint: <index>, name}; %s" % (".".join(parts), listed),
+            options=dimensions,
+        )
+    names = [c.Name for c in constraints]
+    if parts[1] not in names:
+        near = closest(parts[1], dimensions)
+        raise _invalid(
+            path,
+            "%s has no constraint named %r; closest: %s; %s"
+            % (sketch.Name, parts[1], ", ".join(near) or "none", listed),
+            closest=near,
+            options=dimensions,
+        )
+    constraint = constraints[names.index(parts[1])]
+    if constraint.Type not in DIMENSIONS:
+        raise _invalid(
+            path,
+            "constraint %r of %s is %s, which has no value; %s" % (parts[1], sketch.Name, constraint.Type, listed),
+            options=dimensions,
+        )
+    if not constraint.Driving:
+        raise _invalid(
+            path,
+            "constraint %r of %s is a reference (driving false): its value follows the geometry; sketch.edit "
+            "set_driving it to true first" % (parts[1], sketch.Name),
+            options=dimensions,
+        )
+    return ".".join(parts)
+
+
 def set_expressions(params):
     doc = refs.find_document(params.get("document"))
     targets = [_target(doc, b, i) for i, b in enumerate(params["bindings"])]
-    previous = []  # (object, property, expression before this call or None), to undo a failed recompute
+    # (object, property, expression before this call or None, constraint value or None), to undo a failed recompute
+    previous = []
     for index, ((obj, prop), binding) in enumerate(zip(targets, params["bindings"])):
         path = "params.bindings[%d].expression" % index
-        previous.append((obj, prop, _bindings(obj).get(prop)))
+        datum = None
+        if obj.isDerivedFrom(refs.SKETCH) and prop.startswith("Constraints."):
+            datum = obj.getDatum(prop.partition(".")[2])
+        previous.append((obj, prop, _bindings(obj).get(prop), datum))
         try:
             obj.setExpression(prop, binding["expression"])
         except RuntimeError as exc:  # Base.ParserError derives from RuntimeError
@@ -76,15 +124,24 @@ def set_expressions(params):
             status = obj.getStatusString()
             index = _failing(obj, targets, params["bindings"], index)
             prop = targets[index][1]
-            # abortTransaction restores the expressions but leaves the objects marked Invalid until a recompute.
-            for owner, name, expression in reversed(previous):
+            # abortTransaction restores the expressions but leaves the objects marked Invalid until a recompute;
+            # a sketch also needs its constraint value back, as clearing an expression keeps the value it set.
+            for owner, name, expression, datum in reversed(previous):
                 owner.setExpression(name, expression)
+                if datum is not None:
+                    owner.setDatum(name.partition(".")[2], datum)  # a Quantity: an angle keeps its unit
             doc.recompute()
+            if obj.isDerivedFrom(refs.SKETCH) and prop.startswith("Constraints."):
+                hint = "the sketch does not solve with that value; give one its geometry allows (sketch.diagnose)"
+            else:
+                hint = (
+                    "reference an existing object (Name or <<Label>>) and one of its properties or aliases "
+                    "(expression.list shows the bindings)"
+                )
             raise _invalid(
                 "params.bindings[%d].expression" % index,
-                "%s.%s = %r does not evaluate: %s; reference an existing object (Name or <<Label>>) and one of "
-                "its properties or aliases (expression.list shows the bindings)"
-                % (obj.Name, prop, params["bindings"][index]["expression"], status.replace("\n", " ")),
+                "%s.%s = %r does not evaluate: %s; %s"
+                % (obj.Name, prop, params["bindings"][index]["expression"], status.replace("\n", " "), hint),
                 status=status,
             )
     return {
@@ -106,9 +163,17 @@ def _failing(obj, targets, bindings, first):
     return first
 
 
+def _bound(doc, binding, index):
+    """A binding that exists, as expression.list names it, needs no other check to be cleared: the GUI binds an
+    unnamed sketch constraint as Constraints[i], a form expression.set refuses."""
+    obj = refs.find_object(doc, binding["object"], "params.bindings[%d].object" % index)
+    prop = binding["property"].lstrip(".")
+    return (obj, prop) if prop in _bindings(obj) else _target(doc, binding, index)
+
+
 def clear_expressions(params):
     doc = refs.find_document(params.get("document"))
-    cleared = [_target(doc, b, i) for i, b in enumerate(params["bindings"])]
+    cleared = [_bound(doc, b, i) for i, b in enumerate(params["bindings"])]
     for index, (obj, prop) in enumerate(cleared):
         bound = _bindings(obj)
         if prop not in bound:
@@ -119,7 +184,8 @@ def clear_expressions(params):
                 options=sorted(bound),
             )
     for obj, prop in cleared:
-        obj.setExpression(prop, None)
+        stored = {path.lstrip("."): path for path, _expression in obj.ExpressionEngine}
+        obj.setExpression(stored[prop], None)  # as stored: an index path needs its leading dot
     doc.recompute()
     return {"cleared": [{"object": obj.Name, "property": prop, "value": _value(obj, prop)} for obj, prop in cleared]}
 
@@ -143,7 +209,8 @@ def list_expressions(params):
 _OBJECT = {"type": "string", "description": "Object name or label."}
 _PROPERTY = {
     "type": "string",
-    "description": "Property, or a sub-path such as Placement.Base.x or Placement.Rotation.Angle (degrees).",
+    "description": "Property, or a sub-path such as Placement.Base.x or Placement.Rotation.Angle (degrees); "
+    "on a sketch, Constraints.<name> of a named driving dimension.",
 }
 
 
@@ -175,7 +242,10 @@ def register(registry):
         _with_example(
             "Bind properties of any objects to expressions (parametric model: a dimension driven by a Spreadsheet "
             "alias or a VarSet property). An expression references Name.Property, Sheet.alias, or <<Label>>.alias "
-            "(use <<Label>> for a sheet named like a unit, e.g. S); units are allowed (5 mm, 30 deg). Every binding "
+            "(use <<Label>> for a sheet named like a unit, e.g. S); units are allowed (5 mm, 30 deg). A sketch "
+            "dimension is bound as property Constraints.<name>: a named, driving distance, radius, diameter or angle "
+            "(name it with sketch.edit rename_constraint; an index, an unnamed, reference or valueless constraint is "
+            "refused). A value the sketch cannot solve is an error. Every binding "
             "is checked after the recompute: a syntax error, a cyclic reference, an unknown target property and a "
             "reference to something that does not exist are errors, and the whole call is rolled back. The result "
             "gives each binding with its value after the recompute (mm, degrees). object.set sets plain values.",
@@ -183,6 +253,7 @@ def register(registry):
                 "bindings": [
                     {"object": "Box", "property": "Length", "expression": "Params.width * 2"},
                     {"object": "Box", "property": "Placement.Base.x", "expression": "VarSet.Offset"},
+                    {"object": "Sketch", "property": "Constraints.width", "expression": "<<Params>>.Width"},
                 ]
             },
         ),
@@ -197,7 +268,8 @@ def register(registry):
         "expression.clear",
         _with_example(
             "Remove expression bindings; each property keeps its last value and can be set again with object.set. "
-            "A property without an expression is an error that lists the object's bound properties.",
+            "A property without an expression is an error that lists the object's bound properties. Any property "
+            "as expression.list names it can be cleared, e.g. a sketch's Constraints[3] bound in the FreeCAD GUI.",
             {"bindings": [{"object": "Box", "property": "Placement.Base.x"}]},
         ),
         _input({"object": _OBJECT, "property": _PROPERTY}, "The bindings to remove."),

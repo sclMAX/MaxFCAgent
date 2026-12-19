@@ -164,3 +164,136 @@ class ListTest(ExpressionTestCase):
             [(b["object"], b["property"], b["value"]) for b in result["bindings"]],
             [("Box", "Length", 50), ("Box", "Placement.Base.x", 5), ("VarSet", "Height", 25)],
         )
+
+
+class SketchConstraintTest(DocTestCase):
+    """Constraints.<name> of a sketch: a named driving dimension bound to a Params VarSet property."""
+
+    def setUp(self):
+        super().setUp()
+        self.body, name, _pad = self.make_plate()
+        self.sketch = self.doc.getObject(name)
+        kinds = [(c.Type, c.First) for c in self.sketch.Constraints]
+        width, height = kinds.index(("Distance", 0)), kinds.index(("Distance", 1))
+        flat = [c.Type for c in self.sketch.Constraints].index("Horizontal")
+        self.call(
+            "sketch.edit",
+            {
+                "sketch": name,
+                "operations": [
+                    {"op": "rename_constraint", "constraint": width, "name": "width"},
+                    {"op": "rename_constraint", "constraint": height, "name": "height"},
+                    {"op": "rename_constraint", "constraint": flat, "name": "flat"},
+                ],
+            },
+        )
+        self.width, self.height = width, height
+        params = self.doc.addObject("App::VarSet", "Params")
+        params.addProperty("App::PropertyLength", "Width", "Base")
+        params.Width = 120
+        self.doc.recompute()
+
+    def bind(self, prop, expression):
+        return self.call(
+            "expression.set", {"bindings": [{"object": self.sketch.Name, "property": prop, "expression": expression}]}
+        )
+
+    def set_width(self, value):
+        self.doc.getObject("Params").Width = value
+        self.doc.recompute()
+
+    def volume(self):
+        return self.shape(self.body).Volume
+
+    def assertRefused(self, tool, prop, path, expression="<<Params>>.Width"):
+        binding = {"object": self.sketch.Name, "property": prop}
+        if tool == "expression.set":
+            binding["expression"] = expression
+        values = lambda: [c.Value for c in self.sketch.Constraints]  # noqa: E731
+        before = self.snapshot(), dict(self.sketch.ExpressionEngine), values(), self.volume()
+        err = self.call_error(tool, {"bindings": [binding]})
+        self.assertEqual(err.code, INVALID_PARAMS)
+        self.assertEqual(err.details["path"], path)
+        self.assertIn(path, err.message)
+        self.assertEqual((self.snapshot(), dict(self.sketch.ExpressionEngine), values(), self.volume()), before)
+        self.assertNotIn("Invalid", self.sketch.State)
+        return err
+
+    def test_binds_a_named_dimension_and_the_varset_drives_the_pad(self):
+        result = self.bind("Constraints.width", "<<Params>>.Width")
+        self.assertEqual(
+            result["bindings"],
+            [{"object": "Sketch", "property": "Constraints.width", "expression": "<<Params>>.Width", "value": 120}],
+        )
+        self.assertEqual(result["verification"]["recompute"], "ok")
+        self.assertAlmostEqual(self.sketch.Constraints[self.width].Value, 120)
+        self.assertAlmostEqual(self.volume(), 120 * 60 * 8, places=3)
+        self.set_width(150)
+        self.assertAlmostEqual(self.sketch.Constraints[self.width].Value, 150)
+        self.assertAlmostEqual(self.volume(), 150 * 60 * 8, places=3)
+
+    def test_list_shows_the_constraint_binding(self):
+        self.bind("Constraints.width", "<<Params>>.Width")
+        result = self.call("expression.list", {"object": "Sketch"})
+        self.assertEqual(
+            result["bindings"],
+            [{"object": "Sketch", "property": "Constraints.width", "expression": "<<Params>>.Width", "value": 120}],
+        )
+
+    def test_clear_unbinds_and_keeps_the_last_value(self):
+        self.bind("Constraints.width", "<<Params>>.Width")
+        result = self.call("expression.clear", {"bindings": [{"object": "Sketch", "property": "Constraints.width"}]})
+        self.assertEqual(result["cleared"], [{"object": "Sketch", "property": "Constraints.width", "value": 120}])
+        self.assertEqual(dict(self.sketch.ExpressionEngine), {})
+        self.set_width(150)
+        self.assertAlmostEqual(self.sketch.Constraints[self.width].Value, 120)
+        self.assertAlmostEqual(self.volume(), 120 * 60 * 8, places=3)
+
+    def test_clear_removes_an_index_binding_made_outside_the_tools(self):
+        # The GUI binds an unnamed constraint as Constraints[i]; expression.set refuses that form, clear must not.
+        self.sketch.renameConstraint(self.height, "")
+        self.sketch.setExpression(".Constraints[%d]" % self.height, "<<Params>>.Width")
+        self.doc.recompute()
+        listed = self.call("expression.list", {"object": "Sketch"})
+        prop = "Constraints[%d]" % self.height
+        self.assertIn(prop, [b["property"] for b in listed["bindings"]])
+        result = self.call("expression.clear", {"bindings": [{"object": "Sketch", "property": prop}]})
+        self.assertEqual([c["property"] for c in result["cleared"]], [prop])
+        self.assertEqual(dict(self.sketch.ExpressionEngine), {})
+        self.set_width(150)
+        self.assertAlmostEqual(self.sketch.Constraints[self.height].Value, 120)
+
+    def test_unknown_constraint_name_lists_the_named_dimensions(self):
+        err = self.assertRefused("expression.set", "Constraints.widht", "params.bindings[0].property")
+        self.assertEqual(err.details["options"], ["height", "width"])
+        self.assertIn("width", err.details["closest"])
+        self.assertIn("no constraint named 'widht'", err.message)
+
+    def test_named_constraint_without_value_is_refused(self):
+        err = self.assertRefused("expression.set", "Constraints.flat", "params.bindings[0].property")
+        self.assertIn("Horizontal", err.message)
+        self.assertEqual(err.details["options"], ["height", "width"])
+
+    def test_reference_dimension_is_refused(self):
+        self.call(
+            "sketch.edit",
+            {"sketch": "Sketch", "operations": [{"op": "set_driving", "constraint": "height", "driving": False}]},
+        )
+        err = self.assertRefused("expression.set", "Constraints.height", "params.bindings[0].property")
+        self.assertIn("reference", err.message)
+        self.assertIn("set_driving", err.message)
+
+    def test_index_form_is_refused_with_how_to_name_it(self):
+        err = self.assertRefused("expression.set", "Constraints[%d]" % self.width, "params.bindings[0].property")
+        self.assertIn("rename_constraint", err.message)
+
+    def test_value_the_solver_rejects_is_refused_and_restored(self):
+        err = self.assertRefused(
+            "expression.set", "Constraints.width", "params.bindings[0].expression", expression="-5 mm"
+        )
+        self.assertIn("Sketch.Constraints.width", err.message)
+        self.assertAlmostEqual(self.sketch.Constraints[self.width].Value, 100)
+
+    def test_clear_of_an_unbound_constraint_is_refused(self):
+        err = self.assertRefused("expression.clear", "Constraints.width", "params.bindings[0].property")
+        self.assertIn("has no expression", err.message)
