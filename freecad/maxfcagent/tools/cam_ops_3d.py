@@ -15,6 +15,7 @@ cam.copy, cam.simple_copy, cam.op_array, cam.op_active and cam.start_point. Leng
   PlanarSurface ignores its start point. All are refused.
 """
 
+import math
 import os
 
 import FreeCAD as App
@@ -269,6 +270,13 @@ def _vertex_point(obj, sub):
     return obj.Shape.getElement(sub).Vertexes[0].Point  # as 26.3 getPointsArray reads a vertex sub
 
 
+_CELL = 1e-12  # far above the tolerance of 26.3's Vector == (about 2e-16), so equal points share or touch a cell
+
+
+def _cell(point):
+    return tuple(math.floor(c / _CELL) for c in point)
+
+
 def _points(doc, params):
     """``(PointsSource, PointsOrigin)``: every source repeat is a vertex sub (26.3 makes a source without subs
     that has edges one rotated repeat). A vertex on the origin (26.3 drops its repeat) or on the point of an
@@ -288,17 +296,21 @@ def _points(doc, params):
         origin = _vertex_source(doc, params["origin"]["object"], "params.origin.object")
         vertex = refs.subelement(origin, params["origin"]["vertex"], "params.origin.vertex", ("Vertex",))
         origin, at = (origin, [vertex]), _vertex_point(origin, vertex)
-    seen = []
+    # Vertexes[k - 1] is getElement("Vertexk"), read once: getElement costs O(vertices) per call in 26.3.
+    vertexes = obj.Shape.Vertexes
+    seen = {}  # cell: [(sub, point)], so each point is compared only with the points in its 27 neighbour cells
     for sub, path in zip(subs, paths):
-        point = _vertex_point(obj, sub)
+        point = vertexes[int(sub[len("Vertex") :]) - 1].Point
         if point - at == App.Vector():
             raise invalid(path, "%s of %s at %s is on the origin %s; 26.3 drops a repeat on the origin, so give "
                           "only vertices away from it" % (sub, obj.Name, _xyz(point), _xyz(at)))  # fmt: skip
-        for other, where in seen:
+        x, y, z = _cell(point)
+        near = (seen.get((x + i, y + j, z + k), ()) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1))
+        for other, where in (entry for cell in near for entry in cell):
             if point == where:
                 raise invalid(path, "%s of %s is at the same point as %s, %s; both repeats would cut the same "
                               "place" % (sub, obj.Name, other, _xyz(point)))  # fmt: skip
-        seen.append((sub, point))
+        seen.setdefault((x, y, z), []).append((sub, point))
     return [(obj, tuple(subs))], origin
 
 

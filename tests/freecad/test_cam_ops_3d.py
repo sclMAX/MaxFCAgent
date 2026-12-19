@@ -4,14 +4,17 @@
 import codecs
 import json
 import locale
+import math
 import os
 import shutil
 import tempfile
+import types
+from unittest import mock
 
 import FreeCAD as App
 import Part
 
-from freecad.maxfcagent.tools import cam_common
+from freecad.maxfcagent.tools import cam_common, cam_ops_3d
 
 from _cam_support import CamTestCase
 
@@ -154,6 +157,64 @@ class SupplementalTest(CamTestCase):
         obj.Shape = Part.Compound([Part.Vertex(App.Vector(*c)) for c in coords])
         self.doc.recompute()
         return obj.Name
+
+    def test_op_array_points_checks_coincident_vertices_in_linear_time(self):
+        # R3-004: a pairwise scan made thousands of vertices take seconds before anything was refused or built
+        # (about 20 s here), and so did reading each vertex with getElement. Count both instead of timing them.
+        profile = self.profile()
+        grid = [(10 + i % 160, 10 + i // 160, 0) for i in range(16000)]
+        name = self.points("Many", *(grid + [grid[1]]))
+        counts, real = {"==": 0, "getElement": 0}, cam_ops_3d._vertex_source
+
+        class Point:  # a vertex point whose == (26.3's Vector ==) is counted
+            def __init__(self, vector):
+                self.vector = vector
+
+            def __iter__(self):
+                return iter(self.vector)
+
+            def __sub__(self, other):
+                return self.vector - other
+
+            def __eq__(self, other):
+                counts["=="] += 1
+                return self.vector == other.vector
+
+            __hash__ = None
+
+        class Shape:
+            def __init__(self, shape):
+                self.shape = shape
+
+            @property
+            def Vertexes(self):
+                return [types.SimpleNamespace(Point=Point(v.Point)) for v in self.shape.Vertexes]
+
+            def getElement(self, sub):
+                counts["getElement"] += 1
+                return self.shape.getElement(sub)
+
+        def source(doc, ref, path):
+            obj = real(doc, ref, path)
+            return types.SimpleNamespace(Name=obj.Name, Shape=Shape(obj.Shape))
+
+        with mock.patch.object(cam_ops_3d, "_vertex_source", source):
+            refused(self, "cam.op_array", {"operations": [profile.Name], "type": "Points", "points": {"object": name}},
+                    "invalid_params", "params.points.object", ["Vertex16001", "at the same point as Vertex2"])
+        self.assertEqual(counts, {"==": 1, "getElement": 0})  # only the duplicate meets a point in its cells
+
+    def test_op_array_points_refuses_equal_points_on_both_sides_of_a_cell_boundary(self):
+        # R3-004: the linear check groups points in cells of 1e-12; 26.3's Vector == must still win across them.
+        profile = self.profile()
+        x = 1e-3  # exactly a multiple of the cell size; one ulp below it is in the cell before
+        at, below = App.Vector(x, 10, 0), App.Vector(math.nextafter(x, 0), 10, 0)
+        self.assertTrue(at == below)
+        self.assertEqual((cam_ops_3d._cell(at)[0], cam_ops_3d._cell(below)[0]), (10**9, 10**9 - 1))
+        name = self.points("Edge", (20, 20, 0), tuple(at), tuple(below))
+        self.assertEqual([v.Point.x for v in self.doc.getObject(name).Shape.Vertexes][1:], [x, below.x])
+        refused(self, "cam.op_array", {"operations": [profile.Name], "type": "Points", "points": {"object": name}},
+                "invalid_params", "params.points.object", ["Vertex3 of %s is at the same point as Vertex2" % name,
+                                                           "both repeats would cut the same place"])  # fmt: skip
 
     def test_op_array_points_repeats_once_per_vertex(self):
         profile = self.profile()

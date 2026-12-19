@@ -9,6 +9,32 @@ replaced by allow-listed arguments for the call; ``remote_post`` is a no-op on e
 is never set; ``export2`` is never called. Each post runs with its working directory in a fresh temp dir: a post
 that writes a file of its own there, or ends with ``SystemExit``, fails the call and nothing is written.
 
+Post guard (odd/tasks/small-followups-2.md S3), while the post is loaded and while it exports, in the calling
+thread (``_PostGuard``):
+- Files: a ``sys.addaudithook`` hook (added once per process, also across a reload or re-import: ``_install_hook``;
+  the running guard is kept on ``sys``, shared by every loaded copy of the module; idle outside a guard) blocks,
+  by raising ``PermissionError``, every ``open`` for writing and the Python 3.13 events in ``_BLOCKED_EVENTS``
+  (remove, rename, mkdir, links, chmod..., sqlite3 and ctypes, and starting a process or a thread, which the
+  hook would not see). It also records them, so a post that catches the error is still refused. No bundled
+  post does any of this meanwhile (every allowed post is tested), so none is allowed;
+  ``sys.dont_write_bytecode`` keeps Python's own ``.pyc`` cache from writing, and the cyclic garbage collector
+  is off, so no finalizer of an earlier object (a ``TemporaryDirectory`` cleanup) runs and is blamed on the post.
+- Document: a document observer records every object added, removed or changed, dynamic property added or
+  removed, extension added, property editor mode or status change, document property change, save and transaction
+  event, in any open document. The call's transaction is aborted, which undoes only the object and dynamic
+  property changes made in the Job's document while it is open; whatever else was recorded (a commit, undo,
+  redo or abort, a save, another document, a document property, an editor mode or status, an extension) is
+  named in the error as not undone. A rolled-back object can stay Touched: the document needs a recompute
+  before the next post (cam.post cannot recompute it: the abort comes after it returns).
+Either kind of violation is refused with ``execution_error`` naming it, before whatever error ends the call after
+the guard was entered (an argument the post does not take, a failed load, ``SystemExit``). Limits: this guards
+against a bundled post that misbehaves, it is not a sandbox. A write made in C++ (``saveAs``, ``exportStep``,
+``importDXF``...) is not audited, so it cannot be blocked: a save is named, and the working-directory check above
+sees relative files only. ``os.mkfifo``, ``os.mknod`` and ``_posixsubprocess.fork_exec`` raise no audit event.
+Code running in FreeCAD's process can switch the guard off (``sys._maxfcagent_cam_post_audit``,
+``App.removeDocumentObserver``), run a cyclic collection itself (``gc.collect``) or call a C function it already
+holds.
+
 Arguments: each setting once; a repeated flag or both sides of a pair (``--metric``/``--inches``,
 ``--X``/``--no-X``) is refused, since 26.3 silently keeps the later one. Only Up-to-date operations are
 posted: a Touched, Invalid or Error one is refused (recompute or fix it first).
@@ -22,12 +48,18 @@ deletes it. Every file is written in full and synced to a hidden temp file besid
 touched, so a failed write (a full disk) leaves every target as it was, never a truncated program.
 """
 
+import gc
 import importlib.util
 import json
 import os
 import re
 import shutil
+import sys
 import tempfile
+import threading
+import types
+
+import FreeCAD as App
 
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, ToolError, closest
@@ -65,6 +97,163 @@ _NO_EDITOR = "--no-show-editor"
 _GCODE_EXT = ("nc", "ngc", "gcode", "tap", "cnc", "txt")
 _EXTENSIONS = {"svg": ("svg",), "opensbp": ("sbp",) + _GCODE_EXT}
 _NOT_POSTED = ("Touched", "Invalid", "Error")
+
+
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# Python 3.13 audit events (FreeCAD 26.3) that change the file system, or start a process or a thread.
+_BLOCKED_EVENTS = frozenset((
+    "os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.link", "os.symlink", "os.truncate", "os.chmod",
+    "os.chown", "os.chflags", "os.utime", "os.setxattr", "os.removexattr", "shutil.copyfile", "shutil.copytree",
+    "shutil.move", "shutil.rmtree", "shutil.make_archive", "shutil.unpack_archive", "os.system", "os.exec",
+    "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "subprocess.Popen", "pty.spawn",
+    "_thread.start_new_thread", "_thread.start_joinable_thread", "sqlite3.connect", "ctypes.dlopen", "ctypes.dlsym",
+    "ctypes.dlsym/handle", "ctypes.call_function",
+))  # fmt: skip
+# On sys, shared by every loaded copy of this module: the one hook added calls ``audit``, the loaded module's
+# _audit, and every copy reads and sets ``guard``, the _PostGuard of the post running now, if any.
+_HOOK = "_maxfcagent_cam_post_audit"
+
+
+def _audit(event, args):
+    guard = getattr(sys, _HOOK).guard
+    if guard is None or guard.thread != threading.get_ident():
+        return
+    if event == "open":
+        path, mode, flags = args
+        if isinstance(path, int) or (mode is not None and not set(mode) & set("wax+")):
+            return
+        if mode is None and not flags & _WRITE_FLAGS:
+            return
+        what = "open %r for writing" % (os.fsdecode(path) if isinstance(path, (str, bytes)) else path,)
+    elif event in _BLOCKED_EVENTS:
+        what = "%s %s" % (event, ", ".join(repr(a) for a in args if a is not None and a != -1)[:200])
+    else:
+        return
+    guard.blocked.append(what)
+    raise PermissionError("MaxFCAgent cam.post: a post-processor may not %s" % what)
+
+
+def _install_hook():
+    """The shared holder: the audit hook is added once per process (a hook cannot be removed); a reloaded or
+    re-imported module only points it at its own ``_audit``, and the guard slot stays shared."""
+    holder = getattr(sys, _HOOK, None)
+    if holder is None:
+        holder = types.SimpleNamespace(audit=_audit, guard=None)
+        setattr(sys, _HOOK, holder)
+        sys.addaudithook(lambda event, args: holder.audit(event, args))
+    holder.audit = _audit
+    return holder
+
+
+def _listed(items, limit=6):
+    items = list(dict.fromkeys(items))
+    return ", ".join(items[:limit]) + (", ..." if len(items) > limit else "")
+
+
+class _PostGuard:
+    """``with guard:`` around loading and running a post on ``doc`` (see the module doc); it may be entered
+    again. ``blocked`` lists the file operations refused, ``changes`` the document changes seen and ``kept``
+    those of them the call's abort does not undo."""
+
+    def __init__(self, doc):
+        self.doc, self.thread, self.blocked, self.changes, self.kept = doc.Name, None, [], [], []
+
+    def _change(self, obj, what):
+        """An object change: the abort undoes it in the Job's document only."""
+        if obj.Document.Name == self.doc:
+            self.changes.append(what)
+        else:
+            self._event(what)
+
+    def _event(self, what):
+        self.changes.append(what)
+        self.kept.append(what)
+
+    def __enter__(self):
+        self.holder = _install_hook()
+        self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        self.collecting = gc.isenabled()
+        gc.disable()  # no cyclic collection meanwhile: a finalizer it runs would be blamed on the post
+        App.addDocumentObserver(self)
+        self.thread, self.holder.guard = threading.get_ident(), self
+        return self
+
+    def __exit__(self, *exc):
+        self.holder.guard = None
+        App.removeDocumentObserver(self)
+        if self.collecting:
+            gc.enable()
+        sys.dont_write_bytecode = self.bytecode
+        return False
+
+    # The 26.3 observer slots (their names and arguments probed); the abort undoes the first five only.
+    def slotCreatedObject(self, obj):
+        self._change(obj, "added %s" % obj.FullName)
+
+    def slotDeletedObject(self, obj):
+        self._change(obj, "removed %s" % obj.FullName)
+
+    def slotChangedObject(self, obj, prop):
+        self._change(obj, "%s.%s" % (obj.FullName, prop))
+
+    def slotAppendDynamicProperty(self, obj, prop):
+        self._change(obj, "added property %s.%s" % (obj.FullName, prop))
+
+    def slotRemoveDynamicProperty(self, obj, prop):
+        self._change(obj, "removed property %s.%s" % (obj.FullName, prop))
+
+    def slotChangePropertyEditor(self, obj, prop):
+        self._event("%s.%s editor mode or status" % (obj.FullName, prop))
+
+    def slotAddedDynamicExtension(self, obj, extension):
+        self._event("added extension %s to %s" % (extension, obj.FullName))
+
+    def slotChangedDocument(self, doc, prop):
+        self._event("document %s.%s" % (doc.Name, prop))
+
+    def slotStartSaveDocument(self, doc, path):
+        self._event("saved %s to %r" % (doc.Name, path))
+
+    def slotCreatedDocument(self, doc):
+        self._event("new document %s" % doc.Name)
+
+    def slotDeletedDocument(self, doc):
+        self._event("closed document %s" % doc.Name)
+
+    def slotCommitTransaction(self, doc):
+        self._event("committed a transaction in %s" % doc.Name)
+
+    def slotAbortTransaction(self, doc):
+        self._event("aborted a transaction in %s" % doc.Name)
+
+    def slotUndoDocument(self, doc):
+        self._event("undo in %s" % doc.Name)
+
+    def slotRedoDocument(self, doc):
+        self._event("redo in %s" % doc.Name)
+
+    def check(self, name):
+        """Raise the violation, if any: the blocked file operations (they may be why the post failed), then the
+        document changes, saying whether the call's abort undoes them all."""
+        if not (self.blocked or self.changes):
+            return
+        said = []
+        if self.blocked:
+            said.append("tried to %s; a post may only return G-code, so this was blocked" % "; ".join(self.blocked[:3]))
+        if self.changes:
+            said.append("changed the document (%s); a post may not" % _listed(self.changes))
+        message = "cam.post: %s %s" % (name, "; it also ".join(said))
+        if not self.changes:
+            message += " and nothing was written"
+        elif self.kept:  # events and other documents first, the document properties a save also changes last
+            kept = sorted(dict.fromkeys(self.kept), key=lambda what: what.startswith("document "))
+            message += (", and nothing was written, but the call's rollback cannot undo %s: the document may keep "
+                        "these changes, so check it, use undo where needed and recompute it before posting again"
+                        % _listed(kept))  # fmt: skip
+        else:
+            message += (", so the call is rolled back and nothing was written; recompute the document before "
+                        "posting again")  # fmt: skip
+        raise ToolError(EXECUTION_ERROR, message)
 
 
 def _scripts_dir():
@@ -249,31 +438,37 @@ def post(params):
     if not ops:
         raise invalid("params.job", "%s has no active operation with cutting moves; add one (cam.* ops)" % job.Name)
     saved, cwd, objects = job.PostProcessorArgs, os.getcwd(), {o.Name for o in doc.Objects}
-    scratch = tempfile.mkdtemp(prefix="maxfcagent-post-")
+    scratch, guard = tempfile.mkdtemp(prefix="maxfcagent-post-"), _PostGuard(doc)
     try:
         os.chdir(scratch)
         with cam.bundled_posts_only():  # whatever 26.3 looks up while the post is built and runs stays bundled
-            post_obj, known = _load(job, name)
+            with guard:  # the post's module code runs here
+                post_obj, known = _load(job, name)
             unknown = [a for a in args if a.split("=", 1)[0] not in known]
             if unknown:
                 raise invalid("params.args[%d]" % args.index(unknown[0]), "%s does not take %s; it takes: %s" % (name,
                               unknown[0], ", ".join(f for f in _FLAGS if f in known) or "no arguments"))  # fmt: skip
             used = ([_NO_EDITOR] if _NO_EDITOR in known else []) + args
             job.PostProcessorArgs = " ".join(used)
-            sections = post_obj.export()
+            with guard:
+                sections = post_obj.export()
         stray = sorted(os.listdir(scratch))
         added = sorted({o.Name for o in doc.Objects} - objects)
     except SystemExit as exc:
+        guard.check(name)
         raise ToolError(EXECUTION_ERROR, "cam.post: %s ended with SystemExit(%s); nothing was written" % (name, exc.code)) from None
-    except ToolError:
+    except ToolError:  # an argument the post does not take, or a failed load: what the post did comes first
+        guard.check(name)
         raise
     except Exception as exc:
+        guard.check(name)
         raise ToolError(EXECUTION_ERROR, "cam.post: %s failed: %s: %s; nothing was written" % (name,
                         type(exc).__name__, exc)) from exc  # fmt: skip
     finally:
         os.chdir(cwd)
         shutil.rmtree(scratch, True)
         job.PostProcessorArgs = saved
+    guard.check(name)
     if stray:
         raise ToolError(EXECUTION_ERROR, "cam.post: %s wrote its own file %s besides the output; nothing was written"
                         % (name, ", ".join(repr(s) for s in stray)))  # fmt: skip
@@ -329,7 +524,9 @@ _TOOLS = (
         "Post-process a CAM Job to G-code files with a bundled post processor (cam.post_list). Only writes files, "
         "never sends to a machine; check the program in the simulator first. One file at path, or with the Job's "
         "SplitOutput one per section named <stem>-<n>-<section><ext>. args are allow-listed flags; the Job's own "
-        "post processor args are not used.",
+        "post processor args are not used. A post that writes, deletes or renames a file, starts a process or "
+        "thread, or changes or saves the document is blocked or refused (execution_error); nothing is written, "
+        "and the error says which document changes the rollback cannot undo.",
         {"job": "Job", "post": "linuxcnc", "path": "/home/me/part.ngc", "args": ["--no-comments", "--precision=3"]},
     ), _schema(["post", "path"], {
         "post": {"type": "string", "description": "Bundled post processor name, e.g. grbl, linuxcnc, fanuc."},
