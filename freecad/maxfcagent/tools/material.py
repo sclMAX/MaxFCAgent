@@ -15,9 +15,12 @@ follows ".." out of the library, sets the card's name to the file name, and regi
 once. Saving to a new path gives a new UUID, unless saveAsCopy keeps it. A card from ``getMaterial`` is a copy, so
 changing it changes no cached card. The setters accept any text for a Float or a Quantity ("abc" is stored), so
 the tool checks the values itself. A card is written to a hidden temporary folder next to its place, moved over
-it with os.replace, and the manager is refreshed; the loader skips hidden folders.
+it with os.replace, and the manager is refreshed; the loader skips hidden folders, so a temporary folder left by a
+killed run is never a card. A shape keeps the values of its card as loaded: a changed card reaches it only when
+the card is assigned again or the document is reopened.
 """
 
+import math
 import os
 import posixpath
 import re
@@ -328,31 +331,51 @@ def _user_directory(manager):
                     "from the config folder\" is off), so no card can be written")  # fmt: skip
 
 
-def _target(manager, path):
-    """(library directory, absolute file) of a card path in the User library, refused when it leaves it."""
+def _target(manager, path, where="params.path", card=""):
+    """(library directory, absolute file) of a card path in the User library, refused when it leaves it. where is
+    the parameter an error names and card a prefix naming the card, for a path the caller did not give."""
+
+    def refuse(message):
+        return _invalid(where, card + message)
+
     rule = "a path inside the User library, e.g. Metal/MySteel.FCMat"
     parts = path.split("/")
+    if "\x00" in path:
+        raise refuse("%r has a NUL character; give %s" % (path, rule))
     if "\\" in path or path.startswith("/") or not path.endswith(EXTENSION):
-        raise _invalid("params.path", "%r is not a relative %s card path; give %s" % (path, EXTENSION, rule))
+        raise refuse("%r is not a relative %s card path; give %s" % (path, EXTENSION, rule))
     if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
-        raise _invalid("params.path", "%r has an empty, hidden or '..' part; give %s" % (path, rule))
+        raise refuse("%r has an empty, hidden or '..' part; give %s" % (path, rule))
     root = os.path.realpath(_user_directory(manager))
     current = root
-    for part in parts:
+    for index, part in enumerate(parts):
         current = os.path.join(current, part)
         if os.path.islink(current):
-            raise _invalid("params.path", "%s is a symbolic link; cards are written only to real files and folders "
-                           "inside the User library" % current)  # fmt: skip
+            raise refuse("%s is a symbolic link; cards are written only to real files and folders inside the User "
+                         "library" % current)  # fmt: skip
+        if index < len(parts) - 1 and os.path.lexists(current) and not os.path.isdir(current):
+            raise refuse("%s is a file, not a folder; give %s" % (current, rule))
+    if os.path.isdir(current):
+        raise refuse("%s is a folder, not a card file; give another file name" % current)
     if os.path.commonpath([root, os.path.realpath(current)]) != root:
-        raise _invalid("params.path", "%r leaves the User library %s" % (path, root))
+        raise refuse("%r leaves the User library %s" % (path, root))
     return root, current
+
+
+def _quietly(action, *args):
+    """Run a cleanup or refresh step whose failure must not hide the outcome of the write."""
+    try:
+        action(*args)
+    except Exception:  # noqa: BLE001 - best effort: the write's own result or error is what the caller gets
+        pass
 
 
 def _write(manager, card, path, target, keep_uuid, replaced=None):
     """Write the card to path in the User library (target is its _target): to a hidden folder next to it, then
     os.replace. On failure no new file or folder is left and the file at path is unchanged. replaced is the UUID of
     the card the file replaces: the new file takes it, because 26.3's refresh keeps a card it loaded once even when
-    its file now holds another UUID, so a new UUID would leave the old card listed at the same path."""
+    its file now holds another UUID, so a new UUID would leave the old card listed at the same path. Returns the
+    written card's UUID."""
     root, final = target
     created = []
     folder = os.path.dirname(final)
@@ -372,15 +395,17 @@ def _write(manager, card, path, target, keep_uuid, replaced=None):
         os.replace(temp_file, final)
     except Exception as error:
         if os.path.lexists(temp_file):
-            os.remove(temp_file)
+            _quietly(os.remove, temp_file)
         for empty in [temp_dir] + created:
             if os.path.isdir(empty) and not os.listdir(empty):
-                os.rmdir(empty)
+                _quietly(os.rmdir, empty)
+        _quietly(manager.refresh)
         raise ToolError(EXECUTION_ERROR, "writing the card %s failed, nothing was written: %s" % (path, error),
                         {"path": "params.path"}) from None  # fmt: skip
-    finally:
-        manager.refresh()
-    os.rmdir(temp_dir)
+    # Committed: the steps below only tidy up, so their failure is not the caller's error.
+    _quietly(os.rmdir, temp_dir)
+    _quietly(manager.refresh)
+    return replaced or card.UUID
 
 
 def _models(names):
@@ -404,9 +429,19 @@ def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+def _finite(number, value, path, name):
+    if not math.isfinite(number):
+        raise _invalid(path, "%s: %r is not a finite number" % (name, value))
+    if name == "Density" and number <= 0:
+        raise _invalid(path, "%s: %r must be greater than 0" % (name, value))
+    return number
+
+
 def _value_text(prop, value, path, name):
     """The card text of value for prop, checked against the model's type and unit."""
     kind = prop.Type
+    if _number(value) and kind != "Color":
+        _finite(float(value), value, path, name)
     if kind == "Quantity":
         unit = prop.Units
         example = "a number in %s or a quantity such as \"2.5 %s\"" % (unit, unit)
@@ -420,7 +455,7 @@ def _value_text(prop, value, path, name):
             raise _invalid(path, "%s: %r is not a quantity; give %s" % (name, value, example)) from None
         if quantity.Unit != App.Units.Quantity("1 " + unit).Unit:
             raise _invalid(path, "%s: %r has no unit compatible with %s; give %s" % (name, value, unit, example))
-        return "%r %s" % (float(_quantity(quantity, unit)), unit)
+        return "%r %s" % (_finite(float(_quantity(quantity, unit)), value, path, name), unit)
     if kind == "Float" and _number(value):
         return repr(float(value))
     if kind == "Integer" and isinstance(value, int) and not isinstance(value, bool):
@@ -470,9 +505,9 @@ def _apply(card, params):
         card.Description = params["description"]
 
 
-def _written(target, card_uuid):
+def _written(target, path, card_uuid):
     result = get({"uuid": card_uuid})
-    result["file"] = target[1]
+    result.update(path=path, file=target[1])  # path: the cache can still hold the temporary one if refresh failed
     return result
 
 
@@ -496,8 +531,7 @@ def create(params):
         replaced = manager.getMaterialByPath("/" + path, USER_LIBRARY).UUID if os.path.lexists(target[1]) else None
     except LookupError:
         replaced = None  # a file the manager could not read as a card
-    _write(manager, card, path, target, keep_uuid=False, replaced=replaced)
-    return _written(target, Materials.MaterialManager().getMaterialByPath("/" + path, USER_LIBRARY).UUID)
+    return _written(target, path, _write(manager, card, path, target, keep_uuid=False, replaced=replaced))
 
 
 def edit(params):
@@ -511,11 +545,15 @@ def edit(params):
                        % (card.Name, card.LibraryName, card.UUID))  # fmt: skip
     manager = Materials.MaterialManager()
     path = _path(card)
-    target = _target(manager, path)
+    if "uuid" in params:  # the caller gave no path: the error names the card and its path
+        target = _target(manager, path, "params.uuid", "the card %s (%s) is at %s in the User library, but "
+                         % (card.Name, card.UUID, path))  # fmt: skip
+    else:
+        target = _target(manager, path)
     card_uuid = card.UUID
     _apply(card, params)
     _write(manager, card, path, target, keep_uuid=True)
-    return _written(target, card_uuid)
+    return _written(target, path, card_uuid)
 
 
 _CARD_PARAMS = {
@@ -589,13 +627,15 @@ CREATE_DOC = (
     "file name. Start from scratch with models and values, or from base, the UUID of any card (a System card too), "
     "which is copied with all its models and values under a new UUID; models, physical, appearance and "
     "description then change the copy. An existing card file is replaced only with overwrite: true; the new card "
-    "keeps the replaced card's UUID, so shapes that use it get the new values. %s Assign the card with "
+    "keeps the replaced card's UUID, so shapes that use it get the new values once the card is assigned again or "
+    "the document is reopened (an open document keeps the values it loaded). %s Assign the card with "
     "material.assign; its density gives the measure tools a mass." % _WRITES
 )
 EDIT_DOC = (
     "Change a card of the User library (by uuid, or library and path): add models, set physical and appearance "
-    "values, and the description; it keeps its UUID, path and name, and the other values. A System card is "
-    "refused: copy it with material.create base and edit the copy. %s" % _WRITES
+    "values, and the description; it keeps its UUID, path and name, and the other values. Shapes that use it get "
+    "the new values once the card is assigned again or the document is reopened. A System card is refused: copy "
+    "it with material.create base and edit the copy. %s" % _WRITES
 )
 
 

@@ -7,6 +7,7 @@ directory that UserLibraryTestCase makes the User library for the test (S4: neve
 
 import hashlib
 import json
+import math
 import os
 import shutil
 import tempfile
@@ -299,6 +300,27 @@ def tree(root):
     return sorted(found)
 
 
+def manager_with(**methods):
+    """A MaterialManager class whose instances replace the given methods (MaterialManager itself is immutable)."""
+    real = Materials.MaterialManager
+
+    class Manager:
+        def __init__(self):
+            self._real = real()
+
+        def __getattr__(self, name):
+            return methods[name] if name in methods else getattr(self._real, name)
+
+    return Manager
+
+
+def broken(message):
+    def fail(*args):
+        raise OSError(message)
+
+    return fail
+
+
 class UserLibraryTestCase(MaterialTestCase):
     """The User library is a fresh temporary directory for each test, never the real profile's Material folder.
 
@@ -344,6 +366,20 @@ class UserLibraryTestCase(MaterialTestCase):
 
     def card_file(self, path):
         return os.path.join(self.user_dir, path)
+
+    def user_cards(self):
+        """(uuid, path) of every card material.list gives for the User library."""
+        cards = self.call("material.list", {"library": "User", "limit": 200})["cards"]
+        return sorted((c["uuid"], c["path"]) for c in cards)
+
+    def assertNoPhantom(self, before):
+        """material.list for User shows the same cards as before, none of them at a hidden temporary path."""
+        after = self.user_cards()
+        self.assertEqual(after, before)
+        self.assertFalse([p for _u, p in after if ".maxfcagent-" in p], after)
+
+    def density_of(self, obj):
+        return self.call("material.object", {"object": obj})["material"]["density"]["value"]
 
 
 class CreateTest(UserLibraryTestCase):
@@ -493,6 +529,159 @@ class CreateTest(UserLibraryTestCase):
         read = self.call("material.get", {"library": "User", "path": "Keep.FCMat"})
         self.assertEqual((read["uuid"], read["density"]["value"]), (first["uuid"], 100.0))
 
+    def test_overwrite_with_base_keeps_the_uuid_and_copies_the_base(self):
+        system_file = os.path.join(self.system_dir, STEEL_PATH)
+        before = checksum(system_file)
+        steel = self.call("material.get", {"uuid": STEEL})
+        first = self.create("Metal/Mine.FCMat", models=["Density"], physical={"Density": 100})
+        self.box()
+        self.call("material.assign", {"objects": ["Box"], "uuid": first["uuid"]})
+        second = self.create("Metal/Mine.FCMat", base=STEEL, physical={"Density": 7850}, overwrite=True)
+        self.assertEqual(second["uuid"], first["uuid"])
+        self.assertEqual((second["name"], second["path"]), ("Mine", "Metal/Mine.FCMat"))
+        self.assertEqual(second["density"]["value"], 7850.0)
+        self.assertEqual(second["physical"]["YoungsModulus"], steel["physical"]["YoungsModulus"])
+        with open(self.card_file("Metal/Mine.FCMat"), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertNotIn(STEEL, text)
+        self.assertEqual(text.count(first["uuid"]), 1)
+        self.assertEqual(checksum(system_file), before)
+        self.assertEqual(self.call("material.get", {"uuid": STEEL}), steel)
+        mine = [(u, p) for u, p in self.user_cards() if p == "Metal/Mine.FCMat"]
+        self.assertEqual(mine, [(first["uuid"], "Metal/Mine.FCMat")])
+        self.assertEqual(tree(self.user_dir), ["Metal", "Metal/Mine.FCMat"])
+        self.call("material.assign", {"objects": ["Box"], "uuid": first["uuid"]})
+        self.assertEqual(self.density_of("Box"), 7850.0)
+
+    def test_failed_writes_leave_no_phantom_card(self):
+        kept = self.create("Keep.FCMat", models=["Density"], physical={"Density": 100})
+        os.makedirs(self.card_file("Folder.FCMat"))
+        before, files = self.user_cards(), tree(self.user_dir)
+        user_dir = self.user_dir
+
+        def partial_save(library, card, path, overwrite, keep):
+            os.makedirs(os.path.dirname(os.path.join(user_dir, path)), exist_ok=True)
+            with open(os.path.join(user_dir, path), "w") as handle:
+                handle.write('---\nGeneral:\n  UUID: "')
+            raise OSError("disk full while saving")
+
+        partial = mock.patch.object(material_tool.Materials, "MaterialManager", manager_with(save=partial_save))
+        no_replace = mock.patch("os.replace", side_effect=OSError("No space left on device"))
+        new = {"models": ["Density"], "physical": {"Density": 5}}
+        for patch, tool, params in (
+            (no_replace, "material.create", dict(new, path="Deep/New.FCMat")),
+            (no_replace, "material.create", dict(new, path="Keep.FCMat", overwrite=True)),
+            (no_replace, "material.edit", {"uuid": kept["uuid"], "physical": {"Density": 5}}),
+            (partial, "material.create", dict(new, path="Deep/New.FCMat")),
+            (partial, "material.edit", {"uuid": kept["uuid"], "physical": {"Density": 5}}),
+        ):
+            with self.subTest(tool=tool, params=params, patch=patch):
+                with patch:
+                    error = self.call_error(tool, params)
+                self.assertEqual(error.code, EXECUTION_ERROR)
+                self.assertIn("nothing was written", error.message)
+                self.assertNoPhantom(before)
+                self.assertEqual(tree(self.user_dir), files)
+                self.assertEqual(self.call("material.get", {"uuid": kept["uuid"]})["density"]["value"], 100.0)
+
+    def test_a_failed_refresh_or_temp_cleanup_after_the_move_is_not_an_error(self):
+        for name, patch in (
+            ("Refresh.FCMat", mock.patch.object(material_tool.Materials, "MaterialManager",
+                                                manager_with(refresh=broken("refresh failed")))),
+            ("Rmdir.FCMat", mock.patch("os.rmdir", side_effect=OSError("Device or resource busy"))),
+        ):  # fmt: skip
+            with self.subTest(path=name):
+                with patch:
+                    result = self.create(name, models=["Density"], physical={"Density": 321})
+                self.assertEqual((result["path"], result["library"]), (name, "User"))
+                self.assertEqual(result["density"]["value"], 321.0)
+                Materials.MaterialManager().refresh()
+                read = self.call("material.get", {"library": "User", "path": name})
+                self.assertEqual((read["uuid"], read["density"]["value"]), (result["uuid"], 321.0))
+        self.assertNoPhantom(self.user_cards())
+        self.assertEqual([c for c in tree(self.user_dir) if not c.startswith(".maxfcagent-")],
+                         ["Refresh.FCMat", "Rmdir.FCMat"])  # fmt: skip
+        with mock.patch.object(material_tool.Materials, "MaterialManager",
+                               manager_with(refresh=broken("refresh failed"))):  # fmt: skip
+            result = self.call("material.edit", {"uuid": read["uuid"], "physical": {"Density": 654}})
+        self.assertEqual((result["path"], result["density"]["value"]), ("Rmdir.FCMat", 654.0))
+
+    def test_a_failed_cleanup_keeps_the_write_error(self):
+        with mock.patch("os.replace", side_effect=OSError("No space left on device")), \
+                mock.patch("os.remove", side_effect=OSError("Permission denied")), \
+                mock.patch("os.rmdir", side_effect=OSError("Permission denied")):  # fmt: skip
+            error = self.call_error("material.create", {"path": "Deep/Fails.FCMat", "models": ["Density"]})
+        self.assertEqual((error.code, error.details["path"]), (EXECUTION_ERROR, "params.path"))
+        self.assertIn("writing the card Deep/Fails.FCMat failed", error.message)
+        self.assertIn("No space left on device", error.message)
+
+    def test_a_stale_temp_folder_of_a_killed_run_is_not_a_card(self):
+        card = self.create("Real.FCMat", models=["Density"], physical={"Density": 10})
+        stale = self.card_file(".maxfcagent-0123456789abcdef0123456789abcdef")
+        os.makedirs(stale)
+        with open(self.card_file("Real.FCMat"), encoding="utf-8") as handle:
+            text = handle.read().replace(card["uuid"], "11111111-2222-3333-4444-555555555555")
+        with open(os.path.join(stale, "Real.FCMat"), "w", encoding="utf-8") as handle:
+            handle.write(text)
+        Materials.MaterialManager().refresh()
+        before = self.user_cards()
+        self.create("Next.FCMat", models=["Density"], physical={"Density": 1})
+        after = self.user_cards()
+        self.assertEqual(len(after), len(before) + 1)
+        self.assertFalse([p for _u, p in after if ".maxfcagent-" in p], after)
+        self.assertNotIn("11111111-2222-3333-4444-555555555555", [u for u, _p in after])
+
+    def test_non_finite_numbers_and_a_non_positive_density_are_refused(self):
+        cases = (
+            ({"models": ["Density"], "physical": {"Density": math.nan}}, "params.physical.Density", "finite"),
+            ({"models": ["Density"], "physical": {"Density": math.inf}}, "params.physical.Density", "finite"),
+            ({"models": ["Density"], "physical": {"Density": "1e400 kg/m^3"}}, "params.physical.Density", "finite"),
+            ({"models": ["Density"], "physical": {"Density": 0}}, "params.physical.Density", "greater than 0"),
+            ({"models": ["Density"], "physical": {"Density": "-1 g/cm^3"}}, "params.physical.Density",
+             "greater than 0"),
+            ({"models": ["Isotropic Linear Elastic"], "physical": {"PoissonRatio": math.nan}},
+             "params.physical.PoissonRatio", "finite"),
+            ({"models": ["Basic Rendering"], "appearance": {"Shininess": -math.inf}}, "params.appearance.Shininess",
+             "finite"),
+            ({"models": ["Basic Rendering"], "appearance": {"DiffuseColor": [math.nan, 0, 0]}},
+             "params.appearance.DiffuseColor", "0 to 1"),
+        )  # fmt: skip
+        for params, path, hint in cases:
+            with self.subTest(params=params):
+                error = self.call_error("material.create", dict(params, path="Bad.FCMat"))
+                self.assertEqual((error.code, error.details["path"]), (INVALID_PARAMS, path))
+                self.assertIn(path.rsplit(".", 1)[1], error.message)
+                self.assertIn(hint, error.message)
+        self.assertEqual(tree(self.user_dir), [])
+        # Other properties keep any finite value: a negative expansion coefficient is real (Invar, some ceramics).
+        result = self.create("Odd.FCMat", models=["Thermal"], physical={"ThermalExpansionCoefficient": -1e-6})
+        self.assertLess(result["physical"]["ThermalExpansionCoefficient"]["value"], 0)
+
+    def test_a_comma_decimal_quantity_is_read(self):
+        result = self.create("Comma.FCMat", models=["Density"], physical={"Density": "7,85 g/cm^3"})
+        self.assertEqual(result["density"], {"value": 7850.0, "unit": "kg/m^3"})
+
+    def test_more_bad_paths_are_refused_on_params_path(self):
+        outside = tempfile.mkdtemp(prefix="maxfcagent-outside-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        self.create("File.FCMat", models=["Density"], physical={"Density": 1})
+        os.makedirs(self.card_file("real"))
+        os.symlink(outside, self.card_file("real/link"))
+        os.symlink(os.path.join(outside, "missing"), self.card_file("dangling"))
+        os.symlink(os.path.join(outside, "missing.FCMat"), self.card_file("dangling.FCMat"))
+        os.makedirs(self.card_file("Folder.FCMat"))
+        files = tree(self.user_dir)
+        for path, hint in (("real/link/Mine.FCMat", "symbolic link"), ("real/link/deeper/Mine.FCMat", "symbolic link"),
+                           ("dangling/Mine.FCMat", "symbolic link"), ("dangling.FCMat", "symbolic link"),
+                           ("File.FCMat/Mine.FCMat", "not a folder"), ("Folder.FCMat", "folder"),
+                           ("a\x00b.FCMat", "NUL")):  # fmt: skip
+            with self.subTest(path=path):
+                error = self.call_error("material.create", {"path": path, "models": ["Density"], "overwrite": True})
+                self.assertEqual((error.code, error.details["path"]), (INVALID_PARAMS, "params.path"))
+                self.assertIn(hint, error.message)
+        self.assertEqual(tree(self.user_dir), files)
+        self.assertEqual(tree(outside), [])
+
     def test_a_created_card_is_assigned_and_its_density_gives_the_mass(self):
         card = self.create("Light.FCMat", models=["Density"], physical={"Density": 2000})
         self.doc.addObject("Part::Box", "Box")  # 10 mm cube: 1000 mm^3
@@ -557,6 +746,40 @@ class EditTest(UserLibraryTestCase):
         self.assertEqual(error.code, INVALID_PARAMS)
         self.assertEqual(checksum(self.card_file("Plain.FCMat")), before)
         self.assertEqual(self.call("material.get", {"uuid": card["uuid"]})["density"]["value"], 1000.0)
+
+    def test_shapes_keep_the_old_values_until_reassigned_or_reopened(self):
+        card = self.create("Live.FCMat", models=["Density"], physical={"Density": 100})
+        self.box()
+        self.call("material.assign", {"objects": ["Box"], "uuid": card["uuid"]})
+        self.create("Live.FCMat", models=["Density"], physical={"Density": 200}, overwrite=True)
+        self.assertEqual(self.density_of("Box"), 100.0)  # the open document keeps the values it loaded
+        self.call("material.edit", {"uuid": card["uuid"], "physical": {"Density": 300}})
+        self.assertEqual(self.density_of("Box"), 100.0)
+        self.call("material.assign", {"objects": ["Box"], "uuid": card["uuid"]})
+        self.assertEqual(self.density_of("Box"), 300.0)
+        self.call("material.edit", {"uuid": card["uuid"], "physical": {"Density": 400}})
+        folder = tempfile.mkdtemp(prefix="maxfcagent-doc-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        self.doc.saveAs(os.path.join(folder, "Live.FCStd"))
+        App.closeDocument(self.doc_name)
+        self.doc = App.openDocument(os.path.join(folder, "Live.FCStd"))
+        self.doc_name = self.doc.Name
+        self.assertEqual(self.density_of("Box"), 400.0)  # reopened: the card's current values
+
+    def test_a_card_under_a_linked_folder_is_refused_naming_the_card(self):
+        card = self.create("Dir/Linked.FCMat", models=["Density"], physical={"Density": 3})
+        outside = tempfile.mkdtemp(prefix="maxfcagent-outside-")
+        self.addCleanup(shutil.rmtree, outside, True)
+        shutil.move(self.card_file("Dir"), os.path.join(outside, "Dir"))
+        os.symlink(os.path.join(outside, "Dir"), self.card_file("Dir"))
+        before = checksum(os.path.join(outside, "Dir", "Linked.FCMat"))
+        error = self.call_error("material.edit", {"uuid": card["uuid"], "physical": {"Density": 4}})
+        self.assertEqual((error.code, error.details["path"]), (INVALID_PARAMS, "params.uuid"))
+        self.assertIn(card["uuid"], error.message)
+        self.assertIn("Dir/Linked.FCMat", error.message)
+        self.assertIn("symbolic link", error.message)
+        self.assertEqual(checksum(os.path.join(outside, "Dir", "Linked.FCMat")), before)
+        self.assertEqual(tree(outside), ["Dir", "Dir/Linked.FCMat"])
 
     def test_a_failed_edit_keeps_the_old_card(self):
         card = self.create("Plain.FCMat", models=["Density"], physical={"Density": 1000})
