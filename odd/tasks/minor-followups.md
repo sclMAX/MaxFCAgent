@@ -16,10 +16,10 @@ Branch `feat/minor-followups`; one PR per slice, as in the waves.
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1 | Inline, test-first. `part_arrays.py`, `test_part_arrays.py`, `skills/part.md` if it describes the refs | |
-| T2 | S2 | Worker (background), test-first. `cam_check.py`, `test_cam_check.py`. Risk: item 6 checked by the new tests | |
-| T3 | S3 | Worker (background), test-first. `cam_ops_3d.py`, `test_cam_ops_3d.py`. Risk: item 2 (reads a user file) → verify + escalated review | |
-| T4 | S2, S3, S4 | Inline. `skills/cam.md`: the Pitfalls note, plus the docs for T2 and T3 once they land | |
+| T1 | S1 | Inline, test-first. `part_arrays.py`, `test_part_arrays.py`, `skills/part.md` if it describes the refs | PR #72, `71b18b6` |
+| T2 | S2 | Worker (background), test-first. `cam_check.py`, `test_cam_check.py`. Risk: item 6 checked by the new tests | PR #73, `bd2308c` |
+| T3 | S3 | Worker (background), test-first. `cam_ops_3d.py`, `test_cam_ops_3d.py`. Risk: item 2 (reads a user file) → verify + escalated review | `2d76da6`, `d0eca26`, `a51d4a9` |
+| T4 | S2, S3, S4 | Inline. `skills/cam.md`: the Pitfalls note, plus the docs for T2 and T3 once they land | `0b0c11c` (#72), T2 docs in #73, T3 docs with T3 |
 
 ## Log
 
@@ -31,3 +31,16 @@ L2: 2026-12-19. Probes `/tmp/mfu/probe.py` and `probe2.py` put each reference in
 - Polar `axis`, linear `direction` and `direction2`, circular `axis` and `binormal`: different copies, so the container placement is lost.
 
 S1 narrowed to the lossy references.
+
+L3: 2026-12-19. T2 is done (PR #73). Gouge rule: a cell the op lowered by more than `resolution + 5*resolution/side` below the lowest model top over its 3x3 neighbourhood counts as gouged, so a cut that stops at a wall is not flagged. The test fixture's op "Ring" turned out to be a real gouge: an outside profile of the hole that cuts into the block. Two existing simulate assertions now expect it.
+
+L4: 2026-12-19. Harness incident: the test FreeCAD profile (`.freecad-test/26.3-profile`) imports `freecad.maxfcagent` from the main working tree at startup, so a suite run from a worktree tests the main tree's code. Engram #9121 has the workaround (`/tmp/mfu/wt_suite.py`).
+
+L5: 2026-12-19. T3. The escalated native review of `2d76da6` approved it with 9 advisories. The independent verify FAILED: 26.3 silently drops Points that coincide with the origin. `d0eca26` fixed that blocker and the advisories:
+- refuses vertices on the origin and duplicate vertices;
+- file errors carry no file content;
+- symlink targets must have an allowed extension;
+- a 16 MiB cap;
+- blank lines are refused, because 26.3 turns them into empty commands.
+
+`reverse` stays allowed on Points, because 26.3 honors it. The re-verify PASSED. The second escalated review approved with 6 advisories, and the small ones are applied before the PR. R3-004 (pairwise coincidence scan) is left as is: points sources with thousands of vertices are not realistic for a CAM array.

@@ -127,6 +127,14 @@ class DressupTest(CamTestCase):
         self.assertUnchanged("cam.dressup_ramp_entry", {"base": outline.Name}, "execution_error", None,
                              ["HorizFeed", "cam.tool_controller"])  # fmt: skip
 
+    def test_a_probe_file_symlink_must_resolve_to_a_probe_file(self):
+        if not hasattr(os, "symlink") or os.name != "posix":
+            self.skipTest("needs POSIX symlinks")
+        link = os.path.join(self.folder, "probe.txt")
+        os.symlink(self.probe_file([(0, 0, 0)] * 3, "notes.md"), link)
+        self.assertUnchanged("cam.dressup_z_correct", {"base": self.op().Name, "probe_file": link}, "invalid_params",
+                             "params.probe_file", ["resolves", "notes.md"])  # fmt: skip
+
     def test_each_tool_is_found_with_a_valid_example(self):
         ids = sorted(t["id"] for t in self.reg.find("", 1000) if t["id"].startswith("cam.dressup_"))
         self.assertEqual(ids, sorted("cam.dressup_" + k for k in DRESSUPS))

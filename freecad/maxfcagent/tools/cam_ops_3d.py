@@ -9,10 +9,13 @@ cam.copy, cam.simple_copy, cam.op_array, cam.op_active and cam.start_point. Leng
   profile, so the tool is refused without touching it.
 - CAM_Fixture (``Path.Main.Gui.Fixture``) sets ``obj.ViewObject.Visibility`` in execute (Invalid headless) and
   writes ``"G0" + str(z)``, the malformed word ``G011.0``: cam.fixture is a Custom op with the checked word.
-- Custom drops a line it can not parse with only a warning; Array gives an empty path for bases with different
-  tool controllers or any coolant, and stacks copies on one spot for a zero offset or angle; PlanarSurface
-  ignores its start point. All are refused.
+- Custom drops a line it can not parse with only a warning, and re-reads its G-code file on every recompute;
+  Array gives an empty path for bases with different tool controllers or any coolant, stacks copies on one spot
+  for a zero offset or angle or for coincident Points vertices, and drops a Points repeat on its origin;
+  PlanarSurface ignores its start point. All are refused.
 """
+
+import os
 
 import FreeCAD as App
 import Path
@@ -22,6 +25,7 @@ from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from . import cam_common as cam
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
+from .part_compound import outside_containers
 from .partdesign import _with_example
 
 def _info(op, job, **extra):
@@ -87,26 +91,61 @@ def rotary_surface(params):
                     {"path": "params.job"})  # fmt: skip
 
 
-def _gcode_lines(lines, path):
+def _gcode_lines(lines, path, in_file=False):
+    """``lines`` stripped; each must parse. Errors name ``path[index]`` and echo the line, or for a file ``path``
+    and the line number only, with a fixed reason: neither the file's content nor the parser's message is echoed."""
     if not lines:
         raise invalid(path, "give at least one G-code line")
     for index, line in enumerate(lines):
+        if in_file and not line.strip():  # 26.3 processLines does not skip it: Path.Command("") is an empty command
+            raise invalid(path, "line %d is blank; give a file without blank lines" % (index + 1))
         try:
             if not line.strip():
                 raise ValueError("empty line")
             Path.Command(line.strip(), {})
         except ValueError as exc:
-            raise invalid("%s[%d]" % (path, index), "%r is not a G-code line 26.3 can parse (%s); 26.3 would drop it "
-                          "silently" % (line, exc)) from exc  # fmt: skip
+            if in_file:
+                raise invalid(path, "line %d does not parse as G-code; 26.3 would drop it silently"
+                              % (index + 1)) from exc  # fmt: skip
+            raise invalid("%s[%d]" % (path, index), "%r is not a G-code line 26.3 can parse (%s); 26.3 would drop "
+                          "it silently" % (line, exc)) from exc  # fmt: skip
     return [line.strip() for line in lines]
 
 
-def _custom(params, tool, lines, cutting=False, coolant=None):
-    """A Custom op with ``lines``; every line must reach its path (26.3 drops failing ones with a warning)."""
+# the text files 26.3's Custom file dialog (Path/Op/Gui/Custom.py) offers
+_GCODE_EXTENSIONS = (".cnc", ".g", ".gc", ".gco", ".gcode", ".nc", ".ncc", ".ngc", ".tap", ".txt")
+_GCODE_FILE_MAX = 16 * 1024 * 1024  # bytes; 16 MiB
+
+
+def _gcode_file(path):
+    """The lines of ``path``, read as 26.3 reads them."""
+    field = "params.gcode_file"
+    cam.input_file(path, field, "a G-code file", _GCODE_EXTENSIONS)
+    try:
+        size = os.path.getsize(path)
+        if size > _GCODE_FILE_MAX:
+            raise invalid(field, "%r is %d bytes; a G-code file is at most 16 MiB (%d bytes)"
+                          % (path, size, _GCODE_FILE_MAX))  # fmt: skip
+        with open(path) as fd:  # as Path/Op/Custom.py opExecute does
+            lines = fd.readlines()
+    except OSError as exc:
+        raise invalid(field, "can not read %r: %s" % (path, exc.strerror)) from exc
+    except UnicodeDecodeError as exc:
+        raise invalid(field, "can not read %r: byte %d is not %s text" % (path, exc.start, exc.encoding)) from exc
+    return _gcode_lines(lines, field, in_file=True)
+
+
+def _custom(params, tool, lines, cutting=False, coolant=None, gcode_file=None):
+    """A Custom op with ``lines`` (read from ``gcode_file`` when given); every line must reach its path (26.3
+    drops failing ones with a warning)."""
     job = _job(params)
 
     def configure(op):
-        op.Gcode = lines
+        if gcode_file:
+            op.Source = "File"
+            op.GcodeFile = gcode_file
+        else:
+            op.Gcode = lines
         if coolant is not None:
             op.CoolantMode = coolant
 
@@ -119,6 +158,12 @@ def _custom(params, tool, lines, cutting=False, coolant=None):
 
 
 def custom(params):
+    if ("gcode" in params) == ("gcode_file" in params):
+        raise invalid("params.gcode_file" if "gcode" in params else "params.gcode",
+                      "give exactly one of gcode (inline lines) or gcode_file (absolute path)")  # fmt: skip
+    if "gcode_file" in params:
+        op, job = _custom(params, "cam.custom", _gcode_file(params["gcode_file"]), gcode_file=params["gcode_file"])
+        return _info(op, job)
     op, job = _custom(params, "cam.custom", _gcode_lines(params["gcode"], "params.gcode"))
     return _info(op, job)
 
@@ -207,9 +252,58 @@ def simple_copy(params):
 
 
 _ARRAY_FIELDS = {"Linear1D": ("copies", "offset"), "Linear2D": ("copies_x", "copies_y", "offset", "swap_direction"),
-                 "Polar": ("copies", "angle", "centre")}  # fmt: skip
+                 "Polar": ("copies", "angle", "centre"), "Points": ("points", "origin", "sorting")}  # fmt: skip
 _ARRAY_PROPS = {"copies": "Copies", "copies_x": "CopiesX", "copies_y": "CopiesY",
                 "swap_direction": "SwapDirection", "reverse": "ReverseDirection"}  # fmt: skip
+
+
+def _vertex_source(doc, ref, path):
+    """``ref``'s object, outside any container (26.3 reads its Shape as global), with vertices."""
+    obj = outside_containers(refs.find_object(doc, ref, path), path)
+    if not getattr(getattr(obj, "Shape", None), "Vertexes", None):
+        raise invalid(path, "%s has no vertices; give an object whose vertices mark the repeats" % obj.Name)
+    return obj
+
+
+def _vertex_point(obj, sub):
+    return obj.Shape.getElement(sub).Vertexes[0].Point  # as 26.3 getPointsArray reads a vertex sub
+
+
+def _points(doc, params):
+    """``(PointsSource, PointsOrigin)``: every source repeat is a vertex sub (26.3 makes a source without subs
+    that has edges one rotated repeat). A vertex on the origin (26.3 drops its repeat) or on the point of an
+    earlier vertex (both repeats cut one spot) is refused; both use 26.3's own Vector comparison."""
+    source = params["points"]
+    obj = _vertex_source(doc, source["object"], "params.points.object")
+    if "vertices" in source:
+        if not source["vertices"]:
+            raise invalid("params.points.vertices", "give at least one vertex, or leave vertices out for all")
+        paths = ["params.points.vertices[%d]" % index for index in range(len(source["vertices"]))]
+        subs = [refs.subelement(obj, sub, path, ("Vertex",)) for sub, path in zip(source["vertices"], paths)]
+    else:
+        subs = ["Vertex%d" % i for i in range(1, len(obj.Shape.Vertexes) + 1)]
+        paths = ["params.points.object"] * len(subs)
+    origin, at = None, App.Vector()  # 26.3's origin when PointsOrigin is empty
+    if "origin" in params:
+        origin = _vertex_source(doc, params["origin"]["object"], "params.origin.object")
+        vertex = refs.subelement(origin, params["origin"]["vertex"], "params.origin.vertex", ("Vertex",))
+        origin, at = (origin, [vertex]), _vertex_point(origin, vertex)
+    seen = []
+    for sub, path in zip(subs, paths):
+        point = _vertex_point(obj, sub)
+        if point - at == App.Vector():
+            raise invalid(path, "%s of %s at %s is on the origin %s; 26.3 drops a repeat on the origin, so give "
+                          "only vertices away from it" % (sub, obj.Name, _xyz(point), _xyz(at)))  # fmt: skip
+        for other, where in seen:
+            if point == where:
+                raise invalid(path, "%s of %s is at the same point as %s, %s; both repeats would cut the same "
+                              "place" % (sub, obj.Name, other, _xyz(point)))  # fmt: skip
+        seen.append((sub, point))
+    return [(obj, tuple(subs))], origin
+
+
+def _xyz(point):
+    return "[%g, %g, %g]" % tuple(point)
 
 
 def op_array(params):
@@ -218,16 +312,19 @@ def op_array(params):
     for field in sorted(set(f for fields in _ARRAY_FIELDS.values() for f in fields)):
         if field in params and field not in allowed:
             raise invalid("params." + field, "is not used by a %s array (its fields: %s)" % (kind, ", ".join(allowed)))
-    if kind != "Linear2D" and params.get("copies", 0) < 1:
+    if kind == "Points" and "points" not in params:
+        raise invalid("params.points", "a Points array needs points: {object, vertices}, one repeat per vertex")
+    if kind not in ("Linear2D", "Points") and params.get("copies", 0) < 1:
         raise invalid("params.copies", "must be >= 1, got %s" % params.get("copies"))
     if kind == "Linear2D" and params.get("copies_x", 0) + params.get("copies_y", 0) < 1:
         raise invalid("params.copies_x", "give copies_x or copies_y >= 1")
-    if kind != "Polar" and not any(params.get("offset", [0, 0, 0])):
+    if kind not in ("Polar", "Points") and not any(params.get("offset", [0, 0, 0])):
         raise invalid("params.offset", "must not be [0, 0, 0]: every copy would cut the same place")
     if kind == "Polar" and not params.get("angle", 360):
         raise invalid("params.angle", "must not be 0: every copy would cut the same place")
     job = _job(params)
     ops = _same_tool(job, params["operations"], "params.operations")
+    points = _points(job.Document, params) if kind == "Points" else None
     for index, op in enumerate(ops):
         if cam.cam_module("Path.Base.Util").coolantModeForOp(op) != "None":
             raise invalid("params.operations[%d]" % index, "%s uses coolant; 26.3 arrays only ops with coolant "
@@ -242,6 +339,11 @@ def op_array(params):
     if kind == "Polar":
         obj.Angle = params.get("angle", 360)
         obj.Centre = App.Vector(*params.get("centre", [0, 0, 0]))
+    elif kind == "Points":
+        obj.PointsSource, origin = points
+        if origin is not None:
+            obj.PointsOrigin = origin
+        obj.PointsSorting = params.get("sorting", "Automatic")
     else:
         obj.Offset = App.Vector(*params["offset"])
     if params.get("label"):
@@ -328,9 +430,14 @@ _TOOLS = (
         "and these tools never set one; use cam.surface.", {"job": "Job"},
     ), _schema([], {})),
     ("cam.custom", custom, (
-        "CAM Custom operation: insert G-code lines into the program; every line must parse.",
+        "CAM Custom operation: insert G-code lines into the program, given inline (gcode) or read from a file "
+        "(gcode_file, re-read by 26.3 on every recompute); exactly one of the two; every line must parse.",
         {"gcode": ["M8", "G0 X0 Y0 Z15"]},
-    ), _schema(["gcode"], {"gcode": {"type": "array", "items": {"type": "string"}, "description": "G-code lines."}})),
+    ), _schema([], {"gcode": {"type": "array", "items": {"type": "string"}, "description": "G-code lines."},
+       "gcode_file": {"type": "string", "description": "Absolute path of an existing %s file (also after "
+                      "following symlinks), at most 16 MiB; every line must parse (no blank lines). These checks "
+                      "apply when the op is made; 26.3 re-reads the file on every recompute without them."
+                      % "/".join(_GCODE_EXTENSIONS)}})),
     ("cam.comment", comment, (
         "CAM Comment: a (text) note line in the CNC program.", {"text": "clamp the part"},
     ), _schema(["text"], {"text": {"type": "string", "description": "Note, no parentheses."}}, False)),
@@ -349,15 +456,26 @@ _TOOLS = (
         {"operations": ["Profile"]},
     ), _schema(["operations"], {"operations": _OPS}, False)),
     ("cam.op_array", op_array, (
-        "CAM toolpath Array: repeat operations at offsets (Linear1D, Linear2D grid) or around a centre (Polar); "
-        "the bases stay where they are.", {"operations": ["Profile"], "copies": 2, "offset": [60, 0, 0]},
+        "CAM toolpath Array: repeat operations at offsets (Linear1D, Linear2D grid), around a centre (Polar) or "
+        "at the vertices of an object (Points, one repeat per vertex, offset from origin); the bases stay where "
+        "they are.", {"operations": ["Profile"], "copies": 2, "offset": [60, 0, 0]},
     ), _schema(["operations"], {"operations": _OPS, "type": {"type": "string", "enum": list(_ARRAY_FIELDS)},
        "copies": {"type": "integer", "description": "Linear1D and Polar, >= 1."},
        "copies_x": {"type": "integer", "minimum": 0}, "copies_y": {"type": "integer", "minimum": 0},
        "offset": dict(_VECTOR, description="Linear: [x, y, z] spacing, not zero."),
        "angle": {"type": "number", "description": "Polar total angle, degrees; default 360."},
        "centre": dict(_VECTOR, description="Polar centre; default [0, 0, 0]."),
-       "swap_direction": {"type": "boolean"}, "reverse": {"type": "boolean"}}, False)),
+       "swap_direction": {"type": "boolean"}, "reverse": {"type": "boolean"},
+       "points": {"type": "object", "additionalProperties": False, "required": ["object"], "description": "Points: "
+                  "an object outside any Body or App::Part; one repeat per vertex (all, or the given ones).",
+                  "properties": {"object": {"type": "string"},
+                                 "vertices": {"type": "array", "items": {"type": "string"},
+                                              "description": "Vertex subs, e.g. Vertex1."}}},
+       "origin": {"type": "object", "additionalProperties": False, "required": ["object", "vertex"],
+                  "description": "Points: the vertex the repeats are offset from; default [0, 0, 0].",
+                  "properties": {"object": {"type": "string"}, "vertex": {"type": "string"}}},
+       "sorting": {"type": "string", "enum": ["Automatic", "Manual"], "description": "Points repeat order: "
+                   "Automatic (shortest travel, default) or Manual (vertex order)."}}, False)),
     ("cam.op_active", op_active, (
         "CAM operation active toggle: enable or disable an operation's output.", {"operation": "Profile", "active": False},
     ), _schema(["operation", "active"], {"operation": _OP, "active": {"type": "boolean"}}, False)),

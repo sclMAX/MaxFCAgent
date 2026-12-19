@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """cam.surface, cam.waterline, cam.planar_surface, cam.rotary_surface and the supplemental CAM tools (wave 4, T6)."""
 
+import codecs
+import json
+import locale
+import os
+import shutil
+import tempfile
+
+import FreeCAD as App
+import Part
+
 from freecad.maxfcagent.tools import cam_common
 
 from _cam_support import CamTestCase
@@ -8,6 +18,13 @@ from _cam_support import CamTestCase
 
 def gcode(obj):
     return [c.toGCode() for c in obj.Path.Commands]
+
+
+def refused(case, tool, params, code, path, words=()):
+    """``tool`` refuses ``params`` with ``code`` at ``path``, leaves the document as it was and no transaction open."""
+    err = case.assertUnchanged(tool, params, code, path, words)
+    case.assertFalse(case.doc.HasPendingTransaction)
+    return err
 
 
 class Surface3dTest(CamTestCase):
@@ -132,6 +149,106 @@ class SupplementalTest(CamTestCase):
             with self.subTest(params=params):
                 self.assertUnchanged("cam.op_array", dict(params, operations=[profile.Name]), "invalid_params", path, words)
 
+    def points(self, name, *coords):
+        obj = self.doc.addObject("Part::Feature", name)
+        obj.Shape = Part.Compound([Part.Vertex(App.Vector(*c)) for c in coords])
+        self.doc.recompute()
+        return obj.Name
+
+    def test_op_array_points_repeats_once_per_vertex(self):
+        profile = self.profile()
+        count = len(profile.Path.Commands)
+        linear = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "copies": 2,
+                                                               "offset": [60, 0, 0]})["name"])  # fmt: skip
+        pts = self.points("Pts", (60, 0, 0), (120, 0, 0), (0, 70, 0))
+        result = self.call("cam.op_array", {"operations": [profile.Name], "type": "Points", "points": {"object": pts}})
+        array = self.doc.getObject(result["name"])
+        self.assertEqual((result["type"], array.Type, result["path"]["commands"]), ("Points", "Points", 3 * count))
+        self.assertEqual(array.PointsSource, [(self.doc.getObject(pts), ("Vertex1", "Vertex2", "Vertex3"))])
+        manual = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "type": "Points",
+                                    "points": {"object": pts, "vertices": ["Vertex1", "Vertex2"]},
+                                    "sorting": "Manual"})["name"])  # fmt: skip
+        self.assertEqual((manual.PointsSorting, gcode(manual)), ("Manual", gcode(linear)))
+        reversed_linear = self.call("cam.op_array", {"operations": [profile.Name], "copies": 2, "offset": [60, 0, 0],
+                                                      "reverse": True})["name"]  # fmt: skip
+        reversed_points = self.call("cam.op_array", {"operations": [profile.Name], "type": "Points", "reverse": True,
+                                    "points": {"object": pts, "vertices": ["Vertex1", "Vertex2"]},
+                                    "sorting": "Manual"})["name"]  # fmt: skip
+        self.assertEqual(gcode(self.doc.getObject(reversed_points)), gcode(self.doc.getObject(reversed_linear)))
+        self.assertNotEqual(gcode(self.doc.getObject(reversed_points)), gcode(linear))
+        origin = self.points("Origin", (10, 5, 0))
+        shifted = self.points("Shifted", (70, 5, 0), (130, 5, 0))
+        moved = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "type": "Points",
+                                   "points": {"object": shifted}, "origin": {"object": origin, "vertex": "Vertex1"},
+                                   "sorting": "Manual"})["name"])  # fmt: skip
+        self.assertEqual(moved.PointsOrigin, (self.doc.getObject(origin), ["Vertex1"]))
+        self.assertEqual(gcode(moved), gcode(linear))
+
+    def test_op_array_points_without_a_usable_source_is_refused(self):
+        profile = self.profile()
+        pts = self.points("Pts", (60, 0, 0))
+        part = self.doc.addObject("App::Part", "Container")
+        inside = self.doc.getObject(self.points("Inside", (60, 0, 0)))
+        part.addObject(inside)
+        empty = self.doc.addObject("Part::Feature", "Empty").Name
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"type": "Points"}, "invalid_params", "params.points", ["Points"]),
+            ({"type": "Points", "points": {"object": pts, "vertices": ["Edge1"]}}, "bad_reference",
+             "params.points.vertices[0]", []),
+            ({"type": "Points", "points": {"object": inside.Name}}, "invalid_params", "params.points.object",
+             ["Container"]),
+            ({"type": "Points", "points": {"object": pts}, "copies": 2}, "invalid_params", "params.copies", ["Points"]),
+            ({"copies": 2, "offset": [60, 0, 0], "sorting": "Manual"}, "invalid_params", "params.sorting",
+             ["Linear1D"]),
+            ({"type": "Points", "points": {"object": pts}, "swap_direction": True}, "invalid_params",
+             "params.swap_direction", ["Points"]),
+            ({"type": "Points", "points": {"object": pts}, "origin": {"object": inside.Name, "vertex": "Vertex1"}},
+             "invalid_params", "params.origin.object", ["Container"]),
+            ({"type": "Points", "points": {"object": pts}, "origin": {"object": pts, "vertex": "Edge1"}},
+             "bad_reference", "params.origin.vertex", []),
+            ({"type": "Points", "points": {"object": pts}, "origin": {"object": pts}}, "invalid_params",
+             "params.origin.vertex", []),
+            ({"type": "Points", "points": {"object": empty}}, "invalid_params", "params.points.object",
+             ["no vertices"]),
+            ({"type": "Points", "points": {"object": pts, "vertices": []}}, "invalid_params", "params.points.vertices",
+             []),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                refused(self, "cam.op_array", dict(params, operations=[profile.Name]), code, path, words)
+
+    def test_op_array_points_on_the_origin_or_on_one_spot_are_refused(self):
+        # 26.3 drops every repeat at the origin (Array.py getPointsArray), and two repeats on one spot cut it twice
+        profile = self.profile()
+        at_zero = self.points("AtZero", (0, 0, 0), (60, 0, 0))
+        pts = self.points("Pts", (60, 0, 0), (120, 0, 0))
+        twice = self.points("Twice", (60, 0, 0), (120, 0, 0), (60, 0, 0))
+        for params, path, words in (
+            ({"points": {"object": at_zero}}, "params.points.object", ["Vertex1", "origin"]),
+            ({"points": {"object": at_zero, "vertices": ["Vertex2", "Vertex1"]}}, "params.points.vertices[1]",
+             ["Vertex1", "origin"]),
+            ({"points": {"object": pts}, "origin": {"object": pts, "vertex": "Vertex1"}}, "params.points.object",
+             ["Vertex1", "origin"]),
+            ({"points": {"object": pts, "vertices": ["Vertex2", "Vertex2"]}}, "params.points.vertices[1]",
+             ["Vertex2", "same point"]),
+            ({"points": {"object": twice}}, "params.points.object", ["Vertex3", "Vertex1", "same point"]),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                refused(self, "cam.op_array", dict(params, type="Points", operations=[profile.Name]), "invalid_params",
+                        path, words)  # fmt: skip
+
+    def test_op_array_points_reads_a_container_source_in_global_coordinates(self):
+        profile = self.profile()
+        linear = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "copies": 1,
+                                                               "offset": [160, 0, 0]})["name"])  # fmt: skip
+        part = self.doc.addObject("App::Part", "Container")
+        part.Placement.Base = App.Vector(100, 0, 0)
+        part.addObject(self.doc.getObject(self.points("Inside", (60, 0, 0))))
+        self.doc.recompute()
+        array = self.doc.getObject(self.call("cam.op_array", {"operations": [profile.Name], "type": "Points",
+                                   "points": {"object": part.Name}, "sorting": "Manual"})["name"])  # fmt: skip
+        self.assertEqual(gcode(array), gcode(linear))
+
     def test_op_active_toggles_and_refuses_no_change(self):
         profile = self.profile()
         moves = cam_common.path_info(profile)["moves"]
@@ -159,3 +276,115 @@ class SupplementalTest(CamTestCase):
         comment = self.call("cam.comment", {"text": "x"})["name"]
         self.assertUnchanged("cam.start_point", {"operation": comment, "point": [0, 0, 20]}, "invalid_params",
                              "params.operation")  # fmt: skip
+
+
+class CustomFileTest(CamTestCase):
+    LINES = ["M8", "G0 X0 Y0 Z15", "G1 Z5 F100"]
+
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp(prefix="maxfcagent-custom-")
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def write(self, name, text):
+        path = os.path.join(self.dir, name)
+        with open(path, "w") as fd:
+            fd.write(text)
+        return path
+
+    def test_custom_from_a_file_makes_the_inline_path(self):
+        path = self.write("insert.ngc", "\n".join(self.LINES) + "\n")
+        inline = self.doc.getObject(self.call("cam.custom", {"gcode": self.LINES})["name"])
+        result = self.call("cam.custom", {"gcode_file": path})
+        op = self.doc.getObject(result["name"])
+        self.assertEqual((op.Source, op.GcodeFile), ("File", path))
+        self.assertEqual(gcode(op)[1:], gcode(inline)[1:])  # [0] is the op's own (name) comment
+        self.assertEqual(result["path"]["commands"], len(self.LINES) + 3)
+
+    def test_bad_gcode_sources_are_refused(self):
+        good = self.write("insert.nc", "M8\n")
+        for params, path, words in (
+            ({"gcode": ["M8"], "gcode_file": good}, "params.gcode_file", ["one of"]),
+            ({}, "params.gcode", ["gcode_file"]),
+            ({"gcode_file": "insert.nc"}, "params.gcode_file", ["absolute"]),
+            ({"gcode_file": self.write("insert.py", "M8\n")}, "params.gcode_file", [".ngc"]),
+            ({"gcode_file": os.path.join(self.dir, "missing.ngc")}, "params.gcode_file", ["does not exist"]),
+            ({"gcode_file": self.write("bad.ngc", "M8\nFOO BAR\n")}, "params.gcode_file", ["line 2"]),
+            ({"gcode_file": self.write("empty.ngc", "")}, "params.gcode_file", []),
+        ):
+            with self.subTest(params=params):
+                refused(self, "cam.custom", params, "invalid_params", path, words)
+
+    def test_a_file_line_that_fails_is_named_by_number_only(self):
+        err = refused(self, "cam.custom", {"gcode_file": self.write("secret.ngc", "M8\nFOO SECRET\n")},
+                      "invalid_params", "params.gcode_file", ["line 2"])  # fmt: skip
+        self.assertNotIn("SECRET", err.message)
+        self.assertIn("FOO BAR", refused(self, "cam.custom", {"gcode": ["M8", "FOO BAR"]}, "invalid_params",
+                                         "params.gcode[1]").message)  # inline lines are the caller's own text
+
+    def test_a_file_line_that_fails_gives_a_fixed_reason_without_its_content(self):
+        # 26.3 refuses each of these first lines; the reason must not depend on the parser's message
+        for index, first in enumerate(["sk-live-SecretToken123", "password=Secret42", "G1 XSecret", "{{Secret}}",
+                                       "!Secret", "#1=Secret", "M8 Secret"]):  # fmt: skip
+            with self.subTest(first=first):
+                err = refused(self, "cam.custom", {"gcode_file": self.write("f%d.ngc" % index, first + "\nM8\n")},
+                              "invalid_params", "params.gcode_file", ["line 1"])  # fmt: skip
+                self.assertEqual(err.message, "params.gcode_file: line 1 does not parse as G-code; 26.3 would drop "
+                                              "it silently")  # fmt: skip
+                self.assertNotIn("secret", json.dumps(err.to_dict()).lower())
+
+    def test_a_blank_line_in_a_file_is_refused(self):
+        # 26.3 Custom.py processLines does not skip it: Path.Command("") makes an empty command
+        refused(self, "cam.custom", {"gcode_file": self.write("blank.ngc", "M8\n\nG0 Z15\n")}, "invalid_params",
+                "params.gcode_file", ["line 2", "blank"])  # fmt: skip
+
+    def test_a_file_over_the_size_cap_is_refused_before_it_is_read(self):
+        path = os.path.join(self.dir, "big.ngc")
+        with open(path, "wb") as fd:
+            fd.truncate(16 * 1024 * 1024 + 1)
+        refused(self, "cam.custom", {"gcode_file": path}, "invalid_params", "params.gcode_file", ["16 MiB"])
+
+    def test_files_that_are_not_regular_readable_gcode_text_are_refused(self):
+        def link(name, target):
+            path = os.path.join(self.dir, name)
+            os.symlink(target, path)
+            return path
+
+        def fifo():
+            path = os.path.join(self.dir, "fifo.ngc")
+            os.mkfifo(path)
+            return path
+
+        def folder():
+            path = os.path.join(self.dir, "x.ngc")
+            os.mkdir(path)
+            return path
+
+        def latin():
+            path = os.path.join(self.dir, "latin.ngc")
+            with open(path, "wb") as fd:
+                fd.write(b"M8\n(caf\xe9)\n")
+            return path
+
+        def locked():
+            path = self.write("locked.ngc", "M8\n")
+            os.chmod(path, 0)
+            return path
+
+        symlinks = hasattr(os, "symlink") and os.name == "posix"
+        # open() decodes with the preferred encoding, as 26.3 does: \xe9 alone is only an error in UTF-8
+        utf8 = codecs.lookup(locale.getpreferredencoding(False)).name == "utf-8"
+        for name, available, make, words in (
+            ("zero", symlinks and os.path.exists("/dev/zero"), lambda: link("zero.ngc", "/dev/zero"), ["zero.ngc"]),
+            ("folder", True, folder, ["not a file"]),
+            ("fifo", hasattr(os, "mkfifo"), fifo, ["not a file"]),
+            ("dangling", symlinks, lambda: link("dangling.ngc", os.path.join(self.dir, "gone.ngc")),
+             ["does not exist"]),
+            ("latin", utf8, latin, []),
+            ("notes", symlinks, lambda: link("notes.ngc", self.write("notes.md", "M8\n")), ["notes.md", ".ngc"]),
+            ("locked", hasattr(os, "geteuid") and os.geteuid() != 0, locked, ["can not read"]),  # root reads mode 000
+        ):  # fmt: skip
+            with self.subTest(case=name):
+                if not available:
+                    self.skipTest("%s needs a POSIX file system, a UTF-8 locale or a non-root user" % name)
+                refused(self, "cam.custom", {"gcode_file": make()}, "invalid_params", "params.gcode_file", words)

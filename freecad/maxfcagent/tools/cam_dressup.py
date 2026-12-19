@@ -18,7 +18,6 @@ inside it. Lengths mm, angles degrees.
   read back after the recompute (RampEntry clamps an angle >= 90 to 89.9).
 """
 
-import os
 
 import FreeCAD as App
 
@@ -150,17 +149,6 @@ _DRESSUPS = {
 }  # fmt: skip
 
 
-def _probe_file(path):
-    field = "params.probe_file"
-    if not os.path.isabs(path):
-        raise invalid(field, "give an absolute file path, got %r" % path)
-    if os.path.splitext(path)[1].lower() not in _PROBE_EXTENSIONS:
-        raise invalid(field, "a probe point file is a %s file, got %r" % (" or ".join(_PROBE_EXTENSIONS), path))
-    if not os.path.isfile(path):
-        raise invalid(field, "%r does not exist or is not a file" % path)
-    return path
-
-
 def _boundary_solid(doc, ref):
     obj = refs.find_object(doc, ref, "params.boundary")
     shape = getattr(obj, "Shape", None)
@@ -232,7 +220,8 @@ def dressup(kind):
         if kind == "boundary_shape":
             extra["Boundary"] = _boundary_solid(doc, params["boundary"])
         if kind == "z_correct":
-            extra["probefile"] = _probe_file(params["probe_file"])
+            extra["probefile"] = cam.input_file(params["probe_file"], "params.probe_file", "a probe point file",
+                                                _PROBE_EXTENSIONS)  # fmt: skip
         cam.check_path(base, tool, "Dress an operation that has a path.")
         before = base.Path.toGCode()
         obj = _build(job, base, module, how)
@@ -303,7 +292,7 @@ def _schema(kind):
         required.append("boundary")
     if kind == "z_correct":
         props["probe_file"] = {"type": "string", "description": "Absolute path of the probe points file (.txt "
-                               "or .xyz, read only)."}  # fmt: skip
+                               "or .xyz, also after following symlinks; read only)."}  # fmt: skip
         required.append("probe_file")
     props.update({param: spec for param, (_, spec) in _DRESSUPS[kind][4].items()})
     return {"type": "object", "additionalProperties": False, "required": required, "properties": props}
