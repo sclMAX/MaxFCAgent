@@ -2,6 +2,7 @@
 """cam.post_list, cam.post and cam.export_template (wave 4, T8, S4: files only, bundled posts only)."""
 
 import builtins
+import importlib
 import json
 import os
 import re
@@ -425,12 +426,17 @@ class PostGuardTest(CamPostCase):
     def test_a_post_that_changes_the_document_is_refused_and_rolled_back(self):
         model = self.doc.getObject(self.model)
         placement, label = model.Placement.copy(), model.Label
+        model.addProperty("App::PropertyString", "Mine")
         for index, (body, words) in enumerate((
             ('self.job.Document.getObject(%r).Label = "Hacked"' % self.model, [self.model, "Label"]),
             ("self.job.Document.getObject(%r).Placement = FreeCAD.Placement(FreeCAD.Vector(5, 0, 0), "
              "FreeCAD.Rotation())" % self.model, [self.model, "Placement"]),
             ('self.job.Document.addObject("App::FeaturePython", "Planted")', ["Planted", "added"]),
             ("self.job.Document.removeObject(self.job.Operations.Group[0].Name)", [self.op.Name, "removed"]),
+            ('self.job.Document.getObject(%r).addProperty("App::PropertyString", "Planted")' % self.model,
+             ["added property MaxFCAgentTest#%s.Planted" % self.model]),
+            ('self.job.Document.getObject(%r).removeProperty("Mine")' % self.model,
+             ["removed property MaxFCAgentTest#%s.Mine" % self.model]),
         )):  # fmt: skip
             with self.subTest(body=body):
                 self.fake(body)
@@ -438,9 +444,85 @@ class PostGuardTest(CamPostCase):
                 err = self.assertUnchanged("cam.post", params, "execution_error",
                                            words=["changed the document"] + words)  # fmt: skip
                 self.assertIn("rolled back", err.message)
+                self.assertIn("recompute the document before posting again", err.message)
+                self.assertNotIn("cannot undo", err.message)
                 self.assertEqual((model.Label, model.Placement.isSame(placement, 1e-12)), (label, True))
+                self.assertEqual(("Planted" in model.PropertiesList, "Mine" in model.PropertiesList), (False, True))
+                self.doc.recompute()  # a rolled-back change can leave objects Touched
                 self.assertIsNotNone(self.doc.getObject(self.op.Name))
                 self.assertEqual(os.listdir(self.out), [])
+
+    def test_changes_the_rollback_cannot_undo_are_named_and_stay(self):
+        model, doc = self.doc.getObject(self.model), "self.job.Document"
+        saved = os.path.join(self.out, "saved")
+        os.mkdir(saved)
+        part = "MaxFCAgentTest#%s" % self.model
+        for body, named in (
+            ('%s.getObject(%r).Label = "Hacked"; %s.commitTransaction()' % (doc, self.model, doc),
+             ["committed a transaction in MaxFCAgentTest"]),
+            ('%s.Label = "Renamed"' % doc, ["document MaxFCAgentTest.Label"]),
+            ('%s.Label = "Renamed"; %s.getObject(%r).Label = "Hacked"; %s.commitTransaction()' % (doc, doc, self.model,
+             doc), ["committed a transaction in MaxFCAgentTest", "document MaxFCAgentTest.Label"]),
+            ('%s.getObject(%r).setEditorMode("Label", 2)' % (doc, self.model), ["%s.Label editor mode" % part]),
+            ('%s.getObject(%r).addExtension("App::GroupExtensionPython")' % (doc, self.model),
+             ["added extension App::GroupExtensionPython to %s" % part]),
+            ("%s.saveAs(%r)" % (doc, os.path.join(saved, "copy.FCStd")),
+             ["saved MaxFCAgentTest to %r" % os.path.join(saved, "copy.FCStd")]),
+        ):  # fmt: skip
+            with self.subTest(body=body):
+                self.fake(body)
+                undo = self.doc.UndoCount
+                try:
+                    self.check_kept(body, named, undo)
+                finally:
+                    model.Label, self.doc.Label = "Part", "MaxFCAgentTest"
+                    model.setEditorMode("Label", 0)
+                    self.doc.recompute()
+
+    def check_kept(self, body, named, undo):
+        model, saved = self.doc.getObject(self.model), os.path.join(self.out, "saved")
+        err = self.call_error("cam.post", {"post": "fake", "path": self.file("x.nc")})
+        self.assertEqual(err.code, "execution_error", err.message)
+        for word in ["changed the document", "nothing was written", "cannot undo", "may keep", "use undo",
+                     "recompute"] + named:  # fmt: skip
+            self.assertIn(word, err.message)
+        self.assertNotIn("rolled back", err.message)
+        self.assertNotIn("x.nc", os.listdir(self.out))
+        # What the message warns about is what stays.
+        if "commitTransaction" in body:
+            self.assertEqual((model.Label, self.doc.UndoCount), ("Hacked", undo + 1))
+        if "Renamed" in body:
+            self.assertEqual(self.doc.Label, "Renamed")
+        if "setEditorMode" in body:
+            self.assertEqual(model.getEditorMode("Label"), ["Hidden"])
+        if "addExtension" in body:
+            self.assertTrue(model.hasExtension("App::GroupExtension"))
+        if "saveAs" in body:
+            self.assertEqual(os.listdir(saved), ["copy.FCStd"])  # C++ writes it; it is only detected
+
+    def test_after_a_rolled_back_change_the_document_needs_a_recompute(self):
+        self.fake("self.job.Operations.Group[0].StepDown = 1.5")
+        err = self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error",
+                                   words=["rolled back", "recompute the document before posting again"])  # fmt: skip
+        self.assertIn("Touched", self.op.State, err.message)
+        self.fake("pass")
+        self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "invalid_params", "params.job",
+                             [self.op.Name, "Touched", "recompute"])  # fmt: skip
+        self.doc.recompute()
+        self.post("fake", "x.nc")
+        self.assertEqual(os.listdir(self.out), ["x.nc"])
+
+    def test_a_reloaded_module_keeps_one_audit_hook(self):
+        target = os.path.join(self.out, "planted.nc")
+        self.fake("open(%r, 'w').close()" % target)
+        self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error")
+        real, added = sys.addaudithook, []
+        with mock.patch.object(sys, "addaudithook", lambda hook: (added.append(hook), real(hook))):
+            importlib.reload(cam_post)
+            self.fake("open(%r, 'w').close()" % target)
+            err = self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error",
+                                       words=["blocked", target])  # fmt: skip
+        self.assertEqual((added, os.listdir(self.out)), ([], []), err.message)
 
     def test_a_post_that_writes_or_removes_a_file_is_blocked_and_refused(self):
         elsewhere = tempfile.mkdtemp(prefix="maxfcagent-cam-elsewhere-")
@@ -458,6 +540,9 @@ class PostGuardTest(CamPostCase):
             (swallow.format("subprocess.run(['touch', %r])" % target), ""),
             (swallow.format("threading.Thread(target=lambda: open(%r, 'w').close()).start()" % target), ""),
             ("pass", "try:\n    open(%r, 'w').close()\nexcept OSError:\n    pass" % target),
+            (swallow.format("import sqlite3; sqlite3.connect(%r).execute('create table t(x)')" % target), ""),
+            (swallow.format("import ctypes; ctypes.CDLL('libc.so.6').getpid()"), ""),
+            (swallow.format("import ctypes; ctypes.CDLL(None).getpid()"), ""),
         )):  # fmt: skip
             with self.subTest(body=body, module=module):
                 with open(keep, "w") as handle:
@@ -466,7 +551,8 @@ class PostGuardTest(CamPostCase):
                 params = {"post": "fake", "path": self.file("x%d.nc" % index)}
                 err = self.assertUnchanged("cam.post", params, "execution_error",
                                            words=["blocked", "nothing was written"])  # fmt: skip
-                self.assertIn(elsewhere if "Thread" not in body else "thread", err.message)
+                word = "thread" if "Thread" in body else "ctypes.dl" if "ctypes" in body else elsewhere
+                self.assertIn(word, err.message)
                 self.assertEqual((sorted(os.listdir(elsewhere)), os.listdir(self.out)), (["keep.txt"], []))
                 with open(keep) as handle:
                     self.assertEqual(handle.read(), "keep")
@@ -479,10 +565,16 @@ class PostGuardTest(CamPostCase):
         self.assertEqual((os.getcwd(), os.listdir(self.out)), (cwd, []), err.message)
         self.assertFalse(os.path.exists(os.path.join(cwd, "own.step")))
 
-    def test_a_well_behaved_post_writes_what_it_exports(self):
-        for name in ("grbl", "linuxcnc_legacy"):
+    def test_every_allowed_post_writes_what_it_exports_unguarded(self):
+        def untimed(text):  # a post's header may carry the time it ran
+            return [line for line in text.splitlines() if not re.search(r"\d:\d\d", line)]
+
+        posts = [p["name"] for p in self.call("cam.post_list", {})["posts"] if p["status"] == "allowed"]
+        self.assertGreater(len(posts), 25)
+        for name in posts:
             with self.subTest(post=name):
-                result = self.post(name, name + ".nc", args=["--no-header"])
+                filename = name + (".svg" if name == "svg" else ".nc")
+                result = self.post(name, filename)
                 saved = self.job.PostProcessorArgs
                 self.job.PostProcessorArgs = result["args"]
                 try:
@@ -490,8 +582,9 @@ class PostGuardTest(CamPostCase):
                         sections = cam_post._load(self.job, name)[0].export()
                 finally:
                     self.job.PostProcessorArgs = saved
-                self.assertEqual(self.read(name + ".nc"), sections[0][1])
-                self.assertIn("G1", sections[0][1])
+                self.assertEqual(len(sections), 1)
+                self.assertEqual(untimed(self.read(filename)), untimed(sections[0][1]))
+                self.assertTrue(untimed(sections[0][1]))
 
 
 class ExportTemplateTest(CamPostCase):
