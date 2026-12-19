@@ -19,6 +19,9 @@ a Part shape with `part.from_mesh` (the part skill).
 3. **Repair** imported or broken meshes: `mesh.repair {mesh, operations: [...]}` with the operations from
    `problems`, in that order. The call is one undo step and returns the evaluation `before` and `after`.
 4. **Check again**: `after.ok`, `after.solid` (a closed, consistently oriented mesh) and `after.volume`.
+5. **Write the file** with `model.export` (STL, 3MF, OBJ, ...; the import-export skill). It takes the mesh as
+   it is, or tessellates a Part shape itself with the same settings as `mesh.from_shape`, so a mesh object is
+   only needed to check, repair or edit the triangles first.
 
 ## The tools
 
