@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """mesh.* tools (wave 5): T6 from_shape, primitive, evaluate, repair; T7 decimate, smooth, transform, demolding,
-boolean, merge, split_components, remove_components, segment."""
+boolean, merge, split_components, remove_components, segment, trim_plane, cross_sections, section, polygon_cut,
+project, curve_on_mesh, boundary, remesh_gmsh, unwrap, unwrap_face and the netgen method of from_shape."""
 
 import json
 import math
+import os
+from unittest import mock
 
 import FreeCAD as App
 import Mesh
@@ -12,6 +15,7 @@ import Part
 
 from freecad.maxfcagent import schema
 from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS
+from freecad.maxfcagent.tools import mesh as mesh_tools
 
 from _support import DocTestCase
 
@@ -645,6 +649,473 @@ class SegmentTest(MeshTestCase):
                 self.assertUnchanged("mesh.segment", params, code, path, words)
 
 
+def plate_mesh():
+    """A 10 x 10 x 1 plate with evenly sized triangles (about 1 mm)."""
+    return MeshPart.meshFromShape(Shape=Part.makeBox(10, 10, 1), MaxLength=1)
+
+
+def half_tube_mesh():
+    side = Part.makeCylinder(5, 10, V(0, 0, 0), V(0, 0, 1), 180).Faces[0]  # open, one boundary loop
+    return MeshPart.meshFromShape(Shape=side, LinearDeflection=0.01)
+
+
+def centres(obj):
+    """Facet centres of a mesh object in document coordinates."""
+    return [(sum(p[0] for p in f.Points) / 3, sum(p[1] for p in f.Points) / 3, sum(p[2] for p in f.Points) / 3)
+            for f in obj.Mesh.Facets]  # fmt: skip
+
+
+def wires_length(obj):
+    return sum(w.Length for w in obj.Shape.Wires)
+
+
+class NetgenTest(MeshTestCase):
+    def setUp(self):
+        super().setUp()
+        feature = self.doc.addObject("Part::Feature", "Cyl")
+        feature.Shape = Part.makeCylinder(5, 10)
+        feature.Placement.Base = V(0, 0, 50)
+        self.doc.recompute()
+
+    def test_fineness_lengths_and_user_defined_sizes(self):
+        coarse = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "fineness": "very_coarse"})
+        fine = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "fineness": "very_fine"})
+        self.assertEqual((coarse["method"], coarse["settings"]), ("netgen", {"fineness": "very_coarse",
+                         "second_order": False, "optimize": True, "allow_quad": False}))  # fmt: skip
+        self.assertLess(coarse["mesh"]["facets"], fine["mesh"]["facets"])
+        self.assertLess(abs(fine["mesh"]["volume"] - math.pi * 250) / (math.pi * 250), 0.01)
+        for result in (coarse, fine):
+            self.assertTrue(result["mesh"]["solid"])
+            self.assertVectorAlmostEqual(result["mesh"]["bbox"]["min"][2:] + result["mesh"]["bbox"]["max"][2:],
+                                         [50, 60], places=4)  # fmt: skip
+        sized = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "max_length": 1, "min_length": 0.5})
+        self.assertEqual(sized["settings"]["fineness"], "moderate")
+        self.assertEqual((sized["settings"]["max_length"], sized["settings"]["min_length"]), (1, 0.5))
+        self.assertGreater(sized["mesh"]["facets"], fine["mesh"]["facets"])
+        user = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "growth_rate": 0.3,
+                                             "segments_per_edge": 1, "segments_per_radius": 2, "second_order": True})
+        self.assertEqual(user["settings"], {"growth_rate": 0.3, "segments_per_edge": 1, "segments_per_radius": 2,
+                                            "second_order": True, "optimize": True, "allow_quad": False})
+        self.assertTrue(user["mesh"]["solid"])
+
+    def test_without_netgen_the_call_is_refused(self):
+        with mock.patch.object(mesh_tools, "_netgen_available", return_value=False):
+            self.assertUnchanged("mesh.from_shape", {"object": "Cyl", "method": "netgen"}, EXECUTION_ERROR, None,
+                                 ("Netgen", "standard", "mefisto"))  # fmt: skip
+        self.assertTrue(mesh_tools._netgen_available())
+
+    def test_bad_settings_change_nothing(self):
+        for params, path, words in (
+            ({"method": "netgen", "fineness": "fine", "growth_rate": 0.3}, "params.growth_rate", ("fineness",)),
+            ({"method": "netgen", "growth_rate": 0.3}, "params.segments_per_edge", ("required",)),
+            ({"method": "netgen", "growth_rate": 0, "segments_per_edge": 1, "segments_per_radius": 2},
+             "params.growth_rate", ("> 0", "<= 1")),
+            ({"method": "netgen", "growth_rate": 0.3, "segments_per_edge": 0, "segments_per_radius": 2},
+             "params.segments_per_edge", ("> 0",)),
+            ({"method": "netgen", "growth_rate": 0.3, "segments_per_edge": 1, "segments_per_radius": 2,
+              "max_length": 2}, "params.max_length", ("fineness",)),
+            ({"method": "netgen", "max_length": 1, "min_length": 2}, "params.min_length", ("max_length",)),
+            ({"method": "netgen", "max_length": 0}, "params.max_length", ("> 0",)),
+            ({"method": "netgen", "linear_deflection": 1}, "params.linear_deflection", ("standard", "netgen")),
+            ({"fineness": "fine"}, "params.fineness", ("netgen", "standard")),
+            ({"method": "mefisto", "max_length": 1, "second_order": True}, "params.second_order", ("netgen",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.from_shape", dict(params, object="Cyl"), INVALID_PARAMS, path, words)
+
+
+class TrimPlaneTest(MeshTestCase):
+    def test_keep_below_or_above_in_document_coordinates(self):
+        below = self.feature(box_mesh(), "Below", at=(0, 0, 50))
+        above = self.feature(box_mesh(), "Above", at=(0, 0, 50))
+        undo = self.doc.UndoCount
+        result = self.call("mesh.trim_plane", {"mesh": "Below", "base": [0, 0, 55], "normal": [0, 0, 1],
+                                               "keep": "below"})  # fmt: skip
+        self.assertEqual(self.doc.UndoCount, undo + 1)
+        self.assertEqual(result["after"]["bbox"], {"min": [0, 0, 50], "max": [10, 10, 55]})
+        self.assertAlmostEqual(below.Mesh.Area, 300, places=3)  # bottom and four half sides; the cut stays open
+        self.assertEqual((result["before"]["facets"], result["after"]["solid"]), (12, False))
+        result = self.call("mesh.trim_plane", {"mesh": "Above", "base": [0, 0, 58], "normal": [0, 0, 2],
+                                               "keep": "above"})  # fmt: skip
+        self.assertEqual(result["after"]["bbox"], {"min": [0, 0, 58], "max": [10, 10, 60]})
+        self.assertAlmostEqual(above.Mesh.Area, 180, places=3)
+        self.assertEqual((below.Placement.Base, above.Placement.Base), (V(0, 0, 50), V(0, 0, 50)))
+        self.call("document.undo", {})
+        self.assertEqual(above.Mesh.CountFacets, 12)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        for params, code, path, words in (
+            ({"base": [0, 0, 55], "normal": [0, 0, 0], "keep": "below"}, INVALID_PARAMS, "params.normal",
+             ("[0, 0, 0]",)),
+            ({"base": [0, 0, 5], "normal": [0, 0, 1], "keep": "below"}, EXECUTION_ERROR, None,
+             ("every facet", "below")),
+            ({"base": [0, 0, 5], "normal": [0, 0, 1], "keep": "above"}, EXECUTION_ERROR, None,
+             ("does not cut", "50", "60")),
+            ({"base": [0, 0], "normal": [0, 0, 1], "keep": "above"}, INVALID_PARAMS, "params.base", ("[x, y, z]",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.trim_plane", dict(params, mesh="Cube"), code, path, words)
+
+
+class CrossSectionsTest(MeshTestCase):
+    def test_sections_along_an_axis_make_one_part_feature(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        result = self.call("mesh.cross_sections", {"mesh": "Cube", "plane": "XY", "positions": [52, 58]})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], result["parametric"]), ("Part::Feature", ["Cube"], False))
+        self.assertEqual(result["sections"], [{"position": 52, "wires": 1, "length": 40},
+                                              {"position": 58, "wires": 1, "length": 40}])  # fmt: skip
+        self.assertEqual((len(obj.Shape.Wires), all(w.isClosed() for w in obj.Shape.Wires)), (2, True))
+        self.assertEqual(result["shape"]["bbox"], {"min": [0, 0, 52], "max": [10, 10, 58]})
+        result = self.call("mesh.cross_sections", {"mesh": "Cube", "plane": "XZ", "positions": [5]})
+        self.assertEqual(result["shape"]["bbox"], {"min": [0, 5, 50], "max": [10, 5, 60]})
+        self.assertAlmostEqual(result["shape"]["length"], 40, places=4)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        for params, path, words in (
+            ({"plane": "XY", "positions": []}, "params.positions", ("at least one",)),
+            ({"plane": "XY", "positions": [55, 5]}, "params.positions[1]", ("cuts nothing", "50", "60")),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.cross_sections", dict(params, mesh="Cube"), INVALID_PARAMS, path, words)
+
+
+class SectionTest(MeshTestCase):
+    def test_plane_section_in_document_coordinates(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        # x + 2 z = 115: z 57.5 at x = 0, z 52.5 at x = 10; a rectangle 10 by 125 ** 0.5
+        result = self.call("mesh.section", {"mesh": "Cube", "base": [5, 5, 55], "normal": [1, 0, 2]})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], len(obj.Shape.Wires)), ("Part::Feature", ["Cube"], 1))
+        self.assertTrue(obj.Shape.Wires[0].isClosed())
+        self.assertAlmostEqual(result["shape"]["length"], 2 * (10 + 125 ** 0.5), places=4)
+        box = result["shape"]["bbox"]
+        self.assertVectorAlmostEqual(box["min"] + box["max"], [0, 0, 52.5, 10, 10, 57.5], places=4)
+
+    def test_section_with_a_shape_and_with_a_mesh(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        ball = self.doc.addObject("Part::Sphere", "Ball")
+        ball.Radius = 4
+        ball.Placement.Base = V(10, 5, 55)  # centred on the face x = 10
+        self.doc.recompute()
+        result = self.call("mesh.section", {"mesh": "Cube", "object": "Ball"})
+        self.assertLess(abs(result["shape"]["length"] - 8 * math.pi) / (8 * math.pi), 0.01)
+        for value, expected in zip(result["shape"]["bbox"]["min"] + result["shape"]["bbox"]["max"],
+                                   [10, 1, 51, 10, 9, 59]):  # the sphere is tessellated at 0.1 mm
+            self.assertAlmostEqual(value, expected, delta=0.1)
+        self.feature(sphere_mesh(4, 60), "MeshBall", at=(11, 5, 55))  # cuts the face x = 10 in a radius 15 ** 0.5
+        result = self.call("mesh.section", {"mesh": "Cube", "object": "MeshBall"})
+        self.assertLess(abs(result["shape"]["length"] - 2 * math.pi * 15 ** 0.5) / (2 * math.pi * 15 ** 0.5), 0.01)
+        self.assertAlmostEqual(result["shape"]["bbox"]["min"][0], 10, places=3)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        self.doc.addObject("Part::Sphere", "Far").Placement.Base = V(100, 0, 0)
+        self.doc.addObject("App::DocumentObjectGroup", "Group")
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({}, INVALID_PARAMS, "params.normal", ("object",)),
+            ({"normal": [0, 0, 1]}, INVALID_PARAMS, "params.base", ("required",)),
+            ({"base": [0, 0, 55], "normal": [0, 0, 1], "object": "Far"}, INVALID_PARAMS, "params.object",
+             ("not both",)),
+            ({"base": [0, 0, 5], "normal": [0, 0, 1]}, EXECUTION_ERROR, None, ("does not cut",)),
+            ({"object": "Far"}, EXECUTION_ERROR, None, ("does not cut",)),
+            ({"object": "Cube"}, INVALID_PARAMS, "params.object", ("same mesh",)),
+            ({"object": "Group"}, BAD_REFERENCE, "params.object", ("no shape",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.section", dict(params, mesh="Cube"), code, path, words)
+
+
+SQUARE = [[102, 2, 5], [108, 2, 5], [108, 8, 5], [102, 8, 5]]
+
+
+def inside_square(centre):
+    return 102 < centre[0] < 108 and 2 < centre[1] < 8
+
+
+class PolygonCutTest(MeshTestCase):
+    def plate(self, name="Plate"):
+        obj = self.feature(plate_mesh(), name, at=(100, 0, 0))
+        inside = [i for i, c in enumerate(centres(obj)) if inside_square(c)]
+        self.assertTrue(0 < len(inside) < obj.Mesh.CountFacets)
+        return obj, inside
+
+    def test_cut_removes_whole_facets_inside_or_outside(self):
+        obj, inside = self.plate()
+        count = obj.Mesh.CountFacets
+        undo = self.doc.UndoCount
+        result = self.call("mesh.polygon_cut", {"mesh": "Plate", "polygon": SQUARE, "operation": "cut"})
+        self.assertEqual((self.doc.UndoCount, result["inside"]), (undo + 1, len(inside)))
+        self.assertEqual((result["after"]["facets"], obj.Mesh.CountFacets), (count - len(inside),) * 2)
+        self.assertFalse(any(inside_square(c) for c in centres(obj)))
+        self.assertEqual((result["after"]["bbox"], obj.Placement.Base), ({"min": [100, 0, 0], "max": [110, 10, 1]},
+                                                                         V(100, 0, 0)))  # fmt: skip
+        other, inside = self.plate("Other")
+        result = self.call("mesh.polygon_cut", {"mesh": "Other", "polygon": SQUARE, "operation": "cut",
+                                                "keep": "inside"})  # fmt: skip
+        self.assertEqual(other.Mesh.CountFacets, len(inside))
+        self.assertTrue(all(inside_square(c) for c in centres(other)))
+
+    def test_trim_cuts_the_facets_along_the_outline(self):
+        obj, _ = self.plate()
+        result = self.call("mesh.polygon_cut", {"mesh": "Plate", "polygon": SQUARE, "operation": "trim"})
+        self.assertAlmostEqual(obj.Mesh.Area, 240 - 72, places=2)  # top and bottom lose 6 x 6 each
+        self.assertEqual(result["after"]["bbox"], {"min": [100, 0, 0], "max": [110, 10, 1]})
+        other, _ = self.plate("Other")
+        result = self.call("mesh.polygon_cut", {"mesh": "Other", "polygon": SQUARE, "operation": "trim",
+                                                "keep": "inside"})  # fmt: skip
+        self.assertAlmostEqual(other.Mesh.Area, 72, places=2)
+        box = result["after"]["bbox"]
+        self.assertVectorAlmostEqual(box["min"] + box["max"], [102, 2, 0, 108, 8, 1], places=4)
+        side, _ = self.plate("Side")  # seen along y: the strip x 102..108, z 0.25..0.75 of the front and back
+        polygon = [[102, -5, 0.25], [108, -5, 0.25], [108, -5, 0.75], [102, -5, 0.75]]
+        result = self.call("mesh.polygon_cut", {"mesh": "Side", "polygon": polygon, "direction": [0, 1, 0],
+                                                "operation": "trim", "keep": "inside"})  # fmt: skip
+        box = result["after"]["bbox"]
+        self.assertVectorAlmostEqual(box["min"] + box["max"], [102, 0, 0.25, 108, 10, 0.75], places=4)
+
+    def test_split_and_segment(self):
+        obj, inside = self.plate()
+        count = obj.Mesh.CountFacets
+        result = self.call("mesh.polygon_cut", {"mesh": "Plate", "polygon": SQUARE, "operation": "split"})
+        part = self.doc.getObject(result["split"]["name"])
+        self.assertEqual((part.TypeId, part.Mesh.CountFacets, obj.Mesh.CountFacets),
+                         ("Mesh::Feature", len(inside), count - len(inside)))  # fmt: skip
+        self.assertTrue(all(inside_square(c) for c in centres(part)))
+        self.assertEqual(result["split"]["mesh"]["facets"], len(inside))
+        other, inside = self.plate("Other")
+        segments = other.Mesh.countSegments()
+        result = self.call("mesh.polygon_cut", {"mesh": "Other", "polygon": SQUARE, "operation": "segment"})
+        self.assertEqual((other.Mesh.countSegments(), result["segment"]), (segments + 1, segments))
+        self.assertEqual(sorted(other.Mesh.getSegment(segments)), inside)
+        self.assertEqual((other.Mesh.CountFacets, other.Placement.Base), (count, V(100, 0, 0)))
+
+    def test_bad_calls_change_nothing(self):
+        self.plate()
+        far = [[202, 2, 5], [208, 2, 5], [208, 8, 5], [202, 8, 5]]
+        everything = [[90, -10, 5], [120, -10, 5], [120, 20, 5], [90, 20, 5]]
+        for params, code, path, words in (
+            ({"polygon": SQUARE[:2], "operation": "cut"}, INVALID_PARAMS, "params.polygon", ("at least 3",)),
+            ({"polygon": [[0, 0, 0], [1, 0, 0], [2, 0, 0]], "operation": "cut"}, INVALID_PARAMS, "params.polygon",
+             ("no area",)),
+            ({"polygon": [[0, 0, 0], [1, 0, 0], [1, 0, 1]], "operation": "cut"}, INVALID_PARAMS, "params.polygon",
+             ("no area", "direction")),
+            ({"polygon": [[1, 2]] + SQUARE[1:], "operation": "cut"}, INVALID_PARAMS, "params.polygon[0]",
+             ("[x, y, z]",)),
+            ({"polygon": SQUARE, "operation": "cut", "direction": [0, 0, 0]}, INVALID_PARAMS, "params.direction",
+             ("[0, 0, 0]",)),
+            ({"polygon": SQUARE, "operation": "split", "keep": "inside"}, INVALID_PARAMS, "params.keep",
+             ("cut", "trim")),
+            ({"polygon": far, "operation": "trim"}, EXECUTION_ERROR, None, ("no facet",)),
+            ({"polygon": everything, "operation": "split"}, EXECUTION_ERROR, None, ("every facet",)),
+            ({"polygon": everything, "operation": "cut"}, EXECUTION_ERROR, None, ("every facet",)),
+            ({"polygon": far, "operation": "cut", "keep": "inside"}, EXECUTION_ERROR, None, ("no facet",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.polygon_cut", dict(params, mesh="Plate"), code, path, words)
+
+
+class ProjectTest(MeshTestCase):
+    def test_project_a_shape_and_coordinates(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        circle = self.doc.addObject("Part::Circle", "Circle")
+        circle.Radius = 3
+        circle.Placement.Base = V(5, 5, 70)
+        self.doc.recompute()
+        result = self.call("mesh.project", {"mesh": "Cube", "object": "Circle", "direction": [0, 0, -1]})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], len(obj.Shape.Wires)), ("Part::Feature", ["Cube"], 1))
+        self.assertLess(abs(result["shape"]["length"] - 6 * math.pi) / (6 * math.pi), 0.01)
+        box = result["shape"]["bbox"]  # the circle's polyline
+        self.assertVectorAlmostEqual(box["min"] + box["max"], [2, 2, 60, 8, 8, 60], places=1)
+        result = self.call("mesh.project", {"mesh": "Cube", "coordinates": [[5, 5, 70], [2, 3, 40]],
+                                            "direction": [0, 0, -1]})  # fmt: skip
+        self.assertEqual(result["projected"], [[5, 5, 60], [2, 3, 50]])
+        self.assertEqual([fmt_vec(v.Point) for v in self.doc.getObject(result["name"]).Shape.Vertexes],
+                         [[5, 5, 60], [2, 3, 50]])  # fmt: skip
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube", at=(0, 0, 50))
+        far = self.doc.addObject("Part::Circle", "Far")
+        far.Placement.Base = V(100, 0, 0)
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"direction": [0, 0, 1]}, INVALID_PARAMS, "params.object", ("coordinates",)),
+            ({"direction": [0, 0, 1], "object": "Far", "coordinates": [[0, 0, 0]]}, INVALID_PARAMS, "params.object",
+             ("not both",)),
+            ({"direction": [0, 0, 1], "coordinates": []}, INVALID_PARAMS, "params.coordinates", ("at least one",)),
+            ({"direction": [0, 0, 1], "coordinates": [[5, 5, 0], [50, 50, 0]]}, INVALID_PARAMS,
+             "params.coordinates[1]", ("does not hit",)),
+            ({"direction": [0, 0, 0], "coordinates": [[5, 5, 0]]}, INVALID_PARAMS, "params.direction", ("[0, 0, 0]",)),
+            ({"direction": [0, 0, 1], "object": "Far"}, EXECUTION_ERROR, None, ("does not hit",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.project", dict(params, mesh="Cube"), code, path, words)
+
+
+def fmt_vec(v):
+    return [round(c, 6) + 0.0 for c in (v.x, v.y, v.z)]
+
+
+ARC = 5 * 2 * math.asin(0.8)  # the arc over a radius 5 sphere between x = -4 and x = 4
+
+
+class CurveOnMeshTest(MeshTestCase):
+    def test_polyline_and_spline_follow_the_surface(self):
+        self.feature(sphere_mesh(5, 60), "Ball", at=(0, 0, 50))
+        params = {"mesh": "Ball", "coordinates": [[-4, 0, 60], [4, 0, 60]], "direction": [0, 0, -1]}
+        result = self.call("mesh.curve_on_mesh", params)
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["curve"], len(obj.Shape.Wires)), ("Part::Feature", "polyline", 1))
+        self.assertLess(abs(result["shape"]["length"] - ARC), 0.05)
+        self.assertVectorAlmostEqual(result["start"] + result["end"], [-4, 0, 53, 4, 0, 53], places=1)
+        self.assertAlmostEqual(result["shape"]["bbox"]["max"][2], 55, places=1)
+        result = self.call("mesh.curve_on_mesh", dict(params, curve="spline", tolerance=0.05))
+        edges = self.doc.getObject(result["name"]).Shape.Edges
+        self.assertEqual((len(edges), edges[0].Curve.TypeId), (1, "Part::GeomBSplineCurve"))
+        self.assertLess(abs(result["shape"]["length"] - ARC), 0.1)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(sphere_mesh(5, 30), "Ball", at=(0, 0, 50))
+        for params, path, words in (
+            ({"coordinates": [[0, 0, 60]], "direction": [0, 0, -1]}, "params.coordinates", ("at least 2",)),
+            ({"coordinates": [[0, 0, 60], [20, 0, 60]], "direction": [0, 0, -1]}, "params.coordinates[1]",
+             ("does not hit",)),
+            ({"coordinates": [[0, 0, 60], [1, 0, 60]], "direction": [0, 0, -1], "tolerance": 0.1},
+             "params.tolerance", ("spline",)),
+            ({"coordinates": [[0, 0, 60], [1, 0, 60]], "direction": [0, 0, -1], "curve": "spline", "tolerance": 0},
+             "params.tolerance", ("> 0",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.curve_on_mesh", dict(params, mesh="Ball"), INVALID_PARAMS, path, words)
+
+
+class BoundaryTest(MeshTestCase):
+    def test_open_edges_and_a_segment_outline(self):
+        self.feature(broken("hole"), "Holed", at=(0, 0, 50))
+        result = self.call("mesh.boundary", {"mesh": "Holed"})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], result["wires"]), ("Part::Feature", ["Holed"], 1))
+        self.assertAlmostEqual(result["shape"]["length"], 40, places=4)
+        self.assertGreaterEqual(result["shape"]["bbox"]["min"][2], 50)
+        segmented = MeshPart.meshFromShape(Shape=Part.makeBox(10, 10, 10), LinearDeflection=0.1, Segments=True)
+        self.feature(segmented, "Faces", at=(0, 0, 50))
+        result = self.call("mesh.boundary", {"mesh": "Faces", "segment": 0})
+        self.assertAlmostEqual(result["shape"]["length"], 40, places=4)
+        self.assertGreaterEqual(result["shape"]["bbox"]["min"][2], 50)
+        self.assertEqual(result["segment"], 0)
+
+    def test_bad_calls_change_nothing(self):
+        self.feature(box_mesh(), "Cube")
+        segmented = MeshPart.meshFromShape(Shape=Part.makeBox(10, 10, 10), LinearDeflection=0.1, Segments=True)
+        self.feature(segmented, "Faces")
+        for params, code, path, words in (
+            ({"mesh": "Cube"}, EXECUTION_ERROR, None, ("no open edges", "segment")),
+            ({"mesh": "Cube", "segment": 0}, INVALID_PARAMS, "params.segment", ("no segments",)),
+            ({"mesh": "Faces", "segment": 6}, INVALID_PARAMS, "params.segment", ("0 to 5",)),
+        ):
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.boundary", params, code, path, words)
+
+
+class RemeshGmshTest(MeshTestCase):
+    def test_remesh_a_mesh_and_a_shape(self):
+        ball = self.feature(sphere_mesh(5, 20), "Ball", at=(0, 0, 50))
+        coarse = self.call("mesh.remesh_gmsh", {"object": "Ball", "max_size": 2})
+        fine = self.call("mesh.remesh_gmsh", {"object": "Ball", "max_size": 0.5, "algorithm": "frontal"})
+        self.assertEqual((self.doc.getObject(coarse["name"]).TypeId, coarse["source"]), ("Mesh::Feature", "Ball"))
+        self.assertLess(coarse["mesh"]["facets"], ball.Mesh.CountFacets)
+        self.assertGreater(fine["mesh"]["facets"], ball.Mesh.CountFacets)
+        self.assertEqual(ball.Mesh.CountFacets, 760)  # the input is kept
+        for result in (coarse, fine):
+            self.assertTrue(result["mesh"]["solid"])
+            self.assertVectorAlmostEqual(result["mesh"]["bbox"]["min"][2:] + result["mesh"]["bbox"]["max"][2:],
+                                         [45, 55], places=0)  # fmt: skip
+        self.assertEqual(fine["settings"], {"max_size": 0.5, "min_size": 0, "algorithm": "frontal", "angle": 40})
+        self.assertTrue(os.path.isfile(fine["executable"]))
+        box = self.doc.addObject("Part::Box", "Box")
+        box.Placement.Base = V(100, 0, 0)
+        self.doc.recompute()
+        result = self.call("mesh.remesh_gmsh", {"object": "Box", "max_size": 2})
+        self.assertEqual(result["mesh"]["bbox"], {"min": [100, 0, 0], "max": [110, 10, 10]})
+        self.assertAlmostEqual(result["mesh"]["volume"], 1000, places=1)
+        self.assertGreater(result["mesh"]["facets"], 12)
+        self.assertNotIn("angle", result["settings"])
+
+    def test_without_gmsh_or_when_it_fails_the_call_is_refused(self):
+        self.feature(sphere_mesh(5, 20), "Ball")
+        params = {"object": "Ball", "max_size": 2}
+        with mock.patch.object(mesh_tools, "_gmsh_executable", return_value=None):
+            self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("gmsh", "gmshExe", "PATH"))
+        with mock.patch.object(mesh_tools, "_gmsh_executable", return_value="/bin/false"):
+            self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("gmsh failed",))
+        with mock.patch.object(mesh_tools, "_GMSH_TIMEOUT", 0.001):
+            self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("timed out",))
+
+    def test_bad_settings_change_nothing(self):
+        self.feature(sphere_mesh(5, 20), "Ball")
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.addObject("App::DocumentObjectGroup", "Group")
+        self.doc.recompute()
+        for params, code, path, words in (
+            ({"object": "Ball", "max_size": 0}, INVALID_PARAMS, "params.max_size", ("> 0",)),
+            ({"object": "Ball", "max_size": 1, "min_size": 2}, INVALID_PARAMS, "params.min_size", ("max_size",)),
+            ({"object": "Ball", "max_size": 1, "angle": 0}, INVALID_PARAMS, "params.angle", ("1", "135")),
+            ({"object": "Box", "max_size": 1, "angle": 30}, INVALID_PARAMS, "params.angle", ("mesh",)),
+            ({"object": "Group", "max_size": 1}, BAD_REFERENCE, "params.object", ("no shape",)),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                self.assertUnchanged("mesh.remesh_gmsh", params, code, path, words)
+
+
+class UnwrapTest(MeshTestCase):
+    def test_unwrap_a_mesh_into_flat_boundary_wires(self):
+        self.feature(half_tube_mesh(), "Tube", at=(0, 0, 50))
+        result = self.call("mesh.unwrap", {"mesh": "Tube"})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], len(result["boundaries"])), ("Part::Feature", ["Tube"], 1))
+        self.assertTrue(result["boundaries"][0]["closed"])
+        self.assertLess(abs(result["boundaries"][0]["length"] - 2 * (5 * math.pi + 10)), 0.1)
+        self.assertEqual((result["shape"]["bbox"]["min"][2], result["shape"]["bbox"]["max"][2]), (0, 0))
+        self.assertLess(abs(Part.Face(obj.Shape.Wires[0]).Area - 50 * math.pi) / (50 * math.pi), 0.01)
+
+    def test_unwrap_a_face_into_a_flat_face(self):
+        half = self.doc.addObject("Part::Feature", "Half")
+        half.Shape = Part.makeCylinder(5, 10, V(0, 0, 0), V(0, 0, 1), 180)
+        half.Placement.Base = V(0, 0, 50)
+        self.doc.recompute()
+        result = self.call("mesh.unwrap_face", {"object": "Half", "face": "Face1"})
+        obj = self.doc.getObject(result["name"])
+        self.assertEqual((obj.TypeId, result["sources"], result["face"]), ("Part::Feature", ["Half"], "Face1"))
+        self.assertLess(abs(result["shape"]["area"] - 50 * math.pi) / (50 * math.pi), 0.01)
+        self.assertEqual((result["shape"]["bbox"]["min"][2], result["shape"]["bbox"]["max"][2]), (0, 0))
+
+    def test_without_flatmesh_the_calls_are_refused(self):
+        self.feature(half_tube_mesh(), "Tube")
+        self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+        with mock.patch.object(mesh_tools, "_flatmesh", return_value=None):
+            self.assertUnchanged("mesh.unwrap", {"mesh": "Tube"}, EXECUTION_ERROR, None, ("flatmesh",))
+            self.assertUnchanged("mesh.unwrap_face", {"object": "Box", "face": "Face1"}, EXECUTION_ERROR, None,
+                                 ("flatmesh",))  # fmt: skip
+        self.assertIsNotNone(mesh_tools._flatmesh())
+
+    def test_bad_calls_change_nothing(self):
+        self.doc.addObject("Part::Box", "Box")
+        self.feature(box_mesh(), "Cube")
+        self.doc.recompute()
+        for tool, params, code, path, words in (
+            ("mesh.unwrap_face", {"object": "Box", "face": "Edge1"}, BAD_REFERENCE, "params.face", ("Face1",)),
+            ("mesh.unwrap_face", {"object": "Box", "face": "Face9"}, BAD_REFERENCE, "params.face", ("Face6",)),
+            ("mesh.unwrap", {"mesh": "Cube"}, EXECUTION_ERROR, None, ("closed", "mesh.polygon_cut")),
+        ):  # fmt: skip
+            with self.subTest(tool=tool, params=params):
+                self.assertUnchanged(tool, params, code, path, words)
+
+
 class CatalogTest(DocTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (
@@ -661,6 +1132,17 @@ class CatalogTest(DocTestCase):
             ("mesh.split_components", "split mesh components"),
             ("mesh.remove_components", "remove small mesh components"),
             ("mesh.segment", "mesh segmentation planar best fit"),
+            ("mesh.trim_plane", "trim mesh by plane keep side"),
+            ("mesh.cross_sections", "mesh cross sections planes"),
+            ("mesh.section", "section mesh with plane or shape wires"),
+            ("mesh.polygon_cut", "cut mesh polygon trim split"),
+            ("mesh.project", "project shape onto mesh"),
+            ("mesh.curve_on_mesh", "curve on mesh spline"),
+            ("mesh.boundary", "mesh boundary open edges wires"),
+            ("mesh.remesh_gmsh", "remesh with gmsh"),
+            ("mesh.unwrap", "unwrap flatten mesh"),
+            ("mesh.unwrap_face", "unwrap flatten face"),
+            ("mesh.from_shape", "netgen mesher fineness"),
         ):
             with self.subTest(tool=tool):
                 found = self.reg.find(query, 1)[0]
@@ -673,5 +1155,7 @@ class CatalogTest(DocTestCase):
             self.assertFalse(self.reg._tools[tool].mutating, tool)
         for tool in ("mesh.from_shape", "mesh.primitive", "mesh.repair", "mesh.decimate", "mesh.smooth",
                      "mesh.transform", "mesh.boolean", "mesh.merge", "mesh.split_components",
-                     "mesh.remove_components", "mesh.segment"):  # fmt: skip
+                     "mesh.remove_components", "mesh.segment", "mesh.trim_plane", "mesh.cross_sections",
+                     "mesh.section", "mesh.polygon_cut", "mesh.project", "mesh.curve_on_mesh", "mesh.boundary",
+                     "mesh.remesh_gmsh", "mesh.unwrap", "mesh.unwrap_face"):  # fmt: skip
             self.assertTrue(self.reg._tools[tool].mutating, tool)

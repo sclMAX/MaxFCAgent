@@ -1,6 +1,6 @@
 ---
 name: mesh
-description: "Trigger: triangle meshes (STL-like), tessellating a part for printing or export, checking a mesh for holes, flipped normals, self-intersections or non-manifolds, repairing it, mesh primitives, decimating, smoothing, scaling, mesh booleans, merging and splitting meshes, segmentation, demolding checks (mesh.from_shape, mesh.primitive, mesh.evaluate, mesh.repair, mesh.decimate, mesh.smooth, mesh.transform, mesh.demolding, mesh.boolean, mesh.merge, mesh.split_components, mesh.remove_components, mesh.segment). Teaches the tessellation settings, how to read an evaluation, the repair order, the editing tools and each tool's errors."
+description: "Trigger: triangle meshes (STL-like), tessellating a part for printing or export, checking a mesh for holes, flipped normals, self-intersections or non-manifolds, repairing it, mesh primitives, decimating, smoothing, scaling, mesh booleans, merging and splitting meshes, segmentation, demolding checks, trimming and cutting meshes by a plane or polygon, mesh sections, projecting onto a mesh, curves on a mesh, Gmsh remeshing, Netgen meshing, unwrapping (mesh.from_shape, mesh.primitive, mesh.evaluate, mesh.repair, mesh.decimate, mesh.smooth, mesh.transform, mesh.demolding, mesh.boolean, mesh.merge, mesh.split_components, mesh.remove_components, mesh.segment, mesh.trim_plane, mesh.cross_sections, mesh.polygon_cut, mesh.section, mesh.project, mesh.curve_on_mesh, mesh.boundary, mesh.remesh_gmsh, mesh.unwrap, mesh.unwrap_face). Teaches the tessellation settings, how to read an evaluation, the repair order, the editing, cutting and section tools, the external meshers and each tool's errors."
 ---
 
 # Meshes
@@ -32,8 +32,15 @@ a Part shape with `part.from_mesh` (the part skill).
   Smaller deflections give more triangles and a volume closer to the solid's. Flat faces stay 2 triangles each.
 - `method: "mefisto"`, `max_length` (required): no triangle edge is longer than this, even on flat faces
   (evenly sized triangles, e.g. for simulation).
+- `method: "netgen"` (the Netgen mesher, when FreeCAD is built with it; otherwise the call is refused):
+  - `fineness`: `very_coarse`, `coarse`, `moderate` (default), `fine`, `very_fine`, with optional
+    `max_length` and `min_length` (mm);
+  - or instead of fineness, all three of `growth_rate` (> 0, <= 1), `segments_per_edge`, `segments_per_radius`;
+  - `second_order`, `optimize` (default true), `allow_quad` (quads, split into triangles).
+- The Gmsh mesher is `mesh.remesh_gmsh` with a Part object.
 - Errors: an object without a shape, an object that is already a mesh, a shape with no faces (a sketch, a wire),
-  a setting of the other method, deflections <= 0 or an angle above 180.
+  a setting of another method, deflections <= 0, an angle above 180, fineness together with growth_rate, or
+  Netgen missing.
 
 ### mesh.primitive (Mesh_BuildRegularSolid)
 
@@ -120,15 +127,61 @@ is `draws` (leaves the mold), `low_draft` (nearly parallel to the pull, it drags
 pull: the other mold half or a slide). Gives facets and area per class. Try several directions and pick the one
 with the least `low_draft` and `undercut` area. The GUI command only shows this while rotating the mesh.
 
+### Cuts: mesh.trim_plane, mesh.polygon_cut, mesh.cross_sections
+
+- `mesh.trim_plane` (Mesh_TrimByPlane), in place, one undo step: the plane through `base` with `normal` cuts
+  the facets it crosses; `keep` `below` (against the normal) or `above`. The cut is left open (fill it with
+  `mesh.repair` `fill_holes` if needed). A plane that misses the mesh, or keeps nothing, is an error.
+- `mesh.polygon_cut` (Mesh_PolyCut, PolyTrim, PolySplit, PolySegm without the drawing): `polygon` is 3 or more
+  corners `[x, y, z]` in order, seen along `direction` (default `[0, 0, 1]`, the view direction of the GUI
+  command). A facet is inside when its centre is inside the outline.
+  - `operation: "cut"` removes whole facets, `"trim"` cuts the facets along the outline; `keep` `outside`
+    (default; the inside goes) or `inside`.
+  - `"split"` moves the inside facets to a new mesh (`split` in the result); `"segment"` adds them as a mesh
+    segment (`segment` is its index, usable by `mesh.boundary`).
+  - Errors: fewer than 3 corners, an outline with no area seen along direction, no facet inside, nothing left.
+- `mesh.cross_sections` (Mesh_CrossSections): `plane` XY, XZ or YZ and `positions` along its axis; the wires go
+  into one new Part::Feature, with wires and length per position. A position outside the mesh is an error that
+  gives the mesh span. For Part shapes use `part.cross_sections`.
+
+### MeshPart: mesh.section, mesh.project, mesh.curve_on_mesh, mesh.boundary
+
+Each adds a new Part::Feature (a fixed shape, in document coordinates) and keeps the mesh.
+
+- `mesh.section` (MeshPart_Section): the mesh cut by a plane (`base` and `normal`) or by an `object` (a Part
+  object, tessellated at 0.1 mm, or another mesh). No intersection is an error.
+- `mesh.project`: the edges of a Part `object` (a sketch, a circle, a wire) projected onto the mesh along
+  `direction`, as polyline wires; or `coordinates`, each moved to the nearest mesh hit on its line along
+  `direction` (either way), returned as `projected` and as vertices.
+- `mesh.curve_on_mesh` (MeshPart_CurveOnMesh without the clicking): 2 or more `coordinates` over the mesh and a
+  `direction`; the path between them follows the near side of the surface. `curve` `polyline` (default) or
+  `spline` with `tolerance` (mm). Gives `start`, `end` and the length.
+- `mesh.boundary`: the open edges of the mesh as wires (its holes and border), or with `segment` the outline of
+  that mesh segment (from `mesh.from_shape` `segments` or `mesh.polygon_cut` `segment`).
+
+### External meshers and unwrapping: mesh.remesh_gmsh, mesh.unwrap, mesh.unwrap_face
+
+These need a program or module that a FreeCAD build may lack; without it the call is refused with an error that
+says what is missing, and the document is unchanged.
+
+- `mesh.remesh_gmsh` (Mesh_RemeshGmsh, and the Gmsh mesher for a Part object): a new mesh with elements between
+  `min_size` (default 0) and `max_size` (mm). `algorithm`: `automatic` (default), `mesh_adapt`, `delaunay`,
+  `frontal`, `bamg`, `frontal_quad`, `packing_parallelograms`, `quasi_structured_quad`. A mesh input is first
+  split into surfaces at edges sharper than `angle` (degrees, default 40). It runs the gmsh program (the Mesh
+  preference `gmshExe`, gmsh on PATH, or the one shipped with FreeCAD) in a temporary folder, with a time limit.
+- `mesh.unwrap` (MeshPart_CreateFlatMesh, flatmesh): an open mesh laid flat in the XY plane; the result is its
+  boundary as wires, with each length. Cut a closed mesh open first (`mesh.polygon_cut`, `mesh.trim_plane`).
+- `mesh.unwrap_face` (MeshPart_CreateFlatFace, flatmesh): one `face` of a Part object as a flat B-spline face in
+  the XY plane (sheet patterns for cylinders, cones and gently curved faces).
+
 ## Interactive commands and their equivalents
 
 Pick-on-screen commands are not tools: Mesh_Pipette, Mesh_AddFacet, Mesh_CursorFillInteractive, Mesh_Tree and the
 clicking of Mesh_RemoveCompByHand. Their non-interactive equivalents are `mesh.repair` `fill_holes`
 (Mesh_FillInteractiveHole), `mesh.remove_components` (Mesh_RemoveCompByHand), `mesh.evaluate` `facets`
-(Mesh_EvaluateFacet) and `mesh.demolding` with a `direction` (the Mesh_Demolding rotation).
-
-Not covered yet: trim by plane, cross sections, polygon cuts, MeshPart section, projection and curve on mesh,
-Gmsh remeshing and unwrapping. For sections of a solid, use `part.cross_sections` on the shape.
+(Mesh_EvaluateFacet), `mesh.demolding` with a `direction` (the Mesh_Demolding rotation), `mesh.polygon_cut`
+with a polygon in coordinates (Mesh_PolyCut, PolyTrim, PolySplit, PolySegm) and `mesh.curve_on_mesh` with
+coordinates (MeshPart_CurveOnMesh).
 
 ## Pitfalls (FreeCAD 26.3)
 
@@ -139,6 +192,10 @@ Gmsh remeshing and unwrapping. For sections of a solid, use `part.cross_sections
 - Mesh booleans fail or give open results on coplanar or touching faces and on open meshes: offset the tool
   slightly, check both with `mesh.evaluate`, and evaluate the result.
 - `mesh.transform` scales about the document origin, so a mesh away from the origin also moves.
+- A section plane that runs exactly through mesh edges (a box cut through its corners) can give doubled
+  segments: offset the plane slightly.
+- `mesh.project` of an edge over a closed mesh can follow both sides of it; for a path on the near side use
+  `mesh.curve_on_mesh`.
 
 ## Worked example
 
