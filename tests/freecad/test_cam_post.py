@@ -2,6 +2,7 @@
 """cam.post_list, cam.post and cam.export_template (wave 4, T8, S4: files only, bundled posts only)."""
 
 import builtins
+import gc
 import importlib
 import json
 import os
@@ -11,6 +12,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import unittest
 import webbrowser
 from unittest import mock
 
@@ -512,17 +514,148 @@ class PostGuardTest(CamPostCase):
         self.post("fake", "x.nc")
         self.assertEqual(os.listdir(self.out), ["x.nc"])
 
-    def test_a_reloaded_module_keeps_one_audit_hook(self):
+    def isolate_module(self):
+        """After the test, cam_post is again the module every other test uses: its dict, its sys.modules entry, the
+        package attribute, and the one audit hook pointing at its ``_audit``."""
+        package, saved = sys.modules["freecad.maxfcagent.tools"], dict(vars(cam_post))
+
+        def restore():
+            sys.modules[cam_post.__name__] = package.cam_post = cam_post
+            vars(cam_post).clear()
+            vars(cam_post).update(saved)
+            cam_post._install_hook()
+
+        self.addCleanup(restore)
+
+    def reimport(self):
+        """Drop cam_post from sys.modules and import it again: a new module object."""
+        del sys.modules[cam_post.__name__]
+        return importlib.import_module(cam_post.__name__)
+
+    def check_an_old_post_stays_guarded(self, fresh):
+        """``fresh()`` loads cam_post again; the registry built before still holds the old ``post``."""
         target = os.path.join(self.out, "planted.nc")
+        self.isolate_module()
         self.fake("open(%r, 'w').close()" % target)
         self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error")
         real, added = sys.addaudithook, []
         with mock.patch.object(sys, "addaudithook", lambda hook: (added.append(hook), real(hook))):
-            importlib.reload(cam_post)
+            new = fresh()
+            with new._PostGuard(self.doc):  # the new module guards a post: the one hook now calls its _audit
+                pass
             self.fake("open(%r, 'w').close()" % target)
             err = self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error",
                                        words=["blocked", target])  # fmt: skip
         self.assertEqual((added, os.listdir(self.out)), ([], []), err.message)
+        return new
+
+    def test_a_reloaded_module_keeps_one_audit_hook_and_guards_an_old_post(self):
+        self.assertIs(self.check_an_old_post_stays_guarded(lambda: importlib.reload(cam_post)), cam_post)
+
+    def test_a_reimported_module_keeps_one_audit_hook_and_guards_an_old_post(self):
+        self.assertIsNot(self.check_an_old_post_stays_guarded(self.reimport), cam_post)
+
+    def test_the_guard_slot_is_shared_by_every_loaded_module(self):
+        # R3-003: the one hook calls the _audit of whichever module installed it last; an old module's guard
+        # must still see the post's writes.
+        self.isolate_module()
+        target = os.path.join(self.out, "planted.nc")
+        with cam_post._PostGuard(self.doc) as guard:
+            self.reimport()._install_hook()
+            with self.assertRaises(PermissionError):
+                open(target, "w").close()
+        self.assertEqual((guard.blocked, os.listdir(self.out)), (["open %r for writing" % target], []))
+
+    def test_the_module_is_restored_after_a_reload_or_reimport(self):
+        # R3-007: the reload tests leave cam_post as the module every later test uses.
+        names = ("test_a_reloaded_module_keeps_one_audit_hook_and_guards_an_old_post",
+                 "test_a_reimported_module_keeps_one_audit_hook_and_guards_an_old_post")  # fmt: skip
+        before, guard_class = dict(vars(cam_post)), cam_post._PostGuard
+        for name in names:
+            with self.subTest(test=name):
+                result = unittest.TestResult()
+                type(self)(name).run(result)
+                self.assertEqual((result.errors, result.failures), ([], []))
+                self.assertIs(sys.modules[cam_post.__name__], cam_post)
+                self.assertIs(sys.modules["freecad.maxfcagent.tools"].cam_post, cam_post)
+                self.assertEqual(vars(cam_post), before)
+                self.assertIs(cam_post._PostGuard, guard_class)
+                self.assertIs(getattr(sys, cam_post._HOOK).audit, cam_post._audit)
+
+    def test_a_violation_before_an_argument_or_load_error_is_reported_first(self):
+        # R1-001: the post's module code runs before the arguments are checked against it and can fail to load.
+        model, doc = self.doc.getObject(self.model), "FreeCAD.getDocument(%r)" % self.doc.Name
+        target, saved = os.path.join(self.out, "planted.nc"), os.path.join(self.out, "copy.FCStd")
+        commit = "%s.getObject(%r).Label = 'Hacked'\n%s.commitTransaction()" % (doc, self.model, doc)
+        tool_error = "from freecad.maxfcagent.errors import ToolError\nraise ToolError('invalid_params', 'boom')"
+        write = "try:\n    open(%r, 'w').close()\nexcept OSError:\n    pass" % target
+        for module, args, words in (
+            (commit, ["--metric"], ["committed a transaction in MaxFCAgentTest", "cannot undo"]),
+            ("%s.saveAs(%r)" % (doc, saved), ["--metric"], ["saved MaxFCAgentTest to %r" % saved, "cannot undo"]),
+            ("%s.getObject(%r).Label = 'Hacked'" % (doc, self.model), ["--metric"], ["rolled back"]),
+            (write, ["--metric"], ["blocked", target]),
+            (commit + "\n" + tool_error, [], ["committed a transaction in MaxFCAgentTest", "cannot undo"]),
+            (write + "\n" + tool_error, [], ["blocked", target]),
+        ):  # fmt: skip
+            with self.subTest(module=module, args=args):
+                self.fake("pass", module)
+                try:
+                    err = self.call_error("cam.post", {"post": "fake", "path": self.file("x.nc"), "args": args})
+                finally:
+                    model.Label = "Part"
+                    self.doc.recompute()
+                self.assertEqual(err.code, "execution_error", err.message)
+                for word in ["fake", "nothing was written"] + words:
+                    self.assertIn(word, err.message)
+                self.assertNotIn("does not take", err.message)
+                self.assertNotIn("boom", err.message)
+                self.assertNotIn("x.nc", os.listdir(self.out))
+                self.assertFalse(os.path.exists(target))
+
+    def test_a_violation_before_system_exit_is_reported_first(self):
+        # R3-006
+        target = os.path.join(self.out, "planted.nc")
+        for body, words in (
+            ('self.job.Document.getObject(%r).Label = "Hacked"\n        raise SystemExit(3)' % self.model,
+             ["changed the document", "rolled back"]),
+            ("try:\n            open(%r, 'w').close()\n        except OSError:\n            pass\n"
+             "        raise SystemExit(3)" % target, ["blocked", target]),
+        ):  # fmt: skip
+            with self.subTest(body=body):
+                self.fake(body)
+                err = self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error",
+                                           words=words + ["nothing was written"])  # fmt: skip
+                self.assertNotIn("SystemExit", err.message)
+                self.assertEqual((self.doc.getObject(self.model).Label, os.listdir(self.out)), ("Part", []))
+
+    def test_the_cyclic_gc_is_off_while_a_post_runs_and_restored_after(self):
+        # R3-002: a finalizer run by a cyclic collection during the guard would be blamed on the post.
+        seen = []
+        App.maxfc_gc_seen = seen
+        self.addCleanup(lambda: App.__dict__.pop("maxfc_gc_seen", None))
+        record = "import gc; FreeCAD.maxfc_gc_seen.append(gc.isenabled())"
+        model = 'self.job.Document.getObject(%r).Label = "Hacked"' % self.model
+        for body, args, code in (
+            (record, [], None), (record + "; raise RuntimeError('broken')", [], "execution_error"),
+            (record + "; raise SystemExit(2)", [], "execution_error"), (record + "; " + model, [], "execution_error"),
+            ("pass", ["--metric"], "invalid_params"),
+        ):  # fmt: skip
+            for enabled in (True, False):
+                with self.subTest(body=body, args=args, enabled=enabled):
+                    self.fake(body, record)
+                    del seen[:]
+                    (gc.enable if enabled else gc.disable)()
+                    try:
+                        params = {"post": "fake", "path": self.file("x.nc"), "args": args}
+                        if code is None:
+                            self.call("cam.post", params)
+                            os.remove(self.file("x.nc"))
+                        else:
+                            self.assertEqual(self.call_error("cam.post", params).code, code)
+                        self.assertEqual(gc.isenabled(), enabled)
+                    finally:
+                        gc.enable()
+                    self.assertEqual(seen, [False] * (1 if args else 2))  # the module code, then export
 
     def test_a_post_that_writes_or_removes_a_file_is_blocked_and_refused(self):
         elsewhere = tempfile.mkdtemp(prefix="maxfcagent-cam-elsewhere-")

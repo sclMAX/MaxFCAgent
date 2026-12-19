@@ -231,7 +231,8 @@ range`) is an error.
   recompute first); `... but the call's rollback cannot undo <committed a transaction in <Doc>, saved <Doc> to
   '<file>', document <Doc>.Label, <Object>.<Property> editor mode or status, added extension ...>: the document
   may keep these changes` (check the document, use undo where needed, recompute); `<post> wrote its own file
-  '<name>'`. Report it to the user; do not retry with another path. Limits: a write made in C++ (a save,
+  '<name>'`. A guard error comes before any other error of that call (an argument the post does not take, a
+  failed load, SystemExit). Report it to the user; do not retry with another path. Limits: a write made in C++ (a save,
   exportStep, importDXF) is not blocked, only a save is named and only relative files in the working directory
   are found; os.mkfifo, os.mknod and _posixsubprocess.fork_exec are not seen; code in FreeCAD's process can switch
   the guard off.

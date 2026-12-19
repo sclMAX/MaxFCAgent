@@ -11,12 +11,14 @@ that writes a file of its own there, or ends with ``SystemExit``, fails the call
 
 Post guard (odd/tasks/small-followups-2.md S3), while the post is loaded and while it exports, in the calling
 thread (``_PostGuard``):
-- Files: a ``sys.addaudithook`` hook (added once per process, also across a reload: ``_install_hook``; idle
-  outside a guard) blocks, by raising ``PermissionError``, every ``open`` for writing and the Python 3.13 events
-  in ``_BLOCKED_EVENTS`` (remove, rename, mkdir, links, chmod..., sqlite3 and ctypes, and starting a process or a
-  thread, which the hook would not see). It also records them, so a post that catches the error is still
-  refused. No bundled post does any of this meanwhile (every allowed post is tested), so none is allowed;
-  ``sys.dont_write_bytecode`` keeps Python's own ``.pyc`` cache from writing.
+- Files: a ``sys.addaudithook`` hook (added once per process, also across a reload or re-import: ``_install_hook``;
+  the running guard is kept on ``sys``, shared by every loaded copy of the module; idle outside a guard) blocks,
+  by raising ``PermissionError``, every ``open`` for writing and the Python 3.13 events in ``_BLOCKED_EVENTS``
+  (remove, rename, mkdir, links, chmod..., sqlite3 and ctypes, and starting a process or a thread, which the
+  hook would not see). It also records them, so a post that catches the error is still refused. No bundled
+  post does any of this meanwhile (every allowed post is tested), so none is allowed;
+  ``sys.dont_write_bytecode`` keeps Python's own ``.pyc`` cache from writing, and the cyclic garbage collector
+  is off, so no finalizer of an earlier object (a ``TemporaryDirectory`` cleanup) runs and is blamed on the post.
 - Document: a document observer records every object added, removed or changed, dynamic property added or
   removed, extension added, property editor mode or status change, document property change, save and transaction
   event, in any open document. The call's transaction is aborted, which undoes only the object and dynamic
@@ -24,12 +26,14 @@ thread (``_PostGuard``):
   redo or abort, a save, another document, a document property, an editor mode or status, an extension) is
   named in the error as not undone. A rolled-back object can stay Touched: the document needs a recompute
   before the next post (cam.post cannot recompute it: the abort comes after it returns).
-Either kind of violation is refused with ``execution_error`` naming it. Limits: this guards against a bundled
-post that misbehaves, it is not a sandbox. A write made in C++ (``saveAs``, ``exportStep``, ``importDXF``...)
-is not audited, so it cannot be blocked: a save is named, and the working-directory check above sees relative
-files only. ``os.mkfifo``, ``os.mknod`` and ``_posixsubprocess.fork_exec`` raise no audit event. Code running
-in FreeCAD's process can switch the guard off (``_guard``, ``App.removeDocumentObserver``) or call a C function
-it already holds.
+Either kind of violation is refused with ``execution_error`` naming it, before whatever error ends the call after
+the guard was entered (an argument the post does not take, a failed load, ``SystemExit``). Limits: this guards
+against a bundled post that misbehaves, it is not a sandbox. A write made in C++ (``saveAs``, ``exportStep``,
+``importDXF``...) is not audited, so it cannot be blocked: a save is named, and the working-directory check above
+sees relative files only. ``os.mkfifo``, ``os.mknod`` and ``_posixsubprocess.fork_exec`` raise no audit event.
+Code running in FreeCAD's process can switch the guard off (``sys._maxfcagent_cam_post_audit``,
+``App.removeDocumentObserver``), run a cyclic collection itself (``gc.collect``) or call a C function it already
+holds.
 
 Arguments: each setting once; a repeated flag or both sides of a pair (``--metric``/``--inches``,
 ``--X``/``--no-X``) is refused, since 26.3 silently keeps the later one. Only Up-to-date operations are
@@ -44,6 +48,7 @@ deletes it. Every file is written in full and synced to a hidden temp file besid
 touched, so a failed write (a full disk) leaves every target as it was, never a truncated program.
 """
 
+import gc
 import importlib.util
 import json
 import os
@@ -52,6 +57,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import types
 
 import FreeCAD as App
 
@@ -103,12 +109,13 @@ _BLOCKED_EVENTS = frozenset((
     "_thread.start_new_thread", "_thread.start_joinable_thread", "sqlite3.connect", "ctypes.dlopen", "ctypes.dlsym",
     "ctypes.dlsym/handle", "ctypes.call_function",
 ))  # fmt: skip
-_guard = None  # the _PostGuard of the post running now, if any
-_HOOK = "_maxfcagent_cam_post_audit"  # on sys: [the loaded module's _audit], called by the one hook added
+# On sys, shared by every loaded copy of this module: the one hook added calls ``audit``, the loaded module's
+# _audit, and every copy reads and sets ``guard``, the _PostGuard of the post running now, if any.
+_HOOK = "_maxfcagent_cam_post_audit"
 
 
 def _audit(event, args):
-    guard = _guard
+    guard = getattr(sys, _HOOK).guard
     if guard is None or guard.thread != threading.get_ident():
         return
     if event == "open":
@@ -127,14 +134,15 @@ def _audit(event, args):
 
 
 def _install_hook():
-    """Add the audit hook once per process (a hook cannot be removed); a reloaded or re-imported module only
-    points it at its own ``_audit``."""
-    target = getattr(sys, _HOOK, None)
-    if target is None:
-        target = [_audit]
-        setattr(sys, _HOOK, target)
-        sys.addaudithook(lambda event, args: target[0](event, args))
-    target[0] = _audit
+    """The shared holder: the audit hook is added once per process (a hook cannot be removed); a reloaded or
+    re-imported module only points it at its own ``_audit``, and the guard slot stays shared."""
+    holder = getattr(sys, _HOOK, None)
+    if holder is None:
+        holder = types.SimpleNamespace(audit=_audit, guard=None)
+        setattr(sys, _HOOK, holder)
+        sys.addaudithook(lambda event, args: holder.audit(event, args))
+    holder.audit = _audit
+    return holder
 
 
 def _listed(items, limit=6):
@@ -162,17 +170,19 @@ class _PostGuard:
         self.kept.append(what)
 
     def __enter__(self):
-        global _guard
-        _install_hook()
+        self.holder = _install_hook()
         self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        self.collecting = gc.isenabled()
+        gc.disable()  # no cyclic collection meanwhile: a finalizer it runs would be blamed on the post
         App.addDocumentObserver(self)
-        self.thread, _guard = threading.get_ident(), self
+        self.thread, self.holder.guard = threading.get_ident(), self
         return self
 
     def __exit__(self, *exc):
-        global _guard
-        _guard = None
+        self.holder.guard = None
         App.removeDocumentObserver(self)
+        if self.collecting:
+            gc.enable()
         sys.dont_write_bytecode = self.bytecode
         return False
 
@@ -447,7 +457,8 @@ def post(params):
     except SystemExit as exc:
         guard.check(name)
         raise ToolError(EXECUTION_ERROR, "cam.post: %s ended with SystemExit(%s); nothing was written" % (name, exc.code)) from None
-    except ToolError:
+    except ToolError:  # an argument the post does not take, or a failed load: what the post did comes first
+        guard.check(name)
         raise
     except Exception as exc:
         guard.check(name)
