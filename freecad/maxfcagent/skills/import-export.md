@@ -10,7 +10,9 @@ file extension (any case):
 
 - **STEP** (`.step`, `.stp`): exchange with other CAD programs, the default choice. Shapes carry the object
   labels. Import gives one `Part::Feature` per shape with its STEP name; several sit under an `App::Part`.
-- **STEPZ** (`.stpz`): STEP compressed with gzip, for smaller files; otherwise as STEP.
+- **STEPZ** (`.stpz`): STEP compressed with gzip, for smaller files; otherwise as STEP. Import also reads a zip
+  of STEP files: every `.step` and `.stp` file in it is imported, folders and other files are skipped. A STEPZ
+  file may unpack to at most 1 GiB, and a zip may hold at most 1000 entries.
 - **IGES** (`.iges`, `.igs`): older CAD and CAM programs. Labels are written but not read back. Import gives one
   `Part::Feature` named after the file, holding faces, not solids.
 - **BREP** (`.brep`, `.brp`): exact OpenCASCADE geometry, FreeCAD to FreeCAD, without names. Import gives one
@@ -33,7 +35,8 @@ Colours are not written.
 
 The file is written in full to a hidden temp file in the same directory and only then moved into place, so a
 failed export never leaves a half-written file and never touches the file it would replace. Without
-`overwrite`, a file that appears at that path during the export is kept and the call fails.
+`overwrite`, a file that appears at that path during the export is kept and the call fails. A replaced file
+keeps its permissions; a new file gets the permissions the umask allows.
 
 Example: `model.export` with `{"objects": ["Body"], "path": "/home/me/bracket.step"}`; again with
 `"overwrite": true` once the user agrees to replace the file.
@@ -59,4 +62,7 @@ links. A missing, empty or unreadable file, or one with no shape, changes nothin
 | `params.path: the directory ... does not exist` | Use an existing directory; the tools never create one. |
 | `params.objects[i]: ... has no shape` | Export a Body, feature or App::Part, not a group. |
 | `params.path: ... is not a readable STEP file` (import) | The file is damaged, or its extension is wrong. |
+| `params.path: ... unpacks to more than ... bytes` (STEPZ) | Unpack it yourself and import the STEP files. |
+| `params.path: ... holds no .step or .stp file` (STEPZ) | The zip holds no STEP file; check what it contains. |
+| `execution_error: cannot write in the directory of ...` | The directory is read-only; pick another one. |
 | `execution_error: writing ... failed ...; no file was written` | Read the reason (disk full, permissions). |

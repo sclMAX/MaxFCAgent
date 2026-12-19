@@ -13,7 +13,8 @@ What 26.3 does headless (freecadcmd), probed for T4:
   from an IGES file and refuses BREP, so those are read with ``Part.read`` into one ``Part::Feature`` named after the
   file (``Part.insert`` does the same, but creates an empty object for a BREP it cannot read). IGES gives faces, not
   solids. 26.3's own ``stepZ`` module imports FreeCADGui and ImportGui, so STEPZ (a gzipped STEP file, or a zip of
-  them, as that module reads) is packed and unpacked here.
+  them, as that module reads) is packed and unpacked here. Unpacking is capped (``STEPZ_MAX_BYTES``,
+  ``STEPZ_MAX_ENTRIES``), so a small file cannot fill the disk.
 """
 
 import gzip
@@ -27,95 +28,34 @@ import FreeCAD as App
 import Part
 
 from .. import fmt, refs
-from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from ..errors import INVALID_PARAMS, ToolError
 from .cam_common import input_file
 from .document import DOCUMENT_PARAM
 from .part_shape import _global, _shaped
+from .safe_write import check_target, write_atomic
 from .partdesign import _with_example
 
 FORMATS = {"brep": (".brep", ".brp"), "iges": (".iges", ".igs"), "step": (".step", ".stp"), "stepz": (".stpz",)}
 _BY_EXTENSION = {ext: name for name, exts in FORMATS.items() for ext in exts}
+STEPZ_MAX_BYTES = 1 << 30  # the most a STEPZ file may unpack to, all its STEP files together: 1 GiB
+STEPZ_MAX_ENTRIES = 1000  # the most entries (files and folders) a zipped STEPZ file may hold
+_CHUNK = 1 << 20
 
 
 def _invalid(path, message):
     return ToolError(INVALID_PARAMS, "%s: %s" % (path, message), {"path": path})
 
 
-# Safe-write rules (S5), shared by every file export.
+# Writers: ``(path, items, final)``: ``items`` ``[(label, shape in document coordinates)]`` to the temp file ``path``
+# that becomes the user's ``final`` file.
 
 
-def check_target(path, extensions, overwrite, field="params.path"):
-    """The lower-case extension of ``path`` once it may be written: an absolute path ending in one of
-    ``extensions`` (lower case, with the dot), not a symbolic link (dangling or not: it would write elsewhere), in an
-    existing directory, and either free or, with ``overwrite``, a regular file."""
-    if not os.path.isabs(path):
-        raise _invalid(field, "give an absolute file path, got %r" % path)
-    ext = os.path.splitext(path)[1].lower()
-    if ext not in extensions:
-        raise _invalid(field, "the file must end in %s, got %r" % (", ".join(extensions), path))
-    if os.path.islink(path):
-        raise _invalid(field, "%r is a symbolic link; give the path of a regular file" % path)
-    if not os.path.isdir(os.path.dirname(path)):
-        raise _invalid(field, "the directory %r does not exist" % os.path.dirname(path))
-    if os.path.lexists(path):
-        if not os.path.isfile(path):
-            raise _invalid(field, "%r exists and is not a regular file" % path)
-        if not overwrite:
-            raise _invalid(field, "%r already exists; pass overwrite true to replace it" % path)
-    return ext
-
-
-def write_atomic(path, write, overwrite, tool):
-    """The size in bytes of ``path`` after ``write(temp)`` filled a new hidden file beside it (same extension, as the
-    exporters pick the format by it) that is then put in place: with ``overwrite`` by ``os.replace``, else by
-    ``os.link``, which never replaces a file. Check ``path`` with ``check_target`` first. On any failure, including
-    a write of no data, the temp file is removed and ``path`` is left as it was."""
-    directory, name = os.path.split(path)
-    handle, temp = tempfile.mkstemp(prefix=".%s." % name, suffix=os.path.splitext(name)[1], dir=directory)
-    os.close(handle)
-    try:
-        try:
-            write(temp)
-        except ToolError:
-            raise
-        except Exception as exc:
-            raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
-                            % (tool, path, exc)) from exc  # fmt: skip
-        size = os.path.getsize(temp)
-        if not size:
-            raise ToolError(EXECUTION_ERROR, "%s: the exporter wrote no data; no file was written to %r" % (tool, path))
-        os.chmod(temp, 0o644)
-        handle = os.open(temp, os.O_RDONLY)
-        try:
-            os.fsync(handle)
-        finally:
-            os.close(handle)
-        try:
-            if overwrite:
-                os.replace(temp, path)
-            else:
-                os.link(temp, path)
-        except FileExistsError:
-            raise ToolError(EXECUTION_ERROR, "%s: %r already exists (created during the export) and was left as it "
-                            "was; pass overwrite true to replace it" % (tool, path)) from None  # fmt: skip
-        except OSError as exc:
-            raise ToolError(EXECUTION_ERROR, "%s: putting %r in place failed: %s; no file was written" % (tool, path,
-                            exc)) from exc  # fmt: skip
-    finally:
-        if os.path.lexists(temp):
-            os.remove(temp)
-    return size
-
-
-# Writers: ``(path, items)`` with ``items`` ``[(label, shape in document coordinates)]``.
-
-
-def _write_brep(path, items):
+def _write_brep(path, items, final):
     shapes = [shape for _, shape in items]
     (shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)).exportBrep(path)
 
 
-def _write_named(path, items):
+def _write_named(path, items, final=None):
     """STEP or IGES (by the extension) through ``Import.export``, each shape named by its label."""
     import Import
 
@@ -133,12 +73,14 @@ def _write_named(path, items):
         App.closeDocument(scratch.Name)
 
 
-def _write_stepz(path, items):
+def _write_stepz(path, items, final):
+    """A gzipped STEP file whose header names the STEP file inside after ``final``, not the temp file ``path``."""
     with tempfile.TemporaryDirectory(prefix="maxfcagent-stepz-") as scratch:
-        step = os.path.join(scratch, os.path.splitext(os.path.basename(path))[0] + ".step")
+        step = os.path.join(scratch, os.path.splitext(os.path.basename(final))[0] + ".step")
         _write_named(step, items)
-        with open(step, "rb") as source, gzip.open(path, "wb") as target:
-            shutil.copyfileobj(source, target)
+        with open(step, "rb") as source, open(path, "wb") as raw:
+            with gzip.GzipFile(os.path.basename(step), "wb", fileobj=raw) as target:
+                shutil.copyfileobj(source, target)
 
 
 WRITERS = {"brep": _write_brep, "iges": _write_named, "step": _write_named, "stepz": _write_stepz}
@@ -153,7 +95,7 @@ def export(params):
     objects = [_shaped(doc, ref, "params.objects[%d]" % i) for i, ref in enumerate(params["objects"])]
     items = [(obj.Label, _global(obj)) for obj in objects]
     name = _BY_EXTENSION[ext]
-    size = write_atomic(path, lambda temp: WRITERS[name](temp, items), overwrite, "model.export")
+    size = write_atomic(path, lambda temp: WRITERS[name](temp, items, path), overwrite, "model.export")
     return {"path": path, "format": name, "bytes": size, "objects": [o.Name for o in objects],
             "bbox": fmt.bbox(Part.makeCompound([shape for _, shape in items]))}  # fmt: skip
 
@@ -177,36 +119,78 @@ def _read_shape(doc, path, name):
     feature.Shape = shape
 
 
-def _read_step(doc, path, name="step"):
+def _read_step(doc, path, name="step", source=None):
+    """``source``: the user's file to name in errors, when ``path`` was unpacked from it."""
     import Import
 
     active = App.ActiveDocument
     try:
         Import.insert(path, doc.Name)
     except OSError:  # 26.3: "Cannot read STEP file"
-        raise _unreadable(path, name) from None
+        raise _unreadable(source or path, name) from None
     finally:
         if active is not None and active.Name in App.listDocuments() and App.ActiveDocument is not active:
             App.setActiveDocument(active.Name)
 
 
+def _too_big(path):
+    return _invalid("params.path", "%r unpacks to more than %d bytes, the STEPZ import limit" % (path, STEPZ_MAX_BYTES))
+
+
+def _unpack(source, target, path, budget):
+    """The bytes copied from ``source`` to ``target`` in chunks, refused once more than ``budget``."""
+    copied = 0
+    while True:
+        chunk = source.read(min(_CHUNK, budget - copied + 1))
+        if not chunk:
+            return copied
+        copied += len(chunk)
+        if copied > budget:
+            raise _too_big(path)
+        target.write(chunk)
+
+
+def _step_entries(archive, path):
+    """The STEP files of a zipped STEPZ file, checked by their declared sizes before any is read."""
+    entries = archive.infolist()
+    if len(entries) > STEPZ_MAX_ENTRIES:
+        raise _invalid("params.path", "%r holds %d entries; a STEPZ file may hold at most %d"
+                       % (path, len(entries), STEPZ_MAX_ENTRIES))  # fmt: skip
+    steps = [e for e in entries if not e.is_dir() and os.path.splitext(e.filename)[1].lower() in FORMATS["step"]]
+    if not steps:
+        raise _invalid("params.path", "%r holds no .step or .stp file" % path)
+    if sum(e.file_size for e in steps) > STEPZ_MAX_BYTES:
+        raise _too_big(path)
+    return steps
+
+
 def _read_stepz(doc, path, name):
+    """A gzipped STEP file, or a zip whose .step and .stp files are read (folders and other files are skipped),
+    unpacked to a scratch folder within ``STEPZ_MAX_BYTES`` and imported from there."""
     stem = os.path.splitext(os.path.basename(path))[0]
-    try:
-        if zipfile.is_zipfile(path):
-            with zipfile.ZipFile(path) as archive:
-                contents = [archive.read(member) for member in archive.namelist()]
-        else:
-            with gzip.open(path, "rb") as handle:
-                contents = [handle.read()]
-    except (OSError, EOFError, zlib.error, zipfile.BadZipFile) as exc:
-        raise _unreadable(path, name, ": %s" % exc) from None
     with tempfile.TemporaryDirectory(prefix="maxfcagent-stepz-") as scratch:
-        for index, data in enumerate(contents):
-            step = os.path.join(scratch, "%s%s.step" % (stem, "-%d" % index if index else ""))
-            with open(step, "wb") as handle:
-                handle.write(data)
-            _read_step(doc, step, name)
+        steps, budget = [], STEPZ_MAX_BYTES
+
+        def unpack(source):
+            step = os.path.join(scratch, "%s%s.step" % (stem, "-%d" % len(steps) if steps else ""))
+            with open(step, "wb") as target:
+                steps.append(step)
+                return _unpack(source, target, path, budget)
+
+        try:
+            if zipfile.is_zipfile(path):
+                with zipfile.ZipFile(path) as archive:
+                    for entry in _step_entries(archive, path):
+                        with archive.open(entry) as source:
+                            budget -= unpack(source)
+            else:
+                with gzip.open(path, "rb") as source:
+                    unpack(source)
+        except (OSError, EOFError, zlib.error, zipfile.BadZipFile) as exc:
+            detail = exc.strerror if isinstance(exc, OSError) and exc.filename else exc  # never the scratch path
+            raise _unreadable(path, name, ": %s" % detail) from None
+        for step in steps:
+            _read_step(doc, step, name, path)
 
 
 READERS = {"brep": _read_shape, "iges": _read_shape, "step": _read_step, "stepz": _read_stepz}
@@ -267,14 +251,17 @@ EXPORT_DOC = (
     "Shapes are written in document coordinates, so an object inside a Body or App::Part keeps its place. STEP "
     "and IGES name each shape by the object's label; colours are not written. The file is written in full to a "
     "hidden temp file beside it, then moved into place: a failed export leaves no file and an existing file as it "
-    "was. An existing file is replaced only with overwrite true; a symbolic link is refused. Returns the format, "
-    "the file size in bytes and the bounding box of what was written."
+    "was. An existing file is replaced only with overwrite true (it keeps its permissions; a new file gets those "
+    "the umask allows); a symbolic link is refused. Returns the format, the file size in bytes and the bounding "
+    "box of what was written."
 )
 
 IMPORT_DOC = (
     "Import (insert) a BREP, IGES, STEP or STEPZ file into a document, one undo step (format from the extension). "
     "STEP: one Part::Feature per shape with its STEP name, under an App::Part when there are several. BREP and "
-    "IGES: one Part::Feature named after the file (IGES gives faces, not solids). The imported shapes do not "
+    "IGES: one Part::Feature named after the file (IGES gives faces, not solids). STEPZ: a gzipped STEP file, or "
+    "a zip whose .step and .stp files are all read (at most 1000 entries and 1 GiB unpacked). The imported shapes "
+    "do not "
     "follow later changes to the file. A missing, empty or unreadable file, or one with no shape, changes "
     "nothing. Returns the created objects with their shape type, volume and bounding box."
 )
