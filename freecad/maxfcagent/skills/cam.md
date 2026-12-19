@@ -14,6 +14,8 @@ toolpaths on the Job's copy of the model; dressups rewrite a toolpath; `cam.post
   machine sender or external program. Running the file on the machine is the user's step.
 - **Only the bundled post-processors run** (`cam.post_list` marks each allowed or refused, with the reason).
   User posts from the Macro or CAM directories, user tool shapes and machine configurations are never loaded.
+- **A post may only return G-code.** While `cam.post` runs it, a file write, delete or rename, a new process
+  or thread is blocked, and a change to the document is refused and rolled back; the output is not written.
 - **Check every program before it runs on a machine:** `cam.sanity` (no critical squawk left), `cam.inspect`
   (read the G-code), `cam.simulate` (every operation removes stock and none gouges the model), and FreeCAD's CAM
   simulator in the GUI (CAM_SimulatorGL) to watch the tool move. `cam.simulate` is approximate: it misses gouges
@@ -220,6 +222,11 @@ range`) is an error.
   Profile is Touched ...; recompute the document` (only Up-to-date ops are posted); `has no active operation
   with cutting moves`; `already exists; pass overwrite true`; `is a symbolic link`; stale split files `from an
   earlier run`; a Job with `Machine` or PostProcessorPropertyOverrides set. If a post fails, nothing is written.
+- Post guard errors (a bundled post that misbehaves, or a broken install): `<post> tried to open '<file>' for
+  writing ... blocked` (also os.remove, os.rename, subprocess.Popen, _thread...); `<post> changed the document
+  (<Doc>#<Object>.<Property>, added ..., removed ...); ... rolled back`; `<post> wrote its own file '<name>'`.
+  Report it to the user; do not retry with another path. The guard sees Python-level writes only: a write made in
+  C++ to an absolute path is not caught, and a change to another open document is refused but not undone.
 
 ## Pitfalls (FreeCAD 26.3)
 

@@ -387,12 +387,111 @@ class PostTest(CamPostCase):
         with mock.patch.object(cam_post, "_REFUSED", {}), mock.patch.object(cam_post, "_REVIEWED",
                                                                             cam_post._REVIEWED | {"dxf", "snapmaker_legacy"}):  # fmt: skip
             err = self.assertUnchanged("cam.post", {"post": "dxf", "path": self.file("x.nc")}, "execution_error")
-            self.assertIn("wrote its own file", err.message)
+            self.assertIn("changed the document (", err.message)  # its Wire objects; then its own file '-'
+            self.assertIn("added MaxFCAgentTest#Wire", err.message)
             err = self.assertUnchanged("cam.post", {"post": "snapmaker_legacy", "path": self.file("x.nc")},
                                        "execution_error")  # fmt: skip
             self.assertIn("SystemExit", err.message)
         self.assertEqual((os.getcwd(), os.listdir(self.out)), (cwd, []))
         self.assertFalse(os.path.exists(os.path.join(cwd, "-")))
+
+
+_FAKE = '''import os, shutil, subprocess, threading
+import FreeCAD
+{module}
+class Fake:
+    tooltipArgs = ""
+    def __init__(self, job):
+        self.job = job
+    def export(self):
+        {body}
+        return [("main", "G0 X0 Y0\\nG1 X10 Y0 F100\\n")]
+'''
+
+
+class PostGuardTest(CamPostCase):
+    """S3 (odd/tasks/small-followups-2.md): while a post runs it may not change the document or write a file."""
+
+    def fake(self, body, module=""):
+        scripts = tempfile.mkdtemp(prefix="maxfcagent-fake-posts-")
+        self.addCleanup(shutil.rmtree, scripts, True)
+        with open(os.path.join(scripts, "fake_post.py"), "w", encoding="utf-8") as handle:
+            handle.write(_FAKE.format(body=body, module=module))
+        for patch in (mock.patch.object(cam_post, "_scripts_dir", lambda: scripts),
+                      mock.patch.object(cam_post, "_REVIEWED", cam_post._REVIEWED | {"fake"})):  # fmt: skip
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_a_post_that_changes_the_document_is_refused_and_rolled_back(self):
+        model = self.doc.getObject(self.model)
+        placement, label = model.Placement.copy(), model.Label
+        for index, (body, words) in enumerate((
+            ('self.job.Document.getObject(%r).Label = "Hacked"' % self.model, [self.model, "Label"]),
+            ("self.job.Document.getObject(%r).Placement = FreeCAD.Placement(FreeCAD.Vector(5, 0, 0), "
+             "FreeCAD.Rotation())" % self.model, [self.model, "Placement"]),
+            ('self.job.Document.addObject("App::FeaturePython", "Planted")', ["Planted", "added"]),
+            ("self.job.Document.removeObject(self.job.Operations.Group[0].Name)", [self.op.Name, "removed"]),
+        )):  # fmt: skip
+            with self.subTest(body=body):
+                self.fake(body)
+                params = {"post": "fake", "path": self.file("x%d.nc" % index)}
+                err = self.assertUnchanged("cam.post", params, "execution_error",
+                                           words=["changed the document"] + words)  # fmt: skip
+                self.assertIn("rolled back", err.message)
+                self.assertEqual((model.Label, model.Placement.isSame(placement, 1e-12)), (label, True))
+                self.assertIsNotNone(self.doc.getObject(self.op.Name))
+                self.assertEqual(os.listdir(self.out), [])
+
+    def test_a_post_that_writes_or_removes_a_file_is_blocked_and_refused(self):
+        elsewhere = tempfile.mkdtemp(prefix="maxfcagent-cam-elsewhere-")
+        self.addCleanup(shutil.rmtree, elsewhere, True)
+        keep = os.path.join(elsewhere, "keep.txt")
+        target = os.path.join(elsewhere, "planted.nc")
+        swallow = "try:\n            {0}\n        except OSError:\n            pass"
+        for index, (body, module) in enumerate((
+            ("open(%r, 'w').write('x')" % target, ""),
+            (swallow.format("open(%r, 'a').write('x')" % target), ""),
+            (swallow.format("os.close(os.open(%r, os.O_WRONLY | os.O_CREAT))" % target), ""),
+            (swallow.format("os.remove(%r)" % keep), ""),
+            (swallow.format("os.rename(%r, %r)" % (keep, target)), ""),
+            (swallow.format("os.mkdir(%r)" % target), ""),
+            (swallow.format("subprocess.run(['touch', %r])" % target), ""),
+            (swallow.format("threading.Thread(target=lambda: open(%r, 'w').close()).start()" % target), ""),
+            ("pass", "try:\n    open(%r, 'w').close()\nexcept OSError:\n    pass" % target),
+        )):  # fmt: skip
+            with self.subTest(body=body, module=module):
+                with open(keep, "w") as handle:
+                    handle.write("keep")
+                self.fake(body, module)
+                params = {"post": "fake", "path": self.file("x%d.nc" % index)}
+                err = self.assertUnchanged("cam.post", params, "execution_error",
+                                           words=["blocked", "nothing was written"])  # fmt: skip
+                self.assertIn(elsewhere if "Thread" not in body else "thread", err.message)
+                self.assertEqual((sorted(os.listdir(elsewhere)), os.listdir(self.out)), (["keep.txt"], []))
+                with open(keep) as handle:
+                    self.assertEqual(handle.read(), "keep")
+
+    def test_a_write_in_cpp_is_not_audited_but_one_in_the_working_directory_is_found(self):
+        cwd = os.getcwd()
+        self.fake('import Part\n        Part.makeBox(1, 1, 1).exportStep("own.step")')
+        err = self.assertUnchanged("cam.post", {"post": "fake", "path": self.file("x.nc")}, "execution_error",
+                                   words=["wrote its own file 'own.step'", "nothing was written"])  # fmt: skip
+        self.assertEqual((os.getcwd(), os.listdir(self.out)), (cwd, []), err.message)
+        self.assertFalse(os.path.exists(os.path.join(cwd, "own.step")))
+
+    def test_a_well_behaved_post_writes_what_it_exports(self):
+        for name in ("grbl", "linuxcnc_legacy"):
+            with self.subTest(post=name):
+                result = self.post(name, name + ".nc", args=["--no-header"])
+                saved = self.job.PostProcessorArgs
+                self.job.PostProcessorArgs = result["args"]
+                try:
+                    with cam_common.bundled_posts_only():
+                        sections = cam_post._load(self.job, name)[0].export()
+                finally:
+                    self.job.PostProcessorArgs = saved
+                self.assertEqual(self.read(name + ".nc"), sections[0][1])
+                self.assertIn("G1", sections[0][1])
 
 
 class ExportTemplateTest(CamPostCase):

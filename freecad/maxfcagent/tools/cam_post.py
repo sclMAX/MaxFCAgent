@@ -9,6 +9,19 @@ replaced by allow-listed arguments for the call; ``remote_post`` is a no-op on e
 is never set; ``export2`` is never called. Each post runs with its working directory in a fresh temp dir: a post
 that writes a file of its own there, or ends with ``SystemExit``, fails the call and nothing is written.
 
+Post guard (odd/tasks/small-followups-2.md S3), while the post is loaded and while it exports, in the calling
+thread (``_PostGuard``):
+- Files: a ``sys.addaudithook`` hook (installed once, idle outside a guard) blocks, by raising
+  ``PermissionError``, every ``open`` for writing and the Python 3.13 events in ``_BLOCKED_EVENTS`` (remove,
+  rename, mkdir, links, chmod..., and starting a process or a thread, which the hook would not see). It also
+  records them, so a post that catches the error is still refused. No bundled post writes a file meanwhile (the
+  probe of every allowed post saw only reads), so none is allowed; ``sys.dont_write_bytecode`` keeps Python's
+  own ``.pyc`` cache from writing. File writes in C++ (``importDXF``, ``saveAs``...) are not audited: only the
+  working-directory check above sees them, and only relative ones.
+- Document: a document observer records every object added, removed or changed, document property change and
+  transaction event in any open document. Either kind of violation is refused with ``execution_error`` naming
+  it; the call's transaction is aborted, which undoes the changes in the Job's document.
+
 Arguments: each setting once; a repeated flag or both sides of a pair (``--metric``/``--inches``,
 ``--X``/``--no-X``) is refused, since 26.3 silently keeps the later one. Only Up-to-date operations are
 posted: a Touched, Invalid or Error one is refused (recompute or fix it first).
@@ -27,7 +40,11 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
+import threading
+
+import FreeCAD as App
 
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, ToolError, closest
@@ -65,6 +82,104 @@ _NO_EDITOR = "--no-show-editor"
 _GCODE_EXT = ("nc", "ngc", "gcode", "tap", "cnc", "txt")
 _EXTENSIONS = {"svg": ("svg",), "opensbp": ("sbp",) + _GCODE_EXT}
 _NOT_POSTED = ("Touched", "Invalid", "Error")
+
+
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+# Python 3.13 audit events (FreeCAD 26.3) that change the file system, or start a process or a thread.
+_BLOCKED_EVENTS = frozenset((
+    "os.remove", "os.rename", "os.mkdir", "os.rmdir", "os.link", "os.symlink", "os.truncate", "os.chmod",
+    "os.chown", "os.chflags", "os.utime", "os.setxattr", "os.removexattr", "shutil.copyfile", "shutil.copytree",
+    "shutil.move", "shutil.rmtree", "shutil.make_archive", "shutil.unpack_archive", "os.system", "os.exec",
+    "os.spawn", "os.posix_spawn", "os.fork", "os.forkpty", "subprocess.Popen", "pty.spawn",
+    "_thread.start_new_thread", "_thread.start_joinable_thread",
+))  # fmt: skip
+_guard = None  # the _PostGuard of the post running now, if any
+_hooked = False
+
+
+def _audit(event, args):
+    guard = _guard
+    if guard is None or guard.thread != threading.get_ident():
+        return
+    if event == "open":
+        path, mode, flags = args
+        if isinstance(path, int) or (mode is not None and not set(mode) & set("wax+")):
+            return
+        if mode is None and not flags & _WRITE_FLAGS:
+            return
+        what = "open %r for writing" % (os.fsdecode(path) if isinstance(path, (str, bytes)) else path,)
+    elif event in _BLOCKED_EVENTS:
+        what = "%s %s" % (event, ", ".join(repr(a) for a in args if a is not None and a != -1)[:200])
+    else:
+        return
+    guard.blocked.append(what)
+    raise PermissionError("MaxFCAgent cam.post: a post-processor may not %s" % what)
+
+
+class _PostGuard:
+    """``with guard:`` around loading and running a post (see the module doc); it may be entered again.
+    ``blocked`` lists the file operations refused, ``changes`` the document changes seen."""
+
+    def __init__(self):
+        self.thread, self.blocked, self.changes = None, [], []
+
+    def __enter__(self):
+        global _guard, _hooked
+        if not _hooked:
+            sys.addaudithook(_audit)
+            _hooked = True
+        self.bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+        App.addDocumentObserver(self)
+        self.thread, _guard = threading.get_ident(), self
+        return self
+
+    def __exit__(self, *exc):
+        global _guard
+        _guard = None
+        App.removeDocumentObserver(self)
+        sys.dont_write_bytecode = self.bytecode
+        return False
+
+    def slotCreatedObject(self, obj):
+        self.changes.append("added %s" % obj.FullName)
+
+    def slotDeletedObject(self, obj):
+        self.changes.append("removed %s" % obj.FullName)
+
+    def slotChangedObject(self, obj, prop):
+        self.changes.append("%s.%s" % (obj.FullName, prop))
+
+    def slotChangedDocument(self, doc, prop):
+        self.changes.append("document %s.%s" % (doc.Name, prop))
+
+    def slotCreatedDocument(self, doc):
+        self.changes.append("new document %s" % doc.Name)
+
+    def slotDeletedDocument(self, doc):
+        self.changes.append("closed document %s" % doc.Name)
+
+    def slotCommitTransaction(self, doc):
+        self.changes.append("committed a transaction in %s" % doc.Name)
+
+    def slotAbortTransaction(self, doc):
+        self.changes.append("aborted a transaction in %s" % doc.Name)
+
+    def slotUndoDocument(self, doc):
+        self.changes.append("undo in %s" % doc.Name)
+
+    def slotRedoDocument(self, doc):
+        self.changes.append("redo in %s" % doc.Name)
+
+    def check(self, name):
+        """Raise the violation, if any: a blocked file operation first, as it may be why the post failed."""
+        if self.blocked:
+            raise ToolError(EXECUTION_ERROR, "cam.post: %s tried to %s; a post may only return G-code, so this was "
+                            "blocked and nothing was written" % (name, "; ".join(self.blocked[:3])))  # fmt: skip
+        if self.changes:
+            changes = list(dict.fromkeys(self.changes))
+            raise ToolError(EXECUTION_ERROR, "cam.post: %s changed the document (%s%s); a post may not, so the call is "
+                            "rolled back and nothing was written" % (name, ", ".join(changes[:6]),
+                            ", ..." if len(changes) > 6 else ""))  # fmt: skip
 
 
 def _scripts_dir():
@@ -249,31 +364,36 @@ def post(params):
     if not ops:
         raise invalid("params.job", "%s has no active operation with cutting moves; add one (cam.* ops)" % job.Name)
     saved, cwd, objects = job.PostProcessorArgs, os.getcwd(), {o.Name for o in doc.Objects}
-    scratch = tempfile.mkdtemp(prefix="maxfcagent-post-")
+    scratch, guard = tempfile.mkdtemp(prefix="maxfcagent-post-"), _PostGuard()
     try:
         os.chdir(scratch)
         with cam.bundled_posts_only():  # whatever 26.3 looks up while the post is built and runs stays bundled
-            post_obj, known = _load(job, name)
+            with guard:  # the post's module code runs here
+                post_obj, known = _load(job, name)
             unknown = [a for a in args if a.split("=", 1)[0] not in known]
             if unknown:
                 raise invalid("params.args[%d]" % args.index(unknown[0]), "%s does not take %s; it takes: %s" % (name,
                               unknown[0], ", ".join(f for f in _FLAGS if f in known) or "no arguments"))  # fmt: skip
             used = ([_NO_EDITOR] if _NO_EDITOR in known else []) + args
             job.PostProcessorArgs = " ".join(used)
-            sections = post_obj.export()
+            with guard:
+                sections = post_obj.export()
         stray = sorted(os.listdir(scratch))
         added = sorted({o.Name for o in doc.Objects} - objects)
     except SystemExit as exc:
+        guard.check(name)
         raise ToolError(EXECUTION_ERROR, "cam.post: %s ended with SystemExit(%s); nothing was written" % (name, exc.code)) from None
     except ToolError:
         raise
     except Exception as exc:
+        guard.check(name)
         raise ToolError(EXECUTION_ERROR, "cam.post: %s failed: %s: %s; nothing was written" % (name,
                         type(exc).__name__, exc)) from exc  # fmt: skip
     finally:
         os.chdir(cwd)
         shutil.rmtree(scratch, True)
         job.PostProcessorArgs = saved
+    guard.check(name)
     if stray:
         raise ToolError(EXECUTION_ERROR, "cam.post: %s wrote its own file %s besides the output; nothing was written"
                         % (name, ", ".join(repr(s) for s in stray)))  # fmt: skip
@@ -329,7 +449,8 @@ _TOOLS = (
         "Post-process a CAM Job to G-code files with a bundled post processor (cam.post_list). Only writes files, "
         "never sends to a machine; check the program in the simulator first. One file at path, or with the Job's "
         "SplitOutput one per section named <stem>-<n>-<section><ext>. args are allow-listed flags; the Job's own "
-        "post processor args are not used.",
+        "post processor args are not used. A post that writes, deletes or renames a file, starts a process or "
+        "thread, or changes the document is blocked or refused (execution_error); nothing is written.",
         {"job": "Job", "post": "linuxcnc", "path": "/home/me/part.ngc", "args": ["--no-comments", "--precision=3"]},
     ), _schema(["post", "path"], {
         "post": {"type": "string", "description": "Bundled post processor name, e.g. grbl, linuxcnc, fanuc."},
