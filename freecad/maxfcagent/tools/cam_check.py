@@ -9,13 +9,16 @@ are read-only: they never change the document, open a browser or reach a machine
 - ``PathSimulator.PathSim`` (the CAM_Simulator voxel engine) runs headless. It ignores drilling cycles (a G81
   removed nothing), so they are applied as rapid, plunge and retract like CAM_Simulator does; arcs are applied
   as they are. ``GetResultMesh`` gives two open meshes (uncut and cut surfaces) of a height field: their
-  ``Volume`` is not the material volume, so the volume under them is integrated facet by facet.
+  ``Volume`` is not the material volume, so the volume under them is integrated facet by facet. Their points
+  are in global coordinates on the simulator's grid (cell edges at the stock's XMin/YMin plus whole cells),
+  and flat areas are merged into large facets, so the stock top is read at cell centres by rasterizing them.
 """
 
 import os
 import tempfile
 
 import FreeCAD as App
+import numpy
 
 from .. import refs
 from ..errors import EXECUTION_ERROR, ToolError
@@ -122,6 +125,75 @@ def _material(sim, zmin):
     return volume
 
 
+def _raster(triangles, xs, ys):
+    """Highest z of the triangles (n x 3 x 3) over each cell centre (xs by ys); -inf where none covers it.
+    Vertical triangles have no xy area and are left out."""
+    height = numpy.full((len(ys), len(xs)), -numpy.inf)
+    for (x1, y1, z1), (x2, y2, z2), (x3, y3, z3) in triangles:
+        det = (x2 - x1) * (y3 - y1) - (x3 - x1) * (y2 - y1)
+        if abs(det) < 1e-12:
+            continue
+        a, b = numpy.searchsorted(xs, min(x1, x2, x3)), numpy.searchsorted(xs, max(x1, x2, x3), side="right")
+        c, d = numpy.searchsorted(ys, min(y1, y2, y3)), numpy.searchsorted(ys, max(y1, y2, y3), side="right")
+        if a >= b or c >= d:
+            continue
+        x, y = xs[a:b][None, :], ys[c:d][:, None]
+        l2 = ((x - x1) * (y3 - y1) - (x3 - x1) * (y - y1)) / det
+        l3 = ((x2 - x1) * (y - y1) - (x - x1) * (y2 - y1)) / det
+        l1 = 1 - l2 - l3
+        z = numpy.where((l1 >= -1e-9) & (l2 >= -1e-9) & (l3 >= -1e-9), l1 * z1 + l2 * z2 + l3 * z3, -numpy.inf)
+        numpy.maximum(height[c:d, a:b], z, out=height[c:d, a:b])
+    return height
+
+
+def _model_floor(job, box, resolution):
+    """The simulator's cell centres over the Job model's XY bound box (one more cell on each side) and, at each,
+    the lowest model top over that cell and its 8 neighbours (-inf where a cell has no model): a cut that stops at
+    a model wall but takes a cell straddling it is no gouge."""
+    shapes = [o.Shape for o in job.Model.Group]
+    mbox = shapes[0].BoundBox
+    for shape in shapes[1:]:
+        mbox.add(shape.BoundBox)
+
+    def centres(low, model_low, model_high, length):
+        first = max(int((model_low - low) / resolution) - 1, 0)
+        last = min(int(numpy.ceil((model_high - low) / resolution)) + 1, int(numpy.ceil(length / resolution)))
+        return low + (numpy.arange(first, last) + 0.5) * resolution
+
+    xs = centres(box.XMin, mbox.XMin, mbox.XMax, box.XLength)
+    ys = centres(box.YMin, mbox.YMin, mbox.YMax, box.YLength)
+    top = numpy.full((len(ys), len(xs)), -numpy.inf)
+    for shape in shapes:
+        points, facets = shape.tessellate(resolution / 4)
+        corners = numpy.array([tuple(p) for p in points])
+        if len(facets):
+            numpy.maximum(top, _raster(corners[numpy.array(facets)], xs, ys), out=top)
+    padded = numpy.pad(top, 1, constant_values=-numpy.inf)
+    rows, cols = top.shape
+    floor = numpy.min([padded[i : i + rows, j : j + cols] for i in range(3) for j in range(3)], axis=0)
+    return xs, ys, floor
+
+
+def _stock_top(sim, grid, zmin):
+    """Simulated stock top at the grid's cell centres; the stock bottom where a through cut left no facet."""
+    triangles = [facet.Points for mesh in sim.GetResultMesh() for facet in mesh.Facets]
+    top = _raster(numpy.array(triangles).reshape(-1, 3, 3), grid[0], grid[1])
+    return numpy.where(numpy.isfinite(top), top, zmin)
+
+
+def _gouge(op, grid, before, after, tolerance):
+    """The gouge entry of ``op``: cells it cut whose stock top is now more than ``tolerance`` below the model."""
+    xs, ys, floor = grid
+    depth = floor - after
+    gouged = numpy.isfinite(floor) & (depth > tolerance) & (after < before - 1e-6)
+    samples = int(gouged.sum())
+    if not samples:
+        return None
+    row, col = numpy.unravel_index(numpy.argmax(numpy.where(gouged, depth, -numpy.inf)), depth.shape)
+    return {"name": op.Name, "label": op.Label, "samples": samples, "max_depth": round(float(depth[row, col]), 3),
+            "location": [round(float(v), 3) for v in (xs[col], ys[row], after[row, col])]}  # fmt: skip
+
+
 def _apply(sim, pos, command, Path):
     if command.Name in _MOVES:
         return sim.ApplyCommand(pos, command)
@@ -161,7 +233,12 @@ def simulate(params):
     sim = cam.cam_module("PathSimulator").PathSim()
     sim.BeginSimulation(stock, resolution)
     start = before = _material(sim, box.ZMin)
-    done, warnings = [], []
+    # A gouge: the stock top more than a voxel (plus the tool shape's accuracy) below the model's lowest top over
+    # the cell and its neighbours, so a cut to a model floor or wall within the voxel grid is no gouge.
+    tolerance = resolution + 5 * resolution / side
+    grid = _model_floor(job, box, resolution)
+    top = _stock_top(sim, grid, box.ZMin)
+    done, warnings, gouges = [], [], []
     for op in ops:
         controller = _controller(op)
         bit = controller.Tool.Shape
@@ -179,11 +256,18 @@ def simulate(params):
                      "removed_volume": removed, "commands": len(op.Path.Commands)})  # fmt: skip
         if removed <= resolution**3:
             warnings.append("%s (%s) removes no stock: check its depths and base against the stock" % (op.Label, op.Name))
+        top, previous = _stock_top(sim, grid, box.ZMin), top
+        gouge = _gouge(op, grid, previous, top, tolerance)
+        if gouge is not None:
+            gouges.append(gouge)
+            warnings.append("%s (%s) gouges the model: %d samples up to %g mm deep, e.g. at (%g, %g, %g); check its "
+                            "side, offsets and depths" % ((op.Label, op.Name, gouge["samples"], gouge["max_depth"])
+                                                          + tuple(gouge["location"])))  # fmt: skip
     removed = round(sum(o["removed_volume"] for o in done), 3)
     start = round(start, 3)
     return {"job": job.Name, "resolution": resolution, "stock_volume": start, "removed_volume": removed,
             "remaining_volume": round(start - removed, 3), "operations": done, "skipped": skipped,
-            "warnings": warnings}  # fmt: skip
+            "gouges": gouges, "warnings": warnings}  # fmt: skip
 
 
 def _schema(properties):
@@ -216,7 +300,10 @@ _TOOLS = (
         "Simulate the cuts of a CAM Job headless (the CAM_Simulator voxel engine, read-only): runs the active "
         "operations (or the ones named) on the stock and returns the removed stock volume of each and in total "
         "(mm3), the voxel stock volume and what remains. A warning names an operation that removes nothing. "
-        "Approximate: 3-axis, vertical tool, material removed along Z only; volumes come out a few percent high "
+        "gouges lists each operation that cuts into the Job's model (the stock top more than a voxel below the "
+        "model top, a cell beside a model wall excepted): its name and label, gouged samples (cells), max_depth "
+        "(mm) and one location [x, y, z]; a warning names it too. Approximate: 3-axis, vertical tool, material "
+        "removed along Z only; volumes come out a few percent high "
         "(half a voxel on each cut wall) and get closer with a finer resolution.",
         {"job": "Job", "operations": ["Roughing", "Finishing"], "resolution": 0.1},
     ), _schema({
