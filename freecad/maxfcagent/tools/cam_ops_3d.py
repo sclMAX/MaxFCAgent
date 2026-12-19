@@ -9,11 +9,13 @@ cam.copy, cam.simple_copy, cam.op_array, cam.op_active and cam.start_point. Leng
   profile, so the tool is refused without touching it.
 - CAM_Fixture (``Path.Main.Gui.Fixture``) sets ``obj.ViewObject.Visibility`` in execute (Invalid headless) and
   writes ``"G0" + str(z)``, the malformed word ``G011.0``: cam.fixture is a Custom op with the checked word.
-- Custom drops a line it can not parse with only a warning, and re-reads its G-code file on every recompute; Array gives an empty path for bases with different
-  tool controllers or any coolant, and stacks copies on one spot for a zero offset or angle; PlanarSurface
-  ignores its start point. All are refused.
+- Custom drops a line it can not parse with only a warning, and re-reads its G-code file on every recompute;
+  Array gives an empty path for bases with different tool controllers or any coolant, stacks copies on one spot
+  for a zero offset or angle or for coincident Points vertices, and drops a Points repeat on its origin;
+  PlanarSurface ignores its start point. All are refused.
 """
 
+import os
 
 import FreeCAD as App
 import Path
@@ -90,23 +92,29 @@ def rotary_surface(params):
 
 
 def _gcode_lines(lines, path, in_file=False):
-    """``lines`` stripped; each must parse. Errors name ``path[index]``, or ``path`` and the line number for a file."""
+    """``lines`` stripped; each must parse. Errors name ``path[index]`` and echo the line, or for a file ``path``
+    and the line number only: the file's content is not echoed."""
     if not lines:
         raise invalid(path, "give at least one G-code line")
     for index, line in enumerate(lines):
+        if in_file and not line.strip():  # 26.3 processLines does not skip it: Path.Command("") is an empty command
+            raise invalid(path, "line %d is blank; give a file without blank lines" % (index + 1))
         try:
             if not line.strip():
                 raise ValueError("empty line")
             Path.Command(line.strip(), {})
         except ValueError as exc:
-            raise invalid(path if in_file else "%s[%d]" % (path, index), "%s%r is not a G-code line 26.3 can parse "
-                          "(%s); 26.3 would drop it silently" % ("line %d: " % (index + 1) if in_file else "",
-                          line.strip() if in_file else line, exc)) from exc  # fmt: skip
+            if in_file:
+                raise invalid(path, "line %d is not a G-code line 26.3 can parse (%s); 26.3 would drop it "
+                              "silently" % (index + 1, exc)) from exc  # fmt: skip
+            raise invalid("%s[%d]" % (path, index), "%r is not a G-code line 26.3 can parse (%s); 26.3 would drop "
+                          "it silently" % (line, exc)) from exc  # fmt: skip
     return [line.strip() for line in lines]
 
 
 # the text files 26.3's Custom file dialog (Path/Op/Gui/Custom.py) offers
 _GCODE_EXTENSIONS = (".cnc", ".g", ".gc", ".gco", ".gcode", ".nc", ".ncc", ".ngc", ".tap", ".txt")
+_GCODE_FILE_MAX = 16 * 1024 * 1024  # bytes; 16 MiB
 
 
 def _gcode_file(path):
@@ -114,10 +122,16 @@ def _gcode_file(path):
     field = "params.gcode_file"
     cam.input_file(path, field, "a G-code file", _GCODE_EXTENSIONS)
     try:
+        size = os.path.getsize(path)
+        if size > _GCODE_FILE_MAX:
+            raise invalid(field, "%r is %d bytes; a G-code file is at most 16 MiB (%d bytes)"
+                          % (path, size, _GCODE_FILE_MAX))  # fmt: skip
         with open(path) as fd:  # as Path/Op/Custom.py opExecute does
             lines = fd.readlines()
-    except (OSError, UnicodeDecodeError) as exc:
-        raise invalid(field, "can not read %r: %s" % (path, exc)) from exc
+    except OSError as exc:
+        raise invalid(field, "can not read %r: %s" % (path, exc.strerror)) from exc
+    except UnicodeDecodeError as exc:
+        raise invalid(field, "can not read %r: byte %d is not %s text" % (path, exc.start, exc.encoding)) from exc
     return _gcode_lines(lines, field, in_file=True)
 
 
@@ -251,21 +265,45 @@ def _vertex_source(doc, ref, path):
     return obj
 
 
+def _vertex_point(obj, sub):
+    return obj.Shape.getElement(sub).Vertexes[0].Point  # as 26.3 getPointsArray reads a vertex sub
+
+
 def _points(doc, params):
     """``(PointsSource, PointsOrigin)``: every source repeat is a vertex sub (26.3 makes a source without subs
-    that has edges one rotated repeat)."""
+    that has edges one rotated repeat). A vertex on the origin (26.3 drops its repeat) or on the point of an
+    earlier vertex (both repeats cut one spot) is refused; both use 26.3's own Vector comparison."""
     source = params["points"]
     obj = _vertex_source(doc, source["object"], "params.points.object")
-    subs = source.get("vertices", ["Vertex%d" % i for i in range(1, len(obj.Shape.Vertexes) + 1)])
-    if not subs:
-        raise invalid("params.points.vertices", "give at least one vertex, or leave vertices out for all")
-    for index, sub in enumerate(subs):
-        refs.subelement(obj, sub, "params.points.vertices[%d]" % index, ("Vertex",))
-    origin = None
+    if "vertices" in source:
+        if not source["vertices"]:
+            raise invalid("params.points.vertices", "give at least one vertex, or leave vertices out for all")
+        paths = ["params.points.vertices[%d]" % index for index in range(len(source["vertices"]))]
+        subs = [refs.subelement(obj, sub, path, ("Vertex",)) for sub, path in zip(source["vertices"], paths)]
+    else:
+        subs = ["Vertex%d" % i for i in range(1, len(obj.Shape.Vertexes) + 1)]
+        paths = ["params.points.object"] * len(subs)
+    origin, at = None, App.Vector()  # 26.3's origin when PointsOrigin is empty
     if "origin" in params:
         origin = _vertex_source(doc, params["origin"]["object"], "params.origin.object")
-        origin = (origin, [refs.subelement(origin, params["origin"]["vertex"], "params.origin.vertex", ("Vertex",))])
+        vertex = refs.subelement(origin, params["origin"]["vertex"], "params.origin.vertex", ("Vertex",))
+        origin, at = (origin, [vertex]), _vertex_point(origin, vertex)
+    seen = []
+    for sub, path in zip(subs, paths):
+        point = _vertex_point(obj, sub)
+        if point - at == App.Vector():
+            raise invalid(path, "%s of %s at %s is on the origin %s; 26.3 drops a repeat on the origin, so give "
+                          "only vertices away from it" % (sub, obj.Name, _xyz(point), _xyz(at)))  # fmt: skip
+        for other, where in seen:
+            if point == where:
+                raise invalid(path, "%s of %s is at the same point as %s, %s; both repeats would cut the same "
+                              "place" % (sub, obj.Name, other, _xyz(point)))  # fmt: skip
+        seen.append((sub, point))
     return [(obj, tuple(subs))], origin
+
+
+def _xyz(point):
+    return "[%g, %g, %g]" % tuple(point)
 
 
 def op_array(params):
@@ -396,8 +434,9 @@ _TOOLS = (
         "(gcode_file, re-read by 26.3 on every recompute); exactly one of the two; every line must parse.",
         {"gcode": ["M8", "G0 X0 Y0 Z15"]},
     ), _schema([], {"gcode": {"type": "array", "items": {"type": "string"}, "description": "G-code lines."},
-       "gcode_file": {"type": "string", "description": "Absolute path of an existing %s file; every line must "
-                      "parse (no blank lines)." % "/".join(_GCODE_EXTENSIONS)}})),
+       "gcode_file": {"type": "string", "description": "Absolute path of an existing %s file (also after "
+                      "following symlinks), at most 16 MiB; every line must parse (no blank lines)."
+                      % "/".join(_GCODE_EXTENSIONS)}})),
     ("cam.comment", comment, (
         "CAM Comment: a (text) note line in the CNC program.", {"text": "clamp the part"},
     ), _schema(["text"], {"text": {"type": "string", "description": "Note, no parentheses."}}, False)),

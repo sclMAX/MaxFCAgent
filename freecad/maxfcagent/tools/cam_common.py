@@ -51,12 +51,15 @@ def invalid(path, message):
 
 
 def input_file(path, field, what, extensions):
-    """``path`` when it is an absolute path to an existing file with one of ``extensions``: the rule for every
-    file a CAM tool lets 26.3 read (probe points, Custom G-code)."""
+    """``path`` when it is an absolute path to an existing file with one of ``extensions``, also after following
+    symlinks: the rule for every file a CAM tool lets 26.3 read (probe points, Custom G-code)."""
     if not os.path.isabs(path):
         raise invalid(field, "give an absolute file path, got %r" % path)
     if os.path.splitext(path)[1].lower() not in extensions:
         raise invalid(field, "%s is a %s file, got %r" % (what, " or ".join(extensions), path))
+    target = os.path.realpath(path)
+    if os.path.splitext(target)[1].lower() not in extensions:
+        raise invalid(field, "%s is a %s file; %r resolves to %r" % (what, " or ".join(extensions), path, target))
     if not os.path.isfile(path):
         raise invalid(field, "%r does not exist or is not a file" % path)
     return path

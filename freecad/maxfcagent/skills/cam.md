@@ -155,16 +155,21 @@ of the Job's controllers with one (...) or add one with cam.tool_controller`.
 - `cam.fixture {fixture}`: switch to G55, G59.1, G54.1 P3 ... here; it is a Custom op holding that word (26.3's own
   Fixture command breaks headless and writes a malformed word).
 - `cam.custom {gcode: [lines]} | {gcode_file}`: every line must parse (26.3 drops a bad line silently; here it is
-  an error). `gcode_file` is an absolute path to an existing .cnc, .g, .gc, .gco, .gcode, .nc, .ncc, .ngc, .tap or
-  .txt file, checked line by line when the op is made. 26.3 re-reads it on every recompute, so a later edit or
-  deletion of the file changes the op; prefer inline `gcode` unless the user keeps that file.
+  an error). `gcode_file` is an absolute path to an existing regular .cnc, .g, .gc, .gco, .gcode, .nc, .ncc, .ngc,
+  .tap or .txt file (a symlink's target must have one of those extensions too), at most 16 MiB, with no blank
+  lines, checked line by line when the op is made; an error names the line number, not its content. 26.3 re-reads
+  it on every recompute, so a later edit or deletion of the file changes the op; prefer inline `gcode` unless the
+  user keeps that file.
 - `cam.copy {operation}`: linked duplicate. `cam.simple_copy {operations}`: a non-parametric Custom op with their
   G-code (same tool controller and coolant).
 - `cam.op_array {operations, type?, copies?, offset?, copies_x?, copies_y?, angle?, centre?, points?, origin?,
   sorting?}`: Linear1D, Linear2D, Polar or Points. Points repeats the ops once per vertex of `points {object,
   vertices?}` (default every vertex), measured from `origin {object, vertex}`, in `sorting` Automatic (default) or
-  Manual order; those objects must not be inside a Body or App::Part. Points without `points` is an error. Errors: `offset must not be [0, 0, 0]`, `angle must not be 0`, a field of another type,
-  ops with another tool controller or with coolant (26.3 gives an empty path).
+  Manual order (`reverse` reverses it); those objects must not be inside a Body or App::Part (an App::Part itself
+  is fine: its vertices are read in global coordinates). Points errors: no `points`, a vertex `is on the origin`
+  (default [0, 0, 0]; 26.3 drops that repeat), a vertex `at the same point as` an earlier one. Errors:
+  `offset must not be [0, 0, 0]`, `angle must not be 0`, a field of another type (`swap_direction` is Linear2D
+  only), ops with another tool controller or with coolant (26.3 gives an empty path).
 - `cam.op_active {operation, active}`: inactive ops are not posted; `is already active` is an error.
 - `cam.start_point {operation, point?}`: leave point out to clear it; `26.3 ignores the start point` is an error.
 
