@@ -155,6 +155,45 @@ class LinkArrayContainerTest(LinkArrayTestCase):
         box = self.shape(result["name"]).BoundBox
         self.assertEqual((result["copies"], round(box.XMin, 6), round(box.ZMin, 6)), (2, 20, 50))
 
+    def contained(self):
+        """Moves Path, Points and Axis into a Part placed at (5, 7, 50) and turned 90 degrees about X."""
+        part = self.doc.addObject("App::Part", "Part")
+        part.Placement = App.Placement(App.Vector(5, 7, 50), App.Rotation(App.Vector(1, 0, 0), 90))
+        for name in ("Path", "Points", "Axis"):
+            part.addObject(self.doc.getObject(name))
+        self.doc.recompute()
+        return part
+
+    def test_references_whose_container_placement_26_3_drops_are_refused(self):
+        self.contained()
+        edge = {"object": "Axis", "sub": "Edge1"}
+        for params, path in (
+            ({"kind": "point", "points": "Points", "start": "on_points"}, "params.points"),
+            ({"kind": "linear", "count": 2, "spacing": 5, "direction": edge}, "params.direction.object"),
+            ({"kind": "linear", "count": 2, "spacing": 5, "count2": 2, "spacing2": 5, "direction2": edge},
+             "params.direction2.object"),
+            ({"kind": "polar", "count": 2, "angle": 180, "axis": edge}, "params.axis.object"),
+            ({"kind": "circular", "radial_distance": 10, "tangential_distance": 10, "rings": 1, "axis": edge},
+             "params.axis.object"),
+            ({"kind": "circular", "radial_distance": 10, "tangential_distance": 10, "rings": 1, "axis": "X",
+              "binormal": edge}, "params.binormal.object"),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                words = ("'%s' is inside 'Part'" % ("Points" if path == "params.points" else "Axis"),
+                         "give 'Part' itself")  # fmt: skip
+                self.assertUnchanged(params, "invalid_params", path, words)
+
+    def test_a_path_and_tangent_axis_inside_a_part_keep_its_placement(self):
+        part = self.contained()
+        self.feature("RootPath", self.doc.getObject("Path").Shape.transformed(part.Placement.toMatrix()))
+        self.feature("RootAxis", self.doc.getObject("Axis").Shape.transformed(part.Placement.toMatrix()))
+        self.doc.recompute()
+        params = {"kind": "path", "count": 3, "align": True, "start": "on_points"}
+        inner = self.made(dict(params, path="Path", tangent_axis={"object": "Axis", "sub": "Edge1"}), 3)
+        root = self.made(dict(params, path="RootPath", tangent_axis={"object": "RootAxis", "sub": "Edge1"}), 3)
+        self.assertEqual(inner, root)
+        self.assertEqual(inner[0][2] > 40, True)  # on the path, which the Part lifted to z = 50
+
 
 class LinkArrayCatalogTest(DocTestCase):
     def test_found_with_doc_schema_and_example(self):
