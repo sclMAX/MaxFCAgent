@@ -122,7 +122,7 @@ L7: 2026-12-19. T5, by a worker. Wave 6 is done: 23 `assembly.*` tools.
   the solver code and the ungrounded warning (L3), BOM, snapshots and ASMT export, and the GUI-only tools (L6),
   with a Pitfalls section for the L3-L6 surprises. Its worked example (two links of a Body, a grounding, a
   Revolute joint and a BOM) runs in `test_skills`.
-  - L6 names `objects.delete` for deleting a step or view; the tool is `object.delete`, and the skill says so.
+  - L6 first named `objects.delete` for deleting a step or view; the tool is `object.delete`, and L6 and the skill now say so.
 - **GUI macro check (S9):** the T4 macro of L6, 18 PASS. Video export stays out (S8).
 - **Suites:** FreeCAD 1375 OK (0 skipped); host 647 OK. The real `user.cfg` md5 was unchanged
   (`c569655eaaa22c120b451936e5538c5d`).
