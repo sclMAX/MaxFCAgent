@@ -49,8 +49,8 @@ Branches are `feat/wave6-*`, with one PR of about 400 lines per slice.
 |---|---|---|---|
 | T0 | — | Inline: probes (L2), this document, and the empty modules `assembly`, `assembly_joint`, `assembly_output` and `assembly_motion` registered in `tools/__init__.py`, so the parallel writers don't share that file. | `feat/wave6-inventory` |
 | T1 | S2, S3, S5 | Worker. `tools/assembly.py` and its tests: create, insert link and new part, list, remove component, ground and unground, rigid group, solve. It also holds the shared reference helper (S3). | `feat/wave6-inventory` |
-| T2 | S3, S4 | Worker, after T1. `tools/assembly_joint.py` and its tests: create, edit and delete every joint type. | |
-| T3 | S6 | Worker, after T1, in parallel with T2. `tools/assembly_output.py` and its tests: BOM, snapshot and ASMT export. | |
+| T2 | S3, S4 | Worker, after T1. `tools/assembly_joint.py` and its tests: create, edit and delete every joint type. | `feat/wave6-joints-output` |
+| T3 | S6 | Worker, after T1, in parallel with T2. `tools/assembly_output.py` and its tests: BOM, snapshot and ASMT export. | `feat/wave6-joints-output` |
 | T4 | S7, S8 | Worker, after T2. `tools/assembly_motion.py` and its tests: exploded view and simulation, GUI-only. | |
 | T5 | S9 | Inline or worker. The skill, the GUI macro and the closing log. | |
 
@@ -89,3 +89,16 @@ L3: 2026-12-19. T1, by the worker, with an inline fix by the parent.
 - `getSubObjects()` on a Body is empty, so a reference names the Body (`Body.Face1`), never a feature inside it.
 - Bundled code prints harmless tracebacks: `RigidGroupJoint` during construction, and `Joint.execute` on undo of `remove_component`.
 - Public helpers for T2 and T3 in `tools/assembly.py`: `component_reference(assembly, component, element, vertex=None, path="params")`, `find_assembly`, `find_component`, `components`, `solve_report` and `SOLVE_CODES`.
+
+L4: 2026-12-19. T2, by the worker, with an inline change by the parent. The tools are `assembly.create_joint`, `edit_joint` and `delete_joint`, for the 13 types. Which property applies to which type comes from the bundled `JointObject.JointUsing*` lists.
+- **Reverse is an action:** `Proxy.flipOnePart` flips the part once per call. Gears and Belt have no reverse, because the GUI checkbox only switches between the two types.
+- The GUI offset is `Offset2.Base = (0, 0, v)`, and its rotation is the yaw of `Offset2`. The `rotation` param applies to Fixed and Slider.
+- The bundled code may swap the references (`ensureUnconnectedIsSecondRef`), so the results report the real Reference1/2.
+- RackPinion, Screw, Gears and Belt stacked on the same two faces as earlier joints return -1. Created alone, every type solves to 0.
+- Parent change: `delete_joint` also dissolves a rigid group, which was otherwise impossible to remove. `edit_joint` still refuses rigid groups, and both refuse groundings (`assembly.unground`).
+
+L5: 2026-12-19. T3, by the worker. The tools are `assembly.bom_create`, `bom_read`, `snapshot_create`, `snapshot_restore` and `export_asmt`.
+- `onlyParts` lists only `App::Part` containers. Solids such as Bodies are left out.
+- The BOM Name column uses the linked object's label.
+- BOM columns are limited to the five built-in names: Index, Name, Description, File Name and Quantity. The GUI's free-named custom columns are not offered.
+- `exportAsASMT` does not raise when it cannot write, and it writes any extension. `safe_write.check_target` and `write_atomic`'s empty-file check guard it.
