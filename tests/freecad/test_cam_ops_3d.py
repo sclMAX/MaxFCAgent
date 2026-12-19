@@ -7,6 +7,7 @@ import locale
 import os
 import shutil
 import tempfile
+import time
 
 import FreeCAD as App
 import Part
@@ -154,6 +155,16 @@ class SupplementalTest(CamTestCase):
         obj.Shape = Part.Compound([Part.Vertex(App.Vector(*c)) for c in coords])
         self.doc.recompute()
         return obj.Name
+
+    def test_op_array_points_checks_coincident_vertices_in_linear_time(self):
+        # R3-004: a pairwise scan made thousands of vertices take seconds before anything was refused or built.
+        profile = self.profile()
+        grid = [(10 + i % 160, 10 + i // 160, 0) for i in range(16000)]  # pairwise: about 20 s here
+        name = self.points("Many", *(grid + [grid[1]]))
+        start = time.monotonic()
+        refused(self, "cam.op_array", {"operations": [profile.Name], "type": "Points", "points": {"object": name}},
+                "invalid_params", "params.points.object", ["Vertex16001", "at the same point as Vertex2"])
+        self.assertLess(time.monotonic() - start, 3.0)
 
     def test_op_array_points_repeats_once_per_vertex(self):
         profile = self.profile()
