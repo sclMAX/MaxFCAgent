@@ -49,7 +49,7 @@ S3. **User decisions (2026-12-17):**
 | W3 | S2, S3 | Wave 3 feature doc (`odd/tasks/wave3-part.md`): 35 `part.*` tools and `skills/part.md` | PRs #50-#62 |
 | W4 | S2, S3 | Wave 4 feature doc (`odd/tasks/wave4-cam.md`): 54 `cam.*` tools and `skills/cam.md`, files only (S4) | PRs #63-#71 |
 | W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
-| W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): Assembly | `feat/wave6-*` (in progress) |
+| W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
 | W7–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
@@ -79,3 +79,8 @@ L7: 2026-12-19. Wave 5 is done: 41 tools (8 `measure.*`, 8 `material.*`, `model.
 `mesh.md` (PRs #79-#86). The material-card and file-writing slices (#83, #84) had an independent verify and an
 escalated review. The GUI macro check passed: appearance, glTF and screenshot (wave 5 L7). The chat try is the
 user's. Next is wave 6, Assembly.
+
+L8: 2026-12-19. Wave 6 is done: 23 `assembly.*` tools (9 for the assembly, components, grounding and solve, 3 for
+the 13 joint types, 5 for BOM, snapshots and ASMT export, 6 GUI-only for exploded views and simulation), plus
+`skills/assembly.md` (PRs #89, #90, `feat/wave6-motion`). The GUI macro check passed (wave 6 L6). Video export is
+out of scope. The chat try is the user's. Next is wave 7, Draft.
