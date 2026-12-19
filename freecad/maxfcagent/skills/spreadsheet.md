@@ -1,6 +1,6 @@
 ---
 name: spreadsheet
-description: "Trigger: model parameters, a parametric model driven by named values, tables, formulas or CSV/XLSX data (varset.create, varset.property, varset.get, spreadsheet.create, spreadsheet.set, spreadsheet.get, spreadsheet.clear, spreadsheet.alias, spreadsheet.structure, spreadsheet.format, spreadsheet.merge, spreadsheet.split, spreadsheet.import, spreadsheet.export, expression.set, expression.clear, expression.list). Teaches when to use a VarSet or a Spreadsheet, binding properties to expressions, each tool and its errors."
+description: "Trigger: model parameters, the main dimensions of a new part, a parametric model driven by named values, tables, formulas or CSV/XLSX data (varset.create, varset.property, varset.get, spreadsheet.create, spreadsheet.set, spreadsheet.get, spreadsheet.clear, spreadsheet.alias, spreadsheet.structure, spreadsheet.format, spreadsheet.merge, spreadsheet.split, spreadsheet.import, spreadsheet.export, expression.set, expression.clear, expression.list). Teaches when to use a VarSet or a Spreadsheet, binding properties to expressions, each tool and its errors."
 ---
 
 # Parameters, spreadsheets and expressions
@@ -12,6 +12,11 @@ follows after the recompute.
 ## VarSet or Spreadsheet
 
 **Use a VarSet by default for model parameters.** Use a Spreadsheet only when you need what a table gives.
+
+This is the default for every new part, even when the user did not say "parametric": its main dimensions (overall
+size, thickness, key hole diameters, counts, spacing) go to a VarSet labelled `Params` and are bound; minor detail
+(small chamfers, fillets, clearances that follow from the main sizes) stays fixed. Reuse an existing `Params`
+VarSet instead of making a second one. Skip it for a quick throwaway shape or when the user wants fixed values.
 
 | Need | Use |
 |---|---|

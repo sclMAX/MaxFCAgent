@@ -28,6 +28,11 @@ sketches into solids.
 5. **B-splines.** Draw them with `sketch.create` (`bspline`), and change their degree, knots and weights with
    `sketch.bspline`.
 
+**Main dimensions go to a `Params` VarSet by default** (the partdesign skill, and the VarSet skill: `varset.*`,
+`expression.set`).
+Sketch constraints cannot be bound with `expression.set` yet; drive outline sizes from Params through feature
+properties or placements where possible.
+
 ## Which tool for which shape
 
 | Shape | Geometry or tool |
