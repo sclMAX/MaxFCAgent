@@ -45,8 +45,8 @@ Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked P
 |---|---|---|---|
 | T0 | — | Inline: probe (L2), this document, and the empty modules `draft_create`, `draft_annotate`, `draft_modify`, `draft_convert`, `draft_array` and `draft_layer` registered in `tools/__init__.py`. | `feat/wave7-inventory` |
 | T1 | S2, S8 | Worker. `tools/draft_common.py`, the shared helpers (placement or face input, object lookup, the shape report after recompute), plus `tools/draft_create.py` and their tests. | `feat/wave7-inventory` |
-| T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | |
-| T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | |
+| T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | `feat/wave7-modify` |
+| T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | `feat/wave7-modify` |
 | T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | |
 | T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | |
 | T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | |
@@ -80,3 +80,18 @@ L3: 2026-12-19. T1, by the worker: 12 `draft.*` creation tools, plus the shared 
 - **Draft's own coordinate conventions differ:** `make_wire` and `make_line` convert points to the placement's local coordinates, but `make_bspline` and `make_bez_curve` take them as local already. `make_ellipse` silently swaps its axes when minor > major, so the tool refuses that. `make_arc_3_points` returns `None` for collinear points.
 - **Parameter names:** the reference face is `plane` and the face option is `fill`. With `face`, every `draft.*` tool tied with `partdesign.draft` in `find`, which broke a catalog test.
 - **`user.cfg`:** it changed again during a run, from `73dbc906…` to `2c6c7bda…` at 19:59:51, with `system.cfg` written at the same moment. That run was isolated, and later runs left the file unchanged. No FreeCAD was running afterwards. The source is not proven.
+
+L4: 2026-12-19. T2, T3 and T4, by three parallel workers.
+- **T2:** 10 annotation tools: `draft.text`, `label`, `linear_dimension`, `radial_dimension`, `angular_dimension`, `flip_dimension`, `shape_string`, `fonts`, `hatch` and `facebinder`.
+  - `make_text` applies `height` only with the GUI, so the T7 macro checks it.
+  - `AngularDimension.Angle` stays 0 headless, so the tool computes it itself.
+  - An unknown hatch pattern would make a null shape, so it is refused up front.
+- **T3:** 12 modification tools: `draft.move`, `rotate`, `scale`, `mirror`, `offset`, `join`, `split`, `clone`, `copy`, `extrude`, `heal` and `move_subelements`. `move_subelements` also covers stretch (S6).
+  - **26.3 undo bug:** undo of an in-place move or rotate of a Draft Wire restores Start/End with the new Placement, so the wire ends up displaced. Writing `obj.Points = obj.Points` first records the Points in the transaction.
+  - `offset` works after a recompute. It takes a signed `distance`: positive is to the left of the first edge.
+  - `Draft.mirror` uses the GUI working plane, so the tool sets Base and Normal itself (S8).
+- **T4:** 7 tools: `draft.upgrade`, `downgrade`, `draftify`, `wire_to_bspline`, `to_sketch`, `shape2dview` and `trim_extend`.
+  - The L2 failures of downgrade, draftify and make_sketch were the probe's, since it never recomputed.
+  - Upgrading an open Draft wire edits it in place (`Closed`), so results also list `changed`.
+  - Objects Draft deletes raise `ReferenceError` afterwards, so the tools record them before the call.
+  - `trim_extend` moves one end of an open line or wire by `length`, or `to` a target, and an arc by `angle` or `to` a target. It edits only Points or the angles, as `Trimex` does. Trim never writes Placement, so it does not hit the undo bug.
