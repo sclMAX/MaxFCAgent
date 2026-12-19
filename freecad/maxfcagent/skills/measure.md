@@ -63,13 +63,15 @@ Objects are summed as given: overlapping solids count twice, and a Body plus its
 
 Every new shape in 26.3 has the placeholder card `Default` (1 kg/m^3), which is not a real material, and some
 cards (the CAM `Machining` ones such as `Steel-Generic`) have no density. Both are refused with `invalid_params`;
-assign a card that has a density or pass `density`. Ask the user for the material when it matters (a weight for
+assign a card that has a density or pass `density`. The material skill finds such a card (`material.list` with
+`model: "Density"`). Ask the user for the material when it matters (a weight for
 shipping, a part's inertia for a motor), and say which density you used.
 
 ## Errors and how to fix them
 
 - `bad_reference` on `...object`: no such object, or it has no shape (a group, an App::Part, a mesh). Name a
-  shaped object; list an App::Part's objects one by one; convert a mesh with `part.from_mesh`.
+  shaped object; list an App::Part's objects one by one; read a mesh's volume and area with `mesh.evaluate`, or
+  convert it with `part.from_mesh`.
 - `bad_reference` on `...sub`: the element does not exist or is the wrong kind (a vertex for an angle, a face for
   a length). Pick it with `shape.topology`; the message lists the valid range.
 - `invalid_params` "not straight" or "not planar": an angle on a curved edge or face. Use a straight edge, a

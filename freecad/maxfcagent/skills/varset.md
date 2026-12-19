@@ -30,6 +30,9 @@ VarSet instead of making a second one. Skip it for a quick throwaway shape or wh
 | Variants: several rows of sizes, one picked by a formula | Spreadsheet |
 | Headers, bold, colors, merged titles | Spreadsheet `spreadsheet.format`, `spreadsheet.merge` |
 
+A VarSet `enumeration` such as `Material` only records a choice: the part's physical material, and the density
+for a mass, come from a material card (`material.assign`, the material skill).
+
 A VarSet checks each value against its type (a length cannot be negative, a percent is 0..100) and shows it in
 the property editor with its unit. A sheet cell takes any text, number, quantity or formula. A VarSet property can
 also be computed by an expression (`expression.set` on the VarSet itself), which covers a few derived values

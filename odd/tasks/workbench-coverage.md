@@ -48,7 +48,8 @@ S3. **User decisions (2026-12-17):**
 | W2 | S2, S3 | Wave 2 feature doc (`odd/tasks/wave2-spreadsheet.md`): Spreadsheet, expressions, and VarSet (added by the user) | PRs #43-#49 |
 | W3 | S2, S3 | Wave 3 feature doc (`odd/tasks/wave3-part.md`): 35 `part.*` tools and `skills/part.md` | PRs #50-#62 |
 | W4 | S2, S3 | Wave 4 feature doc (`odd/tasks/wave4-cam.md`): 54 `cam.*` tools and `skills/cam.md`, files only (S4) | PRs #63-#71 |
-| W5–W10 | S2, S3 | One feature per wave, in order | |
+| W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
+| W6–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
 
@@ -71,3 +72,9 @@ L6: 2026-12-19. Between waves, three features merged to main:
 - small follow-ups 2 (#77, #78).
 
 The user then tried waves 2-4 and the Params default from the chat: "Ya probe, todo ok, sigugamos con el 5". Wave 5 starts: Measure, Material and Import/Mesh.
+
+L7: 2026-12-19. Wave 5 is done: 41 tools (8 `measure.*`, 8 `material.*`, `model.export` and `model.import`, 23
+`mesh.*`; mesh to shape stays `part.from_mesh`), plus `skills/measure.md`, `material.md`, `import-export.md` and
+`mesh.md` (PRs #79-#86). The material-card and file-writing slices (#83, #84) had an independent verify and an
+escalated review. The GUI macro check passed: appearance, glTF and screenshot (wave 5 L7). The chat try is the
+user's. Next is wave 6, Assembly.

@@ -31,7 +31,9 @@ file extension (any case):
 - **SVG** (`.svg`, import only): one `Part::Feature` per element, in the XY plane, faces for filled shapes and wires
   for outlines. SVG's Y axis points down, so the drawing comes in mirrored: Y values are negative.
 - **glTF** (`.gltf`, `.glb`): web and render viewers. Only the FreeCAD GUI reads and writes it; headless, both
-  tools refuse with `gui_required` and change nothing: use STEP, OBJ or 3MF there.
+  tools refuse with `gui_required` and change nothing: use STEP, OBJ or 3MF there. glTF holds triangles, so an
+  import gives an `App::Part` (named after the exported object) with one `Part::Feature` per face, each a shell
+  of flat triangles: no solid and no exact geometry. Use STEP to exchange solids.
 
 Colours are not written.
 

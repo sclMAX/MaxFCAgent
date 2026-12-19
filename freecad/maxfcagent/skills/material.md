@@ -60,8 +60,9 @@ current appearance. It does not change the physical material.
 - The appearance belongs to the view provider: **headless (FreeCADCmd) the call fails with `gui_required` and
   nothing is changed.** Assign the physical material with `material.assign`, which works without the GUI, and tell
   the user the colour needs the GUI.
-- In the GUI, assigning a card that has an appearance also recolours the shape, so a separate
-  `material.appearance` is only needed for another colour.
+- In the GUI, `material.assign` also recolours the shape: a card that has an appearance gives its colour, and a
+  physical-only card (`CalculiX-Steel`) turns the shape black in 26.3. Follow it with `material.appearance` when
+  the user wants another colour; undo of the assign restores the old colour too.
 - A physical-only card (`Fluid/Air.FCMat`) has no appearance and is refused for `material.appearance`.
 
 ## Your own cards (User library)
