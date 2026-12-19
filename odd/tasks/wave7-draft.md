@@ -48,8 +48,8 @@ Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked P
 | T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | `feat/wave7-modify` |
 | T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | `feat/wave7-modify` |
 | T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | `feat/wave7-modify` |
-| T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | |
-| T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | |
+| T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | `feat/wave7-arrays-layers` |
+| T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | `feat/wave7-arrays-layers` |
 | T7 | S11 | Worker. The skill, the GUI macro and the closing log. | |
 
 ## Log
@@ -95,3 +95,21 @@ L4: 2026-12-19. T2, T3 and T4, by three parallel workers.
   - Upgrading an open Draft wire edits it in place (`Closed`), so results also list `changed`.
   - Objects Draft deletes raise `ReferenceError` afterwards, so the tools record them before the call.
   - `trim_extend` moves one end of an open line or wire by `length`, or `to` a target, and an arc by `angle` or `to` a target. It edits only Points or the angles, as `Trimex` does. Trim never writes Placement, so it does not hit the undo bug.
+
+L5: 2026-12-19. T5 and T6, by two parallel workers.
+- **T5:** 7 array tools: `draft.ortho_array` (2D when `number_z` is omitted), `polar_array`, `circular_array`, `path_array`, `twisted_path_array`, `point_array` and `edit_array`. `use_link` defaults to true, as in Draft.
+  - Draft accepts bad counts silently (a polar array with `number=1`), so the tool checks them.
+  - A path with no edges gives a null shape, so it is refused up front.
+  - Polar spacing is `angle/number` at 360° and `angle/(number-1)` otherwise.
+  - Link arrays report `Count`, since `ElementCount` is absent.
+  - The base object is hidden only with the GUI.
+- **T6:** 11 tools:
+  - layers and groups: `draft.layer`, `layer_add`, `layers`, `group` and `group_add`;
+  - the plane (S8): `draft.working_plane`, read-only, from a face, 3 points, a point and normal, or a view; and `plane_proxy`;
+  - GUI-only styles (S9): `draft.layer_style`, `style` and `annotation_scale`;
+  - `draft.export_svg` (S10), through `safe_write`.
+- **T6 findings:**
+  - `align_to_3_points` returns True for collinear points, so the tool checks them itself.
+  - Headless, `get_svg(obj)` ignores `fill`, so the export passes `obj.Shape`. It returns `''` for texts, which are refused.
+  - Construction mode is left out: it is GUI preferences and view-provider colours. Its group part is `draft.group`.
+  - No tool writes user preferences.
