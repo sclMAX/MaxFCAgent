@@ -191,7 +191,9 @@ L9: 2026-12-19. The L8 fix was not implemented, because a probe showed its premi
 
 So "si la tarjeta no trae apariencia, restaura el color" is FreeCAD's own behaviour, and it would not change the steel case. `skills/material.md` was corrected.
 
-**Pending user decision** (next session):
+Options offered to the user:
 - (A) keep the previous colour also when the card's diffuse colour is near-black;
 - (B) `material.assign` never changes the colour, and colour is left to `material.appearance`;
-- (C) keep FreeCAD's behaviour, docs only. This is what ships now.
+- (C) keep FreeCAD's behaviour, docs only.
+
+L9: 2026-12-19. The user chose "C: dejar el comportamiento de FreeCAD". `material.assign` keeps FreeCAD's behaviour, documented in `skills/material.md` (#88). No code change.
