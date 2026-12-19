@@ -44,7 +44,7 @@ Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked P
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T0 | — | Inline: probe (L2), this document, and the empty modules `draft_create`, `draft_annotate`, `draft_modify`, `draft_convert`, `draft_array` and `draft_layer` registered in `tools/__init__.py`. | `feat/wave7-inventory` |
-| T1 | S2, S8 | Worker. `tools/draft_common.py`, the shared helpers (placement or face input, object lookup, the shape report after recompute), plus `tools/draft_create.py` and their tests. | |
+| T1 | S2, S8 | Worker. `tools/draft_common.py`, the shared helpers (placement or face input, object lookup, the shape report after recompute), plus `tools/draft_create.py` and their tests. | `feat/wave7-inventory` |
 | T2 | S3 | Worker, after T1. `tools/draft_annotate.py` and its tests. | |
 | T3 | S4 | Worker, after T1. `tools/draft_modify.py` and its tests. | |
 | T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | |
@@ -73,3 +73,10 @@ L2: 2026-12-19. The explorer inventoried the bundled 26.3 `Mod/Draft` by reading
   - `Draft_AutoGroup` (GUI state);
   - DXF (S10).
 - **`user.cfg`:** its md5 changed between sessions, from `c569655e…` to `73dbc906…`, before this probe. It is consistent with the user opening the FreeCAD GUI. The probe did not change it. From now on the check is "unchanged across the run", not a fixed hash.
+
+L3: 2026-12-19. T1, by the worker: 12 `draft.*` creation tools, plus the shared helpers in `tools/draft_common.py` (`placement`, `face_placement`, `element`, `shaped`, `report`, `created`, `vector`, `positive`, `active`, and the schemas `PLACEMENT_PARAM`, `PLANE_PARAM` and `SUB_REF`).
+- **Coordinates:** points are local to the plane, which is the `placement`, a `plane` face or global XY. With a face, the origin is its centre of mass and z is its normal.
+- **Fillet:** `make_fillet` works once its sources are recomputed, so the L2 failure was the probe's. Edges that do not meet, or a radius that is too large, make it return `None`, which is reported as `execution_error`. `fillet` works in global coordinates.
+- **Draft's own coordinate conventions differ:** `make_wire` and `make_line` convert points to the placement's local coordinates, but `make_bspline` and `make_bez_curve` take them as local already. `make_ellipse` silently swaps its axes when minor > major, so the tool refuses that. `make_arc_3_points` returns `None` for collinear points.
+- **Parameter names:** the reference face is `plane` and the face option is `fill`. With `face`, every `draft.*` tool tied with `partdesign.draft` in `find`, which broke a catalog test.
+- **`user.cfg`:** it changed again during a run, from `73dbc906…` to `2c6c7bda…` at 19:59:51, with `system.cfg` written at the same moment. That run was isolated, and later runs left the file unchanged. No FreeCAD was running afterwards. The source is not proven.
