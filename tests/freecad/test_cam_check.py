@@ -135,7 +135,11 @@ class SimulateTest(CamCheckCase):
         self.assertAlmostEqual(result["removed_volume"], sum(o["removed_volume"] for o in result["operations"]), 3)
         self.assertAlmostEqual(result["remaining_volume"], result["stock_volume"] - result["removed_volume"], 3)
         self.assertAlmostEqual(result["resolution"], 0.052, 6)  # 0.1 % of the 52 mm stock side
-        self.assertEqual(result["warnings"], [])
+        # The pocket and the drill cut exactly to the model; the ring (outside the hole) cuts into it down to z 0.
+        self.assertEqual([g["name"] for g in result["gouges"]], [ring.Name])
+        self.assertAlmostEqual(result["gouges"][0]["max_depth"], 10, delta=0.1)
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("Ring (%s) gouges the model" % ring.Name, result["warnings"][0])
 
     def test_named_operations_coarser_resolution_and_an_operation_that_cuts_air(self):
         ring = self.ring()
@@ -144,8 +148,38 @@ class SimulateTest(CamCheckCase):
         self.assertEqual([o["name"] for o in result["operations"]], [air.Name, ring.Name])
         self.assertEqual(result["operations"][0]["removed_volume"], 0)
         self.assertAlmostEqual(result["operations"][1]["removed_volume"], RING_REMOVED, delta=0.15 * RING_REMOVED)
-        self.assertEqual(len(result["warnings"]), 1)
+        self.assertEqual(len(result["warnings"]), 2)
         self.assertIn("Air", result["warnings"][0])
+        self.assertIn("Ring (%s) gouges the model" % ring.Name, result["warnings"][1])
+
+    def test_an_operation_that_cuts_into_the_model_reports_a_gouge(self):
+        pocket = self.pocket()
+        # A 5 mm endmill plunge at (25, 5), into the block top (z 10) down to z 7.
+        plunge = self.op("Custom", label="Plunge", Gcode=["G0 X25 Y5 Z15", "G1 X25 Y5 Z7", "G0 X25 Y5 Z15"])
+        before = self.snapshot()
+        result = self.call("cam.simulate", {"resolution": 0.3})
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(len(result["gouges"]), 1)
+        gouge = result["gouges"][0]
+        self.assertEqual((gouge["name"], gouge["label"]), (plunge.Name, "Plunge"))
+        # The 0.3 mm cells of the 5 mm plunge, give or take a cell around its rim.
+        self.assertGreater(gouge["samples"], math.pi * (2.5 - 0.3) ** 2 / 0.3**2)
+        self.assertLess(gouge["samples"], math.pi * (2.5 + 0.3) ** 2 / 0.3**2)
+        self.assertAlmostEqual(gouge["max_depth"], 3, delta=0.3)
+        x, y, z = gouge["location"]
+        self.assertLessEqual(math.hypot(x - 25, y - 5), 2.5)
+        self.assertAlmostEqual(z, 7, delta=0.3)
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("Plunge (%s) gouges the model" % plunge.Name, result["warnings"][0])
+        self.assertEqual([o["name"] for o in result["operations"]], [pocket.Name, plunge.Name])
+
+    def test_operations_that_cut_exactly_to_the_model_report_no_gouge(self):
+        # 0.3 mm cells do not line up with the pocket walls (x 28, 43; y 15, 35): cells straddle each wall.
+        self.pocket()
+        self.op("Drilling", self.hole_wall(), "Drill")
+        result = self.call("cam.simulate", {"resolution": 0.3})
+        self.assertEqual((result["gouges"], result["warnings"]), ([], []))
+        self.assertTrue(all(o["removed_volume"] > 0 for o in result["operations"]))
 
     def test_bad_calls_name_the_field(self):
         self.assertUnchanged("cam.simulate", {}, "invalid_params", "params.job", ["no active operations"])

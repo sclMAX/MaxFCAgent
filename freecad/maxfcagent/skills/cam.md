@@ -15,10 +15,10 @@ toolpaths on the Job's copy of the model; dressups rewrite a toolpath; `cam.post
 - **Only the bundled post-processors run** (`cam.post_list` marks each allowed or refused, with the reason).
   User posts from the Macro or CAM directories, user tool shapes and machine configurations are never loaded.
 - **Check every program before it runs on a machine:** `cam.sanity` (no critical squawk left), `cam.inspect`
-  (read the G-code), `cam.simulate` (every operation removes stock), and FreeCAD's CAM simulator in the GUI
-  (CAM_SimulatorGL) to watch the tool move. `cam.simulate` is approximate and does not detect gouges or
-  collisions with clamps: tell the user to look at the program in the simulator and to dry-run it above the
-  part before cutting.
+  (read the G-code), `cam.simulate` (every operation removes stock and none gouges the model), and FreeCAD's CAM
+  simulator in the GUI (CAM_SimulatorGL) to watch the tool move. `cam.simulate` is approximate: it misses gouges
+  smaller than a voxel or right beside a model wall, and it does not see collisions with clamps or the holder.
+  Tell the user to look at the program in the simulator and to dry-run it above the part before cutting.
 - **Feeds, speeds, depths and tools are the user's responsibility.** Ask for the machine, material, bits and
   clamping when they are not given, say which values you chose, and never claim a program is safe to run.
 - The tools refuse cuts 26.3 would make through the part: `cam.vcarve` needs an explicit `final_depth`, and V-carve,
@@ -191,6 +191,10 @@ range`) is an error.
   there (FreeCAD's internal unit: F10 is 600 mm/min).
 - `cam.simulate {operations?, resolution?}`: voxel run (3-axis, vertical tool) giving the removed volume of each
   op; `warnings` names an op that removes nothing (check its depths). Resolution 1/2000 to 1/10 of the stock side.
+  `gouges` lists each op that cuts into the Job's model: the stock top more than a voxel below the model top,
+  with `samples` (cells), `max_depth` (mm) and one `location` [x, y, z]; a warning `<Label> (<Name>) gouges the
+  model` names it too. A gouge is an error in the program: fix the op's side, offsets or depths and simulate again.
+  A finer resolution finds smaller gouges.
 - `cam.post_list {}`: posts with `status` allowed or refused (smoothie uploads over the network; dxf, fablin,
   snapmaker... write their own files, open dialogs or exit), their extensions, and the allowed args.
 - `cam.post {post, path, args?, overwrite?}`: absolute path in an existing directory, extension .nc .ngc .gcode
