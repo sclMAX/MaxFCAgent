@@ -8,15 +8,29 @@ card), and ``getMaterialByPath`` wants it with a leading "/". Every Part::Featur
 bodies, sketches) has ``ShapeMaterial`` (Materials::PropertyMaterial); App::Part, groups, links, meshes and
 spreadsheets do not. A Body and its features share one material: setting it on any of them sets it on all.
 The appearance (``ShapeAppearance``, a list of App.Material) lives on the view provider, so it needs the GUI.
+
+material.create and material.edit (T3: S4) write cards only into the library named User. Probed in 26.3:
+``MaterialManager.save(library, card, path, overwrite, saveAsCopy)`` writes the file in place (not atomically),
+follows ".." out of the library, sets the card's name to the file name, and registers the card at that path at
+once. Saving to a new path gives a new UUID, unless saveAsCopy keeps it. A card from ``getMaterial`` is a copy, so
+changing it changes no cached card. The setters accept any text for a Float or a Quantity ("abc" is stored), so
+the tool checks the values itself. A card is written to a hidden temporary folder next to its place, moved over
+it with os.replace, and the manager is refreshed; the loader skips hidden folders, so a temporary folder left by a
+killed run is never a card. A shape keeps the values of its card as loaded: a changed card reaches it only when
+the card is assigned again or the document is reopened.
 """
 
+import math
+import os
+import posixpath
 import re
+import uuid
 
 import FreeCAD as App
 import Materials
 
 from .. import fmt, refs
-from ..errors import BAD_REFERENCE, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 
@@ -304,6 +318,244 @@ def appearance(params):
     return {"objects": result}
 
 
+USER_LIBRARY = "User"
+_TEMP_PREFIX = ".maxfcagent-"
+_TEXT = ("String", "URL", "MultiLineString")
+
+
+def _user_directory(manager):
+    for name, directory, _icon in manager.MaterialLibraries:
+        if name == USER_LIBRARY:
+            return directory
+    raise ToolError(EXECUTION_ERROR, "FreeCAD has no User material library (Material preferences: \"Use materials "
+                    "from the config folder\" is off), so no card can be written")  # fmt: skip
+
+
+def _target(manager, path, where="params.path", card=""):
+    """(library directory, absolute file) of a card path in the User library, refused when it leaves it. where is
+    the parameter an error names and card a prefix naming the card, for a path the caller did not give."""
+
+    def refuse(message):
+        return _invalid(where, card + message)
+
+    rule = "a path inside the User library, e.g. Metal/MySteel.FCMat"
+    parts = path.split("/")
+    if "\x00" in path:
+        raise refuse("%r has a NUL character; give %s" % (path, rule))
+    if "\\" in path or path.startswith("/") or not path.endswith(EXTENSION):
+        raise refuse("%r is not a relative %s card path; give %s" % (path, EXTENSION, rule))
+    if any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+        raise refuse("%r has an empty, hidden or '..' part; give %s" % (path, rule))
+    root = os.path.realpath(_user_directory(manager))
+    current = root
+    for index, part in enumerate(parts):
+        current = os.path.join(current, part)
+        if os.path.islink(current):
+            raise refuse("%s is a symbolic link; cards are written only to real files and folders inside the User "
+                         "library" % current)  # fmt: skip
+        if index < len(parts) - 1 and os.path.lexists(current) and not os.path.isdir(current):
+            raise refuse("%s is a file, not a folder; give %s" % (current, rule))
+    if os.path.isdir(current):
+        raise refuse("%s is a folder, not a card file; give another file name" % current)
+    if os.path.commonpath([root, os.path.realpath(current)]) != root:
+        raise refuse("%r leaves the User library %s" % (path, root))
+    return root, current
+
+
+def _quietly(action, *args):
+    """Run a cleanup or refresh step whose failure must not hide the outcome of the write."""
+    try:
+        action(*args)
+    except Exception:  # noqa: BLE001 - best effort: the write's own result or error is what the caller gets
+        pass
+
+
+def _write(manager, card, path, target, keep_uuid, replaced=None):
+    """Write the card to path in the User library (target is its _target): to a hidden folder next to it, then
+    os.replace. On failure no new file or folder is left and the file at path is unchanged. replaced is the UUID of
+    the card the file replaces: the new file takes it, because 26.3's refresh keeps a card it loaded once even when
+    its file now holds another UUID, so a new UUID would leave the old card listed at the same path. Returns the
+    written card's UUID."""
+    root, final = target
+    created = []
+    folder = os.path.dirname(final)
+    while not os.path.isdir(folder):
+        created.append(folder)
+        folder = os.path.dirname(folder)
+    temp_rel = posixpath.join(posixpath.dirname(path), _TEMP_PREFIX + uuid.uuid4().hex)
+    temp_dir = os.path.join(root, temp_rel)
+    temp_file = os.path.join(temp_dir, posixpath.basename(path))
+    try:
+        manager.save(USER_LIBRARY, card, posixpath.join(temp_rel, posixpath.basename(path)), False, keep_uuid)
+        if replaced is not None and replaced != card.UUID:
+            with open(temp_file, encoding="utf-8", newline="") as handle:
+                text = handle.read()
+            with open(temp_file, "w", encoding="utf-8", newline="") as handle:
+                handle.write(text.replace('"%s"' % card.UUID, '"%s"' % replaced))
+        os.replace(temp_file, final)
+    except Exception as error:
+        if os.path.lexists(temp_file):
+            _quietly(os.remove, temp_file)
+        for empty in [temp_dir] + created:
+            if os.path.isdir(empty) and not os.listdir(empty):
+                _quietly(os.rmdir, empty)
+        _quietly(manager.refresh)
+        raise ToolError(EXECUTION_ERROR, "writing the card %s failed, nothing was written: %s" % (path, error),
+                        {"path": "params.path"}) from None  # fmt: skip
+    # Committed: the steps below only tidy up, so their failure is not the caller's error.
+    _quietly(os.rmdir, temp_dir)
+    _quietly(manager.refresh)
+    return replaced or card.UUID
+
+
+def _models(names):
+    """The material models named in params.models."""
+    by_name = {model.Name: model for model in Materials.ModelManager().Models.values()}
+    found = []
+    for index, name in enumerate(names):
+        path = "params.models[%d]" % index
+        if name not in by_name:
+            options = sorted(by_name)
+            raise _bad_reference(path, "no material model %r" % name, closest(name, options), options)
+        found.append(by_name[name])
+    return found
+
+
+def _models_with(name, kind):
+    return sorted(m.Name for m in Materials.ModelManager().Models.values() if m.Type == kind and name in m.Properties)
+
+
+def _number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _finite(number, value, path, name):
+    if not math.isfinite(number):
+        raise _invalid(path, "%s: %r is not a finite number" % (name, value))
+    if name == "Density" and number <= 0:
+        raise _invalid(path, "%s: %r must be greater than 0" % (name, value))
+    return number
+
+
+def _value_text(prop, value, path, name):
+    """The card text of value for prop, checked against the model's type and unit."""
+    kind = prop.Type
+    if _number(value) and kind != "Color":
+        _finite(float(value), value, path, name)
+    if kind == "Quantity":
+        unit = prop.Units
+        example = "a number in %s or a quantity such as \"2.5 %s\"" % (unit, unit)
+        if _number(value):
+            return "%r %s" % (float(value), unit)
+        if not isinstance(value, str):
+            raise _invalid(path, "%s is a Quantity: give %s" % (name, example))
+        try:
+            quantity = App.Units.Quantity(value)
+        except (ValueError, ArithmeticError):
+            raise _invalid(path, "%s: %r is not a quantity; give %s" % (name, value, example)) from None
+        if quantity.Unit != App.Units.Quantity("1 " + unit).Unit:
+            raise _invalid(path, "%s: %r has no unit compatible with %s; give %s" % (name, value, unit, example))
+        return "%r %s" % (_finite(float(_quantity(quantity, unit)), value, path, name), unit)
+    if kind == "Float" and _number(value):
+        return repr(float(value))
+    if kind == "Integer" and isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    if kind in _TEXT and isinstance(value, str):
+        return value
+    if kind == "Color":
+        if not isinstance(value, list) or len(value) not in (3, 4) or not all(_number(v) for v in value):
+            raise _invalid(path, "%s is a Color: give [r, g, b] or [r, g, b, a], each from 0 to 1" % name)
+        if not all(0 <= v <= 1 for v in value):
+            raise _invalid(path, "%s: each colour component goes from 0 to 1" % name)
+        return "(%s)" % ", ".join("%.4f" % v for v in list(value) + [1.0] * (4 - len(value)))
+    wanted = {"Float": "a number", "Integer": "an integer"}.get(kind, "text" if kind in _TEXT else None)
+    if wanted is None:
+        raise _invalid(path, "%s is a %s property, which this tool cannot set; edit it in FreeCAD's material editor"
+                       % (name, kind))  # fmt: skip
+    raise _invalid(path, "%s is a %s property: give %s" % (name, kind, wanted))
+
+
+def _apply(card, params):
+    """Add the models of params to card and set its values and description, each value checked."""
+    for model in _models(params.get("models", [])):
+        if model.Type == "Appearance":
+            card.addAppearanceModel(model.UUID)
+        else:
+            card.addPhysicalModel(model.UUID)
+    for section, kind, has, setter in (
+        ("physical", "Physical", card.hasPhysicalProperty, card.setPhysicalValue),
+        ("appearance", "Appearance", card.hasAppearanceProperty, card.setAppearanceValue),
+    ):
+        for name, value in params.get(section, {}).items():
+            path = "params.%s.%s" % (section, name)
+            if not has(name):
+                carriers = _models_with(name, kind)
+                if carriers:
+                    hint = "add a model that has it with models, e.g. %s" % ", ".join(carriers)
+                else:
+                    other = "physical" if kind == "Appearance" else "appearance"
+                    elsewhere = _models_with(name, "Physical" if kind == "Appearance" else "Appearance")
+                    names = sorted({p for m in Materials.ModelManager().Models.values() if m.Type == kind
+                                    for p in m.Properties})  # fmt: skip
+                    hint = ("it is a %s property, give it under %s" % (other, other) if elsewhere else
+                            "no %s model has it; closest: %s" % (section, ", ".join(closest(name, names)) or "none"))
+                raise _invalid(path, "the card has no %s property %s; %s" % (section, name, hint))
+            setter(name, _value_text(card.PropertyObjects[name], value, path, name))
+    if "description" in params:
+        card.Description = params["description"]
+
+
+def _written(target, path, card_uuid):
+    result = get({"uuid": card_uuid})
+    result.update(path=path, file=target[1])  # path: the cache can still hold the temporary one if refresh failed
+    return result
+
+
+def create(params):
+    manager = Materials.MaterialManager()
+    path = params["path"]
+    target = _target(manager, path)
+    if os.path.lexists(target[1]) and not params.get("overwrite", False):
+        raise _invalid("params.path", "the User library already has %s; give overwrite: true to replace it, or "
+                       "material.edit to change its values" % path)  # fmt: skip
+    if "base" in params:
+        try:
+            card = manager.getMaterial(params["base"])  # a copy: the cached base is not changed
+        except LookupError:
+            raise _bad_reference("params.base", "no material card has UUID %r (search cards with material.list)"
+                                 % params["base"], closest(params["base"], manager.Materials)) from None  # fmt: skip
+    else:
+        card = Materials.Material()
+    _apply(card, params)
+    try:
+        replaced = manager.getMaterialByPath("/" + path, USER_LIBRARY).UUID if os.path.lexists(target[1]) else None
+    except LookupError:
+        replaced = None  # a file the manager could not read as a card
+    return _written(target, path, _write(manager, card, path, target, keep_uuid=False, replaced=replaced))
+
+
+def edit(params):
+    if not any(key in params for key in ("models", "physical", "appearance", "description")):
+        raise _invalid("params", "give something to change: models, physical, appearance or description")
+    card = find_card(params)
+    if card.LibraryName != USER_LIBRARY:
+        raise _invalid("params.uuid" if "uuid" in params else "params.library",
+                       "%s is in the %s library, which is never modified; only User cards are edited. Make a User "
+                       "copy with material.create {\"base\": \"%s\", \"path\": \"...\"} and edit that"
+                       % (card.Name, card.LibraryName, card.UUID))  # fmt: skip
+    manager = Materials.MaterialManager()
+    path = _path(card)
+    if "uuid" in params:  # the caller gave no path: the error names the card and its path
+        target = _target(manager, path, "params.uuid", "the card %s (%s) is at %s in the User library, but "
+                         % (card.Name, card.UUID, path))  # fmt: skip
+    else:
+        target = _target(manager, path)
+    card_uuid = card.UUID
+    _apply(card, params)
+    _write(manager, card, path, target, keep_uuid=True)
+    return _written(target, path, card_uuid)
+
+
 _CARD_PARAMS = {
     "uuid": {"type": "string", "description": "Card UUID (from material.list)."},
     "library": {"type": "string", "description": "Library name, e.g. System or User; with path."},
@@ -351,6 +603,39 @@ APPEARANCE_DOC = (
     "the physical material (material.assign). Needs the FreeCAD GUI: without it the call fails with gui_required "
     "and nothing is changed. The result lists each object's appearance: diffuse_color, transparency (percent) and "
     "shininess."
+)
+_VALUES = ("{property: value}: a Quantity is a number in the model's unit or a quantity text such as \"7.85 "
+           "g/cm^3\", a Float a number, a Color [r, g, b] or [r, g, b, a] from 0 to 1, a String text.")  # fmt: skip
+_WRITE_PARAMS = {
+    "models": {"type": "array", "items": {"type": "string"}, "description": "Material models to add, physical or "
+               "appearance, e.g. Density, Isotropic Linear Elastic, Basic Rendering."},
+    "physical": {"type": "object", "additionalProperties": {"type": ["number", "string", "array"]},
+                 "description": "Physical values " + _VALUES},
+    "appearance": {"type": "object", "additionalProperties": {"type": ["number", "string", "array"]},
+                   "description": "Appearance values " + _VALUES},
+    "description": {"type": "string", "description": "The card's description."},
+}  # fmt: skip
+_WRITES = (
+    "Only the User library (the user's own cards, material.libraries gives its directory) is written; System cards "
+    "are never modified. Each value is checked against its model's type and unit; a bad one is refused naming the "
+    "property, and a property the card's models do not have names the models that do. The file is written to a "
+    "temporary file and moved into place, so a failed write leaves no file and the old card unchanged. The result "
+    "is the card as material.get reads it, plus file, its absolute path."
+)
+CREATE_DOC = (
+    "Create a material card (.FCMat) in the User library at path, e.g. Metal/MySteel.FCMat; the card's name is the "
+    "file name. Start from scratch with models and values, or from base, the UUID of any card (a System card too), "
+    "which is copied with all its models and values under a new UUID; models, physical, appearance and "
+    "description then change the copy. An existing card file is replaced only with overwrite: true; the new card "
+    "keeps the replaced card's UUID, so shapes that use it get the new values once the card is assigned again or "
+    "the document is reopened (an open document keeps the values it loaded). %s Assign the card with "
+    "material.assign; its density gives the measure tools a mass." % _WRITES
+)
+EDIT_DOC = (
+    "Change a card of the User library (by uuid, or library and path): add models, set physical and appearance "
+    "values, and the description; it keeps its UUID, path and name, and the other values. Shapes that use it get "
+    "the new values once the card is assigned again or the document is reopened. A System card is refused: copy "
+    "it with material.create base and edit the copy. %s" % _WRITES
 )
 
 
@@ -426,4 +711,29 @@ def register(registry):
         },
         appearance,
         mutating=True,
+    )
+    registry.register(
+        "material.create",
+        _with_example(CREATE_DOC, {"path": "Metal/MySteel.FCMat", "base": "92589471-a6cb-4bbc-b748-d425a17dea7d",
+                                   "physical": {"Density": "7850 kg/m^3"}}),  # fmt: skip
+        {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["path"],
+            "properties": dict(
+                _WRITE_PARAMS,
+                path={"type": "string", "description": "Card file in the User library, relative, ending in .FCMat, "
+                      "e.g. Metal/MySteel.FCMat; folders are created."},
+                base={"type": "string", "description": "UUID of a card to copy (from material.list)."},
+                overwrite={"type": "boolean", "description": "Replace an existing card file; default false."},
+            ),  # fmt: skip
+        },
+        create,
+    )
+    registry.register(
+        "material.edit",
+        _with_example(EDIT_DOC, {"library": "User", "path": "Metal/MySteel.FCMat",
+                                 "physical": {"Density": 7800}, "description": "Our steel"}),  # fmt: skip
+        {"type": "object", "additionalProperties": False, "properties": dict(_CARD_PARAMS, **_WRITE_PARAMS)},
+        edit,
     )
