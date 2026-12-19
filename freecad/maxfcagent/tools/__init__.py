@@ -3,14 +3,14 @@
 
 from .. import adapters, context
 from ..registry import Registry
-from . import annotations, batch, cam_job, cam_tools, cam_ops_2d, cam_ops_holes, cam_ops_3d, cam_dressup, cam_post, cam_check, describe, document, gui, objects, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_boolean, part_create, part_dressup, part_primitives, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, skills, spreadsheet, spreadsheet_format, spreadsheet_io, spreadsheet_structure, expressions, varset, techdraw, techdraw_export, topology
+from . import annotations, batch, cam_job, cam_tools, cam_ops_2d, cam_ops_holes, cam_ops_3d, cam_dressup, cam_post, cam_check, describe, document, gui, objects, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_boolean, part_create, part_dressup, part_primitives, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, skills, spreadsheet, spreadsheet_format, spreadsheet_io, spreadsheet_structure, expressions, varset, techdraw, techdraw_export, topology, measure, material, model_io, mesh
 
 
 def build_registry():
     """A registry with every core tool and the workbench adapters' tools (S11); installs the S10 observer once."""
     context.install()
     registry = Registry()
-    for module in (document, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_primitives, part_boolean, part_create, part_dressup, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, spreadsheet, spreadsheet_structure, spreadsheet_format, spreadsheet_io, expressions, varset, techdraw, techdraw_export, cam_job, cam_tools, cam_ops_2d, cam_ops_holes, cam_ops_3d, cam_dressup, cam_post, cam_check, topology, objects, gui, batch, annotations):
+    for module in (document, partdesign, partdesign_body, partdesign_dressup, partdesign_patterns, partdesign_primitives, partdesign_reference, part_primitives, part_boolean, part_create, part_dressup, part_surface, part_compound, part_shape, part_attach, part_arrays, part_mesh, sketch, sketch_bspline, sketch_edit, spreadsheet, spreadsheet_structure, spreadsheet_format, spreadsheet_io, expressions, varset, techdraw, techdraw_export, cam_job, cam_tools, cam_ops_2d, cam_ops_holes, cam_ops_3d, cam_dressup, cam_post, cam_check, topology, objects, gui, batch, annotations, measure, material, model_io, mesh):
         module.register(registry)
     loaded = adapters.register(registry)
     describe.register(registry, loaded)

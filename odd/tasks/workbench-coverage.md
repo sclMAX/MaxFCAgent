@@ -64,3 +64,10 @@ L3: 2026-12-18. Wave 2 is done. The user added `App::VarSet` to it (wave 2 S4), 
 L4: 2026-12-18. Wave 3 is done: 35 `part.*` tools and `skills/part.md` (PRs #50-#62, main `a45ade3`). The chat try is the user's. Wave 4 (CAM) starts on the user's "sigamos".
 
 L5: 2026-12-18. Wave 4 is done: 54 `cam.*` tools that only write files and load only bundled post-processors and tool shapes, plus `skills/cam.md`. Its high-risk slice (#64) had an independent verify and an escalated native review. The chat try is the user's. Next is wave 5: Measure, Material and Import/Mesh.
+
+L6: 2026-12-19. Between waves, three features merged to main:
+- minor follow-ups (#72-#74);
+- the Params VarSet default, `skills/varset.md` and sketch constraint binding (#75, #76);
+- small follow-ups 2 (#77, #78).
+
+The user then tried waves 2-4 and the Params default from the chat: "Ya probe, todo ok, sigugamos con el 5". Wave 5 starts: Measure, Material and Import/Mesh.
