@@ -16,7 +16,7 @@ import FreeCAD as App
 import Part
 
 from freecad.maxfcagent import schema
-from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError
 from freecad.maxfcagent.tools import model_io, safe_write
 
 from _support import DocTestCase
@@ -74,7 +74,8 @@ class ModelIOTestCase(DocTestCase):
         result = self.call("model.import", {"document": name, "path": path})
         App.setActiveDocument(self.doc_name)  # document.create made the new one active
         doc = App.getDocument(name)
-        shapes = [doc.getObject(o["name"]).Shape for o in result["objects"] if o["type"] != "App::Part"]
+        shapes = [doc.getObject(o["name"]).Shape for o in result["objects"]
+                  if o["type"] != "App::Part" and "shape" in o]  # not DXF's layer objects either
         return result, shapes
 
     def assertBox(self, shape, lo, hi, places=3):
@@ -515,9 +516,322 @@ class StepzReadTest(ModelIOTestCase):
 class CatalogTest(ModelIOTestCase):
     def test_each_tool_is_found_with_doc_schema_and_example(self):
         for tool, query in (("model.import", "import step iges brep file"),
-                            ("model.export", "export step iges brep file")):  # fmt: skip
+                            ("model.export", "export step iges brep file"),
+                            ("model.export", "export stl obj 3mf mesh file"),
+                            ("model.import", "import dxf svg file")):  # fmt: skip
             with self.subTest(tool=tool):
                 found = self.reg.find(query, 1)[0]
                 self.assertEqual(found["id"], tool)
                 example = json.loads(found["doc"].split("Example: ", 1)[1])
                 self.assertEqual(schema.validate(found["input"], example), [])
+
+
+# --- T5: mesh formats, DXF, SVG and glTF (S5, S8) ------------------------------------------------------------------
+
+MESH_FORMATS = (("stl", ".stl"), ("ast", ".ast"), ("bms", ".bms"), ("obj", ".obj"), ("off", ".off"),
+                ("ply", ".ply"), ("smf", ".smf"), ("3mf", ".3mf"))  # fmt: skip
+SVG = ('<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="50mm" viewBox="0 0 100 50">'
+       '<rect x="10" y="10" width="30" height="20"/>'
+       '<path d="M 50 10 L 90 10 L 70 40 Z" fill="none" stroke="black"/></svg>')  # fmt: skip
+
+
+class MeshFormatsTest(ModelIOTestCase):
+    def meshes(self):
+        """Mesh::Features: a 10x20x30 box at (0, 0, 0) and a r4 h12 cylinder moved to (30, 0, 0)."""
+        import Mesh
+        import MeshPart
+
+        box = self.doc.addObject("Mesh::Feature", "BoxMesh")
+        box.Mesh = MeshPart.meshFromShape(Shape=Part.makeBox(10, 20, 30), LinearDeflection=0.1)
+        cylinder = self.doc.addObject("Mesh::Feature", "PinMesh")
+        cylinder.Mesh = Mesh.Mesh(MeshPart.meshFromShape(Shape=Part.makeCylinder(4, 12), LinearDeflection=0.1))
+        cylinder.Placement.Base = App.Vector(30, 0, 0)
+        self.doc.recompute()
+        return box, cylinder
+
+    def mesh_import(self, path):
+        """``(result, meshes)`` of importing ``path`` into a new document."""
+        name = self.call("document.create", {"name": "Reimport"})["document"]
+        self.addCleanup(lambda: name in App.listDocuments() and App.closeDocument(name))
+        result = self.call("model.import", {"document": name, "path": path})
+        App.setActiveDocument(self.doc_name)
+        doc = App.getDocument(name)
+        return result, [doc.getObject(o["name"]).Mesh for o in result["objects"]]
+
+    def assertMeshBox(self, meshes, lo, hi, delta=0.05):
+        """Within ``delta``: a tessellated circle lies inside the true one."""
+        box = App.BoundBox()
+        for mesh in meshes:
+            box.add(mesh.BoundBox)
+        self.assertBboxDict({"min": [box.XMin, box.YMin, box.ZMin], "max": [box.XMax, box.YMax, box.ZMax]}, lo, hi,
+                            delta)  # fmt: skip
+
+    def assertBboxDict(self, bbox, lo, hi, delta=0.05):
+        for got, wanted in zip(bbox["min"] + bbox["max"], lo + hi):
+            self.assertAlmostEqual(got, wanted, delta=delta, msg=bbox)
+
+    def test_every_mesh_format_round_trips_facets_volume_and_bounding_box(self):
+        box, cylinder = self.meshes()
+        facets = box.Mesh.CountFacets + cylinder.Mesh.CountFacets
+        volume = box.Mesh.Volume + cylinder.Mesh.Volume
+        for fmt, ext in MESH_FORMATS:
+            with self.subTest(format=fmt):
+                path = self.path("meshes" + ext)
+                result = self.call("model.export", {"objects": [box.Name, cylinder.Name], "path": path})
+                self.assertEqual((result["format"], result["objects"], result["facets"]),
+                                 (fmt, [box.Name, cylinder.Name], facets))  # fmt: skip
+                self.assertEqual(result["bytes"], os.path.getsize(path))
+                self.assertBboxDict(result["bbox"], [0, -4, 0], [34, 20, 30])
+                imported, meshes = self.mesh_import(path)
+                self.assertEqual(imported["format"], fmt)
+                self.assertEqual({o["type"] for o in imported["objects"]}, {"Mesh::Feature"})
+                self.assertEqual(len(meshes), 2 if fmt == "obj" else 1)  # OBJ keeps one group per object
+                self.assertEqual(sum(o["mesh"]["facets"] for o in imported["objects"]), facets)
+                self.assertAlmostEqual(sum(m.Volume for m in meshes), volume, delta=0.01)
+                self.assertMeshBox(meshes, [0, -4, 0], [34, 20, 30])
+        self.assertEqual(sorted(os.listdir(self.dir)), sorted("meshes" + ext for _, ext in MESH_FORMATS))
+
+    def test_stl_is_binary_by_default_and_ascii_on_request(self):
+        box, _ = self.meshes()
+        binary, ascii = self.path("binary.stl"), self.path("ascii.stl")
+        self.call("model.export", {"objects": [box.Name], "path": binary})
+        self.call("model.export", {"objects": [box.Name], "path": ascii, "ascii": True})
+        self.assertFalse(self.read(binary).startswith(b"solid"))
+        self.assertTrue(self.read(ascii).startswith(b"solid"))
+        for path in (binary, ascii):
+            _, [mesh] = self.mesh_import(path)
+            self.assertEqual(mesh.CountFacets, box.Mesh.CountFacets)
+
+    def test_amf_is_written_but_not_read(self):
+        box, _ = self.meshes()
+        path = self.path("box.amf")
+        result = self.call("model.export", {"objects": [box.Name], "path": path})
+        self.assertEqual(result["format"], "amf")
+        self.assertTrue(self.read(path).startswith(b"PK"))  # a compressed AMF file
+        self.assertRefused("model.import", {"path": path}, words=(".stl", ".dxf"))
+
+    def test_part_objects_are_tessellated_with_the_deflection_settings(self):
+        box, cylinder = self.models()
+        coarse = self.call("model.export", {"objects": [cylinder], "path": self.path("coarse.stl"),
+                                            "linear_deflection": 1, "angular_deflection": 60})  # fmt: skip
+        fine = self.call("model.export", {"objects": [cylinder], "path": self.path("fine.stl"),
+                                          "linear_deflection": 0.01})  # fmt: skip
+        self.assertLess(coarse["facets"], fine["facets"])
+        self.assertEqual((coarse["tessellation"]["linear_deflection"], coarse["tessellation"]["angular_deflection"]),
+                         (1, 60))  # fmt: skip
+        self.assertEqual(fine["tessellation"]["linear_deflection"], 0.01)
+        meshes = [self.mesh_import(self.path(name + ".stl"))[1][0] for name in ("coarse", "fine")]
+        self.assertLess(meshes[0].Volume, meshes[1].Volume)
+        self.assertAlmostEqual(meshes[1].Volume, CYLINDER_VOLUME, delta=CYLINDER_VOLUME * 0.005)
+        self.assertMeshBox(meshes[1:], [26, -4, 0], [34, 4, 12])
+        mixed = self.call("model.export", {"objects": [box, cylinder], "path": self.path("mixed.3mf")})
+        self.assertBboxDict(mixed["bbox"], [0, -4, 0], [34, 20, 30])
+
+    def test_part_and_mesh_objects_export_together(self):
+        box, _ = self.models()
+        _, mesh = self.meshes()
+        result = self.call("model.export", {"objects": [box, mesh.Name], "path": self.path("mixed.obj")})
+        _, meshes = self.mesh_import(self.path("mixed.obj"))
+        self.assertEqual(len(meshes), 2)
+        self.assertEqual(sum(m.CountFacets for m in meshes), result["facets"])
+        self.assertAlmostEqual(sum(m.Volume for m in meshes), BOX_VOLUME + mesh.Mesh.Volume, delta=0.5)
+
+    def test_bad_mesh_settings_are_refused_and_write_nothing(self):
+        box, _ = self.models()
+        for extra, path, field, words in (
+            ({"linear_deflection": 0}, "a.stl", "params.linear_deflection", ("> 0",)),
+            ({"angular_deflection": 200}, "a.stl", "params.angular_deflection", ("180",)),
+            ({"linear_deflection": 0.5}, "a.step", "params.linear_deflection", ("mesh format",)),
+            ({"ascii": True}, "a.obj", "params.ascii", (".stl",)),
+            ({"ascii": True}, "a.step", "params.ascii", (".stl",)),
+        ):
+            with self.subTest(extra=extra, path=path):
+                params = dict(extra, objects=[box], path=self.path(path))
+                self.assertRefused("model.export", params, path=field, words=words)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_objects_in_containers_export_with_their_global_placement(self):
+        body, feature = self.nested()
+        asm = self.doc.getObject("Asm")
+        mesh, _ = self.meshes()
+        mesh.Placement.Base = App.Vector(0, 50, 0)
+        asm.addObject(mesh)
+        self.doc.recompute()
+        for ref, hi in ((body, [10, 60, 110]), (feature, [10, 60, 110]), (mesh.Name, [10, 70, 130])):
+            for fmt, ext in (("stl", ".stl"), ("3mf", ".3mf")):
+                with self.subTest(object=ref, format=fmt):
+                    path = self.path(ref + ext)
+                    result = self.call("model.export", {"objects": [ref], "path": path})
+                    self.assertEqual(result["bbox"], {"min": [0.0, 50.0, 100.0], "max": [float(v) for v in hi]})
+                    _, meshes = self.mesh_import(path)
+                    self.assertMeshBox(meshes, [0, 50, 100], hi)
+
+    def test_import_is_one_undo_step_and_summarises_the_mesh(self):
+        box, _ = self.meshes()
+        path = self.path("one.stl")
+        self.call("model.export", {"objects": [box.Name], "path": path})
+        before = self.snapshot()
+        result = self.call("model.import", {"path": path})
+        [made] = result["objects"]
+        self.assertEqual((made["type"], made["label"]), ("Mesh::Feature", "one"))
+        self.assertEqual(made["mesh"]["facets"], box.Mesh.CountFacets)
+        self.assertAlmostEqual(made["mesh"]["volume"], BOX_VOLUME, places=3)
+        self.assertEqual(self.doc.UndoCount, before[1] + 1)
+        self.doc.undo()
+        self.assertEqual(self.snapshot()[0], before[0])
+
+    def test_upper_case_mesh_extensions_round_trip(self):
+        box, _ = self.meshes()
+        for fmt, ext in (("stl", ".STL"), ("obj", ".OBJ"), ("3mf", ".3MF"), ("ply", ".Ply")):
+            with self.subTest(extension=ext):
+                path = self.path("upper" + ext)
+                self.assertEqual(self.call("model.export", {"objects": [box.Name], "path": path})["format"], fmt)
+                imported, meshes = self.mesh_import(path)
+                self.assertEqual(imported["format"], fmt)
+                self.assertEqual(sum(m.CountFacets for m in meshes), box.Mesh.CountFacets)
+
+    def test_unreadable_mesh_files_are_refused_and_the_document_is_unchanged(self):
+        self.meshes()
+        for fmt, ext in MESH_FORMATS:
+            with self.subTest(format=fmt):
+                path = self.write("junk" + ext, b"this is not a model\n" * 20)
+                self.assertRefused("model.import", {"path": path}, words=("readable", fmt.upper()))
+
+    def test_a_mesh_cannot_go_to_a_shape_format(self):
+        box, _ = self.meshes()
+        for ext in (".step", ".dxf"):
+            with self.subTest(extension=ext):
+                self.assertRefused("model.export", {"objects": [box.Name], "path": self.path("m" + ext)},
+                                   BAD_REFERENCE, "params.objects[0]", ("part.from_mesh",))  # fmt: skip
+        self.assertEqual(os.listdir(self.dir), [])
+
+
+class DxfSvgTest(ModelIOTestCase):
+    def sketch(self):
+        """A 40x20 rectangle and a r5 circle at (20, 10) in a sketch, in a Body moved to (0, 0, 10)."""
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        body.Placement.Base = App.Vector(0, 0, 10)
+        sketch = body.newObject("Sketcher::SketchObject", "Sketch")
+        points = [App.Vector(0, 0, 0), App.Vector(40, 0, 0), App.Vector(40, 20, 0), App.Vector(0, 20, 0)]
+        for i in range(4):
+            sketch.addGeometry(Part.LineSegment(points[i], points[(i + 1) % 4]))
+        sketch.addGeometry(Part.Circle(App.Vector(20, 10, 0), App.Vector(0, 0, 1), 5))
+        self.doc.recompute()
+        return sketch.Name
+
+    def test_a_sketch_round_trips_through_dxf_in_document_coordinates(self):
+        sketch = self.sketch()
+        path = self.path("plate.dxf")
+        result = self.call("model.export", {"objects": [sketch], "path": path})
+        self.assertEqual((result["format"], result["bytes"]), ("dxf", os.path.getsize(path)))
+        self.assertEqual(result["bbox"], {"min": [0.0, 0.0, 10.0], "max": [40.0, 20.0, 10.0]})
+        imported, shapes = self.reimport(path)
+        self.assertEqual(imported["format"], "dxf")
+        edges = [e for s in shapes for e in s.Edges]
+        self.assertEqual(len(edges), 5)
+        self.assertEqual(sorted(type(e.Curve).__name__ for e in edges), ["Circle"] + ["Line"] * 4)
+        self.assertBox(Part.makeCompound(shapes), [0, 0, 10], [40, 20, 10])
+
+    def test_a_sketch_has_no_faces_for_a_mesh_format(self):
+        sketch = self.sketch()
+        self.assertRefused("model.export", {"objects": [sketch], "path": self.path("plate.stl")}, BAD_REFERENCE,
+                           "params.objects[0]", ("no faces to mesh",))  # fmt: skip
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_a_solid_goes_to_dxf_as_its_edges(self):
+        box, _ = self.models()
+        path = self.path("box.dxf")
+        self.call("model.export", {"objects": [box], "path": path})
+        _, shapes = self.reimport(path)
+        self.assertEqual(sum(len(s.Faces) for s in shapes), 0)
+        self.assertGreaterEqual(sum(len(s.Edges) for s in shapes), 12)
+        self.assertBox(Part.makeCompound(shapes), [0, 0, 0], [10, 20, 30])
+
+    def test_dxf_import_is_one_undo_step(self):
+        sketch = self.sketch()
+        path = self.path("plate.dxf")
+        self.call("model.export", {"objects": [sketch], "path": path})
+        before = self.snapshot()
+        self.call("model.import", {"path": path})
+        self.assertEqual(self.doc.UndoCount, before[1] + 1)
+        self.doc.undo()
+        self.assertEqual(self.snapshot()[0], before[0])
+
+    def test_svg_import_gives_part_shapes_with_y_mirrored(self):
+        path = self.write("drawing.svg", SVG.encode())
+        before = self.snapshot()
+        result = self.call("model.import", {"path": path})
+        self.assertEqual(result["format"], "svg")
+        self.assertEqual(self.doc.UndoCount, before[1] + 1)
+        shapes = [self.shape(o["name"]) for o in result["objects"]]
+        self.assertEqual(sorted(len(s.Edges) for s in shapes), [3, 4])
+        self.assertBox(Part.makeCompound(shapes), [10, -40, 0], [90, -10, 0])
+
+    def test_unreadable_dxf_and_svg_files_are_refused(self):
+        self.models()
+        for fmt in ("dxf", "svg"):
+            with self.subTest(format=fmt):
+                path = self.write("junk." + fmt, b"this is not a model\n" * 20)
+                self.assertRefused("model.import", {"path": path}, words=("readable", fmt.upper()))
+        empty = self.write("empty.svg", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+        self.assertRefused("model.import", {"path": empty}, words=("no shape",))
+
+    def test_svg_is_import_only(self):
+        box, _ = self.models()
+        self.assertRefused("model.export", {"objects": [box], "path": self.path("box.svg")}, words=(".dxf",))
+        self.assertEqual(os.listdir(self.dir), [])
+
+
+class GltfTest(ModelIOTestCase):
+    def test_without_the_gui_gltf_is_refused_and_nothing_changes(self):
+        box, _ = self.models()
+        for ext in (".gltf", ".glb", ".GLB"):
+            with self.subTest(extension=ext):
+                path = self.path("box" + ext)
+                err = self.assertRefused("model.export", {"objects": [box], "path": path}, GUI_REQUIRED, None,
+                                         ("GUI", "glTF"))  # fmt: skip
+                self.assertIn("nothing was written", err.message)
+                source = self.write("model" + ext, b"glTF")
+                err = self.assertRefused("model.import", {"path": source}, GUI_REQUIRED, None, ("GUI", "glTF"))
+                self.assertIn("nothing was changed", err.message)
+                os.remove(source)
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def with_gui(self):
+        calls = []
+
+        def export(objects, path):
+            calls.append(("export", [(o.Label, o.Shape.BoundBox) for o in objects], path))
+            with open(path, "wb") as handle:
+                handle.write(b"glTF")
+
+        def insert(path, name):
+            calls.append(("insert", path, name))
+            feature = App.getDocument(name).addObject("Part::Feature", "Imported")
+            feature.Shape = Part.makeBox(1, 2, 3)
+
+        gui = mock.Mock(export=export, insert=insert)
+        for patch in (mock.patch.object(App, "GuiUp", 1), mock.patch.dict("sys.modules", {"ImportGui": gui})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return calls
+
+    def test_with_the_gui_gltf_goes_through_importgui_and_the_safe_write(self):
+        body, _ = self.nested()
+        calls = self.with_gui()
+        path = self.path("asm.glb")
+        result = self.call("model.export", {"objects": [body], "path": path})
+        self.assertEqual((result["format"], result["bytes"]), ("gltf", 4))
+        [(kind, objects, temp)] = calls
+        self.assertEqual(kind, "export")
+        self.assertNotEqual(temp, path)
+        self.assertTrue(temp.endswith(".glb"))
+        [(label, box)] = objects
+        self.assertEqual(label, "Body")
+        self.assertVectorAlmostEqual([box.XMin, box.YMin, box.ZMin], [0, 50, 100])
+        self.assertEqual((os.listdir(self.dir), self.read(path)), (["asm.glb"], b"glTF"))
+        before = self.snapshot()
+        result = self.call("model.import", {"path": path})
+        self.assertEqual(calls[1], ("insert", path, self.doc.Name))
+        self.assertEqual([o["type"] for o in result["objects"]], ["Part::Feature"])
+        self.assertEqual(self.doc.UndoCount, before[1] + 1)
