@@ -6,6 +6,7 @@ project, curve_on_mesh, boundary, remesh_gmsh, unwrap, unwrap_face and the netge
 import json
 import math
 import os
+import subprocess
 from unittest import mock
 
 import FreeCAD as App
@@ -678,6 +679,8 @@ class NetgenTest(MeshTestCase):
         self.doc.recompute()
 
     def test_fineness_lengths_and_user_defined_sizes(self):
+        if not mesh_tools._netgen_available():
+            self.skipTest("this FreeCAD is built without Netgen")
         coarse = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "fineness": "very_coarse"})
         fine = self.call("mesh.from_shape", {"object": "Cyl", "method": "netgen", "fineness": "very_fine"})
         self.assertEqual((coarse["method"], coarse["settings"]), ("netgen", {"fineness": "very_coarse",
@@ -702,7 +705,16 @@ class NetgenTest(MeshTestCase):
         with mock.patch.object(mesh_tools, "_netgen_available", return_value=False):
             self.assertUnchanged("mesh.from_shape", {"object": "Cyl", "method": "netgen"}, EXECUTION_ERROR, None,
                                  ("Netgen", "standard", "mefisto"))  # fmt: skip
-        self.assertTrue(mesh_tools._netgen_available())
+
+    def test_the_probe_runs_once_and_a_failing_probe_is_a_refusal(self):
+        probe = mesh_tools._netgen_available
+        probe.cache_clear()
+        self.addCleanup(probe.cache_clear)  # the next call probes the real MeshPart again
+        with mock.patch.object(MeshPart, "meshFromShape", side_effect=RuntimeError("Netgen crashed")) as mesher:
+            for _ in range(2):
+                self.assertUnchanged("mesh.from_shape", {"object": "Cyl", "method": "netgen"}, EXECUTION_ERROR,
+                                     None, ("Netgen", "standard", "mefisto"))  # fmt: skip
+        self.assertEqual(mesher.call_count, 1)
 
     def test_bad_settings_change_nothing(self):
         for params, path, words in (
@@ -720,7 +732,8 @@ class NetgenTest(MeshTestCase):
             ({"fineness": "fine"}, "params.fineness", ("netgen", "standard")),
             ({"method": "mefisto", "max_length": 1, "second_order": True}, "params.second_order", ("netgen",)),
         ):  # fmt: skip
-            with self.subTest(params=params):
+            # the settings are checked before any meshing, so these hold whether or not FreeCAD has Netgen
+            with self.subTest(params=params), mock.patch.object(mesh_tools, "_netgen_available", return_value=True):
                 self.assertUnchanged("mesh.from_shape", dict(params, object="Cyl"), INVALID_PARAMS, path, words)
 
 
@@ -913,6 +926,10 @@ class PolygonCutTest(MeshTestCase):
             ({"polygon": everything, "operation": "split"}, EXECUTION_ERROR, None, ("every facet",)),
             ({"polygon": everything, "operation": "cut"}, EXECUTION_ERROR, None, ("every facet",)),
             ({"polygon": far, "operation": "cut", "keep": "inside"}, EXECUTION_ERROR, None, ("no facet",)),
+            ({"polygon": everything, "operation": "cut", "keep": "inside"}, EXECUTION_ERROR, None,
+             ("every facet", "inside", "nothing to remove")),
+            ({"polygon": everything, "operation": "trim", "keep": "inside"}, EXECUTION_ERROR, None,
+             ("every facet", "inside", "nothing to remove")),
         ):  # fmt: skip
             with self.subTest(params=params):
                 self.assertUnchanged("mesh.polygon_cut", dict(params, mesh="Plate"), code, path, words)
@@ -992,6 +1009,43 @@ class CurveOnMeshTest(MeshTestCase):
             with self.subTest(params=params):
                 self.assertUnchanged("mesh.curve_on_mesh", dict(params, mesh="Ball"), INVALID_PARAMS, path, words)
 
+    def test_a_spline_that_cannot_be_fitted_is_refused(self):
+        self.feature(sphere_mesh(5, 30), "Ball", at=(0, 0, 50))
+        params = {"mesh": "Ball", "direction": [0, 0, -1], "curve": "spline"}
+        failing = mock.MagicMock()
+        failing.return_value.approximate.side_effect = Part.OCCError("approximation failed")
+        with mock.patch.object(Part, "BSplineCurve", failing):
+            self.assertUnchanged("mesh.curve_on_mesh", dict(params, coordinates=[[-4, 0, 60], [4, 0, 60]]),
+                                 EXECUTION_ERROR, None, ("spline", "approximation failed", "polyline"))  # fmt: skip
+
+    def test_a_path_that_leaves_the_mesh_is_refused(self):
+        pair, other = box_mesh(), box_mesh()
+        other.translate(20, 0, 0)  # a 10 mm gap between the two boxes
+        pair.addMesh(other)
+        self.feature(pair, "Pair", at=(0, 0, 50))
+        params = {"mesh": "Pair", "coordinates": [[5, 5, 70], [25, 5, 70]], "direction": [0, 0, -1]}
+        self.assertUnchanged("mesh.curve_on_mesh", params, EXECUTION_ERROR, None,
+                             ("coordinates[0]", "coordinates[1]", "leaves", "Pair"))  # fmt: skip
+
+    def test_the_samples_are_capped_and_each_sees_only_the_facets_near_the_path(self):
+        ball = self.feature(sphere_mesh(5, 60), "Ball", at=(0, 0, 50))  # unbounded: 54 samples at half a facet
+        facets, hit = [], mesh_tools._hit
+
+        def counted(mesh, location, direction):
+            facets.append(mesh.CountFacets)
+            return hit(mesh, location, direction)
+
+        params = {"mesh": "Ball", "coordinates": [[-4, 0, 60], [4, 0, 60]], "direction": [0, 0, -1]}
+        with mock.patch.object(mesh_tools, "_hit", side_effect=counted), \
+                mock.patch.object(mesh_tools, "_CURVE_SAMPLES", 20):  # fmt: skip
+            result = self.call("mesh.curve_on_mesh", params)
+        samples = facets[2:]  # the first two check each coordinate on the whole mesh
+        self.assertEqual(facets[:2], [ball.Mesh.CountFacets] * 2)
+        self.assertEqual(len(samples), 20)
+        self.assertLess(max(samples), ball.Mesh.CountFacets / 5)
+        self.assertVectorAlmostEqual(result["start"] + result["end"], [-4, 0, 53, 4, 0, 53], places=1)
+        self.assertLess(abs(result["shape"]["length"] - ARC), 0.05)
+
 
 class BoundaryTest(MeshTestCase):
     def test_open_edges_and_a_segment_outline(self):
@@ -1023,6 +1077,8 @@ class BoundaryTest(MeshTestCase):
 
 class RemeshGmshTest(MeshTestCase):
     def test_remesh_a_mesh_and_a_shape(self):
+        if mesh_tools._gmsh_executable() is None:
+            self.skipTest("no gmsh program: no gmshExe preference, none on PATH or shipped with FreeCAD")
         ball = self.feature(sphere_mesh(5, 20), "Ball", at=(0, 0, 50))
         coarse = self.call("mesh.remesh_gmsh", {"object": "Ball", "max_size": 2})
         fine = self.call("mesh.remesh_gmsh", {"object": "Ball", "max_size": 0.5, "algorithm": "frontal"})
@@ -1052,8 +1108,40 @@ class RemeshGmshTest(MeshTestCase):
             self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("gmsh", "gmshExe", "PATH"))
         with mock.patch.object(mesh_tools, "_gmsh_executable", return_value="/bin/false"):
             self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("gmsh failed",))
-        with mock.patch.object(mesh_tools, "_GMSH_TIMEOUT", 0.001):
-            self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None, ("timed out",))
+        timeout = subprocess.TimeoutExpired("gmsh", mesh_tools._GMSH_TIMEOUT)
+        with mock.patch.object(mesh_tools, "_gmsh_executable", return_value="/opt/gmsh/bin/gmsh"), \
+                mock.patch.object(mesh_tools.subprocess, "run", side_effect=timeout) as run:  # fmt: skip
+            self.assertUnchanged("mesh.remesh_gmsh", params, EXECUTION_ERROR, None,
+                                 ("timed out", "%s s" % mesh_tools._GMSH_TIMEOUT))  # fmt: skip
+        self.assertEqual((run.call_args.args[0][0], run.call_args.kwargs["timeout"]),
+                         ("/opt/gmsh/bin/gmsh", mesh_tools._GMSH_TIMEOUT))  # fmt: skip
+
+    def test_the_gmsh_preference_is_read_without_creating_its_group(self):
+        def preferences(groups, executable=""):
+            root = group = mock.MagicMock()
+            for name in ("Preferences", "Mod", "Mesh"):
+                group.HasGroup.side_effect = lambda asked, name=name: asked == name and name in groups
+                group = group.GetGroup.return_value
+            group.GetString.side_effect = lambda key: executable if key == "gmshExe" else ""
+            return root
+
+        for groups, executable, expected in (
+            (("Preferences", "Mod"), "", None),  # no Mesh group: none is created
+            (("Preferences", "Mod", "Mesh"), "/bin/true", "/bin/true"),
+        ):
+            root = preferences(groups, executable)
+            with self.subTest(groups=groups), \
+                    mock.patch.object(App, "ParamGet", return_value=root) as param_get, \
+                    mock.patch.object(mesh_tools.shutil, "which", return_value=None), \
+                    mock.patch.object(App, "getHomePath", return_value="/nonexistent/"):  # fmt: skip
+                self.assertEqual(mesh_tools._gmsh_executable(), expected)
+                param_get.assert_called_once_with("User parameter:BaseApp")
+                created = [g for g in ("Preferences", "Mod", "Mesh") if g not in groups]
+                group = root
+                for name in groups:
+                    group = group.GetGroup.return_value
+                if created:
+                    group.GetGroup.assert_not_called()
 
     def test_bad_settings_change_nothing(self):
         self.feature(sphere_mesh(5, 20), "Ball")
@@ -1072,7 +1160,12 @@ class RemeshGmshTest(MeshTestCase):
 
 
 class UnwrapTest(MeshTestCase):
+    def need_flatmesh(self):
+        if mesh_tools._flatmesh() is None:
+            self.skipTest("this FreeCAD has no flatmesh module (MeshPart built without pybind11)")
+
     def test_unwrap_a_mesh_into_flat_boundary_wires(self):
+        self.need_flatmesh()
         self.feature(half_tube_mesh(), "Tube", at=(0, 0, 50))
         result = self.call("mesh.unwrap", {"mesh": "Tube"})
         obj = self.doc.getObject(result["name"])
@@ -1083,6 +1176,7 @@ class UnwrapTest(MeshTestCase):
         self.assertLess(abs(Part.Face(obj.Shape.Wires[0]).Area - 50 * math.pi) / (50 * math.pi), 0.01)
 
     def test_unwrap_a_face_into_a_flat_face(self):
+        self.need_flatmesh()
         half = self.doc.addObject("Part::Feature", "Half")
         half.Shape = Part.makeCylinder(5, 10, V(0, 0, 0), V(0, 0, 1), 180)
         half.Placement.Base = V(0, 0, 50)
@@ -1101,9 +1195,9 @@ class UnwrapTest(MeshTestCase):
             self.assertUnchanged("mesh.unwrap", {"mesh": "Tube"}, EXECUTION_ERROR, None, ("flatmesh",))
             self.assertUnchanged("mesh.unwrap_face", {"object": "Box", "face": "Face1"}, EXECUTION_ERROR, None,
                                  ("flatmesh",))  # fmt: skip
-        self.assertIsNotNone(mesh_tools._flatmesh())
 
     def test_bad_calls_change_nothing(self):
+        self.need_flatmesh()  # checked before the arguments
         self.doc.addObject("Part::Box", "Box")
         self.feature(box_mesh(), "Cube")
         self.doc.recompute()

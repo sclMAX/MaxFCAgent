@@ -13,6 +13,7 @@ kernel calls on such a copy (trimByPlane, crossSections, trim, section, the Mesh
 coordinates; MeshPart.wireFromMesh and wireFromSegment do not, so their wires get the placement applied.
 """
 
+import functools
 import math
 import os
 import shutil
@@ -181,14 +182,16 @@ _METHODS = {"standard": _STANDARD, "mefisto": _MEFISTO, "netgen": _NETGEN}
 _FINENESS = ("very_coarse", "coarse", "moderate", "fine", "very_fine")  # MeshPart's Fineness 0 to 4
 
 
+@functools.lru_cache(maxsize=None)
 def _netgen_available():
-    """Whether this FreeCAD's MeshPart is built with Netgen: without it meshFromShape rejects the Netgen keywords."""
+    """Whether this FreeCAD's MeshPart is built with Netgen: without it meshFromShape rejects the Netgen keywords.
+    Probed once per process; a probe that fails in any way counts as no Netgen."""
     import MeshPart
     import Part
 
     try:
         MeshPart.meshFromShape(Shape=Part.makeBox(1, 1, 1), Fineness=0)
-    except TypeError:
+    except Exception:  # TypeError without Netgen; a Netgen that cannot mesh a box is not usable either
         return False
     return True
 
@@ -966,6 +969,24 @@ def project(params):
     return _wire_feature(doc, obj.Name + "_Projection", wires, "mesh.project", obj.Name)
 
 
+_CURVE_SAMPLES = 1000  # most path samples of one mesh.curve_on_mesh call (at least one per pair of coordinates)
+
+
+def _band(mesh, a, b, direction, margin):
+    """A copy of mesh cut to the band over the path from a to b seen along direction, widened by margin, so the
+    samples of that path test only the facets near it instead of the whole mesh."""
+    band = mesh.copy()
+    along = (b - a) - direction * (b - a).dot(direction)
+    if along.Length <= margin:  # one sample: cutting would cost more than it saves
+        return band
+    along.normalize()
+    side = direction.cross(along)
+    for base, normal in ((a - along * margin, along * -1), (b + along * margin, along),
+                         (a + side * margin, side), (a - side * margin, side * -1)):  # fmt: skip
+        band.trimByPlane(base, normal)  # removes the side the normal faces
+    return band
+
+
 def curve_on_mesh(params):
     import Part
 
@@ -984,13 +1005,16 @@ def curve_on_mesh(params):
     mesh = obj.Mesh
     path = _hits(mesh, coordinates, direction)[:1]  # each location must lie over the mesh
     # projectShapeOnMesh would follow the mesh on both sides of a closed mesh, so sample the path between the
-    # locations at about half the mean facet size and project each sample onto the near side.
+    # locations at about half the mean facet size and project each sample onto the near side. A fine mesh gets at
+    # most _CURVE_SAMPLES samples, and each pair of locations tests only the facets in the band over its path.
     step = math.sqrt(2 * mesh.Area / mesh.CountFacets) / 2
-    for i in range(len(coordinates) - 1):
-        a, b = App.Vector(*coordinates[i]), App.Vector(*coordinates[i + 1])
-        across = (b - a) - direction * (b - a).dot(direction)
-        count = max(1, int(math.ceil(across.Length / step)))
-        found = [_hit(mesh, a + (b - a) * (k / count), direction) for k in range(1, count + 1)]
+    pairs = [(App.Vector(*coordinates[i]), App.Vector(*coordinates[i + 1])) for i in range(len(coordinates) - 1)]
+    counts = [max(1, int(math.ceil(((b - a) - direction * (b - a).dot(direction)).Length / step))) for a, b in pairs]
+    if sum(counts) > _CURVE_SAMPLES:
+        counts = [max(1, count * _CURVE_SAMPLES // sum(counts)) for count in counts]
+    for i, ((a, b), count) in enumerate(zip(pairs, counts)):
+        band = _band(mesh, a, b, direction, step)
+        found = [_hit(band, a + (b - a) * (k / count), direction) for k in range(1, count + 1)]
         if any(hit is None for hit in found):
             raise ToolError(EXECUTION_ERROR, "mesh.curve_on_mesh: the path between coordinates[%d] and "
                             "coordinates[%d] leaves %r; add locations over the mesh"
@@ -1001,9 +1025,13 @@ def curve_on_mesh(params):
         raise ToolError(EXECUTION_ERROR, "mesh.curve_on_mesh: the coordinates project to one location on %r; give "
                         "locations apart across direction" % obj.Name)  # fmt: skip
     if curve == "spline":
-        spline = Part.BSplineCurve()
-        spline.approximate(Points=[v.Point for v in wires[0].OrderedVertexes], Tolerance=tolerance)
-        wires = [Part.Wire(spline.toShape())]
+        try:
+            spline = Part.BSplineCurve()
+            spline.approximate(Points=[v.Point for v in wires[0].OrderedVertexes], Tolerance=tolerance)
+            wires = [Part.Wire(spline.toShape())]
+        except Exception as exc:  # an OCC failure: no document change was made yet
+            raise ToolError(EXECUTION_ERROR, "mesh.curve_on_mesh: no spline fits the path on %r (%s); use curve "
+                            "polyline or a larger tolerance" % (obj.Name, exc)) from exc  # fmt: skip
     result = _wire_feature(doc, obj.Name + "_Curve", wires, "mesh.curve_on_mesh", obj.Name)
     ends = wires[0].OrderedVertexes
     result.update(curve=curve, start=fmt.vec(ends[0].Point), end=fmt.vec(ends[-1].Point))
@@ -1047,7 +1075,13 @@ _GMSH_ALGORITHMS = {"mesh_adapt": 1, "automatic": 2, "delaunay": 5, "frontal": 6
 
 def _gmsh_executable():
     """The gmsh program: the Mesh preference gmshExe (as Mesh_RemeshGmsh reads it), gmsh on PATH, or FreeCAD's own."""
-    configured = App.ParamGet("User parameter:BaseApp/Preferences/Mod/Mesh").GetString("gmshExe")
+    group = App.ParamGet("User parameter:BaseApp")
+    for name in ("Preferences", "Mod", "Mesh"):  # ParamGet of the full path would create the missing groups
+        if not group.HasGroup(name):
+            group = None
+            break
+        group = group.GetGroup(name)
+    configured = group.GetString("gmshExe") if group is not None else ""
     for candidate in (configured, shutil.which("gmsh"), os.path.join(App.getHomePath(), "bin", "gmsh")):
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
@@ -1535,9 +1569,10 @@ PROJECT_DOC = (
 )
 CURVE_ON_MESH_DOC = (
     "Curve on a mesh through given coordinates (the non-interactive MeshPart_CurveOnMesh): the path between the "
-    "locations, sampled at about half the facet size, is projected onto the near side of the mesh along "
-    "direction and becomes a polyline wire on the surface, or a B-spline approximating it within tolerance, in a "
-    "new Part::Feature. Gives start, end and length. A path that leaves the mesh is an error."
+    "locations, sampled at about half the facet size (at most 1000 samples in all, so a fine mesh gets a coarser "
+    "path), is projected onto the near side of the mesh along direction and becomes a polyline wire on the "
+    "surface, or a B-spline approximating it within tolerance, in a new Part::Feature. Gives start, end and "
+    "length. A path that leaves the mesh, or a spline that does not fit, is an error."
 )
 BOUNDARY_DOC = (
     "Boundary wires of a mesh (MeshPart wireFromMesh, wireFromSegment): the open edges of the mesh (its holes and "

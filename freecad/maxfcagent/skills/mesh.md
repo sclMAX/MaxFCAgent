@@ -155,7 +155,9 @@ Each adds a new Part::Feature (a fixed shape, in document coordinates) and keeps
   `direction` (either way), returned as `projected` and as vertices.
 - `mesh.curve_on_mesh` (MeshPart_CurveOnMesh without the clicking): 2 or more `coordinates` over the mesh and a
   `direction`; the path between them follows the near side of the surface. `curve` `polyline` (default) or
-  `spline` with `tolerance` (mm). Gives `start`, `end` and the length.
+  `spline` with `tolerance` (mm). Gives `start`, `end` and the length. The path is sampled at about half the
+  facet size, with at most 1000 samples in all: on a very fine mesh the polyline is coarser than its facets. A
+  path that leaves the mesh between two locations is refused; add locations over the mesh.
 - `mesh.boundary`: the open edges of the mesh as wires (its holes and border), or with `segment` the outline of
   that mesh segment (from `mesh.from_shape` `segments` or `mesh.polygon_cut` `segment`).
 
