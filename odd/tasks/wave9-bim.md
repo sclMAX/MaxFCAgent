@@ -204,3 +204,15 @@ L8: 2026-12-20. T7, by the worker: `bim.ifc_export`, `ifc_import`, `section_plan
   - N32: `drawing_view` follows BIM_DrawingView: a 2D container plus viewed and cut Shape2DViews.
   - N33: `techdraw_view` needs a page from `techdraw.page`.
   - N34: export with no objects exports the root objects. Its only option is `schema` (IFC4 or IFC2X3). Import exposes no merge mode.
+
+L9: 2026-12-20. T6, by the worker: `bim.material`, `multi_material`, `ifc_type`, `ifc_properties`, `classification`, `check`, `schedule`, `report` and `query`.
+- `bimcommands.BimPreflight` cannot load headless. So `bim.check` reimplements the model checks on top of `Arch.check`: hierarchy, sites, buildings, storeys, undefined, materials and standards. It lists the rest in `not_run`, each with a reason.
+- **IfcType undo:** changing an IfcType rebuilds the IFC attributes. Undo restores the type but resets PredefinedType, and redo drops it. So the tool skips an unchanged IfcType. The cause is not isolated.
+- **Global observers:** Arch schedules and reports keep `AutoUpdate=True`, which registers document observers that outlive their objects.
+- **GUI path:** `bim.report` calls `resetEdit` when the GUI is up, because makeReport opens its task panel. This is untested headless.
+- **Night decisions** (recommended option), for the user to review:
+  - N35: `bim.material` creates a material (from a wave 5 card if given) or assigns an existing one to objects.
+  - N36: multimaterial layers may be 0 thick (filling the rest, as Arch does) and must total > 0. On walls the layers set the width.
+  - N37: `bim.classification` stores `StandardCode = "<system> <code>"`, which the classic exporter turns into an IfcClassificationReference.
+  - N38: `bim.ifc_properties` covers the IfcQuantities export flags. Property values are type-checked.
+  - N39: `bim.check` takes a `checks` subset. `bim.query` takes either `sql` or filters, not both.
