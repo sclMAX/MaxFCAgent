@@ -28,7 +28,8 @@ With a ``providers`` source (``chat/providers.py`` or a stand-in with ``availabl
 ``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
 
 With a ``sandbox(argv, cwd, bridge_file, provider_id)`` decision (``chat/sandbox.py`` ``for_chat``) the agent runs
-the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts.
+the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts. Its
+third value, a callable or None, is called once when that agent is dropped (after its process is terminated).
 """
 
 import base64
@@ -210,6 +211,7 @@ class ChatController(AcpListener):
         self._cwd = None
         self._bridge_file = None
         self._mcp_http = None  # the in-FreeCAD MCP server over HTTP while this session uses it
+        self._sandbox_stop = None  # ends what the sandbox decision started for this agent (Antigravity's keyring proxy)
         self.mcp_transport = None  # "http" or "stdio": how this session's agent reaches the MaxFCAgent tools
         self._stderr = ""
         self._turn_running = False
@@ -266,7 +268,7 @@ class ChatController(AcpListener):
             argv = self._resolve_agent()
             cwd = self._session_cwd()
             folder = None if cwd else self._new_session_folder()
-            launch, sandbox_line = (argv, None) if self._sandbox is None else self._sandbox(
+            launch, sandbox_line, self._sandbox_stop = (argv, None, None) if self._sandbox is None else self._sandbox(
                 argv, cwd or folder, bridge.bridge_file, self.provider)
         except Exception as exc:
             if folder:  # made for this start, which did not happen: not left behind while still empty
@@ -699,6 +701,9 @@ class ChatController(AcpListener):
             self._view.config_changed()
         if transport is not None:
             transport.terminate()
+        stop, self._sandbox_stop = self._sandbox_stop, None
+        if stop is not None:  # after the agent that uses it
+            stop()
         server, self._mcp_http, self.mcp_transport = self._mcp_http, None, None
         if server is not None:  # after the agent that talks to it; this frees its port
             server.stop()

@@ -550,6 +550,10 @@
         <translation>No se puede iniciar el agente en su sandbox: bwrap no puede crear un sandbox en este sistema (%s). Desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
     </message>
     <message>
+        <source>Cannot start the agent in its sandbox: xdg-dbus-proxy, which gives Antigravity its keyring, did not start (%s). Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: xdg-dbus-proxy, que le da a Antigravity su keyring, no arrancó (%s). Desactivá el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
         <source>The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
         <translation>El agente se ejecuta sin sandbox: puede escribir donde pueda tu usuario. El sandbox está desactivado en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
     </message>
@@ -564,6 +568,18 @@
     <message>
         <source>The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings folders and in a private /tmp.</source>
         <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en %s, en sus propias carpetas de configuración y en un /tmp privado.</translation>
+    </message>
+    <message>
+        <source>Antigravity cannot reach your keyring in the sandbox (no session D-Bus was found), so it may not sign in. Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent if it does not.</source>
+        <translation>Antigravity no puede acceder a tu keyring en el sandbox (no se encontró un D-Bus de sesión), así que puede no iniciar sesión. Si no lo hace, desactivá el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Antigravity cannot reach your keyring in the sandbox (xdg-dbus-proxy was not found), so it may not sign in. Install xdg-dbus-proxy, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>Antigravity no puede acceder a tu keyring en el sandbox (no se encontró xdg-dbus-proxy), así que puede no iniciar sesión. Instalá xdg-dbus-proxy o desactivá el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Its keyring is reachable through a filtered D-Bus proxy (org.freedesktop.secrets only).</source>
+        <translation>Su keyring es accesible a través de un proxy D-Bus filtrado (solo org.freedesktop.secrets).</translation>
     </message>
 </context>
 <context>

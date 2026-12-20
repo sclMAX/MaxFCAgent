@@ -115,10 +115,12 @@ jobs:
 
       # The agent sandbox tests (tests/host/test_sandbox.py RealBwrapTests) run the real bwrap: Ubuntu ships it
       # without the package and restricts unprivileged user namespaces through AppArmor, so allow them here.
-      - name: Install bubblewrap for the agent sandbox tests
+      # Antigravity's keyring proxy test runs the real xdg-dbus-proxy against a session bus, which
+      # dbus-run-session gives the host suite below.
+      - name: Install bubblewrap and xdg-dbus-proxy for the agent sandbox tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap
+          sudo apt-get install -y -qq bubblewrap xdg-dbus-proxy dbus-daemon
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # With FreeCAD present, the host tests that need it (end to end over MCP, headless serve) run through
@@ -128,7 +130,7 @@ jobs:
         # Explicit bash adds -o pipefail, so a failing unittest is not masked by tee.
         shell: bash
         run: |
-          python3 -m unittest discover -s tests/host -v 2>&1 | tee "$RUNNER_TEMP/host.log"
+          dbus-run-session -- python3 -m unittest discover -s tests/host -v 2>&1 | tee "$RUNNER_TEMP/host.log"
           if grep -q "skipped" "$RUNNER_TEMP/host.log"; then
             echo "::error::host tests were skipped although FreeCAD is extracted"
             exit 1

@@ -597,8 +597,11 @@ class ChatDockTest(unittest.TestCase):
     def open_on_linux(self, bwrap):
         """open() with the sandbox module seeing Linux and ``bwrap`` (or None) as the bwrap found on PATH."""
         sandbox = self.dock_module.sandbox
+        def no_proxy(argv, **kwargs):  # Claude starts no keyring proxy
+            raise AssertionError("no process expected: %r" % (argv,))
+
         passing = types.SimpleNamespace(run=lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", ""),
-                                        TimeoutExpired=subprocess.TimeoutExpired)  # bwrap's preflight run
+                                        TimeoutExpired=subprocess.TimeoutExpired, Popen=no_proxy)  # bwrap's preflight
         with mock.patch.object(sandbox, "sys", types.SimpleNamespace(platform="linux")), \
                 mock.patch.object(sandbox, "subprocess", passing), \
                 mock.patch.object(sandbox, "shutil", types.SimpleNamespace(which=lambda name: bwrap)):
