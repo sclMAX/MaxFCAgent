@@ -142,3 +142,5 @@ L6: 2026-12-20. T4, by the worker. Wave 8 is done: 7 `surface.*` tools.
   the GUI check.
 - Night decisions N1-N3 (L2) are still for the user to review.
 - The chat try is the user's. Next is wave 9, BIM.
+
+L7: 2026-12-20. User review of the night decisions: N1-N3 approved as logged ("Sí, aprobadas").

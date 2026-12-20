@@ -283,3 +283,11 @@ L12: 2026-12-20. T7 follow-up, by the worker: both `bim.ifc_import` failures of 
     the failed imports left the targets empty, so they now report the 28 and 8 imported objects.
   - A second GUI macro read the imported objects' `Transparency`: an int, 0 on every object.
 - **`user.cfg`:** its md5 was `13a021ae97a2f2dfb8417d0f6fbd46ae` before and after every FreeCAD run.
+
+L13: 2026-12-20. User review of the night decisions N1-N39, all approved as logged:
+- N1: "Dejarlo + anotar deuda técnica (recomendado)". The ifcopenshell 0.9 shim stays. Technical debt: it wraps
+  `importIFC` internals (`USE_BREP_DATA`, `buildRelProductsAnnotations`, `buildRelProductColors`), so recheck it,
+  and drop what upstream fixed, on every FreeCAD upgrade.
+- N5: "Coordenadas globales, como Arch (recomendado)".
+- N8: "Sí, Arch para BIM y cards para Part (recomendado)".
+- Every other decision: "Sí, aprobadas".

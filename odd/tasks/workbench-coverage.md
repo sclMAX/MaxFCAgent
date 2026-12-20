@@ -48,11 +48,11 @@ S3. **User decisions (2026-12-17):**
 | W2 | S2, S3 | Wave 2 feature doc (`odd/tasks/wave2-spreadsheet.md`): Spreadsheet, expressions, and VarSet (added by the user) | PRs #43-#49 |
 | W3 | S2, S3 | Wave 3 feature doc (`odd/tasks/wave3-part.md`): 35 `part.*` tools and `skills/part.md` | PRs #50-#62 |
 | W4 | S2, S3 | Wave 4 feature doc (`odd/tasks/wave4-cam.md`): 54 `cam.*` tools and `skills/cam.md`, files only (S4) | PRs #63-#71 |
-| W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
-| W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
-| W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#94, `feat/wave7-close` |
-| W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#97, `feat/wave8-close` |
-| W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): 60 tools (`bim.*`) and `skills/bim.md` | PRs #99-#101, `feat/wave9-close` |
+| W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#87 |
+| W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89-#91 |
+| W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#95 |
+| W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#98 |
+| W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): 60 tools (`bim.*`) and `skills/bim.md` | PRs #99-#102 |
 | W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
