@@ -134,3 +134,13 @@ L3: 2026-12-20. T1, by the worker: 11 spatial tools (`bim.project`, `site`, `bui
 - A BuildingPart moves its children when its placement changes, so levels get their placement before anything is added.
 - `Arch.addComponents` fails silently, so `bim.add` refuses when nothing changed.
 - Spatial objects may have an empty shape. They are reported (`null: true`), not refused.
+
+L4: 2026-12-20. T2, by the worker: `bim.wall`, `join_walls`, `curtain_wall`, `cut_plane`, `debase`, `window`, `door` and `window_presets`.
+- `Arch.joinWalls` keeps the **last** wall, not the first as its docstring says. It swaps the base for a new WallTrace sketch and leaves the old lines in the document. The tool reorders the list so the first wall survives, and reports `removed`.
+- `makeWindowPreset` refuses zero sizes for most parts, but `h3` can be 0 for some presets. The tool refuses every size ≤ 0, except the offsets `o1` and `o2`.
+- A curtain wall is 50 mm taller than its height, because the mullions are centred on the edges.
+- `cutComponentwithPlane` side 0 removes what is behind the face normal and side 1 what is in front. The tool exposes this as `remove: behind|front`.
+- **Night decisions** (recommended option), for the user to review:
+  - N10: "Opening only" is offered only with `hosts`. It is reported `null: true` and accepted because each host loses volume. Its IFC export is unchecked.
+  - N11: a window or door needs a `preset` or a `base`. `bim.window` takes the 8 window presets and `bim.door` the 3 door presets. Sizes and placement apply to presets only. A preset's lower-left corner is at the position, upright in XZ, as `BimWindow` places it.
+  - N12: hosts can be Wall, Structure or Roof, as in `BimWindow`. A host that loses no volume is refused. A cut plane must remove volume.
