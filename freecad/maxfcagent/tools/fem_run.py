@@ -305,7 +305,8 @@ def _load_elmer(run):
     checking GuiUp (L8), after the results are read: headless a pipeline made by this load has no ViewObject, so
     only that fails. Any other AttributeError (a reused pipeline is never given view defaults) is a failed load.
     It ignores a missing or unreadable result file, so no result file, or a pipeline with no points, is a failed
-    load too (a reused pipeline would keep the previous run's data)."""
+    load too (a reused pipeline would keep the previous run's data). Reading data into a pipeline touches it, so a
+    reused pipeline that was up to date before and is not touched after was not read into: a failed load (L17)."""
     from femsolver.elmer import writer
 
     tools = run.prepared.tools
@@ -315,6 +316,8 @@ def _load_elmer(run):
         raise ToolError(EXECUTION_ERROR, "ElmerSolver exited with 0 but left no result: no %s file in %s"
                         % (tools._result_format, folder))  # fmt: skip
     before = {o.Name for o in tools.obj.Results}
+    reused = [r for r in tools.obj.Results if r.isDerivedFrom("Fem::FemPostPipeline")][-1:]
+    reused = [r for r in reused if "Touched" not in r.State]  # an up-to-date pipeline FEM may load into
     try:
         tools._load_vtk_results()
     except AttributeError:
@@ -322,6 +325,9 @@ def _load_elmer(run):
         if App.GuiUp or len(made) != 1 or made[0].ViewObject is not None:
             raise
     pipelines = [r for r in tools.obj.Results if r.isDerivedFrom("Fem::FemPostPipeline")]
+    if reused and pipelines[-1:] == reused and "Touched" not in reused[0].State:
+        raise ToolError(EXECUTION_ERROR, "ElmerSolver exited with 0, but FreeCAD's loader did not read its result "
+                        "into %s, which still holds the previous run's data" % reused[0].Name)  # fmt: skip
     if not pipelines or not pipelines[-1].Data.GetNumberOfPoints():  # FEM loads into the last one
         raise ToolError(EXECUTION_ERROR, "ElmerSolver exited with 0 but left no result: the result in %s has no "
                         "points" % folder)  # fmt: skip
