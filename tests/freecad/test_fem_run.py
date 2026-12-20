@@ -493,6 +493,32 @@ class ElmerRunTest(RunTestCase):
         self.assertEqual(third["state"], "failed", third)
         self.assertIn("simulated loader failure", third["message"])
 
+    def test_a_reused_pipeline_the_loader_did_not_read_into_fails(self):
+        """L17 R3-001: FEM's Elmer loader swallows every exception of _collect_multiframe; one raised before reading
+        leaves the reused pipeline with the previous run's data. That load is failed, never reported done, and the
+        previous data stay as they were."""
+        from femsolver.elmer.elmertools import ElmerTools
+
+        name = self.fake_elmer("mkdir -p Result\ncat > Result/case_t0001.vtu <<'EOF'\n%sEOF\n" % VTU)
+        solver = self.doc.getObject(name)
+        first = self.wait(self.solve({"solver": name})["run"])
+        self.assertEqual(first["state"], "done", first)
+        pipeline = solver.Results[0]
+        collect = ElmerTools._collect_multiframe
+
+        def broken(tools, target):
+            raise RuntimeError("simulated loader failure before reading")
+
+        ElmerTools._collect_multiframe = broken
+        self.addCleanup(setattr, ElmerTools, "_collect_multiframe", collect)
+        result = self.solve({"solver": name})
+        before = self.state()
+        second = self.wait(result["run"])
+        self.assertEqual((second["state"], second["exit_code"]), ("failed", 0), second)
+        self.assertIn("did not read", second["message"])
+        self.assertEqual(self.state(), before, "a failed load changes nothing")
+        self.assertEqual((solver.Results[0], pipeline.Data.GetNumberOfPoints()), (pipeline, 4))
+
     def test_an_elmer_run_without_results_fails(self):
         """L15 F1: commands that exit 0 but leave no result (no file, or one with no points) are a failed load, the
         document unchanged, as CalculiX's; a reused pipeline is never reported with the previous run's data."""
