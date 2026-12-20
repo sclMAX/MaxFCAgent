@@ -1885,7 +1885,10 @@ class SessionMetaTests(Base):
 
     def test_claude_gets_its_tool_list_and_no_setting_sources(self):
         self.assertEqual(self.session_new([CLAUDE])["_meta"], {"claudeCode": {"options": {
-            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
+            "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
+            "settings": {"disableClaudeAiConnectors": True},
+            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
 
     def test_other_providers_and_the_agent_command_send_no_meta(self):
         for offered in ([CODEX], [CUSTOM], None):

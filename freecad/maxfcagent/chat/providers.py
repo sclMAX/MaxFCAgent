@@ -24,6 +24,8 @@ CODEX_ADAPTER = "codex-acp"
 # Claude's own tools in a chat session (S2a): read and search files, and the web; no shell, no writes, no subagents.
 # The MCP tools come on top: claude-agent-acp merges the session's mcpServers apart from this list.
 CLAUDE_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+# S10: approved without asking in the chat: the MaxFCAgent MCP server's tools and the tools above. Anything else asks.
+CLAUDE_PREAPPROVED = ("mcp__maxfcagent",) + CLAUDE_TOOLS
 ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
 
 
@@ -165,10 +167,16 @@ def session_meta(provider_id):
     """The ``session/new`` ``_meta`` of ``provider_id``, or None. Claude (S2, S2a): claude-agent-acp spreads
     ``_meta.claudeCode.options`` into its SDK options; ``tools`` lists the built-in tools it keeps, and empty
     ``settingSources`` keep the user's and the project's settings (hooks, permission rules, MCP servers) from adding
-    any back. No other provider has a client-side switch: Codex starts read-only through its environment
-    (agent_env), the rest rely on the sandbox."""
+    any back. S10: claude-agent-acp reads the user's ``permissions.defaultMode`` itself, so
+    ``allowDangerouslySkipPermissions`` false keeps a ``bypassPermissions`` there from approving every call;
+    ``strictMcpConfig`` and ``disableClaudeAiConnectors`` load only the session's MCP servers (no claude.ai
+    connectors); ``allowedTools`` pre-approves ``CLAUDE_PREAPPROVED``. No other provider has a client-side switch:
+    Codex starts read-only through its environment (agent_env), the rest rely on the sandbox."""
     if provider_id == "claude":
-        return {"claudeCode": {"options": {"tools": list(CLAUDE_TOOLS), "settingSources": []}}}
+        return {"claudeCode": {"options": {
+            "tools": list(CLAUDE_TOOLS), "settingSources": [], "allowDangerouslySkipPermissions": False,
+            "strictMcpConfig": True, "settings": {"disableClaudeAiConnectors": True},
+            "allowedTools": list(CLAUDE_PREAPPROVED)}}}
     return None
 
 
