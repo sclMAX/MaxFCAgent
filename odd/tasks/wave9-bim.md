@@ -1,0 +1,128 @@
+# Wave 9: BIM
+
+This wave covers the wave 9 row of `odd/tasks/workbench-coverage.md`, exhaustively, for the bundled FreeCAD 26.3. It follows that plan's conventions:
+- core tools named `bim.<feature>`;
+- one transaction per mutating call;
+- test-first;
+- a GUI macro check;
+- the wave ends with a skill.
+
+Branches are `feat/wave9-*`, with one PR of about 400 lines per slice. Stacked PRs are retargeted to `main` before their base branch is deleted (wave 6 lesson).
+
+## Specs
+
+- **S1 — scope (plan row, verbatim):** "Site, building, level, wall, structure, slab, window, door, roof, stairs, rebar, space, equipment, pipe, panel, frame, axis/grid, section plane, schedules, IFC import/export, 2D views"
+  - The inventory (L2) widens this to every command it lists: project, building part, project setup, add/remove components, axis system, structural system, curtain wall, join walls, cut plane, debase, column, beam, profile, precast, railing, covering, space boundaries, generic component, reference, pipe connector, panel cut and sheet, nesting, truss, fence, materials and multimaterials, IFC type, properties and classification, report (SQL), check, section SVG and the TechDraw Arch view.
+  - Commands that are out of scope, or covered by tools of earlier waves, are listed in L2 with the reason.
+- **S2 — the user's rules for this night (verbatim):** new scope doubts: "Elegir la opción recomendada y anotarla (recomendado)". Each such choice is logged in L2 as "Night decision (recommended option), for the user to review". The accepted defaults:
+  - Rebar only from Arch (no Reinforcement addon).
+  - GUI-needed parts refuse headless with GUI_REQUIRED (the `gui_required` error code), and the document is unchanged.
+  - Interactive commands get a non-interactive equivalent that takes references, points and numbers.
+  - Schedules go through Spreadsheet.
+  - IFC: "Import/export IFC clásico (recomendado)": import a .ifc into BIM objects and export the model to .ifc with the wave 5 safe-write rules. NativeIFC is out.
+- **S3 — spatial structure:**
+  - Project, site, building, level (`BuildingPart` with IfcType "Building Storey") and the generic building part with any IfcType.
+  - Adding and removing children and components (`Arch.addComponents`, `Arch.removeComponents`): hosting in the hierarchy, additions and subtractions.
+  - Project setup, the non-interactive equivalent of `BIM_ProjectManager` (night decision N7): a project, site, building and N levels of a given height, with an optional axis grid.
+  - Axis, axis system and the Arch grid (rows, columns, sizes).
+- **S4 — walls:**
+  - Wall from a line, wire or sketch, or from a length without a base, with width, height, alignment and offset.
+  - Join walls (`Arch.joinWalls`, `Arch_MergeWalls`), curtain wall on a line, cut plane (`ArchCutPlane.cutComponentwithPlane`) and debase.
+- **S5 — windows and doors:**
+  - Windows and doors from the 11 presets (`ArchWindowPresets`) or from a closed sketch or wire with window parts, hosted in walls (`Hosts`), so the wall gets the opening.
+  - A tool lists the presets and their parameters. Zero part sizes are refused up front (L2).
+- **S6 — structure and slab:**
+  - Column (no base, from a section), beam between two points (night decision N3) and slab from a closed profile (IfcType "Slab").
+  - Structure from any base or face reference and a height; profile (the bundled profile library) and precast elements.
+  - Structural system (structures repeated on axes).
+- **S7 — rebar, user decision (verbatim):** "rebar only from Arch (no Reinforcement addon)".
+  - `Arch.makeRebar` in a host structure, from a Draft wire or a sketch attached to a face, with diameter, amount and offset. The result reports the bar count and spacing.
+- **S8 — building elements:**
+  - Roof on a closed wire (angles, runs, thickness, overhang per edge), stairs (no base or on a line) and railing.
+  - Covering on a face or a closed profile; space from a solid or from boundary faces, with adding and removing boundaries.
+  - Equipment from a shape or mesh, generic component (convert any object, clone a component) and reference to a part of another `.FCStd` file.
+- **S9 — systems, panels and frames:**
+  - Pipe on a line or wire or by length, and pipe connector between two pipes.
+  - Panel (by size or from a closed profile), panel cut, panel sheet and nesting of panel cuts into sheets.
+  - Frame (a profile along a wire), truss on a line and fence (section, post, path).
+- **S10 — materials and IFC data:**
+  - Arch materials and multimaterials (layered walls), assigned to BIM objects (night decision N8).
+  - IFC type and predefined type, the force-brep flag, IFC properties and classification: the non-interactive equivalents of `BIM_IfcElements`, `BIM_IfcProperties`, `BIM_IfcQuantities` and `BIM_Classification`.
+  - Check (`Arch.check`, plus the `BIM_Preflight` tests that need no GUI; night decision N7).
+- **S11 — schedules, user decision (verbatim):** "schedules go through Spreadsheet".
+  - `Arch.makeSchedule` with operation, value, unit, objects and filter rows; its result is a `Spreadsheet::Sheet` (`CreateSpreadsheet`), which the wave 2 `spreadsheet.*` tools then read, format and export.
+  - The SQL report (`Arch.makeReport`, target spreadsheet) and a read-only query (`Arch.select`).
+- **S12 — IFC import/export, user decision (verbatim):** "Import/export IFC clásico (recomendado)".
+  - Export the model, or chosen objects, to `.ifc` with the classic exporter (`importers.exportIFC.export`), through the wave 5 safe-write rules (`safe_write.check_target`, `write_atomic`).
+  - Import a `.ifc` into BIM objects with the classic importer (`importers.importIFC.insert`), sequentially (night decision N1).
+  - Neither tool writes user preferences: both pass an explicit preferences dict (night decision N2). NativeIFC (`nativeifc`, `IFC_*` commands) is out.
+- **S13 — section planes and 2D views:**
+  - Section plane on a list of objects with a placement.
+  - Its 2D view as a Draft Shape2DView (reusing `draft.shape2dview` if it accepts the plane; N9), as an SVG file (`ArchSectionPlane.getSVG`, safe-write) and as a TechDraw Arch view (`TechDraw::DrawViewArch`) on a `techdraw.page`.
+  - The BIM drawing view container (`Arch.make2DDrawing`, `BIM_DrawingView`).
+  - SVG render modes that need Coin (`getCoinSVG` refuses without the GUI) are refused headless with `gui_required` (S2).
+- **S14 — skill and checks:**
+  - The wave ends with `skills/bim.md`, with a worked example: a project with a level, walls with a window and a door, a slab, a schedule in a Spreadsheet and an IFC round trip.
+  - A GUI macro check covers the view providers, the GUI-only parts and the section plane display.
+  - The chat try is the user's.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T0 | — | Inline: inventory and probe (L2) and this document. The parent registers the empty modules `bim_spatial`, `bim_walls`, `bim_structure`, `bim_building`, `bim_systems`, `bim_data` and `bim_ifc` in `tools/__init__.py`. | `feat/wave9-inventory` |
+| T1 | S2, S3 | Worker. `tools/bim_common.py`, the shared helpers (object and sub-element references, points and placement input, recomputing the sources before chaining, the result report with IfcType and shape validity, the `level`/host parenting, the `gui_required` refusal), plus `tools/bim_spatial.py` (`bim.project`, `bim.site`, `bim.building`, `bim.level`, `bim.building_part`, `bim.project_setup`, `bim.add`, `bim.remove`, `bim.axis`, `bim.axis_system`, `bim.grid`) and their tests. | `feat/wave9-inventory` |
+| T2 | S4, S5 | Worker, after T1. `tools/bim_walls.py` (`bim.wall`, `bim.join_walls`, `bim.curtain_wall`, `bim.cut_plane`, `bim.debase`, `bim.window`, `bim.door`, `bim.window_presets`) and its tests. | `feat/wave9-elements` |
+| T3 | S6, S7 | Worker, after T1. `tools/bim_structure.py` (`bim.column`, `bim.beam`, `bim.slab`, `bim.structure`, `bim.profile`, `bim.precast`, `bim.structural_system`, `bim.rebar`) and its tests. | `feat/wave9-elements` |
+| T4 | S8 | Worker, after T1. `tools/bim_building.py` (`bim.roof`, `bim.stairs`, `bim.railing`, `bim.covering`, `bim.space`, `bim.space_boundaries`, `bim.equipment`, `bim.component`, `bim.reference`) and its tests. | `feat/wave9-elements` |
+| T5 | S9 | Worker, after T1. `tools/bim_systems.py` (`bim.pipe`, `bim.pipe_connector`, `bim.panel`, `bim.panel_cut`, `bim.panel_sheet`, `bim.nest`, `bim.frame`, `bim.truss`, `bim.fence`) and its tests. | `feat/wave9-systems-data` |
+| T6 | S10, S11 | Worker, after T1. `tools/bim_data.py` (`bim.material`, `bim.multi_material`, `bim.ifc_type`, `bim.ifc_properties`, `bim.classification`, `bim.check`, `bim.schedule`, `bim.report`, `bim.query`) and its tests. | `feat/wave9-systems-data` |
+| T7 | S12, S13 | Worker, after T1. `tools/bim_ifc.py` (`bim.ifc_export`, `bim.ifc_import`, `bim.section_plane`, `bim.section_svg`, `bim.techdraw_view`, `bim.drawing_view`) and its tests, including an IFC round trip and the safe-write refusals. | `feat/wave9-ifc-views` |
+| T8 | S14 | Worker. `skills/bim.md`, the GUI macro and the closing log. | `feat/wave9-close` |
+
+## Log
+
+L1: 2026-12-19. The user said: "SI arranca la 8 luego la 9, define las dudas que tengas, asi me puedo ir a dormir, tu implementa todo, luego commit push y merge y al terminar apaga la pc". For new scope doubts the user chose: "Elegir la opción recomendada y anotarla (recomendado)". The accepted defaults: rebar only from Arch (no Reinforcement addon); GUI-needed parts refuse headless with GUI_REQUIRED; interactive commands get a non-interactive equivalent; schedules go through Spreadsheet. For IFC the user chose: "Import/export IFC clásico (recomendado)" (S2). Wave 9, BIM, starts after wave 8.
+
+L2: 2026-12-19. T0 inventoried the bundled 26.3 `Mod/BIM` by reading its code and probed it headless, with an isolated profile (`/tmp/w9t0/probe.py`, `probe2.py`, `probe3.py`).
+- **Module:** `InitGui.py` builds the toolbars (drafting, snap, 3D/BIM, annotation, modify, manage) and menus from `bimcommands/Bim*.py` and `Arch*.py`. They register 148 commands: 18 are drop-down groups (`*Tools`), 9 are `BIM_Nudge_*` and 7 are NativeIFC `IFC_*`. The toolbars also show about 40 Draft commands (wave 7). `Init.py` registers `importers.exportIFC` for `.ifc` export but `nativeifc.ifc_import` for `.ifc` import; the classic `importers.importIFC` is only reachable by calling it.
+- **Headless API:** `Arch.make*` in `Arch.py` (`makeWall`, `makeStructure`, `makeWindow`, `makeWindowPreset`, `makeRoof`, `makeStairs`, `makeRailing`, `makeRebar`, `makeSpace`, `makeEquipment`, `makePipe`, `makePipeConnector`, `makePanel`, `makePanelCut`, `makePanelSheet`, `makeFrame`, `makeTruss`, `makeFence`, `makeCurtainWall`, `makeCovering`, `makeProfile`, `makeAxis`, `makeAxisSystem`, `makeGrid`, `makeStructuralSystem`, `makeSite`, `makeBuilding`, `makeFloor`, `makeBuildingPart`, `makeProject`, `makeSectionPlane`, `make2DDrawing`, `makeSchedule`, `makeReport`, `makeMaterial`, `makeMultiMaterial`, `makeReference`, `joinWalls`, `debaseWall`, `placeAlongEdge`), `ArchCommands.py` (`addComponents`, `removeComponents`, `makeComponent`, `cloneComponent`, `check`, `meshToShape`, `survey`, `makeIfcSpreadsheet`), `ArchSql.py` (`Arch.select`), `ArchPrecast.makePrecast`, `ArchCutPlane.cutComponentwithPlane`, `ArchNesting.Nester` and `ArchSectionPlane.getSVG`. `import Arch` works in freecadcmd (`GuiUp` 0); `import bimcommands.BimWall` fails there (ImportError, GUI).
+- **Probe, headless (every object recomputed after its sources; the document ends with no invalid object; undo of a created wall works):**
+  - OK, valid solid: wall from a Draft line, from an L wire (align Center), from a sketch and with no base (length); the 4 m wall is 2.4e9 mm³.
+  - OK: window preset "Open 1-pane" hosted in the wall (`Hosts`): the wall loses 2.4e8 mm³. Door preset "Simple door" hosted: the wall loses 3.78e8 mm³. 10 of the 11 presets make a valid shape (IfcType Window or Door); "Opening only" makes a null shape (IfcType "Opening Element"). A window from a closed sketch with `WindowParts` is valid.
+  - FAIL: `makeWindowPreset` with h3, w1 or w2 = 0 returns `None` ("Width, Height, H1, H2, W1 and W2 parameters cannot be zero. Aborting"). `makeWindow` with no base gives a null shape.
+  - OK, valid solid: column (no base, IfcType Column), slab from a Draft rectangle (`IfcType = "Slab"`), structure from an HEA100 profile, beam between two points with `placeAlongEdge` (IfcType Beam), structural system on two axes.
+  - FAIL: structure on a Draft line with width and height gives a null shape ("Column has an invalid shape"); a profile base with a line as `Tool` gives only the flat profile (volume 0). T3 confirms the second.
+  - OK, valid: roof on a rectangle (4 edges at 30°), stairs with no base (14 steps) and on a line, rebar in a column from a Draft wire (4 bars) and from a sketch attached to its Face6 (`AttachmentSupport`, not `Support`, in 26.3; spacing 1475 mm), space from a box (area 9 m²) and from a slab face, equipment from a Part box (IfcType Furniture by default), two pipes and their connector, pipe by length, panel by size and from a rectangle, panel cut (edges) and panel sheet, frame of an HEA100 along a wire, curtain wall on a line (5 solids), truss on a line (10 solids), fence (161 solids), covering on a slab face (`(obj, "Face6")`, not a list) and on a rectangle, generic component, clone of a component, reference (empty), Arch grid once `Width` and `Height` are set (12 faces; with only rows and columns it is null), axis (4 axes, distances 0/3000/3000/3000), axis system (no shape).
+  - OK: material and multimaterial on walls (`MaterialContainer`); a multimaterial wall gives one solid per layer. `Arch.removeComponents([box], wall)` subtracts the box (1.5e9 → 1.45e9 mm³). `ArchCutPlane.cutComponentwithPlane(wall, face, 0)` halves the wall with a `Part.Face`, not a `(obj, sub)` tuple.
+  - OK: site, building and two levels (`App::GeometryPython`, IfcType "Building Storey"); project. The site has a null shape without terrain. A column added to a level at z 3000 keeps its own placement (z 0): children are placed in global coordinates (N5).
+  - OK: section plane on walls and a column, `ArchSectionPlane.getSVG` "Wireframe" (1906 characters), Draft Shape2DView of the section plane (`Cutfaces`, 6 faces), `TechDraw::DrawViewArch` on a page (symbol of 2046 characters).
+  - OK: schedule with rows "Walls" (`count`, `IfcType:Wall`) and "Wall volume" (`Shape.Volume`, `m^3`) and `CreateSpreadsheet` gives a `Result` sheet: A1..C1 the headers, B2 = 2, B3 = 1.2, C3 "m^3". The row titles are `Operation` (there is no `Description`).
+  - OK: report (`Statements`, `Target` sheet "ReportResult"), `Arch.select("SELECT Label FROM document WHERE IfcType = 'Wall'")` returns the labels, `Arch.check` returns `[]` for valid walls, `Arch.meshToShape`, `ArchPrecast.makePrecast` and `ArchNesting.Nester` exist.
+  - FAIL: `Arch.makeIfcSpreadsheet(window)` returns `None` ("The object does not have an IfcProperties attribute").
+- **IFC round trip:**
+  - ifcopenshell 0.9.0post1 is bundled. The classic exporter `exportIFC.export([site], path, preferences=exportIFC.getPreferences())` writes a valid IFC4 file (16101 bytes, metre units): IfcSite, IfcBuilding, 2 IfcBuildingStorey, IfcWall, IfcWindow, IfcDoor, 2 IfcOpeningElement, IfcSlab and IfcColumn. It writes straight to the given path.
+  - FAIL: the classic import (`importIFC.insert`, and the `importIFCmulticore` path it takes by default, since `MULTICORE` is `max(1, …)`) fails: "'settings' object has no attribute 'USE_BREP_DATA'". It was written for ifcopenshell 0.7; 0.8 replaced that setting with `ITERATOR_OUTPUT = SERIALIZED`, which only `nativeifc` handles.
+  - OK with a shim: inside a context manager that maps `USE_BREP_DATA` to `ITERATOR_OUTPUT = SERIALIZED` on `ifcopenshell.geom.settings` and restores it afterwards, `importIFC.insert(path, doc, preferences={…, "MULTICORE": 0})` imports 15 objects with no invalid one: Project, Site, Building, 2 Building Storeys, Wall, Slab, Column, Window, Door and 5 `Part::Feature` bodies. The imported wall keeps its openings (1.782e9 mm³, the same as exported). The multicore path still fails with the shim ("in method 'file_by_id', argument 2 of type 'int'").
+- **Overlap with existing tools (no new `bim.*` tool; the skill names them):**
+  - The Draft commands of the BIM toolbars (lines, wires, arcs, splines, dimensions, text, label, hatch, move, rotate, scale, mirror, offset, join, split, stretch, upgrade, downgrade, arrays, clone, layers, working plane, shape2dview) and `BIM_DimensionAligned/Horizontal/Vertical`, `BIM_Text`, `BIM_Leader`, `BIM_Clone`, `BIM_Copy`, `BIM_SimpleCopy`, `BIM_Unclone`, `BIM_LinkMake`, `BIM_Offset2D`, `BIM_Trimex`, `BIM_Layers`, `BIM_Ungroup`, `BIM_SetWP*`: wave 7 `draft.*`.
+  - `BIM_Fuse`, `BIM_Cut`, `BIM_Common`, `BIM_Compound`, `BIM_Glue`, `BIM_Extrude`, `BIM_ExtrudeFace`, `BIM_Box`, `BIM_Sketch`, `BIM_Rewire`: wave 3 `part.*` and `sketch.*`.
+  - `Arch_MeshToShape`, `Arch_SplitMesh`, `Arch_RemoveShape`, `Arch_CloseHoles`: wave 3 `part.from_mesh` and wave 5 `mesh.*`.
+  - `BIM_TDPage`: `techdraw.page`. `Arch_Survey` (clicking edges and faces): wave 5 `measure.*` (N7). Schedules read and export with wave 2 `spreadsheet.*`.
+- **Out of scope:**
+  - GUI state and help: `BIM_Setup` (writes user preferences), `BIM_Views`, `BIM_WPView`, `BIM_Background`, `BIM_Welcome`, `BIM_Help`, `BIM_Tutorial`, `BIM_Examples`, the 9 `BIM_Nudge_*`, `BIM_Trash`, `BIM_EmptyTrash`, `BIM_MoveView`, `BIM_Reorder`, `BIM_ResetCloneColors`, `Arch_ToggleSubs`, `Arch_SelectNonSolidMeshes`.
+  - Dialogs whose data other tools cover: `BIM_Windows` (`object.set` and `bim.schedule`), `BIM_Library` (online and local library browser), `BIM_Builder` and `BIM_ImagePlane` (interactive shape and image tools), `BIM_Reextrude` (face picking; `bim.structure` from a face reference covers it), `BIM_Convert` (`bim.component` covers it).
+  - IFC tools outside the classic path (S12): the 7 NativeIFC `IFC_*` commands, `BIM_IfcExplorer`, `BIM_Diff` ("Shows the difference between two IFC-based documents"), `BIM_ProjectManager`'s template save/load, `Arch_IfcSpreadsheet` (fails headless, above; `bim.ifc_properties` covers it) and the ifcJSON export (needs `ifcjson`, not probed).
+  - Third-party integrations `InitGui.py` loads only when installed: Reinforcement (`RebarTools`, S7), Flamingo, Fasteners, BIMServer, Git, Sketchfab.
+- **GUI:** no probed `Arch.make*` call needs the GUI. View-provider properties (colours, section plane `DisplayLength`/`DisplayHeight`), `getCoinSVG` and `Arch.survey` do; they are refused headless with `gui_required` (S2) or left to the skill. The T8 macro checks them.
+- **Night decision (recommended option), for the user to review:**
+  - **N1 — IFC import with ifcopenshell 0.9:** `bim.ifc_import` calls the classic `importIFC.insert` sequentially (`MULTICORE` 0) inside a scoped shim that maps `USE_BREP_DATA` to `ITERATOR_OUTPUT = SERIALIZED` and restores `ifcopenshell.geom.settings` afterwards, even on error. The probe round trip works this way. The other options were a new IFC reader (a second copy of the importer) or NativeIFC, which the user left out.
+  - **N2 — IFC preferences:** both IFC tools build their preferences dict from `getPreferences()` (read only) plus the tool's own parameters (schema, units, merge mode), and never write `Arch` preferences or `user.cfg`. The export writes to a temp file through `safe_write.write_atomic`, so an existing file is replaced only with `overwrite`. The import goes into the active document, in one transaction. The other option was to set the BIM preferences, which changes the user's FreeCAD.
+  - **N3 — beam:** `bim.beam` takes two points and builds the structure as `BIM_Beam` does (`makeStructure` with no base, `placeAlongEdge`), since a structure on a line base is null (L2). `bim.structure` refuses a line base with that hint. A profile swept along a `Tool` path is offered only if T3 makes it give a solid. The other option was to pass the line through and report the null shape.
+  - **N4 — window presets:** `bim.window` and `bim.door` default the part sizes to the GUI dialog's defaults and refuse zero sizes up front, since `makeWindowPreset` aborts on them. "Opening only" is offered only if T2 makes it give a valid opening; otherwise it is refused with a clear error. The other option was to expose every raw parameter with no defaults.
+  - **N5 — levels:** BIM tools take global coordinates and an optional `level` (or host) that only parents the new object; they do not shift it by the level's elevation, because Arch does not (L2). The skill teaches giving the level's z. The other option was to offset every element by its level's placement, which would differ from Arch and from the GUI.
+  - **N6 — schedules:** `bim.schedule` always sets `CreateSpreadsheet` and returns the sheet's name and its values, so the wave 2 `spreadsheet.*` tools take over (S11). `bim.report` (SQL) also writes to a sheet. The other option was a schedule without a sheet, read only through its view provider.
+  - **N7 — non-interactive equivalents:** `BIM_ProjectManager` becomes `bim.project_setup` (no template files); `BIM_Preflight` becomes `bim.check` (`Arch.check` plus the preflight tests that need no GUI; T6 lists them); `Arch_Survey` is covered by `measure.*`; `BIM_IfcElements`, `BIM_IfcProperties`, `BIM_IfcQuantities` and `BIM_Classification` become `bim.ifc_type`, `bim.ifc_properties` and `bim.classification`. The other option was to refuse them as interactive.
+  - **N8 — materials:** `bim.material` and `bim.multi_material` make Arch material objects in the `MaterialContainer`, which walls layer by and the IFC export reads. Wave 5's `material.*` (shape material cards) stays for Part objects. The other option was to map BIM materials onto wave 5's cards, which the IFC exporter does not read.
+  - **N9 — 2D views:** a section plane's Draft Shape2DView reuses `draft.shape2dview` if it accepts the plane as source (T7 checks; otherwise `bim.section_plane` creates it). The SVG goes through `bim.section_svg` with safe-write; render modes that need Coin are `gui_required`. TechDraw pages stay `techdraw.page`; `bim.techdraw_view` adds the `DrawViewArch`. The other option was a separate BIM page tool.
+- **`user.cfg`:** its md5 was `13a021ae97a2f2dfb8417d0f6fbd46ae` before and after each of the three probes.
