@@ -403,6 +403,102 @@ class SelectTest(unittest.TestCase):
             end()
             self.assertIsNone(self.model.selected)
 
+    def test_delete_removes_the_selected_item_in_one_step_and_undo_puts_it_back_in_its_place(self):
+        first = self.draw("pen", (20, 50), (100, 50))
+        arrow = self.draw("arrow", (20, 20), (20, 80))
+        last = self.draw("pen", (120, 50), (180, 50))
+        self.drag((20, 40))
+        self.assertIs(self.model.selected, arrow)
+        self.assertTrue(self.model.delete())
+        self.assertEqual(self.model.strokes, [first, last])
+        self.assertNotIn(arrow, self.model.items)
+        self.assertIsNone(self.model.selected, "nothing is selected after a delete")
+        self.drag((20, 40))
+        self.assertIsNone(self.model.selected, "a deleted item cannot be picked")
+        self.assertTrue(self.model.undo())
+        self.assertEqual(self.model.items, [first, arrow, last], "back between the two strokes")
+        self.assertTrue(self.model.undo())
+        self.assertEqual(self.model.items, [first, arrow])
+
+    def test_only_a_visible_mark_or_a_crop_can_be_attached(self):
+        self.assertFalse(self.model.can_attach)
+        for tool, path in (("pen", [(20, 50), (100, 50)]), ("arrow", [(20, 20), (20, 80)])):
+            self.draw(tool, *path)
+            self.assertTrue(self.model.can_attach)
+            self.drag(path[0])
+            self.model.delete()
+            self.assertFalse(self.model.can_attach, "everything deleted: nothing to attach")
+            self.assertFalse(self.model.is_empty, "the delete can still be undone or cleared")
+        self.model.add_text(10, 10, "a")
+        self.assertTrue(self.model.can_attach)
+        self.model.clear()
+        self.draw("crop", (10, 10), (100, 90))
+        self.assertTrue(self.model.can_attach, "a crop alone")
+
+    def test_delete_during_a_drag_leaves_no_empty_move(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.model.press(60, 50)
+        self.model.move(70, 60)
+        self.model.move(60, 50)  # back where it was: a move of 0, 0
+        self.assertTrue(self.model.delete())
+        self.assertFalse(self.model.drawing)
+        self.assertTrue(self.model.undo())
+        self.assertEqual(self.model.items, [stroke])
+        self.assertTrue(self.model.undo())
+        self.assertTrue(self.model.is_empty)
+
+    def test_delete_without_a_selection_does_nothing(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.assertFalse(self.model.delete())
+        self.assertEqual(self.model.items, [stroke])
+        self.assertTrue(self.model.undo())
+        self.assertTrue(self.model.is_empty)
+
+    def test_a_color_or_width_chosen_with_a_selection_restyles_it_in_one_undo_step_each(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.model.choose(color=markup.GREEN)  # no selection: the next mark only
+        self.assertEqual((stroke.color, len(self.model.items), self.model.color), (markup.RED, 1, markup.GREEN))
+        self.drag((60, 50))
+        self.model.choose(color=markup.BLUE)
+        self.model.choose(pen_width=markup.THICK)
+        self.assertEqual((stroke.color, stroke.width), (markup.BLUE, 12))
+        self.assertEqual((self.model.color, self.model.pen_width), (markup.BLUE, 12), "current for the next marks")
+        self.assertIs(self.model.selected, stroke, "the selection survives a restyle")
+        self.assertTrue(self.model.undo())
+        self.assertEqual((stroke.color, stroke.width), (markup.BLUE, 6))
+        self.assertTrue(self.model.undo())
+        self.assertEqual((stroke.color, stroke.width), (markup.RED, 6))
+        self.assertEqual(self.model.items, [stroke])
+
+    def test_choosing_the_value_the_selected_item_has_adds_no_step(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.drag((60, 50))
+        self.model.choose(color=markup.RED)
+        self.model.choose(pen_width=markup.MEDIUM)
+        self.assertEqual(self.model.items, [stroke])
+
+    def test_a_width_chosen_for_a_selected_text_sets_its_size(self):
+        self.model.add_text(10, 10, "ab")
+        [text] = self.model.items
+        self.model.tool = "select"
+        self.drag((15, 15))
+        for width, size in ((markup.THIN, 24), (markup.THICK, 60)):
+            self.model.choose(pen_width=width)
+            self.assertEqual(text.size, size)
+        self.assertTrue(self.model.undo())
+        self.assertEqual(text.size, 24)
+
+    def test_selecting_an_item_makes_its_color_and_width_current(self):
+        self.model.color, self.model.pen_width = markup.YELLOW, markup.THIN
+        self.draw("arrow", (20, 20), (20, 80))
+        self.model.color, self.model.pen_width = markup.BLUE, markup.THICK
+        self.model.add_text(100, 10, "ab")
+        self.model.color, self.model.pen_width = markup.RED, markup.MEDIUM
+        self.drag((20, 40))
+        self.assertEqual((self.model.color, self.model.pen_width), (markup.YELLOW, 3))
+        self.drag((105, 15))
+        self.assertEqual((self.model.color, self.model.pen_width), (markup.BLUE, 12), "a text's width from its size")
+
     def test_the_selection_box_surrounds_the_selected_item(self):
         self.assertIsNone(self.model.selection_box)
         self.draw("pen", (20, 50), (100, 40))
