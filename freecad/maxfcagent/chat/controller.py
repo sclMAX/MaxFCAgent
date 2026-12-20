@@ -35,7 +35,7 @@ import os
 import pathlib
 import time
 
-from .. import mcp_http, skill_index
+from .. import mcp_http, path_policy, skill_index
 from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient,
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
@@ -270,6 +270,7 @@ class ChatController(AcpListener):
         self._stderr = ""
         self.session_folder = folder
         cwd = cwd or folder
+        path_policy.set_session_folder(cwd)  # the agent's folder stays allowed to the tools for this session (S3a)
         self._cwd, self._bridge_file = cwd, bridge.bridge_file
         self._transport = self._make_transport(
             lambda data: self._on_stdout(generation, data),
@@ -675,3 +676,4 @@ class ChatController(AcpListener):
         server, self._mcp_http, self.mcp_transport = self._mcp_http, None, None
         if server is not None:  # after the agent that talks to it; this frees its port
             server.stop()
+        path_policy.set_session_folder(None)

@@ -25,6 +25,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
 
 from chat_test_support import FakeProviders, FakeTurns  # noqa: E402
 from fake_bridge import DEFAULT_RESULTS, FakeBridge  # noqa: E402
+from freecad.maxfcagent import path_policy  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
 
@@ -1669,6 +1670,29 @@ class SessionFolderTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": self.home}):
             folder = chat.new_session_folder(now=clock(2026, 1, 2, 3, 4, 5))
         self.assertEqual(folder, os.path.join(self.root, "2026-01-02_03-04-05"))
+
+
+class SessionFolderPolicyTests(Base):
+    """S3a: the folder the agent works in is an allowed folder of MaxFCAgent's tools while its session lives."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp(prefix="maxfcagent-policy-test-")
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.ctl._session_cwd = lambda: self.folder
+        freecad = types.SimpleNamespace(
+            ActiveDocument=None, ParamGet=lambda path: types.SimpleNamespace(GetString=lambda key, default: ""))
+        patcher = mock.patch.dict(sys.modules, {"FreeCAD": freecad})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(path_policy.set_session_folder, None)
+
+    def test_the_session_folder_is_allowed_until_the_chat_closes(self):
+        self.assertEqual(path_policy.allowed_folders(), [])
+        self.ctl.start()
+        self.assertEqual(path_policy.allowed_folders(), [os.path.realpath(self.folder)])
+        self.ctl.close()
+        self.assertEqual(path_policy.allowed_folders(), [])
 
 
 class SessionFolderStartTests(Base):

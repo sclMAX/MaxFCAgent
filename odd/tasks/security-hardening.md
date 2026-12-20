@@ -50,8 +50,9 @@ Each spec is refined after T1 research and the user's design decisions; the quot
 | ID | Specs | Route | Commit |
 |---|---|---|---|
 | T1 | S1, S2 | explore (web + local): ACP agents' tool/sandbox controls; bwrap recipe for node/binary agents | |
-| T2 | S3 | worker (main tree): path policy, allowed folders, one checker for every MCP file read/write, a Python preference page | |
-| T3 | S4 | worker (worktree `MaxFCAgent-t3`, branch `feat/security-t3`): session folder, environment filter, pinned npx Claude | |
+| T2 | S3 | worker (main tree): path policy, allowed folders, one checker for every MCP file read/write, a Python preference page | e930f0a |
+| T3 | S4 | worker (worktree `MaxFCAgent-t3`, branch `feat/security-t3`): session folder, environment filter, pinned npx Claude | 44e1200 (merged) |
+| T3b | S3a | inline: the chat's session folder becomes an allowed folder until the session ends | next commit |
 | T4 | S2 | (after T1) restrict the agent's own tools per provider | |
 | T5 | S1 | (after T1) bwrap sandbox for the agent process | |
 
@@ -88,5 +89,25 @@ Each spec is refined after T1 research and the user's design decisions; the quot
     - `--clearenv --setenv` for the allowlist.
     - Prior art: anthropics/sandbox-runtime.
   - Existing state dirs: `~/.claude/`, `~/.claude.json`, `~/.codex/`, `~/.gemini/`, `~/.npm/`, `~/.local/share/claude/`, `~/.cache/{claude,claude-cli-nodejs,antigravity,pnpm}`, and the pnpm store under `~/.local/share/pnpm`.
+- L5: T2 and T3 results.
+  - T2 (`e930f0a`):
+    - Adds `path_policy.check`, with real paths and `commonpath`. It refuses relative paths, `~` and NUL.
+    - Routes every tool that opens an agent-given path through it: 13 write tools, including `document.save` and `cam.post`, and the read tools (`input_file` users, `spreadsheet.import`, `cam.job_create` template, `part.curve_net`, `object.set` file properties).
+    - Adds the preference page `AllowedFoldersPage`.
+    - The material `..` guard was confirmed at `material.py:347-360`.
+    - The RED run wrote `plate.FCStd` into the repo root, `sub/` and `~`. The parent removed those files.
+    - FreeCAD: 1734 OK.
+  - T3 (`44e1200`):
+    - `~/MaxFCAgent/<YYYY-MM-DD_HH-MM-SS>` per session.
+    - `agent_env.agent_environment` applied through `QProcessEnvironment`.
+    - `DEFAULT_PACKAGE` is `...@0.100.0`.
+    - Host: 748 OK.
+  - Parent:
+    - Translated the 5 new preference-page strings (137 in total).
+    - T3b wires `path_policy.set_session_folder(cwd)` at start and clears it in `_drop_process`. RED then GREEN in `SessionFolderPolicyTests`.
+    - Host full suite OK.
+  - Follow-ups:
+    - The allowlist is POSIX-only. On Windows it drops SystemRoot, PATHEXT, APPDATA and similar; Windows is untested anyway.
+    - `techdraw.page` builds its template path from `size` without a `..` check.
 - L3: Design decisions (ask_user_question), recorded as S3a, S4a and S4b.
   - Open: there is no MaxFCAgent preference page today. Decide between a FreeCAD Python preference page and a parameter only.
