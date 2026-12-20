@@ -669,6 +669,7 @@ class ChatController(AcpListener):
     def _drop_process(self):
         """Forget the current process (its late callbacks are ignored) and terminate it."""
         self._generation += 1
+        path_policy.set_session_folder(None)  # first: a failing shutdown below must not leave the folder allowed
         self.prompt_capabilities = {}  # the next agent advertises its own
         if self._client is not None:  # before the process goes: the agent must not wait for a click
             self._client.cancel_permissions()
@@ -685,4 +686,3 @@ class ChatController(AcpListener):
         server, self._mcp_http, self.mcp_transport = self._mcp_http, None, None
         if server is not None:  # after the agent that talks to it; this frees its port
             server.stop()
-        path_policy.set_session_folder(None)

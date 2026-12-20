@@ -52,7 +52,10 @@ Each spec is refined after T1 research and the user's design decisions; the quot
 | T1 | S1, S2 | explore (web + local): ACP agents' tool/sandbox controls; bwrap recipe for node/binary agents | |
 | T2 | S3 | worker (main tree): path policy, allowed folders, one checker for every MCP file read/write, a Python preference page | e930f0a |
 | T3 | S4 | worker (worktree `MaxFCAgent-t3`, branch `feat/security-t3`): session folder, environment filter, pinned npx Claude | 44e1200 (merged) |
-| T3b | S3a | inline: the chat's session folder becomes an allowed folder until the session ends | next commit |
+| T3b | S3a | inline: the chat's session folder becomes an allowed folder until the session ends | f1d3e44, hardened in next commit |
+| V1 | S3 | worker: fixes for the verifier's B1/B2/should-fix | ff64cfd |
+| T4 | S2, S2a, S2b | worker (worktree `MaxFCAgent-t45`): Claude `_meta` tools allowlist and `settingSources: []`, Codex `INITIAL_AGENT_MODE=read-only` | 703eecb (merged) |
+| T5 | S1, S1a | same worker: `chat/sandbox.py` bwrap argv, `AgentSandbox` preference (default on), CI installs bubblewrap | 703eecb (merged) |
 | T4 | S2 | (after T1) restrict the agent's own tools per provider | |
 | T5 | S1 | (after T1) bwrap sandbox for the agent process | |
 
@@ -109,5 +112,36 @@ Each spec is refined after T1 research and the user's design decisions; the quot
   - Follow-ups:
     - The allowlist is POSIX-only. On Windows it drops SystemRoot, PATHEXT, APPDATA and similar; Windows is untested anyway.
     - `techdraw.page` builds its template path from `size` without a `..` check.
+- L7: Independent verify of T2/T3/T3b (`gentle-ai-verify`).
+  - Verdicts: S3 unmet; S3a, S4, S4a, S4b and T3b met. Host: 767 OK.
+  - The verifier's FreeCAD run crashed in an env with no `LANG` (an ASCII stdout crash in `run_tests.py`; `freecadcmd` still exited 0).
+  - Blockers:
+    - B1: `expression.set` could bind `<<outside path>>` to a file property.
+    - B2: `techdraw.page` `size` with `..` read an outside SVG.
+  - Should-fix: an in-place `document.save` of a non-active outside document.
+  - Fixed in `ff64cfd`, test-first:
+    - `expression.set` takes only a `<<literal>>` inside path on file properties.
+    - `techdraw.page` takes only the template sizes FreeCAD ships.
+    - An in-place save is checked.
+    - FreeCAD `LANG=C.UTF-8`: 1742 OK, skipped=0. Host: 767 OK.
+  - Note applied (T3b hardening): `set_session_folder(None)` now runs first in `_drop_process`. RED then GREEN with `test_a_failing_shutdown_still_drops_the_session_folder`, plus the verifier's crash and failed-New-chat tests.
+  - Residual: string properties read as paths under other names, and objects that write a file property in their own `execute`, are not covered by `_is_file_property`.
+- L8: T4/T5 worker results (`703eecb`).
+  - Real `claude-agent-acp` 0.100.0 probe:
+    - Outside the sandbox, Claude lists only Glob, Grep, Read, WebFetch, WebSearch and `mcp__probe__ping`.
+    - Inside the sandbox the list is the same, and the API and DNS are reached.
+    - Inside the sandbox `~/.claude.json` is not updated: its atomic write through a temp file in the read-only home fails, and the session still works.
+    - The pnpm store needed no bind.
+  - Masked: `~/.ssh`, `~/.gnupg`, `~/.config/gh`, `~/.local/share/keyrings` (the ones that exist here). Files bound to `/dev/null` cannot be opened.
+  - Codex read-only, and the Gemini and Antigravity state dirs, are not run.
+  - The parent:
+    - translated the 4 new strings (141 in total);
+    - added a CI step that installs bubblewrap and sets `kernel.apparmor_restrict_unprivileged_userns=0`, so `RealBwrapTests` run rather than skip (CI fails on any host skip).
+- L9: GUI check, run with `tools/freecad-dev.py` and `/tmp/sec-gui/check.FCMacro` with the real HOME.
+  - The chat started Claude 0.100.0 under bwrap in `~/MaxFCAgent/2026-12-20_14-00-14`. The sandbox info line was shown in Spanish, followed by "Sesión lista.".
+  - Asked for its tools, the agent answered: "Glob, Grep, Read, WebFetch, WebSearch, mcp__maxfcagent__call_command, mcp__maxfcagent__find_commands, mcp__maxfcagent__inspect_document, mcp__maxfcagent__screenshot".
+  - No permission prompts.
+  - The test session folders were removed afterwards.
+- L6: The user said "cuando termines apaga la pc": when the work is finished, shut down the PC. This happens after delivery, a session summary and a final report.
 - L3: Design decisions (ask_user_question), recorded as S3a, S4a and S4b.
   - Open: there is no MaxFCAgent preference page today. Decide between a FreeCAD Python preference page and a parameter only.

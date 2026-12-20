@@ -1687,6 +1687,28 @@ class SessionFolderPolicyTests(Base):
         self.addCleanup(patcher.stop)
         self.addCleanup(path_policy.set_session_folder, None)
 
+    def test_an_agent_crash_drops_the_session_folder(self):
+        self.ctl.start()
+        self.transport.on_exit("crashed")
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+    def test_a_new_chat_that_cannot_start_leaves_no_folder_allowed(self):
+        self.ctl.start()
+
+        def missing():
+            raise ChatError("Cannot find the agent")
+
+        self.ctl._agent_command = missing
+        self.ctl.start()
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+    def test_a_failing_shutdown_still_drops_the_session_folder(self):
+        self.ctl.start()
+        self.transport.terminate = mock.Mock(side_effect=RuntimeError("kill failed"))
+        with self.assertRaises(RuntimeError):
+            self.ctl.close()
+        self.assertEqual(path_policy.allowed_folders(), [])
+
     def test_the_session_folder_is_allowed_until_the_chat_closes(self):
         self.assertEqual(path_policy.allowed_folders(), [])
         self.ctl.start()
