@@ -1,6 +1,339 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Wave 10 (odd/tasks/wave10-fem.md): asynchronous solver runs (T5)."""
+"""Wave 10 (odd/tasks/wave10-fem.md): asynchronous solver runs (T5, S2, S7).
+
+``fem.solve`` writes the solver's input (``fem_solver.prepare``, which refuses a missing program with the S2 error
+before anything changes), starts the first command with ``subprocess.Popen`` and returns a run id at once. No
+thread and no QProcess: ``freecadcmd`` has no Qt event loop (L2). The run lives in a module registry; every
+fem.solve, fem.status and fem.cancel call advances every run: it polls the process, starts the next command once
+the previous one exited with 0, and finds the runs whose document, analysis or solver is gone. Such a run is
+"orphaned": its process is killed and its results are never loaded, not even into a new document of the same
+name. ``fem.status`` loads a finished run's results the first time it sees it, in one transaction on the calling
+thread, with the solver's own tools; never again after that.
+
+Each command's output goes to ``solver.log`` in the run's working directory (no pipe that could fill and block the
+solver); fem.status returns a bounded tail. Each command starts in its own process group, so fem.cancel and an
+orphaned run kill the solver with any child it started, and then reap it. When FreeCAD exits normally (Python's
+atexit), every running solver is killed and reaped too; a process that ends with ``os._exit`` or is killed skips
+that, and its solvers keep running."""
+
+import atexit
+import importlib
+import importlib.util
+import os
+import shutil
+import signal
+import subprocess
+import uuid
+
+import FreeCAD as App
+
+from .. import executor, refs
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from . import fem_common as fc
+from . import fem_solver
+from .partdesign import _with_example
+
+RUNNING, DONE, FAILED, CANCELLED, ORPHANED = "running", "done", "failed", "cancelled", "orphaned"
+_FINISHED = "finished"  # every command exited with 0, the results are not loaded yet (fem.status loads them)
+LOG = "solver.log"
+_TAIL_LINES = 20
+_TAIL_BYTES = 4096
+_MYSTRAN_READER = "hfcMystranNeuIn"  # femsolver/mystran/tasks.py loads Mystran's results with it
+_RUNS = {}  # run id: _Run
+
+
+class _Run:
+    def __init__(self, doc, solver, analysis, prepared):
+        self.id = uuid.uuid4().hex
+        self.doc, self.doc_name = doc, doc.Name
+        self.solver, self.solver_name = solver, solver.Name
+        self.analysis, self.analysis_name = analysis, analysis.Name
+        self.prepared = prepared
+        self.log = os.path.join(prepared.working_dir, LOG)
+        self.step = 0  # index of the current (or last) command
+        self.process = None
+        self.state = RUNNING
+        self.exit_code = None
+        self.message = None
+        self.results = []
+
+    def start(self):
+        """Start the current command, its output appended to the log."""
+        command = self.prepared.commands[self.step]
+        with open(self.log, "ab") as log:
+            log.write(("$ %s\n" % subprocess.list2cmdline(command)).encode())
+            log.flush()
+            self.process = subprocess.Popen(command, cwd=self.prepared.working_dir, stdin=subprocess.DEVNULL,
+                                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                                            env=dict(os.environ, **self.prepared.env))  # fmt: skip
+
+    def kill(self):
+        """Kill the running command and every process of its group, then reap it (no zombie)."""
+        if self.process is None:
+            return
+        if self.process.poll() is None:  # not reaped yet, so its pid (and group id) is still ours
+            try:
+                if hasattr(os, "killpg"):
+                    os.killpg(self.process.pid, signal.SIGKILL)
+                else:
+                    self.process.kill()
+            except ProcessLookupError:
+                pass
+        self.process.wait()
+
+    def gone(self):
+        """Why the run's document, analysis or solver is no longer the one it started with, or None."""
+        if App.listDocuments().get(self.doc_name) is not self.doc:
+            return "the document %r was closed" % self.doc_name
+        if self.doc.getObject(self.solver_name) is not self.solver:
+            return "the solver %r was deleted" % self.solver_name
+        if self.doc.getObject(self.analysis_name) is not self.analysis:
+            return "the analysis %r was deleted" % self.analysis_name
+        if fc.analysis_of(self.solver) is not self.analysis:
+            return "the solver %r is no longer in the analysis %r" % (self.solver_name, self.analysis_name)
+        return None
+
+    def advance(self):
+        """Poll: start the next command after a 0 exit, stop at a failure, orphan a run whose objects are gone."""
+        if self.state not in (RUNNING, _FINISHED):
+            return
+        reason = self.gone()
+        if reason is not None:
+            self.kill()
+            self.state, self.message = ORPHANED, "%s; the run was stopped and its results are not loaded" % reason
+            return
+        while self.state == RUNNING:
+            code = self.process.poll()
+            if code is None:
+                return
+            self.exit_code = code
+            if code != 0:
+                self.state = FAILED
+                self.message = "%s exited with code %d" % (os.path.basename(self.prepared.commands[self.step][0]),
+                                                           code)  # fmt: skip
+            elif self.step + 1 == len(self.prepared.commands):
+                self.state = _FINISHED
+            else:
+                self.step += 1
+                self.exit_code = None
+                try:
+                    self.start()
+                except OSError as exc:
+                    self.state, self.message = FAILED, "could not start %s: %s" % (
+                        self.prepared.commands[self.step][0], exc)
+
+    def tail(self):
+        try:
+            with open(self.log, "rb") as log:
+                log.seek(max(0, os.path.getsize(self.log) - _TAIL_BYTES))
+                text = log.read().decode("utf-8", "replace")
+        except OSError:
+            return ""
+        return "\n".join(text.splitlines()[-_TAIL_LINES:])
+
+    def report(self):
+        state = RUNNING if self.state == _FINISHED else self.state
+        result = {"run": self.id, "state": state, "document": self.doc_name, "solver": self.solver_name,
+                  "kind": self.prepared.kind, "working_dir": self.prepared.working_dir, "log": self.log,
+                  "step": self.step + 1, "steps": len(self.prepared.commands), "exit_code": self.exit_code,
+                  "log_tail": self.tail(), "results": self.results}  # fmt: skip
+        if self.message:
+            result["message"] = self.message
+        return result
+
+
+def _advance_all():
+    for run in _RUNS.values():
+        run.advance()
+
+
+@atexit.register
+def _kill_all():
+    """At FreeCAD's exit, kill and reap every running solver."""
+    for run in _RUNS.values():
+        if run.state == RUNNING:
+            run.kill()
+            run.state, run.message = CANCELLED, "FreeCAD exited"
+
+
+def _no_open_transaction(tool):
+    """A started solver cannot be rolled back, and loading results is its own undo step: refuse inside a batch."""
+    if App.getActiveTransaction() is not None:
+        raise ToolError(INVALID_PARAMS, "%s cannot run inside a batch or another open transaction: a started solver "
+                        "cannot be rolled back; call it on its own" % tool, {"path": "params"})  # fmt: skip
+
+
+def _find_run(params):
+    run = _RUNS.get(params["run"])
+    if run is None:
+        raise ToolError(BAD_REFERENCE, "params.run: no FEM run %r in this FreeCAD session; fem.solve returns the id"
+                        % params["run"], {"path": "params.run"})  # fmt: skip
+    return run
+
+
+# --- fem.solve -----------------------------------------------------------------------------------------------------
+
+
+def _check_mystran(tool):
+    """Mystran's programs (the S2 error), then FEM's Mystran result reader, which FreeCAD does not ship."""
+    for name in fem_solver._PROGRAMS["mystran"]:
+        fc.require_binary(tool, name)
+    if importlib.util.find_spec(_MYSTRAN_READER) is None:
+        raise ToolError(EXECUTION_ERROR, "%s needs Mystran's result reader, the %s Python module, which FEM imports "
+                        "to load Mystran's results and FreeCAD does not ship. Install it in FreeCAD's Python; "
+                        "nothing was changed" % (tool, _MYSTRAN_READER),
+                        {"binary": _MYSTRAN_READER, "install": "the %s Python module" % _MYSTRAN_READER})  # fmt: skip
+
+
+def solve(params):
+    _no_open_transaction("fem.solve")
+    _advance_all()
+    doc = refs.find_document(params.get("document"))
+    solver = fem_solver.find_solver(doc, params.get("solver"))
+    active = next((r for r in _RUNS.values() if r.solver is solver and r.state in (RUNNING, _FINISHED)), None)
+    if active is not None:
+        what = "is still running" if active.state == RUNNING else "finished; read it with fem.status"
+        raise ToolError(INVALID_PARAMS, "params.solver: the run %s of %r %s. Cancel it with fem.cancel or wait for it "
+                        "(fem.status)" % (active.id, solver.Name, what),
+                        {"path": "params.solver", "run": active.id})  # fmt: skip
+    if fc.fem_type(solver) == "Fem::SolverMystran":
+        _check_mystran("fem.solve")
+    started = []
+
+    def body(tx):
+        prepared = fem_solver.prepare("fem.solve", solver, programs=True)
+        run = _Run(doc, solver, fc.analysis_of(solver), prepared)
+        started.append(run)
+        try:
+            run.start()
+        except OSError as exc:
+            raise ToolError(EXECUTION_ERROR, "fem.solve could not start %s: %s; nothing was changed"
+                            % (prepared.commands[0][0], exc)) from exc  # fmt: skip
+        return {}
+
+    try:
+        result = executor.run_transaction(doc, "fem.solve", body)
+    except BaseException:
+        for run in started:
+            run.kill()
+            shutil.rmtree(run.prepared.working_dir, ignore_errors=True)
+        raise
+    run = started[0]
+    _RUNS[run.id] = run
+    report = run.report()
+    del report["log_tail"], report["results"], report["exit_code"]
+    return dict(result, **dict(report, analysis=run.analysis_name, commands=run.prepared.commands))
+
+
+# --- fem.status ----------------------------------------------------------------------------------------------------
+
+
+def _load_elmer(tools):
+    """``ElmerTools.update_properties``. Its ``_load_vtk_results`` sets a new pipeline's view defaults without
+    checking GuiUp (L8), after the results are read: headless the pipeline has no ViewObject, so only that fails."""
+    try:
+        tools._load_vtk_results()
+    except AttributeError:
+        pipeline = next((r for r in reversed(tools.obj.Results) if r.isDerivedFrom("Fem::FemPostPipeline")), None)
+        if App.GuiUp or pipeline is None or pipeline.ViewObject is not None:
+            raise
+    tools._load_dat_results()
+
+
+def _load_mystran(run):
+    """femsolver/mystran/tasks.py ``Results.load_results``, without its purge and recompute."""
+    neu = os.path.splitext(run.prepared.input_file)[0] + ".NEU"
+    if not os.path.isfile(neu):
+        raise ToolError(EXECUTION_ERROR, "Mystran wrote no results (%s)" % neu)
+    importlib.import_module(_MYSTRAN_READER).import_neu(neu)
+    displacement = run.doc.getObject("Displacement0")
+    if displacement is not None:
+        run.analysis.addObject(displacement)
+
+
+def _load(run):
+    """Load a finished run's results with the solver's own tools; (result names, verification)."""
+    solver, tools = run.solver, run.prepared.tools
+
+    def body(tx):
+        if solver.WorkingDirectory != run.prepared.working_dir:  # e.g. fem.solve was undone
+            solver.WorkingDirectory = run.prepared.working_dir
+        if run.prepared.kind == "elmer":
+            _load_elmer(tools)
+        elif run.prepared.kind == "mystran":
+            _load_mystran(run)
+        else:
+            tools.update_properties()
+        return {}
+
+    names = {o.Name for o in run.doc.Objects}
+    result = executor.run_transaction(run.doc, "fem.status", body)
+    found = [o.Name for o in solver.Results] or sorted({o.Name for o in run.doc.Objects} - names)
+    return found, result["verification"]
+
+
+def status(params):
+    _no_open_transaction("fem.status")
+    run = _find_run(params)
+    _advance_all()
+    verification = None
+    if run.state == _FINISHED:
+        try:
+            run.results, verification = _load(run)
+            run.state = DONE
+        except Exception as exc:
+            run.state = FAILED
+            run.message = "the solver finished, but loading its results failed: %s: %s" % (type(exc).__name__, exc)
+    result = run.report()
+    if verification is not None:
+        result["verification"] = verification
+    return result
+
+
+# --- fem.cancel ----------------------------------------------------------------------------------------------------
+
+
+def cancel(params):
+    run = _find_run(params)
+    _advance_all()
+    if run.state != RUNNING:
+        state = "finished (fem.status loads its results)" if run.state == _FINISHED else run.state
+        raise ToolError(INVALID_PARAMS, "params.run: the run %s is %s; only a running run can be cancelled"
+                        % (run.id, state), {"path": "params.run", "state": run.report()["state"]})  # fmt: skip
+    run.kill()
+    run.exit_code = run.process.returncode
+    run.state, run.message = CANCELLED, "cancelled by fem.cancel"
+    return run.report()
+
+
+# --- registration --------------------------------------------------------------------------------------------------
+
+_RUN_PARAM = {"type": "string", "description": "The run id that fem.solve returned."}
+_RUN_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["run"], "properties": {"run": _RUN_PARAM}}
+
+_TOOLS = (
+    ("fem.solve", solve,
+     ("Run a FEM solver asynchronously: writes its input into a new directory under the system temp dir, starts the "
+      "solver program(s) and returns a run id at once. Follow it with fem.status (which loads the results, once, "
+      "when the run is done) and stop it with fem.cancel. One run per solver at a time. A missing program "
+      "(CalculiX ccx; ElmerGrid and ElmerSolver; z88r; mystran with pyNastran) fails before anything changes. Not "
+      "inside a batch.", {"solver": "SolverCalculiX"}),
+     fc.schema([], {"solver": fem_solver._SOLVER_PARAM})),
+    ("fem.status", status,
+     ("State of a FEM run: running, done, failed (with the exit code), cancelled or orphaned (its document, "
+      "analysis or solver was closed or deleted: stopped, never loaded); the command step, the log file and the "
+      "last lines of the solver's output. The first call that sees the run done loads its results into the "
+      "solver's Results, as one undo step.", {"run": "0f6c..."}),
+     _RUN_SCHEMA),
+    ("fem.cancel", cancel,
+     ("Stop a running FEM run: kills the solver (and the processes it started). The document is unchanged. A run "
+      "that is no longer running cannot be cancelled.", {"run": "0f6c..."}),
+     _RUN_SCHEMA),
+)  # fmt: skip
 
 
 def register(registry):
-    """No tools yet."""
+    # Not registry-mutating: fem.solve and fem.status open their own transaction, so that a started solver is never
+    # left behind by a rolled-back call, and fem.status changes the document only when it loads results.
+    for tool_id, func, (doc, example), schema in _TOOLS:
+        registry.register(tool_id, _with_example(doc, example), schema, func)
