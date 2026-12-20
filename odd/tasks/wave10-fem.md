@@ -318,3 +318,9 @@ L16: 2026-12-20. L14-L15 follow-up, by the worker: the findings of native review
 - Tests: 9 new (`test_fem_mesh.py` 1, `test_fem_run.py` 7, host 1), 5 changed. RED: focused ran 12, 12 failures and 1 error across 7 tests; host test failed. GREEN: focused 12 OK; `test_fem_mesh` + `test_fem_solver` + `test_fem_run` 71 OK. Full FreeCAD suite: ran 1705, 0 failures, 0 errors, 5 skipped (MaxProFrame). Host suite: ran 649, OK.
 - Not covered: real Elmer, Z88 and Mystran runs; `poll` without `os.waitid` (non-Linux fallback, the old behaviour).
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L17: 2026-12-20. Native review `review-26857186f185fec2` (`8c354f8..6311dde`, the L16 follow-up; escalated Risk item 2): approved and acknowledged, 3 non-blocking findings, left as follow-ups (T6 for R3-001, which concerns loading results):
+- R3-001: the Elmer no-result guard checks only that the last pipeline has points; if FreeCAD's loader fails before re-reading a reused pipeline, the previous run's data is reported `done`.
+- R3-002: the detached-run test patches the grace to 0, so it proves neither that `fem.status` still reports the run before the grace ends nor that the grace counts from the first detection.
+- R4-001: directories from earlier sessions are no longer reclaimed (L16 D2's trade-off); a per-directory owner marker (pid plus start time) would restore it safely.
+`feat/wave10-run` (T5 and the review follow-ups L11-L16) is published as one PR.
