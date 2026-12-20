@@ -258,3 +258,28 @@ L11: 2026-12-20. T8, by the worker. Wave 9 is done: 60 `bim.*` tools.
   the suite and the GUI check).
 - Night decisions N1-N39 (L2-L9) are still for the user to review.
 - The chat try is the user's. Next is wave 10, FEM.
+
+L12: 2026-12-20. T7 follow-up, by the worker: both `bim.ifc_import` failures of L10 are fixed inside the N1 shim
+(`_legacy_settings`). The shim's `finally` restores both wrapped `importIFCHelper` functions as well.
+- **IfcGrid:** `importIFCHelper.buildRelProductsAnnotations` is wrapped. It gets a thin proxy of the file whose
+  `by_type` returns a list, as ifcopenshell 0.7 did, so the importer can append each IfcGrid. Axes come back as Axis
+  and AxisSystem objects.
+- **GUI transparency:** the 4th value of an importer colour is already a transparency percentage (0..100,
+  `getColorFromStyledItem`), not an alpha. `importIFC.py:977` sets `Transparency = 1.0 - colour[3]`, a float.
+  - In the GUI only, `importIFCHelper.buildRelProductColors` (the table `insert` reads, not `buildRelColors`) is
+    wrapped. Each 4th value becomes a `_Transparency(float)`, whose `__rsub__` returns the percentage as an int.
+  - So an opaque colour gives 0, not 1 %. Its `repr` is the original value, so a material's `DiffuseColor` string
+    is unchanged.
+  - Headless the table is not wrapped: there it only goes into `doc.Meta`'s JSON colordict, which a float subclass
+    would change.
+- **Tests:**
+  - A headless round trip of `project_setup` with axes plus a wall: RED with the L10 error, then GREEN.
+  - The restore checks after a good and a failing import now cover both wrapped functions.
+  - A unit check: `1.0 - _Transparency(25) == 25`, of type int.
+- **Suites:** FreeCAD 1569 OK; host 647 OK.
+- **GUI macro rerun** (`/tmp/w9t8/gui_check.FCMacro`, unchanged): 18 PASS and 2 FAIL.
+  - Both imports PASS: 28 objects with Axis and AxisSystem, and 8 objects for the file without axes.
+  - The 2 FAIL lines are the macro's "target document after the import" checks. They were written to confirm that
+    the failed imports left the targets empty, so they now report the 28 and 8 imported objects.
+  - A second GUI macro read the imported objects' `Transparency`: an int, 0 on every object.
+- **`user.cfg`:** its md5 was `13a021ae97a2f2dfb8417d0f6fbd46ae` before and after every FreeCAD run.

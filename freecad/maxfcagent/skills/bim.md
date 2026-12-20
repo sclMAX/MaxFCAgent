@@ -171,7 +171,7 @@ straight line keeps its shape and is driven by its own length.
   `entities` written (IfcWall, IfcWindow, IfcOpeningElement...).
 - **`bim.ifc_import`** `{path}`: the classic importer, sequentially, into the call's document as one undo step
   (open a new one with `document.create` first); reports the new objects by IfcType. A wall comes back with its
-  openings. See the pitfalls for what does not import yet.
+  openings and an IfcGrid as axes. It works headless and in the GUI.
 - Neither writes your FreeCAD preferences. NativeIFC (IFC_* commands) is not used.
 - **`bim.section_plane`** `{objects, placement?}`: cuts the listed objects along its placement's z (default:
   horizontal through their centre). For a floor plan, place it at sill height, e.g. `[x, y, 1500]` on level 0.
@@ -206,13 +206,9 @@ straight line keeps its shape and is driven by its own length.
 - **`bim.remove`** needs its `host` (Arch's hostless path crashes headless); `bim.add` refuses a call that changes
   nothing.
 - **IFC import:** the classic importer was written for ifcopenshell 0.7. `bim.ifc_import` runs it with a scoped
-  settings shim that is restored afterwards, also on error. It still fails, and imports nothing, on:
-  - a file with an **IfcGrid** (axes from `bim.project_setup` `axes`, `bim.axis_system` or `bim.axis`):
-    "'tuple' object has no attribute 'append'";
-  - **in the FreeCAD GUI**, even a plain wall-and-window file: "type must be int, dict or tuple, not float" (the
-    importer sets a view's transparency to a float). Import headless (the MCP server's headless mode).
-  The importer also writes a colour table into the document's metadata, which undo does not revert. Export works
-  in both, with or without axes.
+  shim (settings, IfcGrid handling and view transparency) that is restored afterwards, also on error. If it
+  fails anyway, nothing is imported and the error names the importer's message. Headless, the importer writes a
+  colour table into the document's metadata, which undo does not revert.
 - **Rolled-back batches** with hosted windows may print ArchWindow "deleted object" tracebacks in the log; the
   rollback is still complete.
 - **Section plane size** is a view property (`DisplayLength`/`DisplayHeight`); it does not change the cut.
@@ -275,7 +271,7 @@ under `materials` and every element and the material under `standards` (no class
 
 Then, outside the batch: `bim.ifc_export` `{"path": "/home/me/room.ifc"}` writes IfcSite, IfcBuilding,
 IfcBuildingStorey, IfcWall, IfcWindow, IfcDoor, 2 IfcOpeningElement, IfcSlab, IfcFurnishingElement and one
-IfcBuildingElementProxy; headless, `document.create` and `bim.ifc_import` `{"path": "/home/me/room.ifc"}` read it
+IfcBuildingElementProxy; `document.create` and `bim.ifc_import` `{"path": "/home/me/room.ifc"}` read it
 back (wall, window, door, slab, furnishing element and the material). For a floor plan,
 `bim.section_plane` `{"objects": ["Wall", "Window", "Window001"], "placement": {"position": [2500, 2000, 1500]}}`,
 then `techdraw.page` and `bim.techdraw_view` `{"page": "Page", "section": "Section", "scale": 0.02}`, or

@@ -9,6 +9,8 @@ import tempfile
 import FreeCAD as App
 
 from freecad.maxfcagent import schema
+from freecad.maxfcagent.tools import bim_ifc
+from freecad.maxfcagent.tools.bim_common import bim_type as bc_type
 
 from test_bim_spatial import BimTestCase
 
@@ -17,9 +19,12 @@ TOOLS = ("bim.ifc_export", "bim.ifc_import", "bim.section_plane", "bim.section_s
 
 
 def settings_state():
+    """The shim's targets: the ifcopenshell settings class and the two importer helpers it wraps."""
     import ifcopenshell.geom
+    from importers import importIFCHelper
 
-    return dict(vars(ifcopenshell.geom.settings))
+    return dict(vars(ifcopenshell.geom.settings), annotations=importIFCHelper.buildRelProductsAnnotations,
+                colors=importIFCHelper.buildRelProductColors)  # fmt: skip
 
 
 class IfcTestCase(BimTestCase):
@@ -86,6 +91,21 @@ class IfcTest(IfcTestCase):
         other.undo()  # one transaction
         self.assertEqual(other.Objects, [])
 
+    def test_round_trip_of_a_model_with_an_axis_grid(self):
+        setup = self.call("bim.project_setup", {"levels": 1, "level_height": 3000, "axes": {
+            "count_x": 3, "spacing_x": 4000, "count_y": 2, "spacing_y": 4000}})  # fmt: skip
+        self.call("bim.wall", {"length": 4000, "width": 200, "height": 3000, "level": setup["levels"][0]["name"]})
+        path = self.path("grid.ifc")
+        self.assertEqual(self.call("bim.ifc_export", {"path": path})["entities"].get("IfcGrid"), 1)
+        other = App.getDocument(self.call("document.create", {"name": "Imported"})["document"])
+        self.addCleanup(App.closeDocument, other.Name)
+        state = settings_state()
+        imported = self.call("bim.ifc_import", {"path": path, "document": other.Name})
+        self.assertEqual(settings_state(), state)
+        self.assertIn("Wall", imported["objects"], imported["objects"])
+        axes = [o for o in other.Objects if bc_type(o) in ("Axis", "AxisSystem", "Grid")]
+        self.assertTrue(axes, imported["objects"])
+
     def test_export_of_chosen_objects_in_ifc2x3(self):
         wall = self.wall().Name
         self.box()
@@ -125,6 +145,12 @@ class IfcTest(IfcTestCase):
             with self.subTest(params=params):
                 self.refused("bim.ifc_import", params, code, path)
                 self.assertEqual(settings_state(), state)
+
+    def test_transparency_percentage_survives_the_importers_alpha_formula(self):
+        # importIFC sets ViewObject.Transparency = 1.0 - colour[3], but colour[3] is already the IFC percentage
+        value = 1.0 - bim_ifc._Transparency(25)
+        self.assertEqual((value, type(value)), (25, int))
+        self.assertEqual((bim_ifc._Transparency(25), repr(bim_ifc._Transparency(25))), (25, "25"))
 
 
 class SectionTest(IfcTestCase):

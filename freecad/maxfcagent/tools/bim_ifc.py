@@ -23,13 +23,59 @@ _HINT = "Check the parameters in the tool doc."
 _RENDERS = ("Wireframe", "Solid")
 
 
+class _Transparency(float):
+    """An IFC colour's 4th value, a transparency percentage (``getColorFromStyledItem``). ``importIFC`` sets
+    ``ViewObject.Transparency = 1.0 - colour[3]`` as if it were an alpha, which the integer property refuses in the
+    GUI; Python tries this subclass's ``__rsub__`` first, so that formula gives back the percentage as an int."""
+
+    def __new__(cls, value):
+        self = super().__new__(cls, value)
+        self.value = value
+        return self
+
+    def __rsub__(self, other):
+        return int(round(float(self)))
+
+    def __repr__(self):  # str(colour) becomes an imported material's DiffuseColor: keep the original text
+        return repr(self.value)
+
+
+class _ListTypes:
+    """An ifcopenshell file whose ``by_type`` returns a list, as 0.7 did; 0.9 returns a tuple, which
+    ``buildRelProductsAnnotations`` appends each IfcGrid to."""
+
+    def __init__(self, ifcfile):
+        self._file = ifcfile
+
+    def by_type(self, *args, **kwargs):
+        return list(self._file.by_type(*args, **kwargs))
+
+    def __getattr__(self, name):
+        return getattr(self._file, name)
+
+
 @contextlib.contextmanager
 def _legacy_settings():
     """The 0.7 names ``importIFC.insert`` sets on ``ifcopenshell.geom.settings``, on 0.9, for this block only:
     ``USE_BREP_DATA`` becomes ``ITERATOR_OUTPUT = SERIALIZED`` (the BRep string it reads) and ``SEW_SHELLS``, which
-    0.8 dropped, is ignored. The class gets back exactly its own attributes afterwards, also on an error."""
+    0.8 dropped, is ignored. Two ``importIFCHelper`` tables are wrapped too: products and annotations get a file
+    whose ``by_type`` gives lists (``_ListTypes``), and in the GUI the colours' transparency becomes a
+    ``_Transparency``. The class and the module get back exactly their own attributes afterwards, also on an error."""
     import ifcopenshell.geom
     from ifcopenshell import ifcopenshell_wrapper
+    from importers import importIFCHelper
+
+    annotations, colors = importIFCHelper.buildRelProductsAnnotations, importIFCHelper.buildRelProductColors
+
+    def list_annotations(ifcfile, *args, **kwargs):
+        return annotations(_ListTypes(ifcfile), *args, **kwargs)
+
+    def percent_colors(ifcfile, prodrepr):
+        table = colors(ifcfile, prodrepr)
+        if not App.GuiUp:  # headless the importer only stores them, in doc.Meta's JSON colordict: leave them as is
+            return table
+        return {pid: c if not c or len(c) < 4 else tuple(c[:3]) + (_Transparency(c[3]),) + tuple(c[4:])
+                for pid, c in table.items()}  # fmt: skip
 
     cls = ifcopenshell.geom.settings
     names = ("set", "USE_BREP_DATA", "SEW_SHELLS")
@@ -43,9 +89,12 @@ def _legacy_settings():
             return base(self, key, value)
 
     cls.set, cls.USE_BREP_DATA, cls.SEW_SHELLS = legacy_set, "USE_BREP_DATA", "SEW_SHELLS"
+    helper = importIFCHelper
+    helper.buildRelProductsAnnotations, helper.buildRelProductColors = list_annotations, percent_colors
     try:
         yield
     finally:
+        helper.buildRelProductsAnnotations, helper.buildRelProductColors = annotations, colors
         for name in names:
             if name in saved:
                 setattr(cls, name, saved[name])
