@@ -94,11 +94,12 @@ class AcpClient:
         self._request("initialize", {"protocolVersion": PROTOCOL_VERSION,
                                      "clientCapabilities": CLIENT_CAPABILITIES, "clientInfo": CLIENT_INFO})
 
-    def new_session(self, cwd, mcp_servers, system_prompt=None):
+    def new_session(self, cwd, mcp_servers, system_prompt=None, meta=None):
         """``session/new`` in absolute ``cwd`` with ``mcp_servers`` (see ``maxfcagent_mcp_server``).
 
         A ``system_prompt`` text goes as ``systemPrompt`` in ``append`` mode; pass it only when the agent
-        advertised ``agentCapabilities.sessionCapabilities.systemPrompt`` (session-setup, "System prompt")."""
+        advertised ``agentCapabilities.sessionCapabilities.systemPrompt`` (session-setup, "System prompt").
+        A ``meta`` dict goes as ``_meta``, the agent-specific extension field (``providers.session_meta``)."""
         if not self.initialized:
             self._check_open()
             raise AcpError("initialize the connection first")
@@ -107,6 +108,8 @@ class AcpClient:
         params = {"cwd": cwd, "mcpServers": list(mcp_servers)}
         if system_prompt is not None:
             params["systemPrompt"] = {"mode": "append", "content": [{"type": "text", "text": system_prompt}]}
+        if meta is not None:
+            params["_meta"] = meta
         self._request("session/new", params)
 
     def prompt(self, text, extra_blocks=(), leading_blocks=()):

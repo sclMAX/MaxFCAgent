@@ -255,6 +255,20 @@ class PreferenceTests(unittest.TestCase):
             offered = providers.available(which=which({"my-agent": "/opt/bin/my-agent"}))
         self.assertEqual(offered, [{"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent", "--y"]}])
 
+    def test_claude_sessions_get_only_read_search_and_web_tools_and_no_user_settings(self):
+        """S2, S2a: Claude keeps the MCP tools plus Read, Glob, Grep, WebSearch and WebFetch; no shell, no writes."""
+        self.assertEqual(providers.session_meta("claude"), {"claudeCode": {"options": {
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+
+    def test_other_providers_get_no_session_meta(self):
+        for provider_id in ("codex", "gemini", "antigravity", "custom", None):
+            with self.subTest(provider_id):
+                self.assertIsNone(providers.session_meta(provider_id))
+
+    def test_each_claude_session_meta_is_a_fresh_copy(self):
+        providers.session_meta("claude")["claudeCode"]["options"]["tools"].append("Bash")
+        self.assertNotIn("Bash", providers.session_meta("claude")["claudeCode"]["options"]["tools"])
+
     def test_controller_still_exports_the_command_helpers(self):
         for name in ("resolve_command", "read_agent_preference", "ChatError", "PREF_GROUP"):
             self.assertIs(getattr(controller, name), getattr(providers, name), name)

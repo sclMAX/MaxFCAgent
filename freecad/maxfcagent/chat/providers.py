@@ -21,6 +21,9 @@ PREF_PROVIDER = "Provider"
 DEFAULT_ADAPTER = "claude-agent-acp"
 DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.100.0"  # pinned (S4): npx runs this exact version
 CODEX_ADAPTER = "codex-acp"
+# Claude's own tools in a chat session (S2a): read and search files, and the web; no shell, no writes, no subagents.
+# The MCP tools come on top: claude-agent-acp merges the session's mcpServers apart from this list.
+CLAUDE_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
 ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
 
 
@@ -156,6 +159,17 @@ def not_installed(offered):
     """The curated agents ``offered`` lacks, as ``{"id", "name"}``: the panel offers to install them."""
     ids = {p["id"] for p in offered}
     return [{"id": entry["provider"], "name": entry["name"]} for entry in agents.CURATED if entry["provider"] not in ids]
+
+
+def session_meta(provider_id):
+    """The ``session/new`` ``_meta`` of ``provider_id``, or None. Claude (S2, S2a): claude-agent-acp spreads
+    ``_meta.claudeCode.options`` into its SDK options; ``tools`` lists the built-in tools it keeps, and empty
+    ``settingSources`` keep the user's and the project's settings (hooks, permission rules, MCP servers) from adding
+    any back. No other provider has a client-side switch: Codex starts read-only through its environment
+    (agent_env), the rest rely on the sandbox."""
+    if provider_id == "claude":
+        return {"claudeCode": {"options": {"tools": list(CLAUDE_TOOLS), "settingSources": []}}}
+    return None
 
 
 def choose_provider(offered, saved_id):

@@ -196,6 +196,18 @@ class SessionTests(Base):
         self.client.new_session(CWD, [], system_prompt=None)
         self.assertEqual(self.wire.last()["params"], {"cwd": CWD, "mcpServers": []})
 
+    def test_new_session_sends_a_given_meta_as_meta(self):
+        # S2: claude-agent-acp reads _meta.claudeCode.options on session/new.
+        self.initialized()
+        meta = {"claudeCode": {"options": {"tools": ["Read"], "settingSources": []}}}
+        self.client.new_session(CWD, [], meta=meta)
+        self.assertEqual(self.wire.last()["params"], {"cwd": CWD, "mcpServers": [], "_meta": meta})
+
+    def test_new_session_without_meta_sends_no_meta_field(self):
+        self.initialized()
+        self.client.new_session(CWD, [], meta=None)
+        self.assertNotIn("_meta", self.wire.last()["params"])
+
     def test_relative_cwd_is_rejected(self):
         self.initialized()
         sent = len(self.wire.sent)

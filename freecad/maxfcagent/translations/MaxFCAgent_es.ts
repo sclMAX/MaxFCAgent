@@ -518,8 +518,24 @@
         <translation>Quitar</translation>
     </message>
     <message>
+        <source>Run the agent in a sandbox (bwrap, Linux)</source>
+        <translation>Ejecutar el agente en un sandbox (bwrap, Linux)</translation>
+    </message>
+    <message>
         <source>Choose a folder MaxFCAgent may use</source>
         <translation>Elegir una carpeta que MaxFCAgent puede usar</translation>
+    </message>
+    <message>
+        <source>The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>El agente se ejecuta sin sandbox: puede escribir donde pueda tu usuario. El sandbox está desactivado en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: no se encontró bwrap. Instalar bubblewrap o desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings folders and in a private /tmp.</source>
+        <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en %s, en sus propias carpetas de configuración y en un /tmp privado.</translation>
     </message>
 </context>
 <context>

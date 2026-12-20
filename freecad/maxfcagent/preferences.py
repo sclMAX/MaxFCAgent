@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The MaxFCAgent page of Edit > Preferences (S3a, odd/tasks/security-hardening.md): the folders the tools may use
-besides the active document's and the chat session's. init_gui registers it with ``Gui.addPreferencePage``, which
-creates the page with no arguments and shows its ``form``; the preference text is read and written by path_policy.
+"""The MaxFCAgent page of Edit > Preferences (S3a, S1a, odd/tasks/security-hardening.md): the folders the tools may
+use besides the active document's and the chat session's, and whether the chat's agent runs in its sandbox. init_gui
+registers it with ``Gui.addPreferencePage``, which creates the page with no arguments and shows its ``form``; the
+folders are read and written by path_policy, the sandbox switch by chat/sandbox.
 """
 
 from PySide import QtWidgets
 
 from . import path_policy
+from .chat import sandbox
 from .i18n import translate
 
 
@@ -34,6 +36,8 @@ class AllowedFoldersPage:
         buttons.addWidget(remove)
         buttons.addStretch(1)
         layout.addLayout(buttons)
+        self.use_sandbox = QtWidgets.QCheckBox(translate("MaxFCAgent", "Run the agent in a sandbox (bwrap, Linux)"))
+        layout.addWidget(self.use_sandbox)
 
     def _listed(self):
         return [self.folders.item(row).text() for row in range(self.folders.count())]
@@ -51,6 +55,8 @@ class AllowedFoldersPage:
     def loadSettings(self):  # noqa: N802 - the name FreeCAD calls
         self.folders.clear()
         self.folders.addItems(path_policy.preference_folders())
+        self.use_sandbox.setChecked(sandbox.enabled())
 
     def saveSettings(self):  # noqa: N802 - the name FreeCAD calls
         path_policy.set_preference_folders(self._listed())
+        sandbox.set_enabled(self.use_sandbox.isChecked())

@@ -1774,10 +1774,79 @@ class AgentEnvironmentStartTests(Base):
     def test_the_provider_decides_which_variables_pass(self):
         base = {"PATH": "/usr/bin", "HOME": "/home/u"}
         self.assertEqual(self.start_with([CLAUDE]), dict(base, ANTHROPIC_API_KEY="a"))
-        self.assertEqual(self.start_with([CODEX]), dict(base, OPENAI_API_KEY="o"))
+        self.assertEqual(self.start_with([CODEX]), dict(base, OPENAI_API_KEY="o", INITIAL_AGENT_MODE="read-only"))
         self.assertEqual(self.start_with([CUSTOM]), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"))
         self.assertEqual(self.start_with(None), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"),
                          "the agent command without providers gets every provider's variables")
+
+
+class SessionMetaTests(Base):
+    """S2: the provider's session/new _meta restricts the agent's own tools (Claude); others send none."""
+
+    def session_new(self, offered):
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
+            providers=FakeProviders(offered) if offered is not None else None)
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        new = t.last()
+        self.assertEqual(new["method"], "session/new")
+        return new["params"]
+
+    def test_claude_gets_its_tool_list_and_no_setting_sources(self):
+        self.assertEqual(self.session_new([CLAUDE])["_meta"], {"claudeCode": {"options": {
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+
+    def test_other_providers_and_the_agent_command_send_no_meta(self):
+        for offered in ([CODEX], [CUSTOM], None):
+            with self.subTest(offered):
+                self.assertNotIn("_meta", self.session_new(offered))
+
+
+class SandboxStartTests(Base):
+    """S1: the sandbox decision wraps the agent's argv, adds its line, or stops the start with its error."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def with_sandbox(self, decide):
+        def sandbox(argv, cwd, bridge_file, provider_id):
+            self.calls.append((argv, cwd, bridge_file, provider_id))
+            return decide(argv)
+
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
+            providers=FakeProviders([CLAUDE]), sandbox=sandbox)
+
+    def test_a_sandboxed_agent_runs_inside_bwrap_with_one_info_line(self):
+        self.with_sandbox(lambda argv: (["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", *argv], "In a sandbox."))
+        self.ctl.start()
+        self.assertEqual(self.calls, [(["/usr/bin/claude-agent-acp"], CWD, BRIDGE_FILE, "claude")])
+        self.assertEqual(self.transport.started,
+                         ("/usr/bin/bwrap", ["--ro-bind", "/", "/", "--", "/usr/bin/claude-agent-acp"], CWD))
+        self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/claude-agent-acp (in %s)" % CWD,
+                                              "In a sandbox."])
+        self.assertEqual(self.transport.last()["method"], "initialize")
+
+    def test_no_line_when_the_decision_has_none(self):
+        self.with_sandbox(lambda argv: (argv, None))
+        self.ctl.start()
+        self.assertEqual(self.transport.started, ("/usr/bin/claude-agent-acp", [], CWD))
+        self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/claude-agent-acp (in %s)" % CWD])
+
+    def test_a_refused_sandbox_shows_its_error_and_nothing_starts(self):
+        def refuse(argv):
+            raise ChatError("Install bubblewrap.")
+
+        self.with_sandbox(refuse)
+        self.ctl.start()
+        self.assertEqual(FakeTransport.instances, [])
+        self.assertEqual((self.texts("error"), self.texts("info")), (["Install bubblewrap."], []))
+        self.assertFalse(self.ctl.running)
 
 
 class PopenTransport:
