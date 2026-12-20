@@ -1,0 +1,54 @@
+# Security follow-ups: close the known limits left by security-hardening
+
+Close the follow-ups and "Known limits" that PR #114 (`odd/tasks/security-hardening.md` L12, `docs/security.md`) left open.
+Branch `feat/security-followups` from main `9ffe926`.
+
+## Specs
+
+The user reviewed the table "Seguimientos de seguridad" and chose "Las 9" rows. Each row's text is quoted verbatim.
+
+- S1 (state): "Carpetas de estado escribibles (hooks/settings que corren fuera del sandbox)". Proposed fix: "montar settings/hooks de cada proveedor de solo lectura encima".
+- S2 (lxd): "Sockets LXD/Incus no ocultos". Proposed fix: "sumar rutas a SYSTEM_SOCKET_*".
+- S3 (creds): "Otras credenciales (.npmrc, .pypirc, .netrc, .git-credentials, keyrings, perfiles de navegador)". Proposed fix: "ampliar HIDDEN_DIRS/archivos".
+- S4 (x11): "Socket abstracto de X11 + cookie de Xauthority". Proposed fix: "ocultar la cookie; el socket abstracto exige otro namespace de red".
+- S5 (preflight): "Chequeo previo de bwrap en el hilo de la UI en cada chat". Proposed fix: "cache por proceso".
+- S6 (small): "Detalles: test de symlink sin skip de userns, _shown_folder, carpeta con pathsep descartada en silencio, test de fuentes condicional".
+- S7 (toctou): "Carrera (TOCTOU) en escrituras in-place vía symlink". Proposed fix: "openat/O_NOFOLLOW en todo".
+- S8 (win): "Windows: allowlist de entorno y commonpath entre unidades". Noted: "sin máquina Windows para validar".
+- S9 (design): "settingSources vacío / modo de Codex cambiable / comando custom". Noted: "Decisiones tuyas de diseño"; each needs a user decision before any change.
+
+Each spec is refined after exploration and the user's decisions; the quoted text stays verbatim.
+
+Decisions (L2) and refinements:
+
+- S1a: The user chose "Solo lectura sobre lo que existe (Recomendado)": "Monta esos archivos y carpetas de solo lectura encima de la carpeta escribible. Login y sesiones siguen funcionando. Límite: si un archivo no existe, el agente lo puede crear; queda documentado."
+  - Per provider, the existing config/hook/plugin/instruction paths inside its writable state dirs are bound read-only on top (credentials and session state stay writable). Candidates from T1: claude `settings.json`, `settings.local.json`, `hooks`, `plugins`, `agents`, `commands`, `skills`, `output-styles`, `CLAUDE.md`; codex `config.toml`, `hooks.json`, `plugins`, `packages`, `rules`, `AGENTS.md`; gemini/antigravity `settings.json`, `settings.json.bak`, `config`, `extensions`, `commands`, `GEMINI.md`, `antigravity-cli`.
+  - A missing path is not created; that limit goes to "Known limits".
+- S2a: hide `/var/lib/lxd`, `/var/snap/lxd/common/lxd`, `/var/lib/incus`, `/run/lxd`, `/run/incus` (dirs) and their `unix.socket` files, when they exist.
+- S3a: hidden files `~/.npmrc`, `~/.pypirc`, `~/.netrc`, `~/.git-credentials`; hidden dirs `~/.local/share/keyrings`, `~/.password-store`, `~/.mozilla`, `~/.thunderbird`, `~/.config/google-chrome`, `~/.config/chromium`, `~/.config/BraveSoftware`, `~/.var/app` browser profiles.
+- S4a: hide `~/.Xauthority` and the file `$XAUTHORITY` names; the abstract X11 socket stays a documented limit (the agent needs the host network).
+- S5a: cache only a successful preflight, per process and per bwrap path; a failure is re-checked next time.
+- S7a: Python writers write through the existing atomic temp path; the final placement opens the target's parent with `O_NOFOLLOW` component by component and places the file relative to that directory fd. FreeCAD (C++) writers write to a private temp folder first where FreeCAD allows it; whatever cannot be covered is named in "Known limits".
+- S8a: `commonpath` across drives means "not inside" (no `ValueError`); the env allowlist adds Windows' own names (`SYSTEMROOT`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `COMSPEC`, `PATHEXT`, `WINDIR`, `PROGRAMDATA`, `PROGRAMFILES*`, `SYSTEMDRIVE`) case-insensitively on Windows only. Tested by simulation; no Windows run.
+- S9a: The user chose "Dejarlo vacío (Recomendado)" for Claude's `settingSources`: "Ningún hook tuyo corre en el chat; las herramientas ya están limitadas a Read/Glob/Grep/Web + MCP. Solo se documenta mejor."
+- S9b: The user chose "Bloquearlo en read-only + corregir la doc (Recomendado)": "El controller rechaza cualquier cambio de modo de Codex fuera de read-only, aunque más adelante aparezca un selector."
+- S9c: The user chose "Aviso al iniciar (Recomendado)" for the custom command: "El chat muestra una línea: "comando custom: sus herramientas no están limitadas, solo el sandbox". Y si el sandbox está apagado, lo dice también."
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+| --- | --- | --- | --- |
+| T1 | S1-S9 | explore (done, handoff in L3) | - |
+| T2 | S1, S9 | ask (done, L2) | - |
+| T3 | S1-S5, S6 (symlink test) | worker A: `chat/sandbox.py`, `tests/host/test_sandbox.py` | |
+| T4 | S6 (dock, preference page, font test) | inline | |
+| T5 | S7, S8 (`material.py` commonpath) | worker B: `safe_write.py` and the in-place writer tools | |
+| T6 | S8 (`path_policy._inside`, env allowlist) | inline | |
+| T7 | S9 | inline: Codex mode lock, custom-command notice | |
+| T8 | all | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
+
+## Log
+
+- L1: User request, verbatim: "revisemos el 1" (item 1 = security follow-ups). Then picked "Todo lo marcado "hacer" (recomendado)", and on the clarification about the 9 selected table rows picked "Las 9".
+- L2: Design decisions through ask_user_question, recorded as S1a, S9a, S9b and S9c.
+- L3: T1 explore facts: dock has no mode picker (only model and thought level); `_preflight` runs on the GUI thread from `ChatController.start`; `~/.Xauthority` exists and is readable in the sandbox; `XDG_RUNTIME_DIR` is already a tmpfs; `/tmp` is private; no LXD/Incus on this machine; in-place writers: `document.save`, `techdraw_export`, `spreadsheet_io`, `cam_check`, `fem_results`, `material`, `model_io` (only `cam_post` uses `O_NOFOLLOW`).
