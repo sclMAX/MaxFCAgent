@@ -77,7 +77,7 @@ Branches are `feat/wave9-*`, with one PR of about 400 lines per slice. Stacked P
 | T4 | S8 | Worker, after T1. `tools/bim_building.py` (`bim.roof`, `bim.stairs`, `bim.railing`, `bim.covering`, `bim.space`, `bim.space_boundaries`, `bim.equipment`, `bim.component`, `bim.reference`) and its tests. | `feat/wave9-elements` |
 | T5 | S9 | Worker, after T1. `tools/bim_systems.py` (`bim.pipe`, `bim.pipe_connector`, `bim.panel`, `bim.panel_cut`, `bim.panel_sheet`, `bim.nest`, `bim.frame`, `bim.truss`, `bim.fence`) and its tests. | `feat/wave9-systems-data` |
 | T6 | S10, S11 | Worker, after T1. `tools/bim_data.py` (`bim.material`, `bim.multi_material`, `bim.ifc_type`, `bim.ifc_properties`, `bim.classification`, `bim.check`, `bim.schedule`, `bim.report`, `bim.query`) and its tests. | `feat/wave9-systems-data` |
-| T7 | S12, S13 | Worker, after T1. `tools/bim_ifc.py` (`bim.ifc_export`, `bim.ifc_import`, `bim.section_plane`, `bim.section_svg`, `bim.techdraw_view`, `bim.drawing_view`) and its tests, including an IFC round trip and the safe-write refusals. | `feat/wave9-ifc-views` |
+| T7 | S12, S13 | Worker, after T1. `tools/bim_ifc.py` (`bim.ifc_export`, `bim.ifc_import`, `bim.section_plane`, `bim.section_svg`, `bim.techdraw_view`, `bim.drawing_view`) and its tests, including an IFC round trip and the safe-write refusals. | `feat/wave9-systems-data` |
 | T8 | S14 | Worker. `skills/bim.md`, the GUI macro and the closing log. | `feat/wave9-close` |
 
 ## Log
@@ -176,3 +176,43 @@ L6: 2026-12-20. T3, by the worker: `bim.column`, `beam`, `slab`, `structure`, `p
   - N23: `bim.structural_system` takes one structure.
   - N24: rebar `points` are global, become a sketch attached to the host face, and must lie in its plane. `spacing` sets the bar count from Arch's span. `diameter` is required. The host must be a Structure or Precast.
   - N25: precast details default to 0, not to the user's preferences. Dents are not exposed.
+
+L7: 2026-12-20. T5, by the worker: `bim.pipe`, `pipe_connector`, `panel`, `panel_cut`, `panel_sheet`, `nest`, `frame`, `truss` and `fence`.
+- `ArchNesting` works headless. Its only GUI use is `processEvents`.
+- `makePanel` ignores its `placement` argument, so the tool sets Placement itself.
+- `makePipeConnector` shortens the connected pipes. Pipes that share no end point give a null shape.
+- A panel sheet with cuts is a Compound, which would abort `Nester.addContainer`, so the tool passes `Faces[0]`. Arch_Nest in the GUI may hit the same problem.
+- Arch's default IfcTypes are passed through: frame is "Railing", fence "Actuator", truss "Beam", panel "Plate".
+- **Night decisions** (recommended option), for the user to review:
+  - N26: `bim.nest` uses Arch's default rotations, tolerance and subdivisions. If nothing fits it refuses, and the document is unchanged. Overflow pieces go to the right of the container.
+  - N27: `panel_cut` defaults to `make_face` true, so cuts can be nested. `panel_sheet` always sets MakeFace and requires width and height.
+  - N28: `pipe` requires `diameter` or a profile, never the preference. `truss` takes one straight line. `fence` takes solid section and post and an edge-only path.
+  - N29: left out are pipe Square/Rectangle profile types (a profile object covers them), pipe offsets, frame align/rotation, and nest rotations.
+
+L8: 2026-12-20. T7, by the worker: `bim.ifc_export`, `ifc_import`, `section_plane`, `section_svg`, `techdraw_view` and `drawing_view`.
+- **IFC round trip works.** Site, building, storey, wall with a window, slab and column export to IFC4 and import back with the same types. The wall's volume, opening included, matches.
+- **The N1 shim needs more than L2 said.** `importIFC.insert` also uses `SEW_SHELLS`, which ifcopenshell 0.9 removed. The shim adds `USE_BREP_DATA` (mapped to `ITERATOR_OUTPUT=SERIALIZED`) and `SEW_SHELLS` (ignored) and overrides `settings.set`. It touches only the class, inside the import, and a `finally` restores it. This is tested after a good import and after a failing one.
+- **Residual risk:** the shim is not thread-safe if another thread iterates ifcopenshell geometry during an import.
+- **Export side effects:**
+  - `exportIFC` defaults to `STORE_UID` True, which would write IfcUID into objects outside a transaction, so the export forces it False.
+  - The importer writes a colordict into `doc.Meta`, which undo does not revert.
+- **SVG:** `getSVG` returns a fragment without extent. The tool wraps it in a full `<svg>` with a viewBox from `TechDraw.project`. The "Solid" render needs the GUI.
+- `draft.shape2dview`'s code accepts a section plane, so N9 is confirmed and the code is reused.
+- **Night decisions** (recommended option), for the user to review:
+  - N30: `section_plane` has no size. The size is a view-provider property and does not change the cut.
+  - N31: `section_svg` needs a path, as `draft.export_svg` does.
+  - N32: `drawing_view` follows BIM_DrawingView: a 2D container plus viewed and cut Shape2DViews.
+  - N33: `techdraw_view` needs a page from `techdraw.page`.
+  - N34: export with no objects exports the root objects. Its only option is `schema` (IFC4 or IFC2X3). Import exposes no merge mode.
+
+L9: 2026-12-20. T6, by the worker: `bim.material`, `multi_material`, `ifc_type`, `ifc_properties`, `classification`, `check`, `schedule`, `report` and `query`.
+- `bimcommands.BimPreflight` cannot load headless. So `bim.check` reimplements the model checks on top of `Arch.check`: hierarchy, sites, buildings, storeys, undefined, materials and standards. It lists the rest in `not_run`, each with a reason.
+- **IfcType undo:** changing an IfcType rebuilds the IFC attributes. Undo restores the type but resets PredefinedType, and redo drops it. So the tool skips an unchanged IfcType. The cause is not isolated.
+- **Global observers:** Arch schedules and reports keep `AutoUpdate=True`, which registers document observers that outlive their objects.
+- **GUI path:** `bim.report` calls `resetEdit` when the GUI is up, because makeReport opens its task panel. This is untested headless.
+- **Night decisions** (recommended option), for the user to review:
+  - N35: `bim.material` creates a material (from a wave 5 card if given) or assigns an existing one to objects.
+  - N36: multimaterial layers may be 0 thick (filling the rest, as Arch does) and must total > 0. On walls the layers set the width.
+  - N37: `bim.classification` stores `StandardCode = "<system> <code>"`, which the classic exporter turns into an IfcClassificationReference.
+  - N38: `bim.ifc_properties` covers the IfcQuantities export flags. Property values are type-checked.
+  - N39: `bim.check` takes a `checks` subset. `bim.query` takes either `sql` or filters, not both.
