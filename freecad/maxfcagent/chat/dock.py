@@ -224,6 +224,7 @@ class ChatDock(QtWidgets.QDockWidget):
         """The saved active document's folder, or None; the top bar's context line shows it with the document."""
         cwd = session_cwd()
         if cwd:
+            self._shown_folder = None  # an earlier session folder is no longer what the line shows
             self.topbar.set_context(context_line(document_name(), cwd))
         return cwd
 

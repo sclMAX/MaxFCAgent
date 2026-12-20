@@ -224,13 +224,19 @@ class ReadToolsTest(PolicyCase):
         dirs = draft_annotate._font_dirs()
         self.assertEqual(dirs[0], draft_annotate._fonts_dir())
         self.assertEqual(list(dirs[1:]), [p for p in system if os.path.isdir(p)])
-        fonts = sorted(os.path.join(top, name) for folder in dirs[1:2] for top, _subs, names in os.walk(folder)
-                       for name in names if name.lower().endswith(".ttf"))
-        if fonts:  # a system font is accepted, as before the path checks
-            self.assertEqual(path_policy.check(fonts[0], write=False, field="params.font", also=dirs), fonts[0])
-            dejavu = [font for font in fonts if os.path.basename(font) == "DejaVuSans.ttf"]
-            if dejavu:  # a font known to hold "A"
-                self.call("draft.shape_string", {"string": "A", "font": dejavu[0]})
+
+    def test_a_font_in_a_user_font_folder_is_accepted(self):
+        """S6, R3-004: unconditional, with a copy of a FreeCAD bundled font in ~/.fonts (HOME pointed at a temporary
+        folder outside every allowed folder, so only the ~/.fonts allowance lets it in), used by draft.shape_string;
+        a font outside every allowed folder stays refused."""
+        from unittest import mock
+
+        home = outside_folder(self)
+        font = os.path.join(home, ".fonts", "Test.ttf")
+        os.makedirs(os.path.dirname(font))
+        shutil.copyfile(self.call("draft.fonts", {})["fonts"][0]["path"], font)
+        with mock.patch.dict(os.environ, {"HOME": home}):
+            self.call("draft.shape_string", {"string": "A", "font": font})
         self.assertRefused("draft.shape_string", {"string": "A", "font": self.write(self.outside, "a.ttf")},
                            "params.font")
 

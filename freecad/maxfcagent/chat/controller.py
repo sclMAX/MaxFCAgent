@@ -43,7 +43,7 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
-from .agent_env import agent_environment
+from .agent_env import PROVIDER_FIXED, agent_environment
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command, session_meta)
 
@@ -292,6 +292,13 @@ class ChatController(AcpListener):
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
         if sandbox_line:
             self._add("info", sandbox_line)
+        if self.provider == "custom":  # S9c: no session restrictions reach a custom command
+            if launch != argv:
+                notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, only the sandbox "
+                                                "limits it.")
+            else:
+                notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, and the sandbox is off.")
+            self._add("info", notice)
         self._transport.start(launch[0], launch[1:], cwd, agent_environment(os.environ, self.provider))
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
@@ -393,6 +400,9 @@ class ChatController(AcpListener):
         pick for this provider. The agent's answer updates ``config_options``. False if not offered or not sent."""
         option = next((o for o in self.config_options if o.get("id") == config_id), None)
         if option is None or not self.can_attach or not _offers(option, value):
+            return False
+        locked = PROVIDER_FIXED.get(self.provider, {}).get("INITIAL_AGENT_MODE")
+        if locked and option.get("category") == "mode" and value != locked:  # S9b: Codex stays read-only
             return False
         if option.get("currentValue") != value:
             self._client.set_config_option(config_id, value)

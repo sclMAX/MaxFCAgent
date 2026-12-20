@@ -104,6 +104,14 @@
         <translation>Iniciando o agente: %s (em %s)</translation>
     </message>
     <message>
+        <source>Custom command: its own tools are not limited, only the sandbox limits it.</source>
+        <translation>Comando personalizado: as suas próprias ferramentas não estão limitadas; só o sandbox o limita.</translation>
+    </message>
+    <message>
+        <source>Custom command: its own tools are not limited, and the sandbox is off.</source>
+        <translation>Comando personalizado: as suas próprias ferramentas não estão limitadas e o sandbox está desativado.</translation>
+    </message>
+    <message>
         <source>Cannot send: %s. Remove them to send.</source>
         <translation>Não é possível enviar: %s. Remova-os para enviar.</translation>
     </message>
@@ -524,6 +532,10 @@
     <message>
         <source>Choose a folder MaxFCAgent may use</source>
         <translation>Escolher uma pasta que o MaxFCAgent pode usar</translation>
+    </message>
+    <message>
+        <source>%s cannot be added: its name holds %r, which separates the folders in the list.</source>
+        <translation>Não é possível adicionar %s: o nome contém %r, que separa as pastas na lista.</translation>
     </message>
     <message>
         <source>timed out after %d seconds</source>

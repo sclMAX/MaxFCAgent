@@ -81,7 +81,10 @@ def allowed_folders():
 
 
 def _inside(real, folder):
-    return os.path.commonpath([folder, real]) == folder
+    try:
+        return os.path.commonpath([folder, real]) == folder
+    except ValueError:  # Windows: paths on different drives
+        return False
 
 
 def check(path, *, write, field="params.path", also=()):

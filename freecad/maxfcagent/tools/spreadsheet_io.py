@@ -31,7 +31,7 @@ from .spreadsheet import (
     parse_cell,
     snapshot,
 )
-from .safe_write import check_target
+from .safe_write import check_target, write_atomic
 from .techdraw_export import _invalid_path
 
 IMPORT_FORMATS = ("csv", "tsv", "xlsx")
@@ -203,7 +203,8 @@ def export_file(params):
     sheet = find_sheet(doc, params["sheet"])
     fmt, path = params.get("format", "csv"), params["path"]
     delimiter, quote, escape = _characters(params, fmt)
-    check_target(path, ("." + fmt,), params.get("overwrite", False))
+    overwrite = params.get("overwrite", False)
+    check_target(path, ("." + fmt,), overwrite)
     cells = sheet.getNonEmptyCells()
     table = []
     used = None
@@ -215,12 +216,15 @@ def export_file(params):
         for cell in cells:
             column, row = parse_cell(cell)
             table[row - 1][column - 1] = _field(sheet.getContents(cell))
-    with open(path, "w", encoding="utf-8", newline="") as handle:
-        writer = csv.writer(handle, delimiter=delimiter, quotechar=quote, escapechar=escape,
-                            doublequote=escape is None, lineterminator="\n")  # fmt: skip
-        writer.writerows(table)
-    return {"sheet": sheet.Name, "path": path, "format": fmt, "range": used, "cells": len(cells),
-            "bytes": os.path.getsize(path)}  # fmt: skip
+
+    def write(temp):
+        with open(temp, "w", encoding="utf-8", newline="") as handle:
+            writer = csv.writer(handle, delimiter=delimiter, quotechar=quote, escapechar=escape,
+                                doublequote=escape is None, lineterminator="\n")  # fmt: skip
+            writer.writerows(table)
+
+    size = write_atomic(path, write, overwrite, "spreadsheet.export", allow_empty=True)  # an empty sheet: empty file
+    return {"sheet": sheet.Name, "path": path, "format": fmt, "range": used, "cells": len(cells), "bytes": size}
 
 
 _SHEET_PARAM = {"type": "string", "description": "Spreadsheet name or label."}

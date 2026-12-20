@@ -1374,6 +1374,48 @@ class ProviderTests(Base):
             session_cwd=lambda: CWD, selection=lambda: list(self.selection), turns=self.turns, capture=no_capture,
             providers=self.providers)
 
+    def test_codex_mode_stays_read_only(self):
+        """S9b: the controller refuses any Codex mode other than read-only, even when the agent offers it."""
+        mode = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "auto",
+                "options": [{"value": v, "name": v} for v in ("read-only", "auto", "full-access")]}
+        self.make([CODEX])
+        t = self.config_session([mode, MODEL])
+        for value in ("auto", "full-access"):
+            with self.subTest(value):
+                self.assertFalse(self.ctl.set_config("mode", value))
+        self.assertEqual(self.set_requests(t), [])
+        self.assertTrue(self.ctl.set_config("mode", "read-only"))
+        self.assertTrue(self.ctl.set_config("model", "opus"), "other options are not locked")
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["mode", "model"])
+
+    def test_other_providers_modes_are_not_locked(self):
+        self.make([CLAUDE])
+        t = self.config_session([MODE, MODEL])
+        self.assertTrue(self.ctl.set_config("mode", "plan"))
+        self.assertEqual(self.set_requests(t)[0]["value"], "plan")
+
+    def test_a_custom_command_starts_with_a_notice(self):
+        """S9c: a custom command's own tools are not limited; the chat says so, and says when the sandbox is off."""
+        for wrap, notice in (
+                (True, "Custom command: its own tools are not limited, only the sandbox limits it."),
+                (False, "Custom command: its own tools are not limited, and the sandbox is off.")):
+            with self.subTest(wrap=wrap):
+                FakeTransport.instances.clear()
+                self.view = type(self.view)()
+                self.ctl = ChatController(
+                    self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=list,
+                    session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
+                    providers=FakeProviders([CUSTOM]),
+                    sandbox=lambda argv, *rest: (["/usr/bin/bwrap", "--", *argv], "In a sandbox.") if wrap
+                    else (argv, "Sandbox off."))
+                self.ctl.start()
+                self.assertEqual(self.texts("info")[1:], ["In a sandbox." if wrap else "Sandbox off.", notice])
+
+    def test_other_providers_get_no_custom_notice(self):
+        self.make([CLAUDE])
+        self.ctl.start()
+        self.assertFalse([text for text in self.texts("info") if text.startswith("Custom command")])
+
     def test_without_providers_the_agent_command_is_used(self):
         self.ctl.start()
         self.assertEqual(self.transport.started, ("/usr/bin/agent", ["--acp"], CWD))
@@ -1843,7 +1885,10 @@ class SessionMetaTests(Base):
 
     def test_claude_gets_its_tool_list_and_no_setting_sources(self):
         self.assertEqual(self.session_new([CLAUDE])["_meta"], {"claudeCode": {"options": {
-            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
+            "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
+            "settings": {"disableClaudeAiConnectors": True},
+            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
 
     def test_other_providers_and_the_agent_command_send_no_meta(self):
         for offered in ([CODEX], [CUSTOM], None):

@@ -142,6 +142,13 @@ class CheckTest(PolicyTestCase):
         twin = self.folder("allowed-twin")
         self.assertRefused(self.file(twin, "a.csv"), False, ["is outside"])
 
+    def test_a_path_on_another_windows_drive_is_outside(self):
+        """S8a: Windows' commonpath raises ValueError across drives; that means "not inside", not a crash."""
+        import ntpath
+        with mock.patch.object(path_policy.os.path, "commonpath", ntpath.commonpath):
+            self.assertFalse(path_policy._inside("D:\\data\\a.csv", "C:\\project"))
+            self.assertTrue(path_policy._inside("C:\\project\\a.csv", "C:\\project"))
+
     def test_the_allowed_folder_itself_may_be_read(self):
         self.assertEqual(path_policy.check(self.allowed, write=False), self.allowed)
 

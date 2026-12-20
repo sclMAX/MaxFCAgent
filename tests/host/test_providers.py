@@ -256,9 +256,14 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(offered, [{"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent", "--y"]}])
 
     def test_claude_sessions_get_only_read_search_and_web_tools_and_no_user_settings(self):
-        """S2, S2a: Claude keeps the MCP tools plus Read, Glob, Grep, WebSearch and WebFetch; no shell, no writes."""
+        """S2, S2a: Claude keeps the MCP tools plus Read, Glob, Grep, WebSearch and WebFetch; no shell, no writes.
+        S10: the user's defaultMode cannot turn on bypassPermissions, only the session's MCP servers load (no claude.ai
+        connectors), and the MaxFCAgent tools, reading and the web are pre-approved; anything else asks."""
         self.assertEqual(providers.session_meta("claude"), {"claudeCode": {"options": {
-            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
+            "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
+            "settings": {"disableClaudeAiConnectors": True},
+            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
 
     def test_other_providers_get_no_session_meta(self):
         for provider_id in ("codex", "gemini", "antigravity", "custom", None):

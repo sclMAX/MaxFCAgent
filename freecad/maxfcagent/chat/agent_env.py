@@ -4,7 +4,10 @@
 Passes PATH, HOME, the locale, XDG_*, TERM and the proxies, plus the variables of the provider in use. A custom
 command (or the agent command without providers) gets every provider's variables: which agent it runs is unknown.
 Then the provider's fixed variables are set (S2b): codex-acp starts in its ``read-only`` mode.
+On Windows the system's own variables also pass, and names match case-insensitively (S8a).
 """
+
+import os
 
 COMMON_NAMES = frozenset(("PATH", "HOME", "LANG", "LANGUAGE", "TERM") + tuple(
     name for proxy in ("http_proxy", "https_proxy", "no_proxy", "all_proxy") for name in (proxy, proxy.upper())))
@@ -17,14 +20,28 @@ PROVIDER_PREFIXES = {
 }
 # Set for the provider whatever the environment holds; codex-acp reads INITIAL_AGENT_MODE (its README).
 PROVIDER_FIXED = {"codex": {"INITIAL_AGENT_MODE": "read-only"}}
+# Windows' own variables, without which programs there do not start or find their folders.
+WINDOWS_NAMES = frozenset(("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TEMP",
+                           "TMP", "COMSPEC", "PATHEXT", "PROGRAMDATA"))
+WINDOWS_PREFIXES = ("PROGRAMFILES",)
 ALL_PROVIDER_PREFIXES = tuple(sorted({prefix for prefixes in PROVIDER_PREFIXES.values() for prefix in prefixes}))
 
 
-def agent_environment(environ, provider_id):
-    """The variables of ``environ`` the agent of ``provider_id`` gets, as a new dict. Names match case-sensitively;
-    a provider id without its own prefixes ("custom", None) gets every provider's. The provider's fixed variables
+def agent_environment(environ, provider_id, *, windows=None):
+    """The variables of ``environ`` the agent of ``provider_id`` gets, as a new dict. Names match case-sensitively,
+    except on Windows (``windows``, by default whether this is Windows), where its own variables pass too; a provider
+    id without its own prefixes ("custom", None) gets every provider's. The provider's fixed variables
     (``PROVIDER_FIXED``) are then set."""
-    prefixes = COMMON_PREFIXES + PROVIDER_PREFIXES.get(provider_id, ALL_PROVIDER_PREFIXES)
-    env = {name: value for name, value in environ.items() if name in COMMON_NAMES or name.startswith(prefixes)}
+    if windows is None:
+        windows = os.name == "nt"
+    names, prefixes = COMMON_NAMES, COMMON_PREFIXES + PROVIDER_PREFIXES.get(provider_id, ALL_PROVIDER_PREFIXES)
+    if windows:
+        names, prefixes = names | WINDOWS_NAMES, prefixes + WINDOWS_PREFIXES
+
+    def passes(name):
+        key = name.upper() if windows else name
+        return key in names or key.startswith(prefixes)
+
+    env = {name: value for name, value in environ.items() if passes(name)}
     env.update(PROVIDER_FIXED.get(provider_id, {}))
     return env
