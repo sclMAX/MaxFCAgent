@@ -260,6 +260,7 @@ class ChatController(AcpListener):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()
         self.session_folder = None
+        folder = None
         try:
             bridge = self._start_bridge()
             argv = self._resolve_agent()
@@ -268,6 +269,11 @@ class ChatController(AcpListener):
             launch, sandbox_line = (argv, None) if self._sandbox is None else self._sandbox(
                 argv, cwd or folder, bridge.bridge_file, self.provider)
         except Exception as exc:
+            if folder:  # made for this start, which did not happen: not left behind while still empty
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    pass
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._view.state_changed()

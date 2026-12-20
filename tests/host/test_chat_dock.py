@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -596,7 +597,10 @@ class ChatDockTest(unittest.TestCase):
     def open_on_linux(self, bwrap):
         """open() with the sandbox module seeing Linux and ``bwrap`` (or None) as the bwrap found on PATH."""
         sandbox = self.dock_module.sandbox
+        passing = types.SimpleNamespace(run=lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", ""),
+                                        TimeoutExpired=subprocess.TimeoutExpired)  # bwrap's preflight run
         with mock.patch.object(sandbox, "sys", types.SimpleNamespace(platform="linux")), \
+                mock.patch.object(sandbox, "subprocess", passing), \
                 mock.patch.object(sandbox, "shutil", types.SimpleNamespace(which=lambda name: bwrap)):
             return self.open() if bwrap else self.dock_module.open_chat()
 
@@ -619,6 +623,15 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], [
             "Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off "
             "in Edit > Preferences > MaxFCAgent."])
+
+    def test_a_refused_sandbox_removes_the_new_session_folder_and_the_context_line_drops_it(self):
+        self.saved_bools["AgentSandbox"] = True
+        dock = self.open_on_linux(None)
+        self.assertEqual(QProcess.instances, [])
+        self.assertEqual(os.listdir(os.path.join(self.home, "MaxFCAgent")), [])
+        self.assertIsNone(dock.controller.session_folder)
+        shown = dock.topbar.context.setText.call_args[0][0]
+        self.assertNotIn(os.path.join(self.home, "MaxFCAgent"), shown)
 
     def test_with_the_sandbox_off_the_agent_runs_as_it_is_and_the_transcript_says_so(self):
         dock, proc = self.open_on_linux("/usr/bin/bwrap")

@@ -211,6 +211,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self._selection_observer = None
         self._redraw_pending = False
         self._markups = 0  # markups attached so far: names them markup-1.png, markup-2.png, ...
+        self._shown_folder = None  # the new session folder the context line shows, until a refused start removes it
         self.controller = ChatController(
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
@@ -228,7 +229,7 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _new_session_folder(self):
         """A new session folder, made when no saved document gives one; the context line shows it."""
-        folder = new_session_folder()
+        folder = self._shown_folder = new_session_folder()
         self.topbar.set_context(context_line(document_name(), folder))
         return folder
 
@@ -334,6 +335,9 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def state_changed(self):
         controller = self.controller
+        if self._shown_folder and not os.path.isdir(self._shown_folder):  # a refused start removed it
+            self._shown_folder = None
+            self.topbar.set_context(context_line(document_name(), None))
         self.composer.set_busy(controller.can_stop)
         self.composer.set_can_send(controller.can_send)
         self.composer.set_can_attach(controller.can_attach)

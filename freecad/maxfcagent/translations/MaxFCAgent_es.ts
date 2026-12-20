@@ -526,8 +526,24 @@
         <translation>Elegir una carpeta que MaxFCAgent puede usar</translation>
     </message>
     <message>
+        <source>timed out after %d seconds</source>
+        <translation>se agotó el tiempo después de %d segundos</translation>
+    </message>
+    <message>
+        <source>exit code %d</source>
+        <translation>código de salida %d</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: bwrap cannot create a sandbox on this system (%s). Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: bwrap no puede crear un sandbox en este sistema (%s). Desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
         <source>The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
         <translation>El agente se ejecuta sin sandbox: puede escribir donde pueda tu usuario. El sandbox está desactivado en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: its project folder is your home folder (or contains it), so the sandbox would let the agent write anywhere in it. Save the document in a project folder, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: su carpeta de proyecto es la carpeta personal (o la contiene), así que el sandbox le permitiría escribir en cualquier parte de ella. Guardar el documento en una carpeta de proyecto o desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
     </message>
     <message>
         <source>Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>

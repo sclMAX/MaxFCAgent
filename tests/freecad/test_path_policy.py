@@ -214,6 +214,26 @@ class ReadToolsTest(PolicyCase):
     def test_techdraw_page_takes_a_listed_size(self):
         self.assertEqual(self.call("techdraw.page", {"size": "A3"})["template"], "ISO/A3_Landscape_ISO5457_minimal.svg")
 
+    def test_the_standard_system_font_folders_that_exist_stay_readable(self):
+        """draft.shape_string's own example points at /usr/share/fonts: the system's font folders are read-only
+        additions, like FreeCAD's bundled fonts."""
+        from freecad.maxfcagent.tools import draft_annotate
+
+        system = [os.path.expanduser(p) for p in ("/usr/share/fonts", "/usr/local/share/fonts",
+                                                  "~/.local/share/fonts", "~/.fonts")]
+        dirs = draft_annotate._font_dirs()
+        self.assertEqual(dirs[0], draft_annotate._fonts_dir())
+        self.assertEqual(list(dirs[1:]), [p for p in system if os.path.isdir(p)])
+        fonts = sorted(os.path.join(top, name) for folder in dirs[1:2] for top, _subs, names in os.walk(folder)
+                       for name in names if name.lower().endswith(".ttf"))
+        if fonts:  # a system font is accepted, as before the path checks
+            self.assertEqual(path_policy.check(fonts[0], write=False, field="params.font", also=dirs), fonts[0])
+            dejavu = [font for font in fonts if os.path.basename(font) == "DejaVuSans.ttf"]
+            if dejavu:  # a font known to hold "A"
+                self.call("draft.shape_string", {"string": "A", "font": dejavu[0]})
+        self.assertRefused("draft.shape_string", {"string": "A", "font": self.write(self.outside, "a.ttf")},
+                           "params.font")
+
     def test_freecad_bundled_fonts_and_patterns_stay_readable(self):
         font = self.call("draft.fonts", {})["fonts"][0]["path"]
         self.call("draft.shape_string", {"string": "A", "font": font})
@@ -257,6 +277,20 @@ class ObjectSetTest(PolicyCase):
             {"object": name, "property": "FileName", "expression": "<<%s>>" % other}]})
         self.assertEqual(result["bindings"][0]["value"], other)
         self.assertEqual(self.doc.getObject(name).FileName, other)
+
+    def test_the_expression_engine_cannot_be_set_through_object_set(self):
+        """Expressions go through expression.set, which checks file properties; ExpressionEngine is read-only here."""
+        inside, name = self.curve_net()
+        outside = os.path.join(self.outside, "net.brep")
+        binding = [["FileName", "<<%s>>" % outside]]
+        for value in (binding, repr(binding), "FileName"):
+            with self.subTest(value=value):
+                before = self.snapshot()
+                err = self.call_error("object.set", {"object": name, "property": "ExpressionEngine", "value": value})
+                self.assertEqual(err.code, "invalid_params", err.message)
+                self.assertEqual(self.snapshot(), before)
+                obj = self.doc.getObject(name)
+                self.assertEqual((obj.ExpressionEngine, obj.FileName), ([], inside))
 
     def test_a_computed_expression_on_a_file_property_is_refused(self):
         inside, name = self.curve_net()

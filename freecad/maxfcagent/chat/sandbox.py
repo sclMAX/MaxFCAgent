@@ -6,18 +6,22 @@ default), refused when bwrap is missing, or as it is (the preference off, or not
 sees the whole file system read-only and writes only to the session's folder, the folders listed in MaxFCAgent's
 preferences, its own state paths and a private /tmp. The user's credential folders (SSH, GnuPG, cloud and GitHub
 logins, keyrings) are hidden, and so is ``$XDG_RUNTIME_DIR`` (session D-Bus, keyring and display sockets) except the
-bridge's folder, which the MaxFCAgent MCP server reads. The network is shared: the agent needs its API and the
-bridge on 127.0.0.1.
+bridge's folder, which the MaxFCAgent MCP server reads, and so are the system daemons' sockets (system D-Bus,
+libvirt, podman, containerd, docker). The network is shared: the agent needs its API and the bridge on 127.0.0.1.
+The sandbox refuses a project folder that is the home folder or above it, which would make the whole home writable.
 """
 
 import os
 import shutil
+import stat
+import subprocess
 import sys
 
 from ..i18n import translate
 from .providers import PREF_GROUP, ChatError
 
 PREF_SANDBOX = "AgentSandbox"
+PREFLIGHT_TIMEOUT = 10  # seconds for the one bwrap run that checks it can make a user namespace here
 NAMESPACE_FLAGS = ("--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
                    "--unshare-uts")
 # The paths, relative to the home folder, each agent writes its own state to (sessions, logins, caches). npm's cache
@@ -35,6 +39,11 @@ ALL_STATE_PATHS = tuple(dict.fromkeys(rel for rels in STATE_PATHS.values() for r
 HIDDEN_DIRS = (".ssh", ".gnupg", ".aws", ".config/gcloud", ".azure", ".config/gh", ".kube", ".docker",
                ".local/share/keyrings", ".password-store")
 HIDDEN_FILES = (".netrc", ".git-credentials")
+# The system daemons' sockets (the system D-Bus, libvirt, podman, containerd, docker), which a user in their groups
+# can drive: their folders emptied and the docker socket file blanked, when they exist. Not /run/systemd/resolve,
+# where /etc/resolv.conf points (DNS), nor $XDG_RUNTIME_DIR, handled on its own.
+SYSTEM_SOCKET_DIRS = ("/run/dbus", "/run/libvirt", "/run/podman", "/run/containerd", "/var/run/docker")
+SYSTEM_SOCKET_FILES = ("/run/docker.sock", "/var/run/docker.sock")
 
 
 def enabled():
@@ -80,27 +89,71 @@ def _existing(paths, exists):
     return found
 
 
-def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platform=None, which=None, environ=None):
+def _is_socket(path):
+    try:
+        return stat.S_ISSOCK(os.stat(path).st_mode)
+    except OSError:
+        return False
+
+
+def _inside(path, folder):
+    """Real path ``path`` is ``folder`` or under it."""
+    return os.path.commonpath([path, folder]) == folder
+
+
+def _preflight(bwrap, run):
+    """Raise ChatError when ``bwrap`` cannot make a user namespace here (an AppArmor or sysctl restriction): the
+    agent would exit at once with only bwrap's error."""
+    try:
+        result = run([bwrap, "--ro-bind", "/", "/", "--unshare-user", "--", "true"], capture_output=True, text=True,
+                     timeout=PREFLIGHT_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        detail = translate("MaxFCAgent", "timed out after %d seconds") % PREFLIGHT_TIMEOUT
+    except OSError as exc:
+        detail = str(exc)
+    else:
+        if result.returncode == 0:
+            return
+        lines = (result.stderr or "").strip().splitlines()
+        detail = lines[0] if lines else translate("MaxFCAgent", "exit code %d") % result.returncode
+    raise ChatError(translate("MaxFCAgent", "Cannot start the agent in its sandbox: bwrap cannot create a sandbox on "
+                                            "this system (%s). Turn the sandbox off in Edit > Preferences > "
+                                            "MaxFCAgent.") % detail)
+
+
+def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platform=None, which=None, environ=None,
+            run=None):
     """How the chat starts the agent ``argv`` of ``provider_id`` in ``cwd``: ``(argv, line)``, the argv to run and
-    the info line the chat shows (None for none). Raises ChatError when the sandbox is on and bwrap is missing.
-    ``allowed`` are the preference folders; those that exist are writable too. ``platform``, ``which`` and
-    ``environ`` default to ``sys.platform``, ``shutil.which`` and ``os.environ``."""
+    the info line the chat shows (None for none). Raises ChatError when the sandbox is on and ``cwd`` is the home
+    folder or above it, bwrap is missing, or bwrap cannot make its sandbox here (one quick ``run`` of it). ``cwd`` is
+    bound and entered by its real path: bwrap cannot mount on a symbolic link. ``allowed`` are the preference
+    folders; those that exist, other than the home folder or above it, are writable too. ``platform``, ``which``,
+    ``environ`` and ``run`` default to ``sys.platform``, ``shutil.which``, ``os.environ`` and ``subprocess.run``."""
     platform = sys.platform if platform is None else platform
     which = shutil.which if which is None else which
     environ = os.environ if environ is None else environ
+    run = subprocess.run if run is None else run
     if not platform.startswith("linux"):
         return list(argv), None
     if not enabled:
         return list(argv), translate(
             "MaxFCAgent", "The agent runs without a sandbox: it can write wherever your user can. The sandbox is "
                           "turned off in Edit > Preferences > MaxFCAgent.")
+    home = environ.get("HOME") or os.path.expanduser("~")
+    real_home, cwd = os.path.realpath(home), os.path.realpath(cwd)
+    if _inside(real_home, cwd):
+        raise ChatError(translate("MaxFCAgent", "Cannot start the agent in its sandbox: its project folder is your "
+                                                "home folder (or contains it), so the sandbox would let the agent "
+                                                "write anywhere in it. Save the document in a project folder, or "
+                                                "turn the sandbox off in Edit > Preferences > MaxFCAgent."))
     bwrap = which("bwrap")
     if bwrap is None:
         raise ChatError(translate("MaxFCAgent", "Cannot start the agent in its sandbox: bwrap was not found. Install "
                                                 "bubblewrap, or turn the sandbox off in Edit > Preferences > "
                                                 "MaxFCAgent."))
-    home = environ.get("HOME") or os.path.expanduser("~")
-    folders = [folder for folder in _existing(allowed, os.path.isdir) if folder != os.path.realpath(cwd)]
+    _preflight(bwrap, run)
+    folders = [folder for folder in _existing(allowed, os.path.isdir)
+               if folder != cwd and not _inside(real_home, folder)]
     for rel in STATE_PATHS.get(provider_id, ()):  # the home is read-only inside: a first run could not make them
         try:
             os.makedirs(os.path.join(home, rel), mode=0o700, exist_ok=True)
@@ -112,8 +165,10 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
     bridge = _existing([os.path.dirname(bridge_file)], os.path.isdir)
     full = sandbox_argv(
         argv, cwd=cwd, writable=folders + state, bwrap=bwrap,
-        hidden_dirs=_existing([os.path.join(home, rel) for rel in HIDDEN_DIRS], os.path.isdir),
-        hidden_files=_existing([os.path.join(home, rel) for rel in HIDDEN_FILES], os.path.isfile),
+        hidden_dirs=_existing([os.path.join(home, rel) for rel in HIDDEN_DIRS] + list(SYSTEM_SOCKET_DIRS),
+                              os.path.isdir),
+        hidden_files=_existing([os.path.join(home, rel) for rel in HIDDEN_FILES], os.path.isfile)
+        + _existing(SYSTEM_SOCKET_FILES, _is_socket),
         runtime_dir=runtime[0] if runtime else None, bridge_dir=bridge[0] if bridge else None)
     return full, translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in %s, in its own "
                                          "settings folders and in a private /tmp.") % ", ".join([cwd, *folders])

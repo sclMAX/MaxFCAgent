@@ -82,5 +82,20 @@ class AgentEnvironmentTests(unittest.TestCase):
         self.assertEqual(environ, ENVIRON)
 
 
+class ProviderRestrictionTests(unittest.TestCase):
+    """S2a, S2b: only Claude gets the tools allowlist _meta, only Codex the read-only mode."""
+
+    def test_meta_only_for_claude_and_read_only_only_for_codex(self):
+        from freecad.maxfcagent.chat import providers
+
+        self.assertEqual(providers.session_meta("claude"), {"claudeCode": {"options": {
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+        for pid in ("codex", "gemini", "antigravity", "custom", None):
+            self.assertIsNone(providers.session_meta(pid))
+        env = {"INITIAL_AGENT_MODE": "agent-full-access"}
+        self.assertEqual(agent_environment(env, "codex")["INITIAL_AGENT_MODE"], "read-only")
+        self.assertNotIn("INITIAL_AGENT_MODE", agent_environment(env, "custom"))
+
+
 if __name__ == "__main__":
     unittest.main()

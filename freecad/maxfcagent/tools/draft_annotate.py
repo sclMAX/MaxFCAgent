@@ -22,6 +22,7 @@ from .partdesign import _with_example
 
 _HINT = "Check the references and sizes in the tool doc."
 _FONTS = (".ttc", ".ttf", ".otf", ".pfb")  # what Draft's ShapeString reads (draftobjects/shapestring.py)
+_SYSTEM_FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
 _DIMENSIONS = ("LinearDimension", "AngularDimension", "Dimension")
 _Z = App.Vector(0, 0, 1)
 
@@ -159,7 +160,7 @@ def _flip_dimension(doc, params):
 def _shape_string(doc, params):
     if not params["string"]:
         raise dc.invalid("params.string", "give at least one character")
-    font = input_file(params["font"], "params.font", "a font", _FONTS, also=(_fonts_dir(),))
+    font = input_file(params["font"], "params.font", "a font", _FONTS, also=_font_dirs())
     size = dc.positive(params, "size") if "size" in params else 10
     obj = Draft.make_shape_string(params["string"], font, size, params.get("tracking", 0))
     if obj is not None:
@@ -198,6 +199,13 @@ def _facebinder(doc, params):
 def _fonts_dir():
     """FreeCAD's bundled fonts, which draft.fonts lists: readable besides the allowed folders (path_policy)."""
     return os.path.join(App.getHomePath(), "fonts")
+
+
+def _font_dirs():
+    """The folders draft.shape_string may read a font from besides the allowed ones (path_policy): FreeCAD's bundled
+    fonts, then the system's standard font folders that exist."""
+    system = [os.path.expanduser(folder) for folder in _SYSTEM_FONT_DIRS]
+    return (_fonts_dir(), *[folder for folder in system if os.path.isdir(folder)])
 
 
 def _fonts(params):

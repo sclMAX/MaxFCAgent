@@ -1777,6 +1777,30 @@ class SessionFolderStartTests(Base):
         self.assertEqual(FakeTransport.instances, [])
         self.assertEqual(self.texts("error"), ["Cannot start the chat: PermissionError: [Errno 13] Permission denied"])
 
+    def refusing_sandbox(self, argv, cwd, bridge_file, provider_id):
+        self.sandbox_cwds.append(cwd)
+        raise ChatError("Install bubblewrap.")
+
+    def test_a_refused_sandbox_leaves_no_new_session_folder_behind(self):
+        self.sandbox_cwds = []
+        self.ctl._sandbox = self.refusing_sandbox
+        self.ctl.start()
+        made = os.path.join(self.home, "MaxFCAgent", "2026-12-20_09-05-07")
+        self.assertEqual((self.sandbox_cwds, self.folders), ([made], [made]))
+        self.assertEqual(os.listdir(os.path.join(self.home, "MaxFCAgent")), [])
+        self.assertIsNone(self.ctl.session_folder)
+        self.assertEqual((self.texts("error"), FakeTransport.instances), (["Install bubblewrap."], []))
+
+    def test_a_refused_sandbox_keeps_the_saved_documents_folder(self):
+        self.sandbox_cwds = []
+        self.document_folder = tempfile.mkdtemp(prefix="maxfcagent-doc-")
+        self.addCleanup(shutil.rmtree, self.document_folder, True)
+        self.ctl._sandbox = self.refusing_sandbox
+        self.ctl.start()
+        self.assertEqual(self.sandbox_cwds, [self.document_folder])
+        self.assertTrue(os.path.isdir(self.document_folder), "an empty document folder is the user's: kept")
+        self.assertEqual(self.folders, [])
+
 
 class AgentEnvironmentStartTests(Base):
     """S4b: the agent process gets only the allowlisted environment of its provider."""

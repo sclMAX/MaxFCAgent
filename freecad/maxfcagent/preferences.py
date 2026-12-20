@@ -5,6 +5,8 @@ registers it with ``Gui.addPreferencePage``, which creates the page with no argu
 folders are read and written by path_policy, the sandbox switch by chat/sandbox.
 """
 
+import os
+
 from PySide import QtWidgets
 
 from . import path_policy
@@ -45,7 +47,8 @@ class AllowedFoldersPage:
     def _add(self):
         folder = QtWidgets.QFileDialog.getExistingDirectory(
             self.form, translate("MaxFCAgent", "Choose a folder MaxFCAgent may use"))
-        if folder and folder not in self._listed():
+        # the preference joins folders with os.pathsep (path_policy): a folder holding it would read back as two
+        if folder and os.pathsep not in folder and folder not in self._listed():
             self.folders.addItem(folder)
 
     def _remove(self):
