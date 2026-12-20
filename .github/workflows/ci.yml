@@ -113,6 +113,14 @@ jobs:
             exit 1
           fi
 
+      # The agent sandbox tests (tests/host/test_sandbox.py RealBwrapTests) run the real bwrap: Ubuntu ships it
+      # without the package and restricts unprivileged user namespaces through AppArmor, so allow them here.
+      - name: Install bubblewrap for the agent sandbox tests
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       # With FreeCAD present, the host tests that need it (end to end over MCP, headless serve) run through
       # tools/freecadcmd-locked and the extracted freecadcmd. They skip only when the binary is missing,
       # so any skip fails the job.

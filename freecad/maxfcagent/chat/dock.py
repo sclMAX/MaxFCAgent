@@ -15,7 +15,7 @@ from PySide import QtCore, QtWidgets
 from .. import gui_bridge, turns
 from ..commands import NOTE_COMMAND
 from ..i18n import translate
-from . import install_dialog, providers
+from . import install_dialog, providers, sandbox
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
@@ -215,7 +215,7 @@ class ChatDock(QtWidgets.QDockWidget):
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
             selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view(),
-            providers=providers, new_session_folder=self._new_session_folder)
+            providers=providers, new_session_folder=self._new_session_folder, sandbox=sandbox.for_chat)
         self.state_changed()
         self.config_changed()
 

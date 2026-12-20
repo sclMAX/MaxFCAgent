@@ -45,10 +45,11 @@ class AgentEnvironmentTests(unittest.TestCase):
             "gemini": {"GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT"},
             "antigravity": {"GOOGLE_CLOUD_PROJECT", "ANTIGRAVITY_HOME"},
         }
+        fixed = {"codex": {"INITIAL_AGENT_MODE"}}
         for provider_id, own in cases.items():
             with self.subTest(provider_id):
                 env = agent_environment(ENVIRON, provider_id)
-                self.assertEqual(set(env), set(COMMON) | own)
+                self.assertEqual(set(env), set(COMMON) | own | fixed.get(provider_id, set()))
 
     def test_anthropic_key_passes_to_claude_but_not_to_codex(self):
         self.assertEqual(agent_environment(ENVIRON, "claude")["ANTHROPIC_API_KEY"], "a")
@@ -58,6 +59,18 @@ class AgentEnvironmentTests(unittest.TestCase):
         for provider_id in ("custom", None):
             with self.subTest(provider_id):
                 self.assertEqual(agent_environment(ENVIRON, provider_id), {**COMMON, **PROVIDER_VARS})
+
+    def test_codex_starts_read_only(self):
+        """S2b: codex-acp starts in its read-only mode; an inherited value cannot change it."""
+        for environ in (ENVIRON, dict(ENVIRON, INITIAL_AGENT_MODE="agent-full-access")):
+            with self.subTest(environ.get("INITIAL_AGENT_MODE")):
+                self.assertEqual(agent_environment(environ, "codex")["INITIAL_AGENT_MODE"], "read-only")
+
+    def test_only_codex_gets_the_initial_agent_mode(self):
+        environ = dict(ENVIRON, INITIAL_AGENT_MODE="agent-full-access")
+        for provider_id in ("claude", "gemini", "antigravity", "custom", None):
+            with self.subTest(provider_id):
+                self.assertNotIn("INITIAL_AGENT_MODE", agent_environment(environ, provider_id))
 
     def test_prefixes_and_names_match_case_sensitively(self):
         env = agent_environment({"path": "/x", "lc_all": "C", "Anthropic_Api_Key": "a", "PATHX": "/y"}, "claude")

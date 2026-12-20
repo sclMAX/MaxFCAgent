@@ -26,6 +26,9 @@ from ``new_session_folder()`` (S4a), kept in ``session_folder``.
 
 With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()`` and
 ``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
+
+With a ``sandbox(argv, cwd, bridge_file, provider_id)`` decision (``chat/sandbox.py`` ``for_chat``) the agent runs
+the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts.
 """
 
 import base64
@@ -42,7 +45,7 @@ from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
 from .agent_env import agent_environment
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
-    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
+    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command, session_meta)
 
 STDERR_TAIL_LINES = 20
 STDERR_TAIL_CHARS = 2000
@@ -177,8 +180,9 @@ class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
     def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
-                 providers=None, new_session_folder=new_session_folder):
+                 providers=None, new_session_folder=new_session_folder, sandbox=None):
         self._view = view
+        self._sandbox = sandbox
         self._new_session_folder = new_session_folder
         self.session_folder = None  # the folder new_session_folder made for this session; None: the document's
         self._provider_source = providers
@@ -261,6 +265,8 @@ class ChatController(AcpListener):
             argv = self._resolve_agent()
             cwd = self._session_cwd()
             folder = None if cwd else self._new_session_folder()
+            launch, sandbox_line = (argv, None) if self._sandbox is None else self._sandbox(
+                argv, cwd or folder, bridge.bridge_file, self.provider)
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
@@ -278,7 +284,9 @@ class ChatController(AcpListener):
             lambda reason: self._on_exit(generation, reason))
         self._client = AcpClient(self._transport.write, self)
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
-        self._transport.start(argv[0], argv[1:], cwd, agent_environment(os.environ, self.provider))
+        if sandbox_line:
+            self._add("info", sandbox_line)
+        self._transport.start(launch[0], launch[1:], cwd, agent_environment(os.environ, self.provider))
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
         self._view.state_changed()
@@ -478,7 +486,8 @@ class ChatController(AcpListener):
             self._drop_process()
             self._view.state_changed()
             return
-        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None)
+        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None,
+                                 session_meta(self.provider))
 
     def on_version_mismatch(self, version):
         self._add("error", translate("MaxFCAgent", "The agent speaks ACP protocol version %r; MaxFCAgent needs "

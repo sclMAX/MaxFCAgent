@@ -469,10 +469,13 @@ class ChatDockTest(unittest.TestCase):
         self.selection = []
         self.observers = []
         self.saved_params = {}
+        # S1: these tests run the agent unsandboxed; SandboxedStartTest turns the sandbox on
+        self.saved_bools = {"AgentSandbox": False}
         self.run_command = mock.MagicMock(name="runCommand")
         params = types.SimpleNamespace(GetString=lambda key, default="": self.saved_params.get(
                                            key, sys.executable + " fake-agent.py"),
-                                       SetString=lambda key, value: self.saved_params.update({key: value}))
+                                       SetString=lambda key, value: self.saved_params.update({key: value}),
+                                       GetBool=lambda key, default=False: self.saved_bools.get(key, default))
         self.user_data = "/home/u/.local/share/FreeCAD/"
         self.freecad = types.SimpleNamespace(ParamGet=lambda path: params, ActiveDocument=None,
                                              Console=mock.MagicMock(), getUserAppDataDir=lambda: self.user_data)
@@ -589,6 +592,40 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(dock.controller.provider, "claude")
         self.assertEqual(proc.environment, {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8",
                                             "ANTHROPIC_API_KEY": "a"})
+
+    def open_on_linux(self, bwrap):
+        """open() with the sandbox module seeing Linux and ``bwrap`` (or None) as the bwrap found on PATH."""
+        sandbox = self.dock_module.sandbox
+        with mock.patch.object(sandbox, "sys", types.SimpleNamespace(platform="linux")), \
+                mock.patch.object(sandbox, "shutil", types.SimpleNamespace(which=lambda name: bwrap)):
+            return self.open() if bwrap else self.dock_module.open_chat()
+
+    def test_by_default_the_agent_runs_in_bwrap_and_the_transcript_says_where_it_writes(self):
+        """S1, S1a: the AgentSandbox preference is on unless set."""
+        del self.saved_bools["AgentSandbox"]
+        dock, proc = self.open_on_linux("/usr/bin/bwrap")
+        self.assertEqual(proc.program, "/usr/bin/bwrap")
+        args = proc.arguments
+        self.assertEqual(args[-3:], ["--", sys.executable, "fake-agent.py"])
+        self.assertEqual(args[args.index("--bind"):args.index("--bind") + 3], ["--bind", proc.cwd, proc.cwd])
+        infos = [e["text"] for e in dock.controller.transcript if e["kind"] == "info"]
+        self.assertEqual(infos[1], "The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings "
+                                   "folders and in a private /tmp." % proc.cwd)
+
+    def test_without_bwrap_the_sandboxed_agent_does_not_start(self):
+        self.saved_bools["AgentSandbox"] = True
+        dock = self.open_on_linux(None)
+        self.assertEqual(QProcess.instances, [])
+        self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], [
+            "Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off "
+            "in Edit > Preferences > MaxFCAgent."])
+
+    def test_with_the_sandbox_off_the_agent_runs_as_it_is_and_the_transcript_says_so(self):
+        dock, proc = self.open_on_linux("/usr/bin/bwrap")
+        self.assertEqual((proc.program, proc.arguments), (sys.executable, ["fake-agent.py"]))
+        infos = [e["text"] for e in dock.controller.transcript if e["kind"] == "info"]
+        self.assertEqual(infos[1], "The agent runs without a sandbox: it can write wherever your user can. The "
+                                   "sandbox is turned off in Edit > Preferences > MaxFCAgent.")
 
     def test_the_transport_sets_exactly_the_given_environment_before_starting(self):
         transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
