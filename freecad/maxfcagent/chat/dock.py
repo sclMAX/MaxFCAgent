@@ -17,7 +17,7 @@ from ..commands import NOTE_COMMAND
 from ..i18n import translate
 from . import install_dialog, providers
 from .composer import Composer, FileDropFilter
-from .controller import ChatController, read_agent_preference, resolve_command, session_cwd
+from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
 from .topbar import TopBar, agent_label, context_line
 from .transcript import Transcript
@@ -59,11 +59,15 @@ class QProcessTransport:
         proc.finished.connect(self._finished)
         proc.errorOccurred.connect(self._error)
 
-    def start(self, program, args, cwd):
+    def start(self, program, args, cwd, env):
         self._program = program
         self._proc.setProgram(program)
         self._proc.setArguments(list(args))
         self._proc.setWorkingDirectory(cwd)
+        environment = QtCore.QProcessEnvironment()  # empty: the agent gets only ``env``, nothing inherited
+        for name, value in env.items():
+            environment.insert(name, value)
+        self._proc.setProcessEnvironment(environment)
         self._proc.start()
         self._proc.waitForStarted(START_WAIT_MS)  # a failure arrives through errorOccurred
 
@@ -211,15 +215,22 @@ class ChatDock(QtWidgets.QDockWidget):
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
             selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view(),
-            providers=providers)
+            providers=providers, new_session_folder=self._new_session_folder)
         self.state_changed()
         self.config_changed()
 
     def _session_cwd(self):
-        """The new session's folder; the top bar's context line shows it with the active document."""
+        """The saved active document's folder, or None; the top bar's context line shows it with the document."""
         cwd = session_cwd()
-        self.topbar.set_context(context_line(document_name(), cwd))
+        if cwd:
+            self.topbar.set_context(context_line(document_name(), cwd))
         return cwd
+
+    def _new_session_folder(self):
+        """A new session folder, made when no saved document gives one; the context line shows it."""
+        folder = new_session_folder()
+        self.topbar.set_context(context_line(document_name(), folder))
+        return folder
 
     def _send(self, text):
         sent = self.controller.send(text)

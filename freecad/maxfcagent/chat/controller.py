@@ -7,10 +7,10 @@ output by calling back into the controller, never from another thread.
 
 The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` returns one per process):
 
-- ``start(program, args, cwd)`` launches the agent; ``write(bytes)`` feeds its stdin (raises
-  ``OSError`` on failure); ``terminate()`` stops it and returns once it is gone (no-op if it is),
-  except when called from inside one of the transport's own callbacks: then it may finish on the
-  next event-loop pass. The controller forgets the transport after ``terminate()``.
+- ``start(program, args, cwd, env)`` launches the agent with exactly the ``env`` variables (a dict);
+  ``write(bytes)`` feeds its stdin (raises ``OSError`` on failure); ``terminate()`` stops it and returns once it
+  is gone (no-op if it is), except when called from inside one of the transport's own callbacks: then it may
+  finish on the next event-loop pass. The controller forgets the transport after ``terminate()``.
 - ``on_stdout(bytes)`` and ``on_stderr(bytes)`` deliver its output; ``on_exit(reason)`` reports that
   it exited or could not start.
 
@@ -21,11 +21,15 @@ The view is told what changed: ``transcript_changed()``, ``permissions_changed()
 ``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo``, ``can_attach``, ``busy_since``,
 ``providers`` and ``provider``).
 
+The session works in ``session_cwd()``, the saved active document's folder; when that is None, in a new folder
+from ``new_session_folder()`` (S4a), kept in ``session_folder``.
+
 With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()`` and
 ``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
 """
 
 import base64
+import datetime
 import json
 import os
 import pathlib
@@ -36,6 +40,7 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
+from .agent_env import agent_environment
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
 
@@ -90,12 +95,28 @@ def _call_command_arguments(title, raw_input):
 
 
 def session_cwd():
-    """The active document's folder if it was saved, else the home directory."""
+    """The active document's folder if it was saved, else None."""
     import FreeCAD as App
 
     doc = App.ActiveDocument
     path = getattr(doc, "FileName", "") if doc is not None else ""
-    return os.path.dirname(os.path.abspath(path)) if path else os.path.expanduser("~")
+    return os.path.dirname(os.path.abspath(path)) if path else None
+
+
+def new_session_folder(home=None, now=datetime.datetime.now):
+    """Create and return a new ``<home>/MaxFCAgent/<YYYY-MM-DD_HH-MM-SS>`` folder (local time ``now()``; ``-2``,
+    ``-3``... when the name is taken). ``home`` defaults to the user's home; MaxFCAgent is created when missing."""
+    root = os.path.join(home or os.path.expanduser("~"), "MaxFCAgent")
+    os.makedirs(root, exist_ok=True)
+    stamp = now().strftime("%Y-%m-%d_%H-%M-%S")
+    path, number = os.path.join(root, stamp), 1
+    while True:
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            number += 1
+            path = os.path.join(root, "%s-%d" % (stamp, number))
 
 
 def selection_blocks(selection):
@@ -156,8 +177,10 @@ class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
     def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
-                 providers=None):
+                 providers=None, new_session_folder=new_session_folder):
         self._view = view
+        self._new_session_folder = new_session_folder
+        self.session_folder = None  # the folder new_session_folder made for this session; None: the document's
         self._provider_source = providers
         self.providers = []  # offered providers, {"id", "name", "argv"}, as of the last start
         self.provider = None  # the id of the provider in use
@@ -232,10 +255,12 @@ class ChatController(AcpListener):
     def start(self):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()
+        self.session_folder = None
         try:
             bridge = self._start_bridge()
             argv = self._resolve_agent()
             cwd = self._session_cwd()
+            folder = None if cwd else self._new_session_folder()
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
@@ -243,6 +268,8 @@ class ChatController(AcpListener):
             return
         generation = self._generation
         self._stderr = ""
+        self.session_folder = folder
+        cwd = cwd or folder
         self._cwd, self._bridge_file = cwd, bridge.bridge_file
         self._transport = self._make_transport(
             lambda data: self._on_stdout(generation, data),
@@ -250,7 +277,7 @@ class ChatController(AcpListener):
             lambda reason: self._on_exit(generation, reason))
         self._client = AcpClient(self._transport.write, self)
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
-        self._transport.start(argv[0], argv[1:], cwd)
+        self._transport.start(argv[0], argv[1:], cwd, agent_environment(os.environ, self.provider))
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
         self._view.state_changed()

@@ -331,6 +331,16 @@ class ByteArray:
         return self._data
 
 
+class QProcessEnvironment:
+    """Starts empty, like ``QProcessEnvironment()``; ``insert`` records the pairs."""
+
+    def __init__(self):
+        self.pairs = {}
+
+    def insert(self, name, value):
+        self.pairs[name] = value
+
+
 class QProcess:
     """Records what the transport does; tests emit its signals as Qt would."""
 
@@ -350,7 +360,7 @@ class QProcess:
         self.readyReadStandardError = Signal()
         self.finished = Signal()
         self.errorOccurred = Signal()
-        self.program, self.arguments, self.cwd = None, None, None
+        self.program, self.arguments, self.cwd, self.environment = None, None, None, None
         self.written = []
         self.stdout, self.stderr = b"", b""
         self.running = False
@@ -366,8 +376,12 @@ class QProcess:
     def setWorkingDirectory(self, cwd):
         self.cwd = cwd
 
+    def setProcessEnvironment(self, environment):
+        self.environment = dict(environment.pairs)
+
     def start(self):
         self.calls.append("start")
+        self.started_with = self.environment
         self.running = True
 
     def waitForStarted(self, ms):
@@ -436,7 +450,13 @@ class ChatDockTest(unittest.TestCase):
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
         self.qt = mock.MagicMock(name="Qt")
-        qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=self.qt, QTimer=QTimer, QPointF=QPointF,
+        self.home = tempfile.mkdtemp(prefix="maxfcagent-dock-home-")  # the session folders go here, not in ~
+        self.addCleanup(shutil.rmtree, self.home, True)
+        home_patch = mock.patch.dict(os.environ, {"HOME": self.home})
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
+        qtcore = types.SimpleNamespace(QProcess=QProcess, QProcessEnvironment=QProcessEnvironment, Qt=self.qt,
+                                       QTimer=QTimer, QPointF=QPointF,
                                        QBuffer=QBuffer, QByteArray=QByteArray, QIODevice=mock.MagicMock(),
                                        QEvent=mock.MagicMock(name="QEvent"),
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
@@ -526,8 +546,12 @@ class ChatDockTest(unittest.TestCase):
     def test_open_chat_starts_bridge_and_agent_once(self):
         dock, proc = self.open()
         self.assertEqual(self.bridge_starts, 1)
-        self.assertEqual((proc.program, proc.arguments, proc.cwd),
-                         (sys.executable, ["fake-agent.py"], os.path.expanduser("~")))
+        self.assertEqual((proc.program, proc.arguments), (sys.executable, ["fake-agent.py"]))
+        self.assertEqual(os.path.dirname(proc.cwd), os.path.join(self.home, "MaxFCAgent"))
+        self.assertRegex(os.path.basename(proc.cwd), r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")
+        self.assertTrue(os.path.isdir(proc.cwd))
+        self.assertEqual(dock.controller.session_folder, proc.cwd)
+        dock.topbar.context.setText.assert_called_with(proc.cwd)
         self.assertEqual(proc.messages()[0]["method"], "initialize")
         self.main_window.addDockWidget.assert_called_once()
         self.assertIs(self.main_window.addDockWidget.call_args[0][1], dock)
@@ -553,6 +577,26 @@ class ChatDockTest(unittest.TestCase):
         dock, proc = self.open()
         self.assertEqual(proc.cwd, "/home/max/placas")
         dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
+        self.assertIsNone(dock.controller.session_folder)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "MaxFCAgent")), "no session folder is made")
+
+    def test_the_agent_process_gets_only_the_allowlisted_environment(self):
+        environ = {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8", "ANTHROPIC_API_KEY": "a",
+                   "OPENAI_API_KEY": "o", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}
+        self.saved_params["Provider"] = "claude"
+        with mock.patch.dict(os.environ, environ, clear=True):
+            dock, proc = self.open()
+        self.assertEqual(dock.controller.provider, "claude")
+        self.assertEqual(proc.environment, {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8",
+                                            "ANTHROPIC_API_KEY": "a"})
+
+    def test_the_transport_sets_exactly_the_given_environment_before_starting(self):
+        transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
+        transport.start("/usr/bin/agent", ["--acp"], "/tmp", {"PATH": "/usr/bin", "HOME": "/home/u"})
+        proc = QProcess.instances[-1]
+        self.assertEqual((proc.program, proc.arguments, proc.cwd), ("/usr/bin/agent", ["--acp"], "/tmp"))
+        self.assertEqual(proc.started_with, {"PATH": "/usr/bin", "HOME": "/home/u"})
+        self.assertEqual(proc.calls, ["start"])
 
     def test_closing_the_dock_terminates_the_agent(self):
         dock, proc = self.ready()
@@ -606,7 +650,7 @@ class ChatDockTest(unittest.TestCase):
 
     def test_second_terminate_does_nothing(self):
         transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
-        transport.start("/usr/bin/agent", [], "/tmp")
+        transport.start("/usr/bin/agent", [], "/tmp", {})
         proc = QProcess.instances[-1]
         transport.terminate()
         transport.terminate()

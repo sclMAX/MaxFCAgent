@@ -19,7 +19,7 @@ PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
 PREF_PROVIDER = "Provider"
 DEFAULT_ADAPTER = "claude-agent-acp"
-DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp"
+DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.100.0"  # pinned (S4): npx runs this exact version
 CODEX_ADAPTER = "codex-acp"
 ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
 

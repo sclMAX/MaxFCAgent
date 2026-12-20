@@ -1,0 +1,73 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""S4b agent environment allowlist (freecad/maxfcagent/chat/agent_env.py): host python, no FreeCAD, no Qt."""
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
+
+from freecad.maxfcagent.chat.agent_env import agent_environment  # noqa: E402
+
+COMMON = {"PATH": "/usr/bin", "HOME": "/home/u", "LANG": "es_AR.UTF-8", "LANGUAGE": "es", "LC_ALL": "C.UTF-8",
+          "LC_NUMERIC": "C", "XDG_RUNTIME_DIR": "/run/user/1000", "XDG_CONFIG_HOME": "/home/u/.config",
+          "TERM": "xterm-256color", "HTTPS_PROXY": "http://p:3128", "https_proxy": "http://p:3128",
+          "HTTP_PROXY": "http://p:3128", "http_proxy": "http://p:3128", "NO_PROXY": "localhost",
+          "no_proxy": "localhost", "ALL_PROXY": "socks5://p:1080", "all_proxy": "socks5://p:1080"}
+DROPPED = {"AWS_SECRET_ACCESS_KEY": "aws", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr",
+           "LD_LIBRARY_PATH": "/tmp/.mount/usr/lib", "PYTHONPATH": "/x", "SSH_AUTH_SOCK": "/run/ssh"}
+PROVIDER_VARS = {"ANTHROPIC_API_KEY": "a", "CLAUDE_CONFIG_DIR": "c", "OPENAI_API_KEY": "o", "CODEX_HOME": "x",
+                 "GEMINI_API_KEY": "g", "GOOGLE_CLOUD_PROJECT": "p", "ANTIGRAVITY_HOME": "y"}
+ENVIRON = {**COMMON, **DROPPED, **PROVIDER_VARS}
+
+
+class AgentEnvironmentTests(unittest.TestCase):
+    def test_secrets_and_library_paths_are_dropped(self):
+        for provider_id in ("claude", "codex", "gemini", "antigravity", "custom", None):
+            with self.subTest(provider_id):
+                env = agent_environment(ENVIRON, provider_id)
+                for name in DROPPED:
+                    self.assertNotIn(name, env)
+
+    def test_the_common_variables_pass_unchanged(self):
+        for provider_id in ("claude", "codex", "custom"):
+            with self.subTest(provider_id):
+                env = agent_environment(ENVIRON, provider_id)
+                self.assertEqual({k: env[k] for k in COMMON}, COMMON)
+
+    def test_each_provider_gets_only_its_own_prefixes(self):
+        cases = {
+            "claude": {"ANTHROPIC_API_KEY", "CLAUDE_CONFIG_DIR"},
+            "codex": {"OPENAI_API_KEY", "CODEX_HOME"},
+            "gemini": {"GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT"},
+            "antigravity": {"GOOGLE_CLOUD_PROJECT", "ANTIGRAVITY_HOME"},
+        }
+        for provider_id, own in cases.items():
+            with self.subTest(provider_id):
+                env = agent_environment(ENVIRON, provider_id)
+                self.assertEqual(set(env), set(COMMON) | own)
+
+    def test_anthropic_key_passes_to_claude_but_not_to_codex(self):
+        self.assertEqual(agent_environment(ENVIRON, "claude")["ANTHROPIC_API_KEY"], "a")
+        self.assertNotIn("ANTHROPIC_API_KEY", agent_environment(ENVIRON, "codex"))
+
+    def test_a_custom_command_or_no_provider_gets_every_provider_prefix(self):
+        for provider_id in ("custom", None):
+            with self.subTest(provider_id):
+                self.assertEqual(agent_environment(ENVIRON, provider_id), {**COMMON, **PROVIDER_VARS})
+
+    def test_prefixes_and_names_match_case_sensitively(self):
+        env = agent_environment({"path": "/x", "lc_all": "C", "Anthropic_Api_Key": "a", "PATHX": "/y"}, "claude")
+        self.assertEqual(env, {})
+
+    def test_the_input_is_not_changed(self):
+        environ = dict(ENVIRON)
+        agent_environment(environ, "claude")
+        self.assertEqual(environ, ENVIRON)
+
+
+if __name__ == "__main__":
+    unittest.main()
