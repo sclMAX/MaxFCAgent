@@ -160,3 +160,19 @@ L5: 2026-12-20. T4, by the worker: `bim.roof`, `stairs`, `railing`, `covering`, 
   - N17: covering exposes thickness and predefined_type. Tile sizes go through `object.set`.
   - N18: the roof's per-edge lists hold 1..edges values. Angles are 0..90. The base must be a closed wire.
   - N19: a space takes exactly one of a solid `base` or `boundaries`.
+
+L6: 2026-12-20. T3, by the worker: `bim.column`, `beam`, `slab`, `structure`, `profile`, `precast`, `structural_system` and `rebar`.
+- L2's flat profile + Tool face is fixed by `BasePerpendicularToTool = True`. A profile swept along a path gives a solid.
+- A structure on a line is still null, so slab and structure refuse an open line and point to `bim.beam`.
+- `placeAlongEdge` gives no rotation for a vertical edge, so `bim.beam` refuses vertical beams and points to `bim.column`.
+- `BIM_Slab` extrudes down, so the slab's top sits at the base.
+- Precast Slab and Stairs are null with zero details.
+- Rebar bars repeat along -z of the base placement.
+- A column with length > height is classed as a Beam by Arch. This is passed through.
+- **Night decisions** (recommended option), for the user to review:
+  - N20: `bim.profile` is one read-only tool that lists categories, then presets, and creates a profile in its own transaction when given `preset`.
+  - N21: a face reference for a slab or structure is copied into a Part::Feature, as `BIM_Reextrude` does.
+  - N22: `bim.structure` takes a path only with a profile preset. Placement is refused when a base or path places it.
+  - N23: `bim.structural_system` takes one structure.
+  - N24: rebar `points` are global, become a sketch attached to the host face, and must lie in its plane. `spacing` sets the bar count from Arch's span. `diameter` is required. The host must be a Structure or Precast.
+  - N25: precast details default to 0, not to the user's preferences. Dents are not exposed.
