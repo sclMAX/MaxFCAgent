@@ -47,8 +47,8 @@ Decisions (L2) and refinements:
 | T5 | S7, S8 (`material.py` commonpath) | worker B: `tools/safe_write.py` and the in-place writer tools | a9b1154 |
 | T6 | S8 (`path_policy._inside`, env allowlist) | inline | 15f652b |
 | T7 | S9 | inline: Codex mode lock, custom-command notice | 15f652b |
-| T9 | S10 | explore + inline `providers.session_meta`; GUI check | next commit |
-| T8 | all | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
+| T9 | S10 | explore + inline `providers.session_meta`; GUI check | a6a75c7 |
+| T8 | all (advisories f4f3328, docs f62a85f) | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
 
 ## Log
 
@@ -61,3 +61,4 @@ Decisions (L2) and refinements:
 - L7: Verify (all S#): no change-caused bypass. Pre-existing: an allowed folder nested in another writable allowed folder can be replaced by a symlink (documented). docs/chat.md updated. GUI check: real Claude and Codex start under bwrap with settings read-only, settings.json/config.toml md5 unchanged. New: claude.ai connector tools visible and bypassPermissions (S10).
 - L8: T9 research: bypassPermissions comes from the user's ~/.claude/settings.json permissions.defaultMode, which claude-agent-acp's SettingsManager reads regardless of settingSources; a `_meta` permissionMode is overwritten. User chose "MCP de MaxFCAgent + lectura/web preaprobados (Recomendado)": "Las herramientas de FreeCAD, Read/Glob/Grep y WebSearch/WebFetch corren sin preguntar, como hoy. Cualquier otra cosa que aparezca pide permiso en el chat." Options: allowDangerouslySkipPermissions false, strictMcpConfig true, settings.disableClaudeAiConnectors true, allowedTools [mcp__maxfcagent + CLAUDE_TOOLS].
 - L9: S10 GUI check (real Claude, sandbox): tools = Glob, Grep, Read, WebFetch, WebSearch + 4 mcp__maxfcagent (no claude_ai connectors); currentModeId default, availableModes default/acceptEdits/plan/auto (stderr: "Ignoring permission mode bypassPermissions: not available in this session."); find_commands ran with no permission request; the CLAUDE_SDK_CAN_USE_TOOL_SHADOWED warning names exactly the allowedTools list (expected). settings.json md5 d441fbed894f879b9a24d2ed34e8eae6, same as before the first GUI check. Advisory: Claude still offers `auto` mode; the dock has no mode picker.
+- L10: Advisory round f4f3328 (R4-001 disk errors, R3-003 unreadable folder, R3-004 font test outside allowed folders): FreeCAD 1759 OK skipped=0, host 838 OK. Native review review-9ec7d7ec11f7434a of 58457c3..f4f3328 (escalated item 2) approved, burned. Open follow-ups: R3-101 (the 0o300 test would fail as root; CI runs as the runner user), R3-102/R4-S1 (name the system temp folder when staging there fails), Claude `auto` mode not locked (no picker in the dock), verify V4 Codex lock keys on category only.
