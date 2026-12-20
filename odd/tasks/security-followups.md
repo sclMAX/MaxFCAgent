@@ -41,8 +41,8 @@ Decisions (L2) and refinements:
 | T1 | S1-S9 | explore (done, handoff in L3) | - |
 | T2 | S1, S9 | ask (done, L2) | - |
 | T3 | S1-S5, S6 (symlink test) | worker A: `chat/sandbox.py`, `tests/host/test_sandbox.py` | c3b07e0 |
-| T4 | S6 (dock, preference page, font test) | inline | 15f652b (font test: pending FreeCAD run) |
-| T5 | S7, S8 (`material.py` commonpath) | worker B: `safe_write.py` and the in-place writer tools | |
+| T4 | S6 (dock, preference page, font test) | inline | 15f652b, fe7f03d |
+| T5 | S7, S8 (`material.py` commonpath) | worker B: `tools/safe_write.py` and the in-place writer tools | a9b1154 |
 | T6 | S8 (`path_policy._inside`, env allowlist) | inline | 15f652b |
 | T7 | S9 | inline: Codex mode lock, custom-command notice | 15f652b |
 | T8 | all | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
@@ -53,3 +53,4 @@ Decisions (L2) and refinements:
 - L2: Design decisions through ask_user_question, recorded as S1a, S9a, S9b and S9c.
 - L3: T1 explore facts: dock has no mode picker (only model and thought level); `_preflight` runs on the GUI thread from `ChatController.start`; `~/.Xauthority` exists and is readable in the sandbox; `XDG_RUNTIME_DIR` is already a tmpfs; `/tmp` is private; no LXD/Incus on this machine; in-place writers: `document.save`, `techdraw_export`, `spreadsheet_io`, `cam_check`, `fem_results`, `material`, `model_io` (only `cam_post` uses `O_NOFOLLOW`).
 - L4: T3 (worker A) c3b07e0: sandbox tests 38 OK incl. real bwrap. T4/T6/T7 inline 15f652b with es/pt translations and docs/security.md (S7 text pending T5). Host suite 838 OK. Slice boundary: past ~400 authored lines after 15f652b; T5 goes in its own commit (risk item 2).
+- L5: T5 (worker B) a9b1154: `safe_write.open_folder` walks below the allowed folder with O_NOFOLLOW dir fds; exporters write into a private mkdtemp folder, then the file is placed through the opened folder. Residual: document.save and the Materials manager's C++ save write by path; pre-existing in-folder symlinks are followed; Windows falls back to paths. FreeCAD suite 1756 OK, skipped=0; host 838 OK. test_cam_post spies adapted to dir_fd (same assertions).
