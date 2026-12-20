@@ -153,6 +153,11 @@ def _root(real):
     return max(inside, key=len) if inside else None
 
 
+def _cannot_open(tool, folder, exc):
+    return ToolError(EXECUTION_ERROR, "%s: cannot open the folder %s: %s; no file was written"
+                     % (tool, folder, exc.strerror or exc))  # fmt: skip
+
+
 @contextlib.contextmanager
 def open_folder(path, tool, root=None):
     """The ``Folder`` of ``path``'s directory, opened from ``root`` (default: the allowed folder that holds it) one
@@ -170,7 +175,10 @@ def open_folder(path, tool, root=None):
     if root is None or not path_policy._inside(real, root):
         raise ToolError(EXECUTION_ERROR, "%s: %s now leads out of %s, through a symbolic link put in after the path "
                         "was checked; no file was written" % (tool, directory, root or "the allowed folders"))  # fmt: skip
-    fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as exc:
+        raise _cannot_open(tool, root, exc) from None
     try:
         current = root
         for part in [p for p in os.path.relpath(real, root).split(os.sep) if p not in ("", ".")]:
@@ -179,7 +187,7 @@ def open_folder(path, tool, root=None):
                 child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             except OSError as exc:
                 if exc.errno not in (errno.ELOOP, errno.ENOTDIR, errno.ENOENT):
-                    raise
+                    raise _cannot_open(tool, current, exc) from None
                 raise ToolError(EXECUTION_ERROR, "%s: %s is a symbolic link or no longer a folder (it changed after "
                                 "the path was checked); files are written only through real folders inside %s; no "
                                 "file was written" % (tool, current, root)) from None  # fmt: skip
@@ -206,38 +214,42 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
             raise ToolError(EXECUTION_ERROR, "%s: cannot write in the directory of %r: %s; no file was written"
                             % (tool, path, exc.strerror or exc)) from None  # fmt: skip
         try:
-            mode = stat.S_IMODE(os.fstat(handle).st_mode)
-            private = tempfile.mkdtemp(prefix="maxfcagent-write-")
             try:
-                source = os.path.join(private, name)
-                os.close(os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                mode = stat.S_IMODE(os.fstat(handle).st_mode)
+                private = tempfile.mkdtemp(prefix="maxfcagent-write-")
                 try:
-                    write(source)
-                except ToolError:
-                    raise
-                except Exception as exc:
-                    raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
-                                    % (tool, path, _reason(exc, source, path))) from exc  # fmt: skip
-                size = os.path.getsize(source) if os.path.isfile(source) else 0
-                if not size and not allow_empty:
-                    raise ToolError(EXECUTION_ERROR, "%s: the exporter wrote no data; no file was written to %r"
-                                    % (tool, path))  # fmt: skip
-                with open(source, "rb") as data, os.fdopen(os.dup(handle), "wb") as out:
-                    shutil.copyfileobj(data, out)
-            finally:
-                shutil.rmtree(private, True)
-            if overwrite:
-                try:
-                    replaced = folder.lstat(name)
-                    if stat.S_ISREG(replaced.st_mode):
-                        mode = stat.S_IMODE(replaced.st_mode)
-                except FileNotFoundError:
-                    pass
-            if hasattr(os, "fchmod"):
-                os.fchmod(handle, mode)  # also when the exporter made the file anew
-            else:
-                os.chmod(os.path.join(folder.path, temp), mode)
-            os.fsync(handle)
+                    source = os.path.join(private, name)
+                    os.close(os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                    try:
+                        write(source)
+                    except ToolError:
+                        raise
+                    except Exception as exc:
+                        raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
+                                        % (tool, path, _reason(exc, source, path))) from exc  # fmt: skip
+                    size = os.path.getsize(source) if os.path.isfile(source) else 0
+                    if not size and not allow_empty:
+                        raise ToolError(EXECUTION_ERROR, "%s: the exporter wrote no data; no file was written to %r"
+                                        % (tool, path))  # fmt: skip
+                    with open(source, "rb") as data, os.fdopen(os.dup(handle), "wb") as out:
+                        shutil.copyfileobj(data, out)
+                finally:
+                    shutil.rmtree(private, True)
+                if overwrite:
+                    try:
+                        replaced = folder.lstat(name)
+                        if stat.S_ISREG(replaced.st_mode):
+                            mode = stat.S_IMODE(replaced.st_mode)
+                    except FileNotFoundError:
+                        pass
+                if hasattr(os, "fchmod"):
+                    os.fchmod(handle, mode)  # also when the exporter made the file anew
+                else:
+                    os.chmod(os.path.join(folder.path, temp), mode)
+                os.fsync(handle)
+            except OSError as exc:  # a full disk or an I/O error while copying, setting the mode or syncing
+                raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
+                                % (tool, path, _reason(exc, temp, path))) from exc  # fmt: skip
             os.close(handle)  # before placing it: Windows cannot rename a file that is still open
             handle = None
             try:

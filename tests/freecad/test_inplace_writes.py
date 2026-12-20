@@ -4,8 +4,11 @@ symbolic link after the path check never makes a tool write outside the allowed 
 running it right after the check (or after the folder was resolved). A card path compared across drives is "not
 inside" the User library, never a ValueError."""
 
+import errno
+import glob
 import os
 import shutil
+import stat
 import tempfile
 from unittest import mock
 
@@ -115,6 +118,47 @@ class WriteAtomicTest(Swap, DocTestCase):
             self.assertIn(word, cm.exception.message)
         self.assertNothingOutside()
         self.assertEqual(os.listdir(self.moved), [])
+
+    def test_a_failing_copy_mode_sync_or_temp_folder_is_a_tool_error(self):
+        """R4-001: a full disk (or an I/O error) while the file is copied into the opened folder, its mode set or
+        synced, or the private temporary folder made, is the write step's ToolError; nothing is left behind."""
+        def private_folders():
+            return set(glob.glob(os.path.join(tempfile.gettempdir(), "maxfcagent-write-*")))
+
+        def full(*args, **kwargs):
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+        before = private_folders()
+        for target, name in ((safe_write.shutil, "copyfileobj"), (safe_write.os, "fchmod"),
+                             (safe_write.os, "fsync"), (safe_write.tempfile, "mkdtemp")):  # fmt: skip
+            with self.subTest(name=name):
+                with mock.patch.object(target, name, full):
+                    with self.assertRaises(ToolError) as cm:
+                        safe_write.write_atomic(self.path, write_bytes(b"data"), False, "model.export")
+                self.assertEqual(cm.exception.code, EXECUTION_ERROR)
+                self.assertEqual(cm.exception.message, "model.export: writing %r failed: %s; no file was written"
+                                 % (self.path, os.strerror(errno.ENOSPC)))  # fmt: skip
+                self.assertEqual(os.listdir(self.sub), [])
+                self.assertEqual(private_folders(), before)
+
+    def test_a_folder_that_cannot_be_read_is_a_tool_error(self):
+        """R3-003: a folder on the way without read permission (write and search only) is a ToolError naming it,
+        whether it is below the allowed folder or the allowed folder itself; nothing is written."""
+        locked = os.path.join(self.sub, "locked")
+        os.mkdir(locked)
+        os.chmod(locked, 0o300)
+        self.addCleanup(os.chmod, locked, stat.S_IRWXU)
+        path = os.path.join(locked, "part.step")
+        for root in (None, locked):
+            with self.subTest(root=root):
+                with self.assertRaises(ToolError) as cm:
+                    safe_write.write_atomic(path, write_bytes(b"data"), False, "model.export", root=root)
+                self.assertEqual(cm.exception.code, EXECUTION_ERROR)
+                self.assertEqual(cm.exception.message, "model.export: cannot open the folder %s: %s; no file was "
+                                 "written" % (locked, os.strerror(errno.EACCES)))  # fmt: skip
+                os.chmod(locked, stat.S_IRWXU)
+                self.assertEqual(os.listdir(locked), [])
+                os.chmod(locked, 0o300)
 
     def test_a_subfolder_swapped_during_the_export_gets_nothing_outside(self):
         def write(temp):

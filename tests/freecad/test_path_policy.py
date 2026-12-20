@@ -226,12 +226,12 @@ class ReadToolsTest(PolicyCase):
         self.assertEqual(list(dirs[1:]), [p for p in system if os.path.isdir(p)])
 
     def test_a_font_in_a_user_font_folder_is_accepted(self):
-        """S6: unconditional, with a copy of a FreeCAD bundled font in ~/.fonts (HOME pointed at a temporary
-        folder), used by draft.shape_string; a font outside every allowed folder stays refused."""
+        """S6, R3-004: unconditional, with a copy of a FreeCAD bundled font in ~/.fonts (HOME pointed at a temporary
+        folder outside every allowed folder, so only the ~/.fonts allowance lets it in), used by draft.shape_string;
+        a font outside every allowed folder stays refused."""
         from unittest import mock
 
-        home = tempfile.mkdtemp(prefix="maxfcagent-fonts-")
-        self.addCleanup(shutil.rmtree, home, True)
+        home = outside_folder(self)
         font = os.path.join(home, ".fonts", "Test.ttf")
         os.makedirs(os.path.dirname(font))
         shutil.copyfile(self.call("draft.fonts", {})["fonts"][0]["path"], font)
