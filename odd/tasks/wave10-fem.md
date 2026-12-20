@@ -324,3 +324,5 @@ L17: 2026-12-20. Native review `review-26857186f185fec2` (`8c354f8..6311dde`, th
 - R3-002: the detached-run test patches the grace to 0, so it proves neither that `fem.status` still reports the run before the grace ends nor that the grace counts from the first detection.
 - R4-001: directories from earlier sessions are no longer reclaimed (L16 D2's trade-off); a per-directory owner marker (pid plus start time) would restore it safely.
 `feat/wave10-run` (T5 and the review follow-ups L11-L16) is published as one PR.
+
+L18: 2026-12-20. CI of the `feat/wave10-run` PR failed once (1705 ran, 1 error): `test_cancel_kills_the_solver_and_its_children` raised `ProcessLookupError` in the test helper `alive()`, because the killed process exited between opening and reading `/proc/<pid>/stat`. A race in the test, not in `fem_run`: the process was gone, which is what the test asserts. `alive()` now treats `ProcessLookupError` like `FileNotFoundError` (gone).
