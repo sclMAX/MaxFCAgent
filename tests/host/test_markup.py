@@ -112,7 +112,7 @@ class PenTest(unittest.TestCase):
         self.assertEqual(len({rgb for _, rgb in markup.COLORS}), 4)
         self.assertEqual(markup.WIDTHS, (("Thin", 3), ("Medium", 6), ("Thick", 12)))
         self.assertEqual((self.model.color, self.model.pen_width, self.model.tool), (markup.RED, 6, "pen"))
-        self.assertEqual(markup.TOOLS, ("pen", "arrow", "text", "crop"))
+        self.assertEqual(markup.TOOLS, ("select", "pen", "arrow", "text", "crop"))
 
     def test_a_new_color_or_width_applies_to_the_next_mark_only(self):
         self.drag((1, 1), (2, 2))
@@ -145,6 +145,15 @@ class PenTest(unittest.TestCase):
         self.drag((10, 20))
         self.drag((10, 20), (40, 40), (10, 20))
         self.assertTrue(self.model.is_empty)
+
+    def test_an_arrow_without_length_has_no_head(self):
+        self.model.tool = "arrow"
+        self.model.press(10, 20)
+        self.assertIsNone(self.model.items[-1].head(), "right after the press")
+        self.model.move(40, 40)
+        self.assertIsNotNone(self.model.items[-1].head())
+        self.model.move(10, 20)
+        self.assertIsNone(self.model.items[-1].head(), "dragged back to its start")
 
     def test_arrows_are_clamped_to_the_image(self):
         self.model.tool = "arrow"
@@ -267,6 +276,141 @@ class CropTest(unittest.TestCase):
         self.assertEqual(view, (4.0, 0.0, 100.0))
         self.assertEqual(self.model.to_image(view, 0, 100), (100.0, 50.0))
         self.assertEqual(self.model.to_image(view, 400, 300), (200.0, 100.0))
+
+
+class SelectTest(unittest.TestCase):
+    """The Select tool: a press picks the topmost stroke, arrow or text under it, a drag moves it."""
+
+    def setUp(self):
+        self.model = markup.Markup(200, 100)
+
+    def drag(self, *path):
+        self.model.press(*path[0])
+        for point in path[1:]:
+            self.model.move(*point)
+        self.model.release()
+
+    def draw(self, tool, *path):
+        self.model.tool = tool
+        self.drag(*path)
+        self.model.tool = "select"
+        return self.model.items[-1]
+
+    def test_a_press_selects_a_stroke_within_half_its_width_plus_the_slop(self):
+        self.assertEqual(markup.HIT_SLOP, 4)
+        stroke = self.draw("pen", (20, 50), (100, 50))  # medium: 3 + 4 = 7 px around its segments
+        self.drag((60, 57))
+        self.assertIs(self.model.selected, stroke)
+        self.drag((60, 58))
+        self.assertIsNone(self.model.selected)
+        self.drag((107, 50))  # beyond the end, on the segment's line
+        self.assertIs(self.model.selected, stroke)
+        self.drag((108, 50))
+        self.assertIsNone(self.model.selected)
+
+    def test_a_press_on_a_dot_selects_it(self):
+        dot = self.draw("pen", (50, 50))
+        self.drag((54, 54))
+        self.assertIs(self.model.selected, dot)
+
+    def test_a_press_selects_an_arrow_near_its_shaft(self):
+        arrow = self.draw("arrow", (20, 20), (20, 80))
+        self.drag((27, 40))
+        self.assertIs(self.model.selected, arrow)
+        self.drag((28, 40))
+        self.assertIsNone(self.model.selected)
+
+    def test_a_press_selects_a_text_inside_its_approximate_box(self):
+        self.model.add_text(10, 10, "abcd")  # medium: 36 px high, 0.6 * 36 px per character: 86.4 px wide
+        [text] = self.model.items
+        self.assertEqual(text.box(), (10, 10, 86.4, 36))
+        self.model.tool = "select"
+        self.drag((96, 46))
+        self.assertIs(self.model.selected, text)
+        self.drag((97, 30))
+        self.assertIsNone(self.model.selected)
+
+    def test_the_topmost_item_under_the_press_is_selected(self):
+        self.draw("pen", (20, 50), (100, 50))
+        arrow = self.draw("arrow", (60, 20), (60, 80))
+        self.drag((60, 50))
+        self.assertIs(self.model.selected, arrow)
+
+    def test_a_press_on_empty_space_deselects(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.drag((60, 50))
+        self.assertIs(self.model.selected, stroke)
+        self.drag((60, 90))
+        self.assertIsNone(self.model.selected)
+
+    def test_crops_are_not_selectable(self):
+        self.draw("crop", (10, 10), (150, 90))
+        self.drag((10, 10))
+        self.assertIsNone(self.model.selected)
+        self.assertEqual(len(self.model.items), 1)
+
+    def test_dragging_moves_the_selected_item_keeping_its_color_and_width(self):
+        self.model.color, self.model.pen_width = markup.BLUE, markup.THICK
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        arrow = self.draw("arrow", (20, 20), (60, 20))
+        self.model.add_text(120, 60, "x")
+        text = self.model.items[-1]
+        self.model.color, self.model.pen_width = markup.RED, markup.THIN
+        self.drag((60, 50), (65, 52), (70, 60))
+        self.drag((40, 20), (50, 30))
+        self.drag((125, 70), (120, 75))
+        self.assertEqual(stroke.points, [(30, 60), (110, 60)])
+        self.assertEqual((arrow.start, arrow.end), ((30, 30), (70, 30)))
+        self.assertEqual(text.anchor, (115, 65))
+        self.assertEqual([(item.color, getattr(item, "width", None)) for item in (stroke, arrow)],
+                         [(markup.BLUE, 12)] * 2)
+        self.assertEqual(text.color, markup.BLUE)
+        self.assertIs(self.model.selected, text, "the selection stays after the release")
+        self.assertFalse(self.model.drawing)
+
+    def test_a_move_is_clamped_to_keep_the_item_in_the_region(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.drag((60, 50), (300, -80))
+        self.assertEqual(stroke.points, [(119, 0), (199, 0)])
+        self.draw("crop", (50, 0), (150, 100))  # cuts the stroke: it may move back in, not further out
+        self.drag((120, 0), (140, 10))
+        self.assertEqual(stroke.points, [(119, 10), (199, 10)])
+        self.drag((120, 10), (100, 30))
+        self.assertEqual(stroke.points, [(99, 30), (179, 30)])
+
+    def test_undo_puts_a_moved_item_back_in_one_step(self):
+        stroke = self.draw("pen", (20, 50), (100, 50))
+        self.drag((60, 50), (65, 55), (70, 60))
+        self.assertTrue(self.model.undo())
+        self.assertEqual(self.model.items, [stroke])
+        self.assertEqual(stroke.points, [(20, 50), (100, 50)])
+        self.assertTrue(self.model.undo())
+        self.assertTrue(self.model.is_empty)
+
+    def test_a_click_without_a_move_adds_no_undo_step(self):
+        self.draw("pen", (20, 50), (100, 50))
+        self.drag((60, 50))
+        self.drag((60, 50), (80, 70), (60, 50))
+        self.assertEqual(len(self.model.items), 1)
+
+    def test_the_selection_ends_on_clear_undo_and_a_tool_switch(self):
+        self.draw("pen", (20, 50), (100, 50))
+        self.draw("pen", (20, 80), (100, 80))
+        for end in (self.model.undo, lambda: setattr(self.model, "tool", "pen"), self.model.clear):
+            self.model.tool = "select"
+            self.drag((60, 50))
+            self.assertIsNotNone(self.model.selected)
+            end()
+            self.assertIsNone(self.model.selected)
+
+    def test_the_selection_box_surrounds_the_selected_item(self):
+        self.assertIsNone(self.model.selection_box)
+        self.draw("pen", (20, 50), (100, 40))
+        self.drag((60, 45))
+        self.assertEqual(self.model.selection_box, (17, 37, 86, 16), "its points, padded by half its width")
+        self.model.add_text(10, 10, "ab")
+        self.drag((15, 15))
+        self.assertEqual(self.model.selection_box, (10, 10, 43.2, 36))
 
 
 class FitTest(unittest.TestCase):

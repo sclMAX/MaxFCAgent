@@ -633,8 +633,10 @@ class Composer(QtWidgets.QWidget):
         pixmap = QtGui.QPixmap(round(size * ratio), round(size * ratio))
         pixmap.fill(QtCore.Qt.GlobalColor.transparent)
         painter = QtGui.QPainter(pixmap)
-        renderer.render(painter)
-        painter.end()
+        try:
+            renderer.render(painter)
+        finally:  # an active painter left behind floods Qt with endPaint warnings
+            painter.end()
         pixmap.setDevicePixelRatio(ratio)
         return pixmap
 

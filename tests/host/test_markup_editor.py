@@ -90,8 +90,8 @@ class QRectF:
 
 
 class QColor:
-    def __init__(self, r, g, b):
-        self.rgb = [r, g, b]
+    def __init__(self, *rgb):  # r, g, b, or a "#rrggbb" theme color
+        self.rgb = list(rgb)
 
 
 class QPen:
@@ -202,6 +202,9 @@ class QPainter:
     def drawPolygon(self, polygon):
         self.ops.append(["polygon", [[p.x(), p.y()] for p in polygon]])
 
+    def drawEllipse(self, rect):
+        self.ops.append(["ellipse"] + rect.rect)
+
     def drawRect(self, rect):
         self.ops.append(["rect"] + rect.rect)
 
@@ -213,8 +216,8 @@ class QPainter:
 
 
 class QByteArray:
-    def __init__(self):
-        self._data = b""
+    def __init__(self, data=b""):
+        self._data = data
 
     def data(self):
         return self._data
@@ -281,7 +284,7 @@ class MarkupEditorTest(unittest.TestCase):
 
     def test_the_toolbar_has_the_tools_the_four_colors_and_the_three_widths(self):
         editor = self.editor
-        self.assertEqual(list(editor.tool_buttons), ["pen", "arrow", "text", "crop"])
+        self.assertEqual(list(editor.tool_buttons), ["select", "pen", "arrow", "text", "crop"])
         self.assertEqual(list(editor.color_buttons), [rgb for _, rgb in self.markup.COLORS])
         self.assertEqual(list(editor.width_buttons), [3, 6, 12])
         checked = [b for group in (editor.tool_buttons, editor.color_buttons, editor.width_buttons)
@@ -291,6 +294,76 @@ class MarkupEditorTest(unittest.TestCase):
         editor.tool_buttons["crop"].clicked.emit()
         self.assertEqual(editor.model.tool, "crop")
         self.assertEqual([t for t, b in editor.tool_buttons.items() if b.checked], ["crop"])
+
+    def test_every_toolbar_button_has_a_tooltip_and_undo_and_clear_are_icons(self):
+        editor = self.editor
+        tips = {name: button.setToolTip.call_args.args[0] for group in (
+            editor.tool_buttons, editor.color_buttons, editor.width_buttons) for name, button in group.items()}
+        self.assertEqual(tips, {
+            "select": "Select: click a line, an arrow or a text, then drag it to move it",
+            "pen": "Pen: drag to draw freehand",
+            "arrow": "Arrow: drag from the tail to the point",
+            "text": "Text: click where it goes, type, Enter writes it, Esc cancels",
+            "crop": "Crop: drag a rectangle; only that part is shown and attached",
+            self.markup.RED: "Red", self.markup.YELLOW: "Yellow", self.markup.GREEN: "Green",
+            self.markup.BLUE: "Blue", 3: "Thin line and text", 6: "Medium line and text", 12: "Thick line and text"})
+        for button, name, tip in (
+                (editor.undo_button, "Undo", "Undo the last stroke, arrow, text, crop or move"),
+                (editor.clear_button, "Clear", "Remove every mark and the crop")):
+            self.assertEqual(button.args, ("",), "an icon, no text")
+            button.setAccessibleName.assert_called_with(name)
+            button.setToolTip.assert_called_with(tip)
+        editor.attach_button.setToolTip.assert_called_with("Attach the marked view to the next message")
+        self.assertEqual((editor.cancel_button.args, editor.attach_button.args), (("Cancel",), ("Attach",)))
+
+    def test_the_icons_come_from_svg_files_including_select_undo_and_clear(self):
+        names = []
+
+        def icon_svg(name, color):
+            names.append((name, color))
+            return "<svg/>"
+
+        qtsvg = types.SimpleNamespace(QSvgRenderer=mock.MagicMock(name="QSvgRenderer"))
+        sys.modules["PySide"].QtSvg = qtsvg
+        sys.modules["PySide"].QtGui.QPixmap = mock.MagicMock(name="QPixmap")
+        sys.modules["PySide"].QtGui.QIcon = mock.MagicMock(name="QIcon")
+        sys.modules["PySide"].QtCore.QSize = mock.MagicMock(name="QSize")
+        with mock.patch.dict(sys.modules, {"PySide.QtSvg": qtsvg, "freecad.maxfcagent.chat.composer":
+                                           types.SimpleNamespace(icon_svg=icon_svg)}):
+            self.editor.devicePixelRatioF = lambda: 1.0
+            self.editor._paint_icons({"button_text": "#eeeeee", "border": "#555555"})
+        self.assertEqual(names, [(name, "#eeeeee") for name in ("select", "pen", "arrow", "text", "crop", "undo",
+                                                                 "clear")])
+        icons = os.path.join(REPO, "freecad", "maxfcagent", "chat", "icons")
+        for name, _ in names:
+            with open(os.path.join(icons, name + ".svg"), encoding="utf-8") as svg:
+                self.assertIn('stroke="currentColor"', svg.read())
+        for button in (self.editor.undo_button, self.editor.clear_button):
+            button.setIcon.assert_called_once()
+
+    def test_select_drag_moves_a_stroke_in_the_attached_png(self):
+        self.drag((100, 100), (150, 100))  # image (200, 100) to (300, 100)
+        self.editor.tool_buttons["select"].clicked.emit()
+        self.assertEqual(self.editor.model.tool, "select")
+        canvas = self.editor.canvas
+        canvas.mousePressEvent(self.mouse(125, 100))
+        canvas.mouseMoveEvent(self.mouse(135, 120))  # 20, 40 image pixels
+        QPainter.widget_ops.clear()
+        canvas.paintEvent(None)
+        self.assertIn(["polyline", [[220, 140], [320, 140]]], QPainter.widget_ops)
+        self.assertIn(["rect", 217.0, 137.0, 106, 6], QPainter.widget_ops, "the selection's dashed outline")
+        canvas.mouseReleaseEvent(self.mouse(135, 120))
+        self.editor.undo_button.setEnabled.assert_called_with(True)
+        self.assertEqual(self.attach()["ops"], [
+            ["pen", [255, 0, 0], 6], ["polyline", [[220, 140], [320, 140]]], ["end"]])
+
+    def test_undo_puts_a_moved_stroke_back(self):
+        self.drag((100, 100), (150, 100))
+        self.editor.tool_buttons["select"].clicked.emit()
+        self.drag((125, 100), (135, 120))
+        self.editor.undo_button.clicked.emit()
+        self.assertEqual(self.attach()["ops"], [
+            ["pen", [255, 0, 0], 6], ["polyline", [[200, 100], [300, 100]]], ["end"]])
 
     def test_a_color_or_width_change_applies_to_the_next_stroke_only(self):
         self.drag((100, 100), (150, 150))
@@ -322,6 +395,31 @@ class MarkupEditorTest(unittest.TestCase):
         QPainter.widget_ops.clear()
         canvas.paintEvent(None)
         self.assertIn(["line", [200, 200], [568, 200]], QPainter.widget_ops)
+
+    def test_an_arrow_without_length_paints_nothing(self):
+        self.editor.tool_buttons["arrow"].clicked.emit()
+        canvas = self.editor.canvas
+        canvas.mousePressEvent(self.mouse(100, 150))
+        QPainter.widget_ops.clear()
+        canvas.paintEvent(None)  # right after the press
+        canvas.mouseMoveEvent(self.mouse(300, 150))
+        canvas.mouseMoveEvent(self.mouse(100, 150))
+        canvas.paintEvent(None)  # dragged back to its start
+        self.assertEqual([op for op in QPainter.widget_ops if op[0] in ("line", "polygon")], [])
+        self.assertEqual([op for op in QPainter.widget_ops if op == ["end"]], [["end"], ["end"]])
+
+    def test_a_painting_error_still_ends_the_painter(self):
+        self.drag((100, 100))
+        QPainter.widget_ops.clear()
+        with mock.patch.object(self.editor_module, "_paint_items", side_effect=RuntimeError("boom")), \
+                mock.patch.object(QPainter, "end", autospec=True, side_effect=QPainter.end) as end:
+            with self.assertRaises(RuntimeError):
+                self.editor.canvas.paintEvent(None)
+            self.assertEqual(end.call_count, 1, "the canvas painter")
+            with self.assertRaises(RuntimeError):
+                self.editor.attach_button.clicked.emit()
+            self.assertEqual(end.call_count, 2, "the attached image's painter")
+        self.assertEqual(self.attached, [])
 
     def test_a_text_is_typed_where_clicked_and_lands_in_the_attached_png(self):
         self.editor.tool_buttons["text"].clicked.emit()
