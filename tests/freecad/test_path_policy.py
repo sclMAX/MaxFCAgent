@@ -8,6 +8,7 @@ import os
 import secrets
 import shutil
 import tempfile
+import zipfile
 
 import FreeCAD as App
 import Part
@@ -128,6 +129,43 @@ class DocumentSaveTest(PolicyCase):
         self.assertRefused("document.save", {"path": path})
         self.assertEqual((self.doc.FileName, os.listdir(self.outside)), ("", []))
 
+    def other_document(self, folder):
+        """A second document saved in ``folder`` and left inactive; the test's document is active again."""
+        other = App.newDocument("MaxFCAgentOther")
+        self.addCleanup(lambda: other.Name in App.listDocuments() and App.closeDocument(other.Name))
+        other.addObject("Part::Box", "Box")
+        other.saveAs(os.path.join(folder, "other-%s.FCStd" % secrets.token_hex(6)))
+        App.setActiveDocument(self.doc.Name)
+        return other
+
+    def test_an_inactive_document_saved_outside_is_not_saved_in_place(self):
+        other = self.other_document(self.outside)
+        with open(other.FileName, "rb") as handle:
+            saved = handle.read()
+        other.addObject("Part::Cylinder", "Cylinder")
+        err = self.call_error("document.save", {"document": other.Name})
+        self.assertEqual(err.code, "invalid_params")
+        for word in (other.FileName, OUTSIDE, HINT):
+            self.assertIn(word, err.message)
+        with open(other.FileName, "rb") as handle:
+            self.assertEqual(handle.read(), saved)
+        self.assertEqual(os.listdir(self.outside), [os.path.basename(other.FileName)])
+
+    def test_an_inactive_document_saved_inside_is_saved_in_place(self):
+        other = self.other_document(self.inside)
+        other.addObject("Part::Cylinder", "Cylinder")
+        self.assertEqual(self.call("document.save", {"document": other.Name})["file"], other.FileName)
+        with zipfile.ZipFile(other.FileName) as archive:
+            self.assertIn(b'name="Cylinder"', archive.read("Document.xml"))
+
+    def test_the_active_document_is_saved_in_place_in_its_own_folder(self):
+        project = outside_folder(self)  # allowed only as the active document's folder (S3a)
+        self.doc.saveAs(os.path.join(project, "plate-%s.FCStd" % secrets.token_hex(6)))
+        App.setActiveDocument(self.doc.Name)
+        self.doc.addObject("Part::Cylinder", "Cylinder")
+        self.assertEqual(self.call("document.save", {})["file"], self.doc.FileName)
+        self.assertEqual(os.path.dirname(self.doc.FileName), project)
+
     def test_a_symbolic_link_is_refused(self):
         target = self.write(self.inside, "real.FCStd")
         link = os.path.join(self.inside, "link.FCStd")
@@ -166,6 +204,16 @@ class ReadToolsTest(PolicyCase):
             with self.subTest(tool=tool):
                 self.assertRefused(tool, params, field)
 
+    def test_techdraw_page_size_cannot_leave_the_templates(self):
+        svg = self.write(self.outside, "evil_Landscape_ISO5457_minimal.svg",
+                         b'<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="10mm"/>')
+        templates = os.path.join(App.getResourceDir(), "Mod", "TechDraw", "Templates", "ISO")
+        size = os.path.relpath(svg[: -len("_Landscape_ISO5457_minimal.svg")], templates)
+        self.assertRefused("techdraw.page", {"size": size}, "params.size", words=("params.size",))
+
+    def test_techdraw_page_takes_a_listed_size(self):
+        self.assertEqual(self.call("techdraw.page", {"size": "A3"})["template"], "ISO/A3_Landscape_ISO5457_minimal.svg")
+
     def test_freecad_bundled_fonts_and_patterns_stay_readable(self):
         font = self.call("draft.fonts", {})["fonts"][0]["path"]
         self.call("draft.shape_string", {"string": "A", "font": font})
@@ -182,3 +230,40 @@ class ObjectSetTest(PolicyCase):
         self.assertRefused("object.set", {"object": name, "property": "FileName", "value": outside}, "params.value")
         self.assertEqual(self.doc.getObject(name).FileName, inside)
         self.call("object.set", {"object": name, "property": "Label", "value": outside})  # a plain string is not a path
+
+    def curve_net(self):
+        inside = os.path.join(self.inside, "net.brep")
+        Part.makeCircle(5).exportBrep(inside)
+        return inside, self.call("part.curve_net", {"path": inside})["name"]
+
+    def test_an_expression_cannot_point_a_file_property_outside(self):
+        inside, name = self.curve_net()
+        outside = os.path.join(self.outside, "net.brep")
+        Part.makeCircle(7).exportBrep(outside)
+        before = self.snapshot()
+        err = self.call_error("expression.set", {"bindings": [
+            {"object": name, "property": "FileName", "expression": "<<%s>>" % outside}]})
+        self.assertEqual(err.code, "invalid_params")
+        self.assertIn(OUTSIDE, err.message)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.doc.getObject(name).FileName, inside)
+        self.assertEqual(self.call("expression.list", {"object": name})["bindings"], [])
+
+    def test_an_expression_can_point_a_file_property_inside(self):
+        _inside, name = self.curve_net()
+        other = os.path.join(self.inside, "other.brep")
+        Part.makeCircle(7).exportBrep(other)
+        result = self.call("expression.set", {"bindings": [
+            {"object": name, "property": "FileName", "expression": "<<%s>>" % other}]})
+        self.assertEqual(result["bindings"][0]["value"], other)
+        self.assertEqual(self.doc.getObject(name).FileName, other)
+
+    def test_a_computed_expression_on_a_file_property_is_refused(self):
+        inside, name = self.curve_net()
+        before = self.snapshot()
+        err = self.call_error("expression.set", {"bindings": [
+            {"object": name, "property": "FileName", "expression": "%s.Label" % self.box.Name}]})
+        self.assertEqual((err.code, err.details["path"]), ("invalid_params", "params.bindings[0].expression"))
+        self.assertIn("literal", err.message)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.doc.getObject(name).FileName, inside)

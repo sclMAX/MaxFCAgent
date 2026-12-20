@@ -7,6 +7,7 @@ import FreeCAD as App
 
 from .. import context, executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from ..path_policy import check
 from .safe_write import check_target
 
 DOCUMENT_PARAM = {"type": "string", "description": "Document name or label; default: the active document."}
@@ -80,6 +81,7 @@ def save(params):
         check_target(path, (".fcstd",), params.get("overwrite", False))  # allowed folder, no link, overwrite
         doc.saveAs(path)
     elif doc.FileName:
+        check(doc.FileName, write=True)  # its folder is allowed when it is the active document's (S3a)
         doc.save()
     else:
         raise ToolError(INVALID_PARAMS, "params.path: is required, the document has never been saved", {"path": "params.path"})
