@@ -33,6 +33,7 @@ from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
+from .safe_write import open_folder
 
 EXTENSION = ".FCMat"
 DENSITY_UNIT = "kg/m^3"  # the unit of the Density model
@@ -357,7 +358,11 @@ def _target(manager, path, where="params.path", card=""):
             raise refuse("%s is a file, not a folder; give %s" % (current, rule))
     if os.path.isdir(current):
         raise refuse("%s is a folder, not a card file; give another file name" % current)
-    if os.path.commonpath([root, os.path.realpath(current)]) != root:
+    try:
+        inside = os.path.commonpath([root, os.path.realpath(current)]) == root
+    except ValueError:  # Windows: paths on different drives (S8a, odd/tasks/security-followups.md)
+        inside = False
+    if not inside:
         raise refuse("%r leaves the User library %s" % (path, root))
     return root, current
 
@@ -372,8 +377,8 @@ def _quietly(action, *args):
 
 def _write(manager, card, path, target, keep_uuid, replaced=None):
     """Write the card to path in the User library (target is its _target): to a hidden folder next to it, then
-    os.replace. On failure no new file or folder is left and the file at path is unchanged. replaced is the UUID of
-    the card the file replaces: the new file takes it, because 26.3's refresh keeps a card it loaded once even when
+    os.replace, both folders opened from the library without following a link (safe_write.open_folder). On failure
+    no new file or folder is left and the file at path is unchanged. replaced is the UUID of the card the file replaces: the new file takes it, because 26.3's refresh keeps a card it loaded once even when
     its file now holds another UUID, so a new UUID would leave the old card listed at the same path. Returns the
     written card's UUID."""
     root, final = target
@@ -384,15 +389,18 @@ def _write(manager, card, path, target, keep_uuid, replaced=None):
         folder = os.path.dirname(folder)
     temp_rel = posixpath.join(posixpath.dirname(path), _TEMP_PREFIX + uuid.uuid4().hex)
     temp_dir = os.path.join(root, temp_rel)
-    temp_file = os.path.join(temp_dir, posixpath.basename(path))
+    name = posixpath.basename(path)
+    temp_file = os.path.join(temp_dir, name)
     try:
-        manager.save(USER_LIBRARY, card, posixpath.join(temp_rel, posixpath.basename(path)), False, keep_uuid)
-        if replaced is not None and replaced != card.UUID:
-            with open(temp_file, encoding="utf-8", newline="") as handle:
-                text = handle.read()
-            with open(temp_file, "w", encoding="utf-8", newline="") as handle:
-                handle.write(text.replace('"%s"' % card.UUID, '"%s"' % replaced))
-        os.replace(temp_file, final)
+        manager.save(USER_LIBRARY, card, posixpath.join(temp_rel, name), False, keep_uuid)
+        with open_folder(temp_file, "material", root) as temp_folder, open_folder(final, "material", root) as folder:
+            if replaced is not None and replaced != card.UUID:
+                with os.fdopen(temp_folder.open(name, os.O_RDWR), "r+", encoding="utf-8", newline="") as handle:
+                    text = handle.read().replace('"%s"' % card.UUID, '"%s"' % replaced)
+                    handle.seek(0)
+                    handle.write(text)
+                    handle.truncate()
+            folder.replace(name, name, temp_folder)
     except Exception as error:
         if os.path.lexists(temp_file):
             _quietly(os.remove, temp_file)

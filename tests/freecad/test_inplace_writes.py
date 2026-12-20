@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+"""S7a, S8a (odd/tasks/security-followups.md): a subfolder of an export path that an agent with a shell swaps for a
+symbolic link after the path check never makes a tool write outside the allowed folders. The swap is simulated by
+running it right after the check (or after the folder was resolved). A card path compared across drives is "not
+inside" the User library, never a ValueError."""
+
+import os
+import shutil
+import tempfile
+from unittest import mock
+
+from freecad.maxfcagent.errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from freecad.maxfcagent.tools import cam_check, cam_post, material as material_tool, model_io, safe_write
+from freecad.maxfcagent.tools import spreadsheet_io, techdraw_export
+
+from _cam_support import CamTestCase
+from _support import DocTestCase, outside_folder
+from test_material import UserLibraryTestCase, tree
+
+
+class Swap:
+    """``self.sub``: a folder inside an allowed folder; ``swap`` moves it to ``sub-moved`` and puts a symbolic link
+    to ``self.outside`` (outside every allowed folder) in its place."""
+
+    def make_folders(self):
+        self.allowed = tempfile.mkdtemp(prefix="maxfcagent-race-")  # inside the test run's allowed folder
+        self.addCleanup(shutil.rmtree, self.allowed, True)
+        self.sub = os.path.join(self.allowed, "sub")
+        os.mkdir(self.sub)
+        self.moved = self.sub + "-moved"
+        self.outside = outside_folder(self)
+
+    def swap(self):
+        os.rename(self.sub, self.moved)
+        os.symlink(self.outside, self.sub)
+
+    def swapping_after(self, module, name):
+        """``module.name`` patched to swap the folder right after it ran (the window between check and write)."""
+        real = getattr(module, name)
+
+        def call(*args, **kwargs):
+            result = real(*args, **kwargs)
+            self.swap()
+            return result
+
+        return mock.patch.object(module, name, call)
+
+    def assertNothingOutside(self):
+        self.assertEqual(sorted(os.listdir(self.outside)), [])
+
+
+def write_bytes(data):
+    def write(temp):
+        with open(temp, "wb") as handle:
+            handle.write(data)
+
+    return write
+
+
+class WriteAtomicTest(Swap, DocTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_folders()
+        self.path = os.path.join(self.sub, "part.step")
+
+    def test_a_subfolder_swapped_after_the_check_is_refused(self):
+        safe_write.check_target(self.path, (".step",), False)
+        self.swap()
+        with self.assertRaises(ToolError) as cm:
+            safe_write.write_atomic(self.path, write_bytes(b"data"), False, "model.export")
+        self.assertEqual(cm.exception.code, INVALID_PARAMS)
+        self.assertIn(self.path, cm.exception.message)
+        self.assertIn("outside the folders MaxFCAgent may use", cm.exception.message)
+        self.assertNothingOutside()
+        self.assertEqual(os.listdir(self.moved), [])
+
+    def test_a_subfolder_swapped_after_it_was_resolved_is_refused_at_the_link(self):
+        safe_write.check_target(self.path, (".step",), False)
+        real_realpath, armed = os.path.realpath, [True]
+
+        def realpath(path, *args, **kwargs):
+            result = real_realpath(path, *args, **kwargs)
+            if armed and path == self.sub:  # the folder is resolved inside; the link appears right after
+                armed.clear()
+                self.swap()
+            return result
+
+        with mock.patch("os.path.realpath", realpath):
+            with self.assertRaises(ToolError) as cm:
+                safe_write.write_atomic(self.path, write_bytes(b"data"), False, "model.export")
+        self.assertEqual(cm.exception.code, EXECUTION_ERROR)
+        for word in ("model.export", self.sub, "symbolic link", "no file was written"):
+            self.assertIn(word, cm.exception.message)
+        self.assertNothingOutside()
+        self.assertEqual(os.listdir(self.moved), [])
+
+    def test_a_subfolder_swapped_during_the_export_gets_nothing_outside(self):
+        def write(temp):
+            write_bytes(b"data")(temp)
+            self.swap()  # the exporter is still running: the folder was already opened
+
+        size = safe_write.write_atomic(self.path, write, False, "model.export")
+        self.assertEqual(size, 4)
+        self.assertNothingOutside()
+        self.assertEqual(os.listdir(self.moved), ["part.step"])  # the folder that was checked and opened
+        with open(os.path.join(self.moved, "part.step"), "rb") as handle:
+            self.assertEqual(handle.read(), b"data")
+
+
+class ToolsTest(Swap, DocTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_folders()
+        self.box = self.doc.addObject("Part::Box", "Box")
+        self.doc.recompute()
+
+    def assertRefusedOutside(self, tool, params, module, name):
+        with self.swapping_after(module, name):
+            err = self.call_error(tool, params)
+        self.assertIn(err.code, (INVALID_PARAMS, EXECUTION_ERROR))
+        self.assertIn(params["path"], err.message)
+        self.assertNothingOutside()
+        self.assertEqual(os.listdir(self.moved), [])
+        return err
+
+    def test_spreadsheet_export(self):
+        self.doc.addObject("Spreadsheet::Sheet", "Sheet").set("A1", "1")
+        self.doc.recompute()
+        path = os.path.join(self.sub, "a.csv")
+        self.assertRefusedOutside("spreadsheet.export", {"sheet": "Sheet", "path": path}, spreadsheet_io, "check_target")
+
+    def test_techdraw_export(self):
+        page = self.call("techdraw.page", {})["name"]
+        self.call("techdraw.view", {"page": page, "objects": ["Box"]})
+        path = os.path.join(self.sub, "a.dxf")
+        self.assertRefusedOutside("techdraw.export", {"page": page, "format": "dxf", "path": path}, techdraw_export,
+                                  "check_target")  # fmt: skip
+
+    def test_model_export(self):
+        path = os.path.join(self.sub, "a.step")
+        self.assertRefusedOutside("model.export", {"objects": ["Box"], "path": path}, model_io, "check_target")
+
+
+class SpreadsheetEmptyTest(DocTestCase):
+    def test_an_empty_sheet_still_exports_an_empty_file(self):
+        self.doc.addObject("Spreadsheet::Sheet", "Sheet")
+        self.doc.recompute()
+        path = os.path.join(tempfile.mkdtemp(prefix="maxfcagent-empty-"), "empty.csv")
+        self.addCleanup(shutil.rmtree, os.path.dirname(path), True)
+        result = self.call("spreadsheet.export", {"sheet": "Sheet", "path": path})
+        self.assertEqual((result["range"], result["cells"], result["bytes"]), (None, 0, 0))
+        self.assertEqual(os.path.getsize(path), 0)
+        self.assertEqual(os.listdir(os.path.dirname(path)), ["empty.csv"])
+
+
+class CamTest(Swap, CamTestCase):
+    def setUp(self):
+        super().setUp()
+        self.make_folders()
+
+    def assertRefusedOutside(self, tool, params, module, name):
+        with self.swapping_after(module, name):
+            err = self.call_error(tool, params)
+        self.assertIn(params["path"], err.message)
+        self.assertNothingOutside()
+        self.assertEqual(os.listdir(self.moved), [])
+
+    def test_cam_sanity_report(self):
+        path = os.path.join(self.sub, "setup.html")
+        self.assertRefusedOutside("cam.sanity", {"path": path}, cam_check, "check_target")
+
+    def test_cam_post(self):
+        from freecad.maxfcagent.tools import cam_common
+
+        cam_common.create_operation(self.job, "Profile", "test", "")
+        path = os.path.join(self.sub, "out.nc")
+        self.assertRefusedOutside("cam.post", {"post": "grbl", "path": path}, cam_post, "_outputs")
+
+
+class MaterialTest(Swap, UserLibraryTestCase):
+    def test_a_folder_swapped_after_the_card_path_check_gets_no_card_outside(self):
+        self.create("Dir/Card.FCMat", models=["Density"], physical={"Density": 3})
+        self.sub, self.moved = self.card_file("Dir"), self.card_file("Dir-moved")
+        self.outside = outside_folder(self)
+        with self.swapping_after(material_tool, "_target"):
+            error = self.call_error("material.create", {"path": "Dir/Card.FCMat", "models": ["Density"],
+                                                        "physical": {"Density": 4}, "overwrite": True})  # fmt: skip
+        self.assertEqual(error.code, EXECUTION_ERROR)
+        self.assertIn("symbolic link", error.message)
+        self.assertNothingOutside()
+        self.assertEqual(tree(self.moved), ["Card.FCMat"])
+
+    def test_a_card_path_on_another_drive_is_not_inside_the_user_library(self):
+        def commonpath(paths):
+            raise ValueError("Paths don't have the same drive")
+
+        with mock.patch("os.path.commonpath", commonpath):
+            error = self.call_error("material.create", {"path": "Card.FCMat", "models": ["Density"]})
+        self.assertEqual((error.code, error.details["path"]), (INVALID_PARAMS, "params.path"))
+        self.assertIn("leaves the User library", error.message)
+        self.assertEqual(tree(self.user_dir), [])

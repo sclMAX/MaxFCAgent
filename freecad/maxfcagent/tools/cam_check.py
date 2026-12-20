@@ -14,7 +14,6 @@ are read-only: they never change the document, open a browser or reach a machine
   and flat areas are merged into large facets, so the stock top is read at cell centres by rasterizing them.
 """
 
-import os
 import tempfile
 
 import FreeCAD as App
@@ -26,7 +25,7 @@ from . import cam_common as cam
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
-from .safe_write import check_target
+from .safe_write import check_target, write_atomic
 
 _MOVES = ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03")
 _CYCLES = ("G73", "G74", "G81", "G82", "G83", "G84", "G85", "G88", "G89")
@@ -63,11 +62,11 @@ def sanity(params):
         "critical": len(critical),
     }
     if path is not None:
-        result["report"] = _report(module, job, path)
+        result["report"] = _report(module, job, path, params.get("overwrite", False))
     return result
 
 
-def _report(module, job, path):
+def _report(module, job, path, overwrite):
     images = cam.cam_module("Path.Main.Sanity.ImageBuilder")
     with tempfile.TemporaryDirectory(prefix="maxfcagent-sanity-") as folder:
         checker = object.__new__(module.CAMSanity)  # as validate_job: no GUI view capture, no PNG files
@@ -77,9 +76,12 @@ def _report(module, job, path):
         html = checker.get_output_report()
     if not html:
         raise ToolError(EXECUTION_ERROR, "cam.sanity: the 26.3 report of %s came out empty" % job.Name)
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write(html)
-    return {"path": path, "bytes": os.path.getsize(path)}
+
+    def write(temp):
+        with open(temp, "w", encoding="utf-8") as handle:
+            handle.write(html)
+
+    return {"path": path, "bytes": write_atomic(path, write, overwrite, "cam.sanity")}
 
 
 def inspect(params):

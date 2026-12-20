@@ -2,14 +2,12 @@
 """techdraw.export: write a TechDraw page to a DXF file (headless) or a PDF file (GUI only). TechDrawGui is
 imported only when the GUI is up."""
 
-import os
-
 import FreeCAD as App
 
 from .. import refs
-from ..errors import EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError
+from ..errors import GUI_REQUIRED, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
-from .safe_write import check_target
+from .safe_write import check_target, write_atomic
 from .techdraw import find_page
 
 FORMATS = ("pdf", "dxf")
@@ -23,8 +21,8 @@ def export(params):
     doc = refs.find_document(params.get("document"))
     page = find_page(doc, params["page"])
     fmt, path = params["format"], params["path"]
-    check_target(path, ("." + fmt,), params.get("overwrite", False))
-    before = os.stat(path).st_mtime_ns if os.path.exists(path) else None
+    overwrite = params.get("overwrite", False)
+    check_target(path, ("." + fmt,), overwrite)
     if fmt == "pdf":
         if not App.GuiUp:
             raise ToolError(
@@ -34,16 +32,13 @@ def export(params):
         # GUI only: not reachable from the headless tests.
         import TechDrawGui
 
-        TechDrawGui.exportPageAsPdf(page, path)
+        size = write_atomic(path, lambda temp: TechDrawGui.exportPageAsPdf(page, temp), overwrite, "techdraw.export")
     else:
         import TechDraw
 
         if "Touched" in page.State or any("Touched" in view.State for view in page.Views):
             doc.recompute()
-        TechDraw.writeDXFPage(page, path)
-    size = os.path.getsize(path) if os.path.isfile(path) else 0
-    if not size or os.stat(path).st_mtime_ns == before:  # nothing written, or an overwritten file left as it was
-        raise ToolError(EXECUTION_ERROR, "techdraw.export: %s export of %s wrote no data to %r" % (fmt, page.Name, path))
+        size = write_atomic(path, lambda temp: TechDraw.writeDXFPage(page, temp), overwrite, "techdraw.export")
     return {"page": page.Name, "format": fmt, "path": path, "bytes": size}
 
 

@@ -40,7 +40,8 @@ Arguments: each setting once; a repeated flag or both sides of a pair (``--metri
 posted: a Touched, Invalid or Error one is refused (recompute or fix it first).
 
 Output files: no output name may be a symbolic link (even a dangling one), and new files are created
-exclusively (``O_EXCL``) unless ``overwrite``, never following a link (``O_NOFOLLOW``). With the Job's
+exclusively (``O_EXCL``) unless ``overwrite``, never following a link (``O_NOFOLLOW``), in the output folder opened
+from its allowed folder without following a link (``safe_write.open_folder``). With the Job's
 ``SplitOutput`` only ``<stem>-<n>-<section><ext>`` names are written and must be free, not ``path`` itself;
 an existing ``<stem>-<n>-*<ext>`` file that this run would not write (left by an earlier run with more
 sections) is refused, with or without ``overwrite``, so the set on disk is exactly this run's; MaxFCAgent never
@@ -67,7 +68,7 @@ from . import cam_common as cam
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
-from .safe_write import check_target
+from .safe_write import check_target, open_folder
 
 # 26.3, L2 and the T8 probe (a Profile op of the test block): why each bundled post is refused.
 _REFUSED = {
@@ -359,54 +360,58 @@ def _outputs(path, sections, split, overwrite):
     return [(t, str(s), g) for t, (s, g) in zip(targets, sections)]
 
 
-def _write_temp(target, text):
-    """A new hidden file beside ``target`` holding all of ``text``, synced to disk (``O_EXCL``, no link)."""
-    fd, temp = tempfile.mkstemp(prefix=".%s." % os.path.basename(target), suffix=".part",
-                                dir=os.path.dirname(target))  # fmt: skip
+def _write_temp(folder, target, text):
+    """The name of a new hidden file beside ``target`` in ``folder`` (safe_write.open_folder) holding all of
+    ``text``, synced to disk (``O_EXCL``, no link)."""
+    fd, temp = folder.temp(os.path.basename(target), ".part")
     try:
         os.fchmod(fd, 0o644)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
-        size, expected = os.path.getsize(temp), len(text.encode("utf-8"))
+            size = os.fstat(handle.fileno()).st_size
+        expected = len(text.encode("utf-8"))
         if size != expected:
             raise OSError("%r has %d bytes, expected %d" % (temp, size, expected))
     except BaseException:
-        os.remove(temp)
+        folder.remove(temp)
         raise
     return temp
 
 
 def _write_all(outputs, overwrite):
-    """``[{path, section, bytes}]`` of the written outputs. Every output is first written in full to a temp file
-    beside it; only then are they put in place, a new name with ``os.link`` (it never replaces a file), with
-    ``overwrite`` with ``os.replace``. A failure leaves every target as it was and no temp file behind; only a
-    failure while putting them in place can have replaced some, and the error names them."""
+    """``[{path, section, bytes}]`` of the written outputs, all in one folder opened by safe_write.open_folder (no
+    symbolic link below the allowed folder). Every output is first written in full to a temp file beside it; only
+    then are they put in place, a new name with ``os.link`` (it never replaces a file), with ``overwrite`` with
+    ``os.replace``. A failure leaves every target as it was and no temp file behind; only a failure while putting
+    them in place can have replaced some, and the error names them."""
     temps, placed, target = [], [], outputs[0][0]
-    try:
-        for target, _, text in outputs:
-            temps.append(_write_temp(target, text))
-        for (target, _, _), temp in zip(outputs, temps):
-            if overwrite:
-                os.replace(temp, target)
+    with open_folder(target, "cam.post") as folder:
+        try:
+            for target, _, text in outputs:
+                temps.append(_write_temp(folder, target, text))
+            for (target, _, _), temp in zip(outputs, temps):
+                name = os.path.basename(target)
+                if overwrite:
+                    folder.replace(temp, name)
+                else:
+                    folder.link(temp, name)
+                    folder.remove(temp)
+                placed.append(target)
+        except OSError as exc:
+            for temp in temps:
+                if folder.exists(temp):
+                    folder.remove(temp)
+            if not overwrite:
+                for path in placed:
+                    folder.remove(os.path.basename(path))
+            if overwrite and placed:
+                rest = [t for t, _, _ in outputs if t not in placed]
+                result = "already replaced: %s; left as they were: %s" % (", ".join(placed), ", ".join(rest))
             else:
-                os.link(temp, target)
-                os.remove(temp)
-            placed.append(target)
-    except OSError as exc:
-        for temp in temps:
-            if os.path.lexists(temp):
-                os.remove(temp)
-        if not overwrite:
-            for path in placed:
-                os.remove(path)
-        if overwrite and placed:
-            rest = [t for t, _, _ in outputs if t not in placed]
-            result = "already replaced: %s; left as they were: %s" % (", ".join(placed), ", ".join(rest))
-        else:
-            result = "no output file was written"
-        raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; %s" % (target, exc, result)) from exc
+                result = "no output file was written"
+            raise ToolError(EXECUTION_ERROR, "cam.post: writing %s failed: %s; %s" % (target, exc, result)) from exc
     return [{"path": t, "section": s, "bytes": len(g.encode("utf-8"))} for t, s, g in outputs]
 
 

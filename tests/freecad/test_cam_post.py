@@ -35,6 +35,11 @@ def export(objectslist, filename, argstring):
 '''
 
 
+def absolute(path, dir_fd=None):
+    """``path`` as an absolute path: a name opened relative to a folder (safe_write.open_folder) joined to it."""
+    return str(path) if dir_fd is None else os.path.join(os.readlink("/proc/self/fd/%d" % dir_fd), path)
+
+
 class CamPostCase(CamTestCase):
     def setUp(self):
         super().setUp()
@@ -107,7 +112,7 @@ class PostTest(CamPostCase):
 
         def spy_os_open(path, flags, *args, **kwargs):
             if flags & modify:
-                writes.append(str(path))
+                writes.append(absolute(path, kwargs.get("dir_fd")))
             return real_os_open(path, flags, *args, **kwargs)
 
         patches += [mock.patch.object(builtins, "open", spy_open), mock.patch.object(os, "open", spy_os_open)]
@@ -317,10 +322,10 @@ class PostTest(CamPostCase):
                 handle.write("old")
         real_replace = os.replace
 
-        def replace(src, dst):
-            if dst == first[1]:
+        def replace(src, dst, **kwargs):
+            if absolute(dst, kwargs.get("dst_dir_fd")) == first[1]:
                 raise OSError(5, "Input/output error")
-            return real_replace(src, dst)
+            return real_replace(src, dst, **kwargs)
 
         with mock.patch.object(os, "replace", replace):
             err = self.assertUnchanged("cam.post", {"post": "grbl", "path": self.file("job.gcode"), "overwrite": True},
@@ -339,7 +344,8 @@ class PostTest(CamPostCase):
 
         def failing(opener):
             def call(path, *args, **kwargs):
-                if str(path).startswith(self.out):
+                directory = opener is real_os_open and args[0] & os.O_DIRECTORY  # the output folder, not a file
+                if absolute(path, kwargs.get("dir_fd")).startswith(self.out) and not directory:
                     seen.append(path)
                     if len(seen) == 2:
                         raise OSError(28, "No space left on device")
