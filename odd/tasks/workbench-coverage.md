@@ -53,7 +53,7 @@ S3. **User decisions (2026-12-17):**
 | W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#95 |
 | W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#98 |
 | W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): 60 tools (`bim.*`) and `skills/bim.md` | PRs #99-#102 |
-| W10 | S2, S3 | One feature per wave, in order | |
+| W10 | S2, S3 | Wave 10 feature doc (`odd/tasks/wave10-fem.md`): FEM | `feat/wave10-*` (in progress) |
 
 ## Log
 
