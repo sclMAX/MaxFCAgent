@@ -6,6 +6,8 @@
 # Translate the .ts files (Qt Linguist: linguist6, or by hand) between the two steps:
 #   tools/update-translations.sh          # update the .ts sources, then compile
 #   tools/update-translations.sh compile  # compile only
+# The language -> locales map below is repeated in tests/host/test_translations.py and
+# tests/freecad/test_translations.py: change all three together.
 set -eu
 cd "$(dirname "$0")/.."
 dir=freecad/maxfcagent/translations

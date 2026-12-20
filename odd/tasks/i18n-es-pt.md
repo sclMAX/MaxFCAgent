@@ -58,7 +58,7 @@ English stays the source language. Branch `feat/i18n-es-pt` from main `9a480fc`.
   - Spanish is neutral, with no voseo and no vosotros, and one `.ts` covers `es-ES` and `es-AR`.
   - Portuguese uses Brazilian spelling, and one `.ts` covers `pt-BR` and `pt-PT`.
   - Two workers translate in parallel, one `.ts` each.
-  - The parent made four wording fixes:
+  - The parent made three wording fixes (four strings):
     - Portuguese "Esc para" became "Esc interrompe" in both strings, because "para" can read as a preposition.
     - Spanish "You" became "Tú" (it was "Usuario").
     - Spanish "Quitarlos para enviar" became "Hay que quitarlos para enviar".
@@ -73,3 +73,11 @@ English stays the source language. Branch `feat/i18n-es-pt` from main `9a480fc`.
   - `pt-BR`: "Chat do agente", "Chat do MaxFCAgent", "Novo chat", "Sessão pronta.", "Marcar a vista 3D", Cancelar/Anexar.
   - The check found the provider name "Custom" (`chat/providers.py`) still in English. It is now marked and translated as "Personalizado" in both languages, for 132 strings in total.
   - Model and effort names such as "Default (recommended)" come from the agent, so they stay as the agent sends them.
+- L6: Native review of `52a672b` (base `7aea9ad`, lenses reliability and readability). Approved; lineage `review-684f55cb7dd7b188`, authority burned.
+  - Eight advisories, all non-blocking. One round of fixes:
+    - Docs: the FreeCAD test now reads as "translates differently from its `.ts`", not "older", and the docs list the host test's three failure cases (R2-doc-qm-staleness, R3-003).
+    - The language-to-locales map is cross-referenced in the script and both tests (R2-locale-map-triplicated).
+    - The no-op test is renamed and its docstring says it checks the comment convention, which `i18n.py` now documents (R2-noop-test-name-overclaims, R3-001).
+    - The task-log count is fixed (R2-task-log-count-mismatch).
+    - `test_chat_dock` restores the package attributes it pops (R3-004).
+  - Follow-up, left open (R3-002): no automated test proves that FreeCAD resolves the locale to `MaxFCAgent_<locale>.qm`. Only the L5 GUI check proves it.

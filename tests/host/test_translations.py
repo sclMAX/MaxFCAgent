@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PACKAGE = os.path.join(REPO, "freecad", "maxfcagent")
 TRANSLATIONS = os.path.join(PACKAGE, "translations")
+# The same language -> FreeCAD locales map is in tools/update-translations.sh and tests/freecad/test_translations.py
 LANGUAGES = {"es": ("es-ES", "es-AR"), "pt": ("pt-PT", "pt-BR")}
 MARKERS = ("translate", "QT_TRANSLATE_NOOP")
 PLACEHOLDER = re.compile(r"%(?:\d*\.?\d*[sdgrf]|%)")
@@ -65,8 +66,10 @@ class CatalogTests(unittest.TestCase):
         self.assertIn(("MaxFCAgent", "New chat"), self.marked)
         self.assertIn(("MaxFCAgent_OpenChat", "Agent chat"), self.marked)
 
-    def test_only_noop_marked_values_are_translated_through_a_variable(self):
-        """lupdate extracts literals only: a variable may reach translate() only from a QT_TRANSLATE_NOOP table."""
+    def test_translate_on_a_variable_names_its_marked_table(self):
+        """lupdate extracts literals only, so a translate() call on a variable must say on its line that its values
+        are marked with QT_TRANSLATE_NOOP (the convention in i18n.py). This checks the comment, not where the
+        values come from."""
         for where in self.unmarked:
             path, line = where.rsplit(":", 1)
             with open(os.path.join(REPO, path), encoding="utf-8") as source:

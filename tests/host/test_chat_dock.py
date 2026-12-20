@@ -1442,8 +1442,14 @@ class GlobalToolbarTest(unittest.TestCase):
         for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
-            # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left
-            package.pop(name.rsplit(".", 1)[1], None)
+            # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left; the
+            # attribute is put back afterwards, so the stub-bound module does not leak into later tests either
+            attribute = name.rsplit(".", 1)[1]
+            if attribute in package:
+                self.addCleanup(package.__setitem__, attribute, package[attribute])
+            else:
+                self.addCleanup(package.pop, attribute, None)
+            package.pop(attribute, None)
 
     def toolbars(self):
         return self.params.setdefault("User parameter:BaseApp/Workbench/Global/Toolbar", ParamGroup())

@@ -11,6 +11,7 @@ from PySide import QtCore
 import freecad.maxfcagent
 
 TRANSLATIONS = os.path.join(os.path.dirname(freecad.maxfcagent.__file__), "translations")
+# The same language -> FreeCAD locales map is in tools/update-translations.sh and tests/host/test_translations.py
 LOCALES = {"es-ES": "es", "es-AR": "es", "pt-PT": "pt", "pt-BR": "pt"}
 
 

@@ -170,6 +170,11 @@ To update them after you change a UI string:
 3. Run `tools/update-translations.sh compile` to compile them again.
 4. Commit the `.ts` and `.qm` files.
 
-The host test `tests/host/test_translations.py` fails when a marked string has no finished translation, or when
-a translation drops or adds a `%s` or `%d`. The FreeCAD test `tests/freecad/test_translations.py` fails when a
-`.qm` file is older than its `.ts`.
+The host test `tests/host/test_translations.py` fails in three cases:
+
+- a marked string has no finished translation;
+- a translation drops or adds a `%s` or `%d`;
+- a locale's `.qm` file is missing.
+
+The FreeCAD test `tests/freecad/test_translations.py` loads each `.qm` file and fails when a message translates
+differently from its `.ts`, for example after a `.ts` edit that was not compiled.
