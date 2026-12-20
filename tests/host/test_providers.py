@@ -15,7 +15,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from freecad.maxfcagent.chat import controller  # noqa: E402
+from freecad.maxfcagent.chat import agents, controller  # noqa: E402
 from freecad.maxfcagent.chat import providers  # noqa: E402
 from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
 
@@ -76,7 +76,13 @@ class AvailableProvidersTests(unittest.TestCase):
     def test_claude_falls_back_to_npx(self):
         offered = providers.available_providers("", which=which({"npx": "/usr/bin/npx"}))
         self.assertEqual(offered, [{"id": "claude", "name": "Claude",
-                                    "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"]}])
+                                    "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"]}])
+
+    def test_claude_npx_fallback_pins_a_concrete_version(self):
+        [claude] = providers.available_providers("", which=which({"npx": "/usr/bin/npx"}))
+        package = claude["argv"][-1]
+        self.assertTrue(agents._NPM_PACKAGE.fullmatch(package), package)
+        self.assertTrue(package.startswith("@agentclientprotocol/claude-agent-acp@"), package)
 
     def test_unresolvable_providers_are_not_offered(self):
         cases = {
@@ -106,8 +112,8 @@ class AvailableProvidersTests(unittest.TestCase):
             providers.available_providers("", which=which({}))
         self.assertEqual(str(cm.exception),
                          "Cannot find the agent: neither claude-agent-acp nor npx is on PATH. Install it with "
-                         "\"npm install -g @agentclientprotocol/claude-agent-acp\" or set the agent command in the "
-                         "preference User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
+                         "\"npm install -g @agentclientprotocol/claude-agent-acp@0.100.0\" or set the agent command "
+                         "in the preference User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
 
     def test_nothing_offered_with_a_custom_command_raises_its_problem(self):
         with self.assertRaises(ChatError) as cm:
@@ -139,7 +145,7 @@ INSTALLED = {
 
 class CuratedAgentTests(unittest.TestCase):
     """S5: Claude, Codex, Gemini and Antigravity: on PATH, else installed by MaxFCAgent, else npx (Claude's
-    unpinned fallback), else not offered."""
+    pinned fallback), else not offered."""
 
     def argv(self, provider_id, found, installed):
         offered = providers.available_providers("", which=which(found), installed=installed)
@@ -164,14 +170,14 @@ class CuratedAgentTests(unittest.TestCase):
             with self.subTest(provider_id):
                 self.assertEqual(self.argv(provider_id, ALL, INSTALLED), argv)
 
-    def test_installed_wins_over_claude_unpinned_npx(self):
+    def test_installed_wins_over_claude_pinned_npx(self):
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, INSTALLED),
                          ["/data/MaxFCAgent/agents/claude-acp/1.0.0/claude-agent-acp"])
         pinned = {"claude-acp": npx("claude-acp", "@agentclientprotocol/claude-agent-acp@0.118.0")}
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, pinned),
                          ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.118.0"])
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, {}),
-                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"])
+                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
 
     def test_an_npx_install_without_npx_is_not_offered(self):
         offered = providers.available_providers("", which=which({"claude-agent-acp": "/usr/bin/claude-agent-acp"}),
@@ -206,7 +212,8 @@ class CuratedAgentTests(unittest.TestCase):
         with FreeCADStub(user_data=data + os.sep):
             offered = providers.available(which=which({"npx": "/usr/bin/npx"}))
         self.assertEqual(offered, [
-            {"id": "claude", "name": "Claude", "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"]},
+            {"id": "claude", "name": "Claude",
+             "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"]},
             {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"]}])
 
 
