@@ -100,3 +100,13 @@ L3: 2026-12-20. T1, by the worker: `surface.filling`, `surface.geom_fill` and `s
   - Curved from 2 disjoint edges;
   - geom_fill on 3 edges that do not meet.
 - Surface features read elements in the object's own coordinates. Objects inside a moved Body or App::Part are not handled.
+
+L4: 2026-12-20. T2 and T3, by two parallel workers.
+- **T2:** `surface.extend`, `surface.blend_curve` and `surface.cut`.
+  - FreeCAD silently clamps out-of-range values: extension to -0.5..10 (fractions, not mm), samples to at least 2, blend parameter to 0..1, continuity to 0..21, size to -100..100, tolerance to 0..10. The tools refuse out-of-range values instead.
+  - `ExtendUSymetric` and `ExtendVSymetric` default to True, and while on, setting one side overwrites the other. The tool sets the symmetric flag first.
+  - Blend curve degree is start + end continuity + 1. Coinciding ends give a null edge, so they are refused.
+  - Cut takes whole objects, exactly two. Cutting an object by itself gives an empty compound, so it is refused. A box cut by a cylinder gives a 7-face compound, not a shell.
+- **T3:** `surface.sew` reports shells, free edges and `closed` (one shell, no free edges), ready for `part.make_solid` (N1).
+  - `SewingOption=False` always fails with "Resulting shape is null", so it is not offered.
+  - The default tolerance of 1e-7 leaves a 0.05 mm gap open; tolerance 0.1 closes it. A tolerance of 0 or less is refused.
