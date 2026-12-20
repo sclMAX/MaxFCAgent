@@ -40,11 +40,11 @@ Decisions (L2) and refinements:
 | --- | --- | --- | --- |
 | T1 | S1-S9 | explore (done, handoff in L3) | - |
 | T2 | S1, S9 | ask (done, L2) | - |
-| T3 | S1-S5, S6 (symlink test) | worker A: `chat/sandbox.py`, `tests/host/test_sandbox.py` | |
-| T4 | S6 (dock, preference page, font test) | inline | |
+| T3 | S1-S5, S6 (symlink test) | worker A: `chat/sandbox.py`, `tests/host/test_sandbox.py` | c3b07e0 |
+| T4 | S6 (dock, preference page, font test) | inline | 15f652b (font test: pending FreeCAD run) |
 | T5 | S7, S8 (`material.py` commonpath) | worker B: `safe_write.py` and the in-place writer tools | |
-| T6 | S8 (`path_policy._inside`, env allowlist) | inline | |
-| T7 | S9 | inline: Codex mode lock, custom-command notice | |
+| T6 | S8 (`path_policy._inside`, env allowlist) | inline | 15f652b |
+| T7 | S9 | inline: Codex mode lock, custom-command notice | 15f652b |
 | T8 | all | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
 
 ## Log
@@ -52,3 +52,4 @@ Decisions (L2) and refinements:
 - L1: User request, verbatim: "revisemos el 1" (item 1 = security follow-ups). Then picked "Todo lo marcado "hacer" (recomendado)", and on the clarification about the 9 selected table rows picked "Las 9".
 - L2: Design decisions through ask_user_question, recorded as S1a, S9a, S9b and S9c.
 - L3: T1 explore facts: dock has no mode picker (only model and thought level); `_preflight` runs on the GUI thread from `ChatController.start`; `~/.Xauthority` exists and is readable in the sandbox; `XDG_RUNTIME_DIR` is already a tmpfs; `/tmp` is private; no LXD/Incus on this machine; in-place writers: `document.save`, `techdraw_export`, `spreadsheet_io`, `cam_check`, `fem_results`, `material`, `model_io` (only `cam_post` uses `O_NOFOLLOW`).
+- L4: T3 (worker A) c3b07e0: sandbox tests 38 OK incl. real bwrap. T4/T6/T7 inline 15f652b with es/pt translations and docs/security.md (S7 text pending T5). Host suite 838 OK. Slice boundary: past ~400 authored lines after 15f652b; T5 goes in its own commit (risk item 2).
