@@ -238,3 +238,19 @@ L10: 2026-12-20. T5, by the worker: `fem.solve`, `fem.status` and `fem.cancel` i
   - Full FreeCAD suite: ran 1680, 0 failures, 0 errors, 5 skipped (MaxProFrame). Host suite: 647 OK.
 - Not covered: real Elmer, Z88 and Mystran runs; Mystran with pyNastran and the reader installed (`_load_mystran` never ran); Elmer's view defaults under the GUI (T7's macro check); the `WorkingDirectory` restore after an undone solve; process cleanup when the headless bridge exits (D5).
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L11: 2026-12-20. T2 and T1 review follow-up, by the worker: the native review of `e5a8f97..8937d9f` (L9) approved them with 7 non-blocking findings on `fem_constraints` and `fem_common`'s Netgen probe; each one is handled test-first. Probe: `/tmp/w10t2r/probe.py`, isolated profile.
+- R3-001 (rows rounded by `%g`): fixed. `AmplitudeValues` and `ThermalContactConductance` rows are stored with `%r`, as T1's yield points are. FEM's CalculiX writer copies each row verbatim (`write_amplitude.py`). RED: `[[0.1234567, 0.98765432], [0.1234568, 1]]` was stored as `0.123457, 0.987654` / `0.123457, 1`, so two distinct times became equal.
+- R3-002 (a value and its formula both accepted): fixed. A numeric component value now also needs its formula switch off (xDisplacement → hasXFormula false; VelocityX → VelocityXHasFormula false, for flow and initial flow velocity). So giving it with its formula, or with the formula switch on, is refused through D3's switch rule.
+- R3-003 (master ordering on one object): proved and fixed for tie. FreeCAD merges a slave and a master on one object into one entry, master last (`(Box, ('Face3', 'Face1', 'Face2'))`); FEM flattens References element by element and reads the last one as the master. A test proves this for contact and tie. A tie whose master is also one of its slaves is refused (`params.master`).
+- R3-004 (D3 mappings without positive tests): fixed. One subTest per mapping (82) reads the switch back from the object and the result. A misnamed switch is already a typed error: the registry turns any exception into `execution_error` (`registry.py:96-97`), and the transaction rolls back; a test with a planted bogus switch proves it, so no guard was added.
+- R3-005 (non-hermetic timeout test): fixed. Every `test_fem_common` test starts and ends with an empty probe cache, and the timeout test probes only the planted script.
+- R3-006 / R4-001 (a timeout cached for the whole process): fixed. A timeout is kept for `_PROBE_RETRY` = 300 s, then probed again. The error says "not tried again for 300 s or until it changes".
+- R4-002 (an unusable temp dir raised a raw OSError): fixed. It is now a miss, and `require_binary` raises the S2 error.
+- **Decisions** (the alternative in brackets):
+  - D1: a value and its formula are exclusive through the existing switch rule. [A separate list of exclusive pairs.]
+  - D2: a probe timeout is retried after 300 s. [Retry once with a longer timeout before caching.]
+  - D3: only a tie refuses a master that is also a slave. A contact accepts it (self contact), as FEM's `meshsetsgetter.py` notes ("contact: master and slave could be the same face"; "tie: master and slave have to be separate faces"). [Refuse it for both, as the review asked.]
+- Tests: 6 new (`test_fem_constraints.py` 26, `test_fem_common.py` 15) and 7 new refusal subTests. RED: ran 41, 17 failures, 2 errors. GREEN: focused 41 OK, 0 skipped. Full FreeCAD suite: ran 1680, 0 failures, 0 errors, 5 skipped (MaxProFrame). Host suite: 647 OK.
+- Not covered: a real interpreter whose cold start exceeds 10 s (simulated with a script); self contact as a CalculiX run.
+- `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.

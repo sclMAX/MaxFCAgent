@@ -80,16 +80,17 @@ def _implies():
     for kind in ("force", "pressure", "displacement", "temperature", "heat_flux", "initial_temperature",
                  "body_heat_source", "rigid_body"):  # fmt: skip
         found[kind]["AmplitudeValues"] = (("EnableAmplitude", True),)
+    # A value and its formula are exclusive: the formula switch makes FreeCAD ignore the value.
     for axis in "xyz":
         found["displacement"].update({
-            axis + "Displacement": ((axis + "Free", False),),
+            axis + "Displacement": ((axis + "Free", False), ("has%sFormula" % axis.upper(), False)),
             axis + "DisplacementFormula": (("has%sFormula" % axis.upper(), True), (axis + "Free", False)),
             axis + "Rotation": (("rot%sFree" % axis, False),)})  # fmt: skip
         found["rigid_body"].update({"Force" + axis.upper(): (("TranslationalMode" + axis.upper(), "Load"),),
                                     "Moment" + axis.upper(): (("RotationalMode" + axis.upper(), "Load"),)})
         for kind in ("flow_velocity", "initial_flow_velocity"):
             name = "Velocity" + axis.upper()
-            found[kind].update({name: ((name + "Unspecified", False),),
+            found[kind].update({name: ((name + "Unspecified", False), (name + "HasFormula", False)),
                                 name + "Formula": ((name + "HasFormula", True), (name + "Unspecified", False))})
     for i in "123":
         for part in ("re", "im"):
@@ -208,7 +209,7 @@ def _value(doc, obj, prop, value, where):
         if not isinstance(value, list) or not value or not all(
                 isinstance(row, list) and low <= len(row) <= high and all(map(_number, row)) for row in value):
             raise invalid(where, "must be a list of rows of %s numbers, got %r" % (size, value))
-        return [", ".join("%g" % n for n in row) for row in value], value
+        return [", ".join("%r" % n for n in row) for row in value], value  # full precision, as given
     raise invalid(where, "is a %s property, which this tool does not set" % kind)
 
 
@@ -286,6 +287,11 @@ def _make(doc, params):
             raise invalid("params.master", "give the master (independent) %s of the %s" % (kinds[0].lower(),
                                                                                             kind))  # fmt: skip
         master = _element(doc, params["master"], "params.master", kinds)
+        # A tie's master and slave must be separate faces; a contact may use one face as both (self contact), as
+        # FEM's meshsetsgetter notes.
+        if kind == "tie" and any(obj == master[0] and master[1] in subs for obj, subs in refs):
+            raise invalid("params.master", "%s.%s is also a slave of the tie; give a separate master" % (
+                master[0].Name, master[1]))  # fmt: skip
     elif "master" in params:
         raise invalid("params.master", "only contact and tie take a master")
     values = params.get("values", {})
@@ -309,16 +315,16 @@ def _make(doc, params):
 _DOCS = {
     "mechanical": ("FEM mechanical constraint in the analysis (FEM_Constraint*): fixed, force (Force \"1000 N\", "
                    "Direction an edge or face, Reversed), pressure (Pressure \"1 MPa\", Reversed), displacement "
-                   "(xDisplacement \"0.1 mm\", xRotation \"1 deg\", formulas; a value fixes its axis), contact "
-                   "(slave references + master face; SurfaceBehavior, Slope, FrictionCoefficient, StickSlope), tie "
-                   "(slave + master; Tolerance, cyclic symmetry), spring (NormalStiffness, TangentialStiffness "
-                   "\"N/mm\", ElmerStiffness), bearing, gear and pulley (one cylindrical face; Location, Dist, "
-                   "AxialFree, Diameter, Force, ForceAngle, Direction, ...), plane_rotation (planar faces), transform "
-                   "(TransformType Rectangular or Cylindrical, Rotation), rigid_body (ReferenceNode [x,y,z], ForceX "
-                   "\"N\", MomentX \"N*m\", modes Free/Constraint/Load), self_weight (no references; "
-                   "GravityAcceleration, GravityDirection), centrifugal (RotationAxis edge, RotationFrequency \"Hz\"; "
-                   "no references: the whole model), section_print (Variable). AmplitudeValues [[time, factor], ...] "
-                   "turn the amplitude on.",
+                   "(xDisplacement \"0.1 mm\" or xDisplacementFormula, xRotation \"1 deg\"; a value fixes its axis), "
+                   "contact (slave references + master face; SurfaceBehavior, Slope, FrictionCoefficient, StickSlope), "
+                   "tie (slave + a separate master; Tolerance, cyclic symmetry), spring (NormalStiffness, "
+                   "TangentialStiffness \"N/mm\", ElmerStiffness), bearing, gear and pulley (one cylindrical face; "
+                   "Location, Dist, AxialFree, Diameter, Force, ForceAngle, Direction, ...), plane_rotation (planar "
+                   "faces), transform (TransformType Rectangular or Cylindrical, Rotation), rigid_body "
+                   "(ReferenceNode [x,y,z], ForceX \"N\", MomentX \"N*m\", modes Free/Constraint/Load), self_weight "
+                   "(no references; GravityAcceleration, GravityDirection), centrifugal (RotationAxis edge, "
+                   "RotationFrequency \"Hz\"; no references: the whole model), section_print (Variable). "
+                   "AmplitudeValues [[time, factor], ...] turn the amplitude on.",
                    {"type": "force", "references": [{"object": "Box", "sub": "Face2"}],
                     "values": {"Force": "1000 N", "Direction": {"object": "Box", "sub": "Edge1"}}}),
     "thermal": ("FEM thermal constraint in the analysis: temperature (Temperature \"300 K\", or ConcentratedHeatFlux "

@@ -4,10 +4,12 @@ T2, S4): every constraint type on references with its parameters, refusals leave
 step per call. No constraint needs an external program, so nothing here depends on one (L4)."""
 
 import json
+from unittest import mock
 
 import FreeCAD as App
 
 from freecad.maxfcagent import schema
+from freecad.maxfcagent.tools import fem_constraints
 
 from test_fem_analysis import FemTestCase
 
@@ -66,6 +68,18 @@ class MechanicalTest(ConstraintTestCase):
         self.assertEqual((list(obj.AmplitudeValues), obj.EnableAmplitude), (["0, 0", "1, 0.5"], True))
         self.assertEqual(result["values"]["EnableAmplitude"], True)
 
+    def test_rows_are_stored_at_full_precision(self):
+        rows = [[0.1234567, 0.98765432], [0.1234568, 1]]  # distinct times that %g would make equal
+        obj, result = self.made(MECH, {"type": "force", "references": [{"object": "Box", "sub": "Face2"}],
+                                       "values": {"AmplitudeValues": rows}}, "Fem::ConstraintForce")  # fmt: skip
+        self.assertEqual(list(obj.AmplitudeValues), ["0.1234567, 0.98765432", "0.1234568, 1"])
+        self.assertEqual(result["values"]["AmplitudeValues"], rows)
+        contact, _ = self.made(MECH, {"type": "contact", "references": [{"object": "Box", "sub": "Face2"}],
+                                      "master": {"object": "Cyl", "sub": "Face2"},
+                                      "values": {"ThermalContactConductance": [[1.23456789, 2e-7, 300.000001]]}},
+                               "Fem::ConstraintContact")  # fmt: skip
+        self.assertEqual(list(contact.ThermalContactConductance), ["1.23456789, 2e-07, 300.000001"])
+
     def test_displacement_values_unlock_their_axis(self):
         obj, result = self.made(MECH, {"type": "displacement", "references": [{"object": "Box", "sub": "Face1"}],
                                        "values": {"xDisplacement": "0.5 mm", "zRotation": "2 deg",
@@ -94,6 +108,22 @@ class MechanicalTest(ConstraintTestCase):
                                           (self.doc.Box, ("Face3",))])  # fmt: skip
         self.assertEqual(q(tie.Tolerance, "mm"), 0.5)
         self.assertEqual(result["master"], {"object": "Box", "subs": ["Face3"]})
+
+    def test_a_master_on_the_slaves_object_stays_last(self):
+        def flat(obj):  # FEM reads References element by element (meshtools.pair_obj_reference), the last as master
+            return [(o.Name, sub) for o, subs in obj.References for sub in subs]
+
+        for kind in ("contact", "tie"):
+            with self.subTest(kind=kind):
+                obj = self.obj(self.create(MECH, {"type": kind, "references": [{"object": "Box", "sub": "Face3"},
+                                                                               {"object": "Box", "sub": "Face1"}],
+                                                  "master": {"object": "Box", "sub": "Face2"}}))  # fmt: skip
+                self.assertEqual(flat(obj), [("Box", "Face3"), ("Box", "Face1"), ("Box", "Face2")])
+        # contact: master and slave may be the same face (self contact, FEM's meshsetsgetter); it stays last
+        obj = self.obj(self.create(MECH, {"type": "contact", "references": ["Box"],
+                                          "master": {"object": "Box", "sub": "Face3"}}))  # fmt: skip
+        self.assertEqual(flat(obj)[-1], ("Box", "Face3"))
+        self.assertEqual(len(flat(obj)), 7)
 
     def test_spring_bearing_gear_pulley(self):
         spring, _ = self.made(MECH, {"type": "spring", "references": [{"object": "Box", "sub": "Face2"}],
@@ -193,6 +223,17 @@ class MechanicalTest(ConstraintTestCase):
              "params.values.RotationAxis"),
             ({"type": "tie", "references": face, "master": {"object": "Box", "sub": "Face2"},
               "values": {"Sectors": 1.5}}, "invalid_params", "params.values.Sectors"),
+            ({"type": "tie", "references": face, "master": face[0]}, "invalid_params", "params.master"),
+            ({"type": "tie", "references": ["Box"], "master": {"object": "Box", "sub": "Face2"}}, "invalid_params",
+             "params.master"),
+            ({"type": "displacement", "references": face, "values": {"xDisplacement": "1 mm",
+                                                                     "xDisplacementFormula": "0.1*tx"}},
+             "invalid_params", "params.values.xDisplacementFormula"),
+            ({"type": "displacement", "references": face, "values": {"zDisplacementFormula": "0.1*tx",
+                                                                     "zDisplacement": "1 mm"}},
+             "invalid_params", "params.values.zDisplacement"),
+            ({"type": "displacement", "references": face, "values": {"yDisplacement": "1 mm", "hasYFormula": True}},
+             "invalid_params", "params.values.yDisplacement"),
         ):  # fmt: skip
             with self.subTest(params=params):
                 self.refused(MECH, params, code, path)
@@ -279,6 +320,11 @@ class FlowTest(ConstraintTestCase):
             ({"type": "flow_velocity", "references": face, "values": {"VelocityX": "1 m/s",
                                                                        "VelocityXUnspecified": True}},
              "invalid_params", "params.values.VelocityX"),
+            ({"type": "flow_velocity", "references": face, "values": {"VelocityX": "1 m/s",
+                                                                      "VelocityXFormula": "Real 1"}},
+             "invalid_params", "params.values.VelocityXFormula"),
+            ({"type": "initial_flow_velocity", "values": {"VelocityZFormula": "Real 1", "VelocityZ": "1 m/s"}},
+             "invalid_params", "params.values.VelocityZ"),
             ({"type": "initial_pressure", "values": {"Pressure": "1 m"}}, "invalid_params",
              "params.values.Pressure"),
             ({"type": "fluid_boundary", "references": face, "values": {"BoundaryValue": "2"}}, "invalid_params",
@@ -342,6 +388,90 @@ class ElectromagneticTest(ConstraintTestCase):
         ):  # fmt: skip
             with self.subTest(params=params):
                 self.refused(EM, params, code, path)
+
+
+def _mappings():
+    """(type, property, value, {switch: value it sets}) for every value that turns a switch or mode on (D3)."""
+    found = [(kind, "AmplitudeValues", [[0, 0], [1, 1]], {"EnableAmplitude": True})
+             for kind in ("force", "pressure", "displacement", "temperature", "heat_flux", "initial_temperature",
+                          "body_heat_source", "rigid_body")]  # fmt: skip
+    for a in "xyz":
+        A = a.upper()
+        found += [("displacement", a + "Displacement", "1 mm", {a + "Free": False, "has%sFormula" % A: False}),
+                  ("displacement", a + "DisplacementFormula", "0.1*tx", {a + "Free": False, "has%sFormula" % A: True}),
+                  ("displacement", a + "Rotation", "1 deg", {"rot%sFree" % a: False}),
+                  ("rigid_body", "Force" + A, "1 N", {"TranslationalMode" + A: "Load"}),
+                  ("rigid_body", "Moment" + A, "1 N*m", {"RotationalMode" + A: "Load"})]  # fmt: skip
+        for kind in ("flow_velocity", "initial_flow_velocity"):
+            v = "Velocity" + A
+            found += [(kind, v, "1 m/s", {v + "Unspecified": False, v + "HasFormula": False}),
+                      (kind, v + "Formula", "Real 1", {v + "Unspecified": False, v + "HasFormula": True})]
+    for i in "123":
+        for part in ("re", "im"):
+            found += [("current_density", "CurrentDensity_%s_%s" % (part, i), "1 A/m^2",
+                       {"EnableCurrentDensity_" + i: True, "Mode": "Custom"}),
+                      ("magnetization", "Magnetization_%s_%s" % (part, i), "1 A/m", {"EnableMagnetization_" + i: True}),
+                      ("electromagnetic", "AV_%s_%s" % (part, i), "1 Wb/m", {"EnableAV_" + i: True}),
+                      ("electromagnetic", "Magnetic_%s_%s" % (part, i), "1 T", {"EnableMagnetic_" + i: True})]
+    for part in ("re", "im"):
+        found += [("current_density", "NormalCurrentDensity_" + part, "1 A/m^2", {"Mode": "Normal"}),
+                  ("electromagnetic", "AV_" + part, "1 V", {"EnableAV": True})]
+    placement = {"position": [0, 0, 0], "axis": [0, 0, 1], "angle": 0}
+    return found + [
+        ("electromagnetic", "Potential", "1 V", {"PotentialEnabled": True, "BoundaryCondition": "Dirichlet"}),
+        ("electromagnetic", "CapacitanceBody", 2, {"CapacitanceBodyEnabled": True}),
+        ("electromagnetic", "ElectricFluxDensity", "1 C/m^2", {"BoundaryCondition": "Neumann"}),
+        ("electric_charge_density", "InterfaceChargeDensity", "1 C/m^2", {"Mode": "Interface"}),
+        ("electric_charge_density", "SourceChargeDensity", "1 C/m^3", {"Mode": "Source"}),
+        ("body_heat_source", "DissipationRate", "1 W/kg", {"Mode": "Dissipation Rate"}),
+        ("body_heat_source", "TotalPower", "1 W", {"Mode": "Total Power"}),
+        ("temperature", "Temperature", "300 K", {"ConstraintType": "Temperature"}),
+        ("temperature", "ConcentratedHeatFlux", "1 W", {"ConstraintType": "Flux"}),
+        ("heat_flux", "DistributedHeatFlux", "1 W/m^2", {"ConstraintType": "Flux"}),
+        ("heat_flux", "FilmCoef", "1 W/m^2/K", {"ConstraintType": "Convection"}),
+        ("heat_flux", "Emissivity", 0.5, {"ConstraintType": "Radiation"}),
+        ("initial_temperature", "FinalTemperature", "310 K", {"EnableFinalTemperature": True}),
+        ("contact", "FrictionCoefficient", 0.3, {"Friction": True}),
+        ("contact", "StickSlope", "1 GPa/m", {"Friction": True}),
+        ("contact", "ThermalContactConductance", [[1, 2]], {"EnableThermalContact": True}),
+        ("tie", "Sectors", 4, {"CyclicSymmetry": True}),
+        ("tie", "ConnectedSectors", 2, {"CyclicSymmetry": True}),
+        ("tie", "SymmetryAxis", placement, {"CyclicSymmetry": True}),
+    ]  # fmt: skip
+
+
+class SwitchTest(ConstraintTestCase):
+    FAMILY = {kind: tool for tool in TOOLS for kind, spec in fem_constraints.TYPES.items()
+              if tool == "fem.%s_constraint" % spec[0]}  # fmt: skip
+
+    def params(self, kind, values):
+        params = {"type": kind, "values": values}
+        if kind != "initial_temperature":
+            params["references"] = [{"object": "Box", "sub": "Face1"}]
+        if kind in ("contact", "tie"):
+            params["master"] = {"object": "Box", "sub": "Face2"}
+        return params
+
+    def test_every_value_turns_its_switch_on(self):
+        for kind, prop, value, switches in _mappings():
+            with self.subTest(kind=kind, prop=prop):
+                result = self.call(self.FAMILY[kind], self.params(kind, {prop: value}))
+                obj = self.obj(result)
+                self.assertEqual({s: getattr(obj, s) for s in switches}, switches)
+                self.assertEqual(result["values"], dict(switches, **{prop: value}))
+                stored = getattr(obj, prop)
+                if isinstance(value, str) and isinstance(stored, App.Units.Quantity):
+                    self.assertEqual(stored, App.Units.Quantity(value))
+                elif not isinstance(value, (list, dict)):
+                    self.assertEqual(stored, value)
+
+    def test_a_misnamed_switch_is_an_execution_error_that_changes_nothing(self):
+        bad = {"Temperature": (("NoSuchSwitch", True),)}
+        with mock.patch.dict(fem_constraints._IMPLIES["temperature"], bad):
+            before = self.state()
+            err = self.call_error(THERMAL, self.params("temperature", {"Temperature": "300 K"}))
+        self.assertEqual((err.code, self.state()), ("execution_error", before), err.message)
+        self.assertIn("NoSuchSwitch", err.message)
 
 
 class ConstraintExamplesTest(FemTestCase):
