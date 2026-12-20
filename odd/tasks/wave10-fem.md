@@ -279,3 +279,12 @@ L13: 2026-12-20. T3-T4 review follow-up and T5 D5, by the worker: the findings o
 - Not covered: a real Elmer, Z88 or Mystran run. After an undo of `fem.write_input`, `WorkingDirectory` can point to a removed directory (D10 resets it for runs only). Solver text settings in `.inp`/`.sif` are not checked: neither file is executed.
 - Tests: 18 new (`test_fem_mesh.py` 27, `test_fem_solver.py` 19, `test_fem_run.py` 17, `tests/host/test_headless_serve.py` 4), two existing tests extended. RED: ran 19, 10 failures, 6 errors; the host test failed. GREEN: focused 19 OK, 0 skipped. Full FreeCAD suite: ran 1697, 0 failures, 0 errors, 5 skipped (MaxProFrame). Host suite: ran 648, OK.
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L14: 2026-12-20. Native review `review-c916ebfcfb66d9d3` (`fede1e1..b6a60fd`, the L13 follow-up; escalated Risk item 2): approved and acknowledged, 11 non-blocking findings, to fix before `feat/wave10-run` is published (after the T5 verifier, which runs on `b6a60fd`):
+- R1-001 / R3-004: the .geo guard checks text settings only at `fem.mesh_refinement`; a value set through `object.set` or loaded from a saved document still reaches the .geo and runs `System` on the next remesh. Validate the stored text settings in `fem.mesh_gmsh` right before GmshTools writes the .geo, and test both routes.
+- R3-001 / R4-001: `_remove` compares `realpath(folder)` with the raw working directories in `_active_dirs()`; with a symlinked temp dir (TMPDIR through a symlink, macOS `/var`) the active-run guard never matches and `fem.write_input` during a run deletes the running solver's directory. Normalise both sides; test with a symlinked TMPDIR.
+- R1-002: D4 removes any `maxfcagent-fem-*` directory a solver points at, including one an active run of another session (the same saved document open in the GUI and the headless bridge) is using. Decide and document.
+- R3-002 / R4-003: a detached run (document closed, solver or analysis gone) is forgotten only when `fem.status` queries its id; never queried, its directory and registry entry stay all session.
+- R3-003 / R4-002: `fem.write_input` during a running or finished-unread run writes a new directory that the later load (D10 restore) leaves unreferenced forever; the test hides it with its own cleanup.
+- R3-005: `_stop_fem_solvers()` runs after `bridge.stop()` without its own guard; if `stop()` raises, solvers are not killed.
+- R3-006: tab, other C0 controls and DEL are refused but not tested.
