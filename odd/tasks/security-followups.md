@@ -17,6 +17,8 @@ The user reviewed the table "Seguimientos de seguridad" and chose "Las 9" rows. 
 - S8 (win): "Windows: allowlist de entorno y commonpath entre unidades". Noted: "sin máquina Windows para validar".
 - S9 (design): "settingSources vacío / modo de Codex cambiable / comando custom". Noted: "Decisiones tuyas de diseño"; each needs a user decision before any change.
 
+- S10 (claude connectors): the GUI check (L7) found Claude in the chat sees the claude.ai "Claude Docs" connector tools (create, update, delete cloud docs) and claude-agent-acp runs with permissionMode 'bypassPermissions'. The user chose "Meterlo en este PR": "Investigo y lo cierro acá mismo antes del PR; más grande y requiere otra review." Refined after T9 research.
+
 Each spec is refined after exploration and the user's decisions; the quoted text stays verbatim.
 
 Decisions (L2) and refinements:
@@ -45,6 +47,7 @@ Decisions (L2) and refinements:
 | T5 | S7, S8 (`material.py` commonpath) | worker B: `tools/safe_write.py` and the in-place writer tools | a9b1154 |
 | T6 | S8 (`path_policy._inside`, env allowlist) | inline | 15f652b |
 | T7 | S9 | inline: Codex mode lock, custom-command notice | 15f652b |
+| T9 | S10 | explore claude-agent-acp: permissionMode source, how to drop claude.ai connectors; then fix | |
 | T8 | all | inline docs (`docs/security.md`, `docs/chat.md`), verify, native review, PR | |
 
 ## Log
@@ -54,3 +57,5 @@ Decisions (L2) and refinements:
 - L3: T1 explore facts: dock has no mode picker (only model and thought level); `_preflight` runs on the GUI thread from `ChatController.start`; `~/.Xauthority` exists and is readable in the sandbox; `XDG_RUNTIME_DIR` is already a tmpfs; `/tmp` is private; no LXD/Incus on this machine; in-place writers: `document.save`, `techdraw_export`, `spreadsheet_io`, `cam_check`, `fem_results`, `material`, `model_io` (only `cam_post` uses `O_NOFOLLOW`).
 - L4: T3 (worker A) c3b07e0: sandbox tests 38 OK incl. real bwrap. T4/T6/T7 inline 15f652b with es/pt translations and docs/security.md (S7 text pending T5). Host suite 838 OK. Slice boundary: past ~400 authored lines after 15f652b; T5 goes in its own commit (risk item 2).
 - L5: T5 (worker B) a9b1154: `safe_write.open_folder` walks below the allowed folder with O_NOFOLLOW dir fds; exporters write into a private mkdtemp folder, then the file is placed through the opened folder. Residual: document.save and the Materials manager's C++ save write by path; pre-existing in-folder symlinks are followed; Windows falls back to paths. FreeCAD suite 1756 OK, skipped=0; host 838 OK. test_cam_post spies adapted to dir_fd (same assertions).
+- L6: Native review review-d8942317417ed9c9 (9ffe926..HEAD, escalated item 2, lenses risk/resilience/reliability): one correction R3-001 (Windows: temp fd open while renaming) fixed in 58457c3 (validator approved), authority burned. Advisories R4-001, R3-003, R3-004 go to one advisory round (worker); R1-001, R3-002/R4-002, R4-003 documented in Known limits; R3-005 accepted (generic no-data message).
+- L7: Verify (all S#): no change-caused bypass. Pre-existing: an allowed folder nested in another writable allowed folder can be replaced by a symlink (documented). docs/chat.md updated. GUI check: real Claude and Codex start under bwrap with settings read-only, settings.json/config.toml md5 unchanged. New: claude.ai connector tools visible and bypassPermissions (S10).
