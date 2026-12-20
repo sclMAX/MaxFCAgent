@@ -50,7 +50,7 @@ Branches are `feat/wave7-*`, with one PR of about 400 lines per slice. Stacked P
 | T4 | S5, S6 | Worker, after T1. `tools/draft_convert.py` and its tests, including trim and extend. | `feat/wave7-modify` |
 | T5 | S7 | Worker, after T1. `tools/draft_array.py` and its tests. | `feat/wave7-arrays-layers` |
 | T6 | S8, S9, S10 | Worker, after T1. `tools/draft_layer.py` and its tests: layers, groups, construction, the plane from geometry and its proxy, styles and annotation scale (GUI-only), and the SVG export. | `feat/wave7-arrays-layers` |
-| T7 | S11 | Worker. The skill, the GUI macro and the closing log. | |
+| T7 | S11 | Worker. The skill, the GUI macro and the closing log. | `feat/wave7-close` |
 
 ## Log
 
@@ -113,3 +113,35 @@ L5: 2026-12-19. T5 and T6, by two parallel workers.
   - Headless, `get_svg(obj)` ignores `fill`, so the export passes `obj.Shape`. It returns `''` for texts, which are refused.
   - Construction mode is left out: it is GUI preferences and view-provider colours. Its group part is `draft.group`.
   - No tool writes user preferences.
+
+L6: 2026-12-19. T7, by the worker: GUI macro check (`/tmp/w7t7/gui_check.FCMacro`, through `tools/freecad-dev.py`
+with the isolated profile). It calls the tools through `bridge.registry_methods()["call"]`. 11 PASS, 0 FAIL.
+- `draft.text` `height` 7 sets `ViewObject.FontSize` 7 in the GUI (L4).
+- `draft.angular_dimension` 30° to 75°: the result `angle` 45 matches `Angle` and the view provider's text
+  (`45,00 °`) in the GUI (L4).
+- `draft.layer_style` (line colour, shape colour, transparency 50, line width 3) sets the layer and reaches its
+  member wire.
+- `draft.style` on a wire and a text: the wire gets `LineWidth` and `DrawStyle`, the text `TextColor` and
+  `FontSize`. `document.undo` of that call restores both.
+- `draft.annotation_scale` 2 sets `ScaleMultiplier` on a text and a dimension.
+- `draft.export_svg` in the GUI: `fill` `#ff0000` on a closed wire is in the file, and a text exports (479
+  bytes), which headless is refused (L5). The files went to a temp dir under the profile's `tmp`.
+- `view.screenshot` returns a PNG.
+- No tool bug was found. The real `user.cfg` md5 was unchanged (`2c6c7bda…`).
+
+L7: 2026-12-19. T7, by the worker. Wave 7 is done: 59 `draft.*` tools.
+- **Tools per module:** `draft_create` 12 (line, wire, arc, arc_3_points, circle, ellipse, rectangle, polygon,
+  bspline, bezier, point, fillet), `draft_annotate` 10 (text, label, linear/radial/angular dimension,
+  flip_dimension, shape_string, fonts, hatch, facebinder), `draft_modify` 12 (move, rotate, scale, mirror, offset,
+  join, split, clone, copy, extrude, heal, move_subelements), `draft_convert` 7 (upgrade, downgrade, draftify,
+  wire_to_bspline, to_sketch, shape2dview, trim_extend), `draft_array` 7 (ortho, polar, circular, path,
+  twisted path and point arrays, edit_array) and `draft_layer` 11 (layer, layer_add, layers, group, group_add,
+  working_plane, plane_proxy, layer_style, style, annotation_scale, export_svg).
+- **Branches:** #92 = T0+T1, #93 = T2-T4, #94 = T5+T6, `feat/wave7-close` = T7.
+- **Skill:** `skills/draft.md` teaches the coordinates and the working plane (S8), each tool group, the GUI-only
+  styles (S9), the SVG export (S10), and a Pitfalls section for the L2-L5 surprises. Its worked example (a plate,
+  a square on its top face, a polar array, a dimension and a layer) runs in `test_skills`.
+- **GUI macro check (S11):** L6, 11 PASS.
+- **Suites:** FreeCAD 1453 OK (0 skipped); host 647 OK. The real `user.cfg` md5 was unchanged
+  (`2c6c7bdad75a2e6ad4b6eac0f8d1aea2`).
+- The chat try is the user's. Next is wave 8, Surface.

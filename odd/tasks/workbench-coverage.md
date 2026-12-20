@@ -50,7 +50,7 @@ S3. **User decisions (2026-12-17):**
 | W4 | S2, S3 | Wave 4 feature doc (`odd/tasks/wave4-cam.md`): 54 `cam.*` tools and `skills/cam.md`, files only (S4) | PRs #63-#71 |
 | W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
 | W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
-| W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): Draft | `feat/wave7-*` (in progress) |
+| W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#94, `feat/wave7-close` |
 | W8–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
@@ -85,3 +85,8 @@ L8: 2026-12-19. Wave 6 is done: 23 `assembly.*` tools (9 for the assembly, compo
 the 13 joint types, 5 for BOM, snapshots and ASMT export, 6 GUI-only for exploded views and simulation), plus
 `skills/assembly.md` (PRs #89, #90, `feat/wave6-motion`). The GUI macro check passed (wave 6 L6). Video export is
 out of scope. The chat try is the user's. Next is wave 7, Draft.
+
+L9: 2026-12-19. Wave 7 is done: 59 `draft.*` tools (12 for 2D objects, 10 for annotations, 12 for modifications,
+7 for conversions with trim and extend, 7 for arrays, 11 for layers, groups, the working plane, the GUI-only styles
+and the SVG export), plus `skills/draft.md` (PRs #92-#94, `feat/wave7-close`). The GUI macro check passed (wave 7
+L6). DXF stays with `model.export`. The chat try is the user's. Next is wave 8, Surface.
