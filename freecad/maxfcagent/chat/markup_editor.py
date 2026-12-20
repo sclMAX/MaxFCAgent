@@ -2,7 +2,8 @@
 """The markup editor (S4): a window showing a capture, where the user draws, writes and crops on it.
 
 A thin PySide view over markup.Markup. A toolbar of icon buttons with tooltips picks the tool (Select, Pen,
-Arrow, Text, Crop), one of four colors and one of three widths, and undoes or clears. Attach paints the items
+Arrow, Text, Crop), one of four colors and one of three widths (also the selected mark's), and deletes the
+selected mark (or the Delete key), undoes or clears. Attach paints the items
 on a copy of the shown region (the crop, or the whole capture) at its full resolution and hands the PNG to
 ``on_attach``; Cancel or closing the window attaches nothing.
 Colors come from theme.tokens(theme.palette_roles(...)), applied with the icons when the window shows.
@@ -152,7 +153,7 @@ class MarkupCanvas(QtWidgets.QWidget):
             self._open_text(*self._model.clamp(x, y))
         else:
             self._model.press(x, y)
-            self.update()
+            self._changed()  # a selection, or its end, changes the toolbar
 
     def mouseMoveEvent(self, event):
         if self._model.drawing:
@@ -232,8 +233,10 @@ class MarkupEditor(QtWidgets.QDialog):
         self.width_buttons = self._toggles(bar, [(width, name, "%s line and text" % name)
                                                  for name, width in WIDTHS], "pen_width")
         bar.addStretch(1)
-        self.undo_button = self._icon_button("Undo", "Undo the last stroke, arrow, text, crop or move")
-        self.clear_button = self._icon_button("Clear", "Remove every mark and the crop")
+        self.delete_button = self._icon_button("Delete selection", "Delete the selected mark (Delete key)")
+        self.undo_button = self._icon_button("Undo", "Undo the last stroke, arrow, text, crop, move, delete or change")
+        self.clear_button = self._icon_button("Clear", "Clear all")
+        bar.addWidget(self.delete_button)
         bar.addWidget(self.undo_button)
         bar.addWidget(self.clear_button)
         layout.addLayout(bar)
@@ -250,6 +253,7 @@ class MarkupEditor(QtWidgets.QDialog):
         row.addWidget(self.attach_button)
         layout.addLayout(row)
 
+        self.delete_button.clicked.connect(self._delete)
         self.undo_button.clicked.connect(self._undo)
         self.clear_button.clicked.connect(self._clear)
         self.attach_button.clicked.connect(self._attach)
@@ -271,7 +275,8 @@ class MarkupEditor(QtWidgets.QDialog):
         return button
 
     def _toggles(self, bar, choices, attribute):
-        """One checkable icon button per ``(value, name, tooltip)``; a click sets ``model.<attribute>``."""
+        """One checkable icon button per ``(value, name, tooltip)``; a click sets ``model.<attribute>`` (tool), or
+        chooses it (color, pen_width: also for the selected mark)."""
         buttons = {}
         for value, name, tooltip in choices:
             button = self._icon_button(name, tooltip)
@@ -282,13 +287,18 @@ class MarkupEditor(QtWidgets.QDialog):
         return buttons
 
     def _choose(self, attribute, value):
-        setattr(self.model, attribute, value)
+        if attribute == "tool":
+            self.model.tool = value
+        else:
+            self.model.choose(**{attribute: value})
         self._changed()
 
     def _changed(self):
         model = self.model
-        for button in (self.undo_button, self.clear_button, self.attach_button):
+        for button in (self.undo_button, self.clear_button):
             button.setEnabled(not model.is_empty)
+        self.attach_button.setEnabled(model.can_attach)
+        self.delete_button.setEnabled(model.selected is not None)
         for buttons, current in ((self.tool_buttons, model.tool), (self.color_buttons, model.color),
                                  (self.width_buttons, model.pen_width)):
             for value, button in buttons.items():
@@ -297,6 +307,10 @@ class MarkupEditor(QtWidgets.QDialog):
         self.canvas.setCursor({"text": shape.IBeamCursor, "select": shape.ArrowCursor}.get(model.tool,
                                                                                             shape.CrossCursor))
         self.canvas.update()
+
+    def _delete(self):
+        self.model.delete()
+        self._changed()
 
     def _undo(self):
         self.model.undo()
@@ -307,10 +321,14 @@ class MarkupEditor(QtWidgets.QDialog):
         self._changed()
 
     def keyPressEvent(self, event):
-        """Esc while typing a text cancels that text; Enter never reaches the dialog's default button."""
+        """Esc while typing a text cancels that text; Delete or Backspace deletes the selected mark, unless a text is
+        being typed; Enter never reaches the dialog's default button."""
         keys = QtCore.Qt.Key
         if event.key() == keys.Key_Escape and self.canvas.editing_text:
             self.canvas.finish_text(False)
+        elif (event.key() in (keys.Key_Delete, keys.Key_Backspace) and not self.canvas.editing_text
+              and self.model.selected is not None):
+            self._delete()
         elif event.key() not in (keys.Key_Return, keys.Key_Enter):
             super().keyPressEvent(event)
 
@@ -324,7 +342,8 @@ class MarkupEditor(QtWidgets.QDialog):
         self._paint_icons(tokens)
 
     def _paint_icons(self, t):
-        """Tool, Undo and Clear icons from icons/<name>.svg, color dots and width lines, in the theme's colors."""
+        """Tool, Delete, Undo and Clear icons from icons/<name>.svg, color dots and width lines, in the theme's
+        colors."""
         from PySide import QtSvg
 
         from .composer import icon_svg
@@ -361,7 +380,8 @@ class MarkupEditor(QtWidgets.QDialog):
                 painter.drawLine(QtCore.QPointF(4, ICON_SIZE / 2), QtCore.QPointF(ICON_SIZE - 4, ICON_SIZE / 2))
             return paint
 
-        for buttons, paint in ((self.tool_buttons, svg), ({"undo": self.undo_button, "clear": self.clear_button}, svg),
+        for buttons, paint in ((self.tool_buttons, svg), ({"delete": self.delete_button, "undo": self.undo_button,
+                                                           "clear": self.clear_button}, svg),
                                (self.color_buttons, dot),
                                (self.width_buttons, lambda width: line(WIDTH_ICON_PIXELS[width]))):
             for value, button in buttons.items():
@@ -371,7 +391,7 @@ class MarkupEditor(QtWidgets.QDialog):
     def _attach(self):
         """An unmarked, uncropped capture is not a markup (Screenshot attaches one): nothing happens then."""
         self.canvas.finish_text(True)
-        if self.model.is_empty:
+        if not self.model.can_attach:
             return
         rx, ry, rw, rh = self.model.region
         cropped = _cropped(self.model)

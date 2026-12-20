@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""Markup on a capture (S4), without Qt: strokes, arrows, texts, crops and moves in image pixels, in one undo
-history, the selection of the Select tool, and the fit of the shown region (the crop, or the whole image) in a view.
+"""Markup on a capture (S4), without Qt: strokes, arrows, texts, crops, moves, deletes and restyles in image
+pixels, in one undo history, the selection of the Select tool, and the fit of the shown region (the crop, or the
+whole image) in a view.
 
 The editor (markup_editor.py) feeds it mouse positions mapped to image pixels and paints its items.
 """
@@ -91,6 +92,33 @@ class Move:
         self.item, self.dx, self.dy = item, 0, 0
 
 
+class Delete:
+    """``item`` deleted from ``index`` of the items: undoing it puts the item back there, in its drawing order."""
+
+    def __init__(self, item, index):
+        self.item, self.index = item, index
+
+
+class Restyle:
+    """``item``'s color and width before a change of either: undoing it restores them."""
+
+    def __init__(self, item):
+        self.item, self.style = item, _style(item)
+
+
+def _style(item):
+    """``(color, width)`` of a stroke, an arrow or a text (whose width is the one its size comes from)."""
+    return item.color, (item.size - 12) // 4 if isinstance(item, Text) else item.width
+
+
+def _set_style(item, color, width):
+    item.color = color
+    if isinstance(item, Text):
+        item.size = text_size(width)
+    else:
+        item.width = width
+
+
 def _points(item):
     """The points that place a stroke, an arrow or a text; each stays on a pixel of the region."""
     if isinstance(item, Stroke):
@@ -125,7 +153,8 @@ class Markup:
 
     Every point lies on a pixel of the region shown when it was drawn. New items take the current
     ``color`` and ``pen_width``; ``tool`` says what a press-drag-release makes. With the Select tool, a press
-    selects the topmost stroke, arrow or text under it (``selected``) and a drag moves it."""
+    selects the topmost stroke, arrow or text under it (``selected``, whose color and width become the current
+    ones) and a drag moves it; ``delete`` removes it and ``choose`` restyles it."""
 
     def __init__(self, width, height, color=RED, pen_width=PEN_WIDTH):
         self.width, self.height = width, height
@@ -169,8 +198,14 @@ class Markup:
 
     @property
     def is_empty(self):
-        """Nothing to undo, nothing to attach: a crop alone is attachable."""
+        """Nothing to undo or clear."""
         return not self.items
+
+    @property
+    def can_attach(self):
+        """A stroke, an arrow or a text is shown, or a crop is: an unmarked capture is not a markup."""
+        return (any(isinstance(item, (Stroke, Arrow, Text)) for item in self.items)
+                or self.region != (0, 0, self.width, self.height))
 
     @property
     def region(self):
@@ -205,6 +240,7 @@ class Markup:
         elif self.tool == "select":
             self.selected = self._hit(*self.clamp(x, y))
             if self.selected is not None:
+                self.color, self.pen_width = _style(self.selected)
                 self._grab, self._moving, self._drag = (x, y), None, "select"
 
     def move(self, x, y):
@@ -239,8 +275,28 @@ class Markup:
         self.items.append(Text(self.clamp(x, y), text, self.color, text_size(self.pen_width)))
         return True
 
+    def choose(self, color=None, pen_width=None):
+        """Make ``color`` and/or ``pen_width`` current for the next marks, and give them to the selected item as
+        one undo step (none if it already has them; a text's size follows the width)."""
+        self.color, self.pen_width = color or self.color, pen_width or self.pen_width
+        item = self.selected
+        if item is not None and _style(item) != (self.color, self.pen_width):
+            self.items.append(Restyle(item))
+            _set_style(item, self.color, self.pen_width)
+
+    def delete(self):
+        """Remove the selected item as one undo step and end the selection (and its drag). False if none."""
+        self.release()  # ends the drag of the selected item, dropping a move of 0, 0
+        item, self.selected = self.selected, None
+        if item is None:
+            return False
+        index = self.items.index(item)
+        del self.items[index]
+        self.items.append(Delete(item, index))
+        return True
+
     def undo(self):
-        """Remove the last item, or move back the item of the last move (and end any drag and the selection).
+        """Remove the last item, or revert the last move, delete or restyle (and end any drag and the selection).
         False if there is none."""
         self._drag, self.crop_drag, self.selected = None, None, None
         if not self.items:
@@ -248,6 +304,10 @@ class Markup:
         item = self.items.pop()
         if isinstance(item, Move):
             _translate(item.item, -item.dx, -item.dy)
+        elif isinstance(item, Delete):
+            self.items.insert(item.index, item.item)
+        elif isinstance(item, Restyle):
+            _set_style(item.item, *item.style)
         return True
 
     def clear(self):

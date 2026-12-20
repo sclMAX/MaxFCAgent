@@ -295,7 +295,7 @@ class MarkupEditorTest(unittest.TestCase):
         self.assertEqual(editor.model.tool, "crop")
         self.assertEqual([t for t, b in editor.tool_buttons.items() if b.checked], ["crop"])
 
-    def test_every_toolbar_button_has_a_tooltip_and_undo_and_clear_are_icons(self):
+    def test_every_toolbar_button_has_a_tooltip_and_delete_undo_and_clear_are_icons(self):
         editor = self.editor
         tips = {name: button.setToolTip.call_args.args[0] for group in (
             editor.tool_buttons, editor.color_buttons, editor.width_buttons) for name, button in group.items()}
@@ -308,15 +308,16 @@ class MarkupEditorTest(unittest.TestCase):
             self.markup.RED: "Red", self.markup.YELLOW: "Yellow", self.markup.GREEN: "Green",
             self.markup.BLUE: "Blue", 3: "Thin line and text", 6: "Medium line and text", 12: "Thick line and text"})
         for button, name, tip in (
-                (editor.undo_button, "Undo", "Undo the last stroke, arrow, text, crop or move"),
-                (editor.clear_button, "Clear", "Remove every mark and the crop")):
+                (editor.delete_button, "Delete selection", "Delete the selected mark (Delete key)"),
+                (editor.undo_button, "Undo", "Undo the last stroke, arrow, text, crop, move, delete or change"),
+                (editor.clear_button, "Clear", "Clear all")):
             self.assertEqual(button.args, ("",), "an icon, no text")
             button.setAccessibleName.assert_called_with(name)
             button.setToolTip.assert_called_with(tip)
         editor.attach_button.setToolTip.assert_called_with("Attach the marked view to the next message")
         self.assertEqual((editor.cancel_button.args, editor.attach_button.args), (("Cancel",), ("Attach",)))
 
-    def test_the_icons_come_from_svg_files_including_select_undo_and_clear(self):
+    def test_the_icons_come_from_svg_files_including_select_delete_undo_and_clear(self):
         names = []
 
         def icon_svg(name, color):
@@ -332,14 +333,92 @@ class MarkupEditorTest(unittest.TestCase):
                                            types.SimpleNamespace(icon_svg=icon_svg)}):
             self.editor.devicePixelRatioF = lambda: 1.0
             self.editor._paint_icons({"button_text": "#eeeeee", "border": "#555555"})
-        self.assertEqual(names, [(name, "#eeeeee") for name in ("select", "pen", "arrow", "text", "crop", "undo",
-                                                                 "clear")])
+        self.assertEqual(names, [(name, "#eeeeee") for name in ("select", "pen", "arrow", "text", "crop", "delete",
+                                                                 "undo", "clear")])
         icons = os.path.join(REPO, "freecad", "maxfcagent", "chat", "icons")
         for name, _ in names:
             with open(os.path.join(icons, name + ".svg"), encoding="utf-8") as svg:
                 self.assertIn('stroke="currentColor"', svg.read())
-        for button in (self.editor.undo_button, self.editor.clear_button):
+        for button in (self.editor.delete_button, self.editor.undo_button, self.editor.clear_button):
             button.setIcon.assert_called_once()
+
+    def select_stroke(self):
+        """A red medium stroke from image (200, 100) to (300, 100), selected with the Select tool."""
+        self.drag((100, 100), (150, 100))
+        self.editor.tool_buttons["select"].clicked.emit()
+        self.drag((125, 100))
+        self.assertIsNotNone(self.editor.model.selected)
+
+    def test_the_delete_button_is_enabled_only_with_a_selection(self):
+        button = self.editor.delete_button
+        button.setEnabled.assert_called_with(False)
+        self.select_stroke()
+        button.setEnabled.assert_called_with(True)
+        self.drag((300, 300))  # empty space
+        button.setEnabled.assert_called_with(False)
+
+    def test_the_delete_key_backspace_and_the_button_remove_the_selected_stroke_from_the_attached_png(self):
+        for remove in (lambda: self.key("Key_Delete"), lambda: self.key("Key_Backspace"),
+                       self.editor.delete_button.clicked.emit):
+            self.drag((10, 300))  # image (20, 500), kept
+            self.editor.tool_buttons["pen"].clicked.emit()
+            self.select_stroke()
+            remove()
+            self.assertEqual(Widget.unhandled_keys, [])
+            self.editor.delete_button.setEnabled.assert_called_with(False)
+            self.editor.tool_buttons["pen"].clicked.emit()
+        self.assertEqual(self.attach()["ops"], [["pen", [255, 0, 0], 6], ["point", [20, 500]]] * 3 + [["end"]])
+
+    def test_after_deleting_every_mark_attach_is_disabled_and_does_nothing(self):
+        self.select_stroke()
+        self.editor.delete_button.clicked.emit()
+        self.editor.attach_button.setEnabled.assert_called_with(False)
+        self.editor.undo_button.setEnabled.assert_called_with(True)
+        self.editor.clear_button.setEnabled.assert_called_with(True)
+        self.editor.attach_button.clicked.emit()
+        self.assertEqual(self.attached, [])
+        self.editor.accept.assert_not_called()
+        self.editor.undo_button.clicked.emit()
+        self.editor.attach_button.setEnabled.assert_called_with(True)
+
+    def test_the_delete_key_without_a_selection_reaches_the_dialog(self):
+        self.drag((100, 100))
+        self.key("Key_Delete")
+        self.assertEqual(len(Widget.unhandled_keys), 1)
+        self.assertEqual(len(self.editor.model.items), 1)
+
+    def test_the_delete_keys_do_not_delete_while_a_text_is_typed(self):
+        self.select_stroke()
+        stroke = self.editor.model.selected
+        self.editor.tool_buttons["text"].clicked.emit()
+        self.editor.canvas.mousePressEvent(self.mouse(300, 300))
+        self.editor.model.selected = stroke  # even if a selection were left
+        for name in ("Key_Delete", "Key_Backspace"):
+            self.key(name)
+        self.assertEqual(self.editor.model.items, [stroke])
+        self.assertTrue(self.editor.canvas.editing_text)
+
+    def test_a_color_or_width_button_restyles_the_selected_stroke_in_the_attached_png(self):
+        self.select_stroke()
+        self.editor.color_buttons[self.markup.BLUE].clicked.emit()
+        self.editor.width_buttons[12].clicked.emit()
+        self.assertEqual([c for c, b in self.editor.color_buttons.items() if b.checked], [self.markup.BLUE])
+        self.assertEqual([w for w, b in self.editor.width_buttons.items() if b.checked], [12])
+        self.assertIsNotNone(self.editor.model.selected, "still selected")
+        QPainter.widget_ops.clear()
+        self.editor.canvas.paintEvent(None)
+        self.assertIn(["rect", 194.0, 94.0, 112, 12], QPainter.widget_ops, "the outline redrawn at the new width")
+        self.assertEqual(self.attach()["ops"], [
+            ["pen", list(self.markup.BLUE), 12], ["polyline", [[200, 100], [300, 100]]], ["end"]])
+
+    def test_selecting_a_mark_checks_its_color_and_width(self):
+        self.drag((100, 100), (150, 100))  # red, medium
+        self.editor.color_buttons[self.markup.GREEN].clicked.emit()
+        self.editor.width_buttons[3].clicked.emit()
+        self.editor.tool_buttons["select"].clicked.emit()
+        self.drag((125, 100))
+        self.assertEqual([c for c, b in self.editor.color_buttons.items() if b.checked], [self.markup.RED])
+        self.assertEqual([w for w, b in self.editor.width_buttons.items() if b.checked], [6])
 
     def test_select_drag_moves_a_stroke_in_the_attached_png(self):
         self.drag((100, 100), (150, 100))  # image (200, 100) to (300, 100)
