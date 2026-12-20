@@ -4,7 +4,7 @@
 
 AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD through one typed tool registry, exposed over MCP.
 
-Status: Phases 0-4 (spike, core with AGENT_API v1, MaxProFrame pilot, chat inside FreeCAD over ACP, annotations, PDFs and markups) are done and merged. Phase 5's first pass, MCP over HTTP from inside FreeCAD and installing the agent from the panel, is merged; see `odd/tasks/phase5-install.md`. Workbench coverage: waves 1-9 are merged (PartDesign and Sketcher, Spreadsheet, Part, CAM, Measure, Material, Import/Export and Mesh, Assembly, Draft, Surface, BIM); wave 10, FEM, is next. See `odd/tasks/workbench-coverage.md`.
+Status: Phases 0-4 (spike, core with AGENT_API v1, MaxProFrame pilot, chat inside FreeCAD over ACP, annotations, PDFs and markups) are done and merged. Phase 5's first pass, MCP over HTTP from inside FreeCAD and installing the agent from the panel, is merged; see `odd/tasks/phase5-install.md`. Workbench coverage: waves 1-10 are merged (PartDesign and Sketcher, Spreadsheet, Part, CAM, Measure, Material, Import/Export and Mesh, Assembly, Draft, Surface, BIM, FEM). See `odd/tasks/workbench-coverage.md`.
 
 - Requires FreeCAD 26.3 or later.
 

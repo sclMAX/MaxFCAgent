@@ -53,7 +53,7 @@ S3. **User decisions (2026-12-17):**
 | W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#95 |
 | W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#98 |
 | W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): 60 tools (`bim.*`) and `skills/bim.md` | PRs #99-#102 |
-| W10 | S2, S3 | Wave 10 feature doc (`odd/tasks/wave10-fem.md`): FEM | `feat/wave10-*` (in progress) |
+| W10 | S2, S3 | Wave 10 feature doc (`odd/tasks/wave10-fem.md`): 27 tools (`fem.*`) and `skills/fem.md` | PRs #104-#108, `feat/wave10-close` |
 
 ## Log
 
@@ -104,3 +104,12 @@ fences, 9 for materials, IFC data, checks, schedules and reports, 6 for IFC and 
 #99-#101, `feat/wave9-close`). The GUI macro check (wave 9 L10) passed 17 checks and failed 2: `bim.ifc_import`
 fails on files with an IfcGrid, and in the GUI even on a plain wall-and-window file; IFC export works. Night
 decisions N1-N39 are for the user to review. The chat try is the user's. Next is wave 10, FEM.
+
+L12: 2026-12-20. Wave 10 is done: 27 `fem.*` tools (4 for the analysis, materials, vacuum permittivity and element
+geometry, 4 constraint families covering 28 types, 7 for Gmsh and Netgen meshes, refinements and mesh utilities, 4
+for solvers, equations, the solver programs and writing input, 3 for asynchronous runs, 5 for results, values,
+filters, purge and export), plus `skills/fem.md` (PRs #104-#107, `feat/wave10-results`, `feat/wave10-close`).
+CalculiX and Gmsh ship with FreeCAD; Elmer, Z88, Mystran (with pyNastran) and Netgen's Python module are detected
+and give a clear error when missing. The GUI macro check (wave 10 L20) passed 59 checks, including a CalculiX run
+under the GUI's event loop and Elmer's loader with a fake Elmer. The chat try is the user's. Wave 10 is the last
+wave of the plan.

@@ -9,6 +9,8 @@ import glob
 import json
 import os
 import re
+import shutil
+import time
 import unittest
 
 import FreeCAD as App
@@ -121,6 +123,34 @@ class SkillExamplesTest(unittest.TestCase):
                             self.assertEqual(len(body.Shape.Solids), 1)
                     finally:
                         App.closeDocument(doc_name)
+
+
+class FemSkillExampleTest(unittest.TestCase):
+    """The fem.md worked example continued past its batch, as the skill tells: fem.solve, fem.status until the run is
+    done, then fem.results. The bundled ccx runs it (wave 10 L2); the numbers are the ones the skill states."""
+
+    def test_the_cantilever_runs_and_reads_back_its_displacement_and_von_mises_stress(self):
+        reg = build_registry()
+        (call,) = examples(os.path.join(SKILLS_DIR, "fem.md"))
+        doc_name = reg.call("document.create", {"name": "SkillExample"})["document"]
+        try:
+            self.assertEqual(reg.call(call["command"], call["params"])["verification"]["recompute"], "ok")
+            self.assertTrue(reg.call("fem.solvers", {})["calculix"]["ccx"]["found"])
+            status = reg.call("fem.solve", {})
+            self.addCleanup(shutil.rmtree, status["working_dir"], True)
+            deadline = time.monotonic() + 120
+            while status["state"] == "running":
+                self.assertLess(time.monotonic(), deadline, "the CalculiX run did not finish")
+                time.sleep(0.05)
+                status = reg.call("fem.status", {"run": status["run"]})
+            self.assertEqual(status["state"], "done", status)
+            fields = reg.call("fem.results", {"fields": ["Displacement", "von Mises Stress"]})["frames"][0]["fields"]
+            self.assertAlmostEqual(fields["Displacement"]["max"], 0.95, delta=0.02)
+            self.assertAlmostEqual(fields["Displacement"]["z"][0], -0.95, delta=0.02)
+            self.assertAlmostEqual(fields["Displacement"]["max_at"][0], 200, places=6)
+            self.assertAlmostEqual(fields["von Mises Stress"]["max"], 149, delta=15)
+        finally:
+            App.closeDocument(doc_name)
 
 
 class CamSkillExamplesTest(CamTestCase):

@@ -56,13 +56,13 @@ Branches are `feat/wave10-*`, with one PR of about 400 lines per slice. Stacked 
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T0 | — | Inline: inventory and probe (L2) and this document. The parent registers the empty modules `fem_analysis`, `fem_constraints`, `fem_mesh`, `fem_solver`, `fem_run` and `fem_results` in `tools/__init__.py`. | `feat/wave10-inventory` |
-| T1 | S2, S3 | Worker. `tools/fem_common.py`, the shared helpers (references, the analysis lookup, binary lookup without writing preferences, the temp working directory, the missing-binary error), plus `tools/fem_analysis.py` (`fem.analysis`, `fem.material`, `fem.element_geometry`) and their tests. | `feat/wave10-model` |
-| T2 | S4 | Worker, after T1. `tools/fem_constraints.py` and its tests. | `feat/wave10-model` |
-| T3 | S5 | Worker, after T1. `tools/fem_mesh.py` and its tests. | `feat/wave10-mesh-solver` |
-| T4 | S2, S6 | Worker, after T1. `tools/fem_solver.py` (`fem.solver`, `fem.equation`, `fem.solvers`, `fem.write_input`) and its tests. | `feat/wave10-mesh-solver` |
-| T5 | S7 | Worker, after T3 and T4. `tools/fem_run.py` (`fem.solve`, `fem.status`, `fem.cancel`) and its tests. Its own commit and PR, with an independent verifier: Risk item 4 (concurrency, a process outliving the call). | `feat/wave10-run` |
-| T6 | S8 | Worker, after T5. `tools/fem_results.py` and its tests. | `feat/wave10-results` |
+| T0 | — | Inline: inventory and probe (L2) and this document. The parent registers the empty modules `fem_analysis`, `fem_constraints`, `fem_mesh`, `fem_solver`, `fem_run` and `fem_results` in `tools/__init__.py`. | #104 (`2d74dcb`) |
+| T1 | S2, S3 | Worker. `tools/fem_common.py`, the shared helpers (references, the analysis lookup, binary lookup without writing preferences, the temp working directory, the missing-binary error), plus `tools/fem_analysis.py` (`fem.analysis`, `fem.material`, `fem.element_geometry`) and their tests. | #105 (`8fcba06`, `f16faa2`) |
+| T2 | S4 | Worker, after T1. `tools/fem_constraints.py` and its tests. | #105 (`8937d9f`, `cb660a4`) |
+| T3 | S5 | Worker, after T1. `tools/fem_mesh.py` and its tests. | #106 (`5bde4cb`) |
+| T4 | S2, S6 | Worker, after T1. `tools/fem_solver.py` (`fem.solver`, `fem.equation`, `fem.solvers`, `fem.write_input`) and its tests. | #106 (`0ebb695`) |
+| T5 | S7 | Worker, after T3 and T4. `tools/fem_run.py` (`fem.solve`, `fem.status`, `fem.cancel`) and its tests. Its own commit and PR, with an independent verifier: Risk item 4 (concurrency, a process outliving the call). | #107 (`9e400cf`; follow-ups `b6a60fd`, `6311dde`, `df1d52b`) |
+| T6 | S8 | Worker, after T5. `tools/fem_results.py` and its tests. | #108 (`4ea6a7c`) |
 | T7 | S9 | Worker. `skills/fem.md`, the GUI macro and the closing log. | `feat/wave10-close` |
 
 ## Log
@@ -353,3 +353,23 @@ L19: 2026-12-20. T6, by the worker: `fem.results`, `fem.result_values`, `fem.res
 - Tests: 12 new (`test_fem_results.py` 11, `test_fem_run.py` 1). RED: ran 12, 17 failures, 9 errors (`unknown tool`; R3-001 reported `done`). GREEN: focused 12 OK. Real ccx runs check: max displacement 0.00476 mm ±3% at x = 100 and 0 at the fixed face; von Mises 10 MPa ±3% at mid-span; temperature 300 to 400 K and linear along the line; 3 eigenmode frames; each filter's output; purge and undo; CSV and VTK read back; the safe-write refusals. Full FreeCAD suite: ran 1717, 0 failures, 0 errors, 5 skipped (MaxProFrame). Host suite: ran 649, OK.
 - Not covered: Elmer, Z88 and Mystran results; branch filters and a filter outside a pipeline; the frequency run's `frame_type`; the R3-001 check when the reused pipeline was already Touched before the load (the no-points check still applies); the GUI (T7).
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L20: 2026-12-20. T7, by the worker: GUI macro check (`/tmp/w10t7/gui_check.FCMacro`, through `tools/freecad-dev.py` with the isolated profile). It calls the tools through `bridge.registry_methods()["call"]`, and it drives every wait from `QTimer` callbacks, so the tools run under the GUI's event loop. 59 PASS, 0 FAIL.
+- **PASS, the skill's example:** the `fem.md` batch builds with no invalid object. View providers: Analysis (`FemGui::ViewProviderFemAnalysis`), material (`VPMaterialCommon`), fixed and force (`ViewProviderFemConstraintFixed`/`Force`), Gmsh mesh (`VPMeshGmsh`), solver (`VPSolverCalculiX`).
+- **PASS, CalculiX under the event loop:** `fem.solve` returns `running` at once. `fem.status`, polled from timers, reports `done` with exit code 0 after 6 polls in 1.0 s, and a 10 ms timer ticked 52 times in between. The load is one undo step. The result pipeline (`ViewProviderFemPostPipeline`) is visible with Field Displacement. `fem.results`: max displacement 0.9548 mm and max von Mises 148.6 MPa, the skill's numbers.
+- **PASS, filters:** with the pipeline in Parallel mode (`object.set Mode`), each of the nine kinds gets its view provider and output points: clip_region (3504), clip_scalar (6600), cut (230), warp (6600), contours (14960), glyph (204600), data_along_line (21), data_at_point (10), calculator (6600).
+- **PASS, other GUI-only parts:** `view.screenshot` gives an 800x600 PNG of the result. `fem.results_purge` removes the pipeline, its filters and functions, and `document.undo` brings them back.
+- **PASS, view providers in a second document:** every material, element geometry and constraint family, the Gmsh and builtin Netgen meshes, the Elmer, Z88 and Mystran solvers, the elasticity equation, a region and a group refinement, a remesh (1526 nodes, 28 groups in `fem.mesh_info`), a node set (161 nodes) and `fem.mesh_to_mesh`. No object is invalid.
+- **PASS, Elmer's loader under the GUI (L10 D8):** with fake ElmerGrid and ElmerSolver scripts first on PATH, an Elmer run loads as `done`, and FreeCAD's view defaults are set on the new pipeline.
+- **PASS, cancel and orphaned runs:** `fem.cancel` of a slow fake run gives `cancelled`, and its child process is gone. Closing the document during a run makes the run `orphaned`.
+- **First run, before the macro fixes:** 51 PASS, 7 FAIL, none a tool bug: five were mistakes in the macro, and two came from FreeCAD's default Serial chain (a cut outside the clipped region left no points, so the next filters had no fields). The skill now explains it and how to switch to Parallel.
+- The tool modules were not changed.
+
+L21: 2026-12-20. T7, by the worker. Wave 10 is done: 27 `fem.*` tools.
+- **Tools per module:** `fem_analysis` 4 (analysis, material, vacuum_permittivity, element_geometry), `fem_constraints` 4 (mechanical, thermal, flow, electromagnetic: 28 types), `fem_mesh` 7, `fem_solver` 4 (solver, equation, solvers, write_input), `fem_run` 3 (solve, status, cancel) and `fem_results` 5 (results, result_values, result_filter, results_purge, result_export). `fem_common` holds the shared helpers.
+- **PRs:** #104 = T0, #105 = T1+T2, #106 = T3+T4, #107 = T5 and the review follow-ups (L11-L18), #108 = T6, `feat/wave10-close` = T7.
+- **Skill:** `skills/fem.md` teaches the shape → analysis → material → constraints → mesh → solver → run → results workflow, the solver programs (`fem.solvers` first; the missing-program error), units (a bare force is mN; CalculiX results in mm, N, MPa, K), asynchronous runs (one per solver, polling, `fem.cancel`, orphaned runs, not inside a batch), undo not restoring a FEM mesh, the .geo text restriction, Netgen `builtin`/`python`, Serial vs Parallel filters, and what is out of scope (L2). Its worked example is a steel cantilever 200x20x20 mm with fixed and "1000 N" force constraints, a 5 mm Gmsh mesh and a CalculiX static run, reading back max displacement 0.95 mm and max von Mises about 149 MPa (beam theory: 0.952 mm, 150 MPa). The batch runs in `test_skills`, and `FemSkillExampleTest` runs its `fem.solve`, `fem.status` polling and `fem.results`.
+- **Suites:** FreeCAD ran 1718, 0 failures, 0 errors, 5 skipped (MaxProFrame not installed locally); host ran 649, OK.
+- **`user.cfg`:** md5 `fcefff8914c3fd71b41323c5afc57c14` before and after every FreeCAD run.
+- Not covered: real Elmer, Z88 and Mystran runs (not installed).
+- The chat try is the user's. Wave 10 is the plan's last wave.
