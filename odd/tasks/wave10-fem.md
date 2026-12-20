@@ -193,3 +193,16 @@ L8: 2026-12-20. T4, by the worker: `fem.solver`, `fem.equation`, `fem.solvers` a
   - D5: versions come from `-v` for ccx and ElmerSolver (10 s limit) and from package metadata for pyNastran. ElmerGrid, z88r and mystran report null, since they have no version option and running them could start work. [Run each program.]
 - Tests: 14 new in `test_fem_solver.py`. RED: every one failed first (`unknown tool 'fem.solver'`). L4: ccx is run on the written input and its results are loaded with `CalculiXTools.update_properties()`. Elmer, Z88 and Mystran (pyNastran) are missing here, so their tests assert the S2 error, an unchanged document and no leftover working directory. Not covered: Mystran's write path with pyNastran installed, real Elmer/Z88/Mystran runs, Z88 analysis_type "test". Full FreeCAD suite: ran 1663, 0 failures, 0 errors, 5 skipped (MaxProFrame).
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L9: 2026-12-20. Native reviews, both approved and acknowledged, every finding non-blocking:
+- `review-7c2d9d64b6d7294d` (`e5a8f97..8937d9f`: T1 fixes + T2; lenses risk, resilience, reliability). Findings R3-001 (AmplitudeValues/ThermalContactConductance stored with `%g`), R3-002 (a value and its formula both accepted), R3-003 (contact/tie master on the slave's object unproved; master among the slaves accepted), R3-004 (many D3 switch mappings untested; switches set before values are checked), R3-005 (flaky, leaky Netgen timeout test), R3-006/R4-001 (a single probe timeout cached for the whole session), R4-002 (an unusable temp dir raises a raw OSError from the Netgen probe). A worker fixes them in parallel with T5 (T2 review follow-up).
+- `review-dd5d0a55dd5aba8a` (`8937d9f..45912a0`: T3 + T4). Findings, queued for after T5 because they touch `fem_mesh.py` and `fem_solver.py`, which T5 builds on:
+  - R1-001 (WARNING, risk): string refinement settings (the advanced refinement's `Equation`) reach the .geo that gmsh runs; if GmshTools does not escape quotes, a value could inject .geo statements such as `System`. Check the writer; refuse quotes and newlines if it does not escape them.
+  - R1-002: `fem.solvers` runs `ccx -v`/`ElmerSolver -v` in FreeCAD's working directory; run them from a fresh empty temp dir.
+  - R3-001/R4-001: undo does not restore a FemMesh (L7), so `fem.mesh_clear` and a remesh are not really undoable; say so in the tool docs and results, and test what undo does restore.
+  - R3-002: builtin Netgen failure path untested; a failed remesh could report the stale mesh.
+  - R3-003: `_setting`'s fallback treats unknown property types as refinement links; refuse unknown types explicitly.
+  - R3-004: mesh tests watch the whole temp dir; filter on the working-directory prefix.
+  - R3-005: Elmer's `mesh.unv` is a plain `FemMesh.write`; prove it carries the boundary groups `case.sif` targets, as FEM's own `ElmerTools.prepare` exports them.
+  - R3-006: Z88 `analysis_type` "test" branch untested.
+  - R4-002: every `fem.write_input` leaves a `maxfcagent-fem-*` dir with the full deck, never removed; repeated writes grow the temp dir (RAM on tmpfs). Remove the previous working directory when a new one replaces it, and the directory when the transaction aborts.
