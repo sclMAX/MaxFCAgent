@@ -608,6 +608,14 @@ class AttachmentTests(Base):
                 self.refused(self.ctl.add_file(self.file(name, PDF)),
                              "Cannot attach %s: only PDF, PNG and JPEG files can be attached." % name)
 
+    def test_refusals_go_through_the_translator(self):
+        self.ready(ALL_CAPS)
+        marked = types.SimpleNamespace(Qt=types.SimpleNamespace(translate=lambda context, text: "‹%s›" % text))
+        with mock.patch.dict(sys.modules, {"FreeCAD": marked}):
+            self.ctl.add_file(self.file("notes.txt", PDF))
+        self.assertEqual(self.ctl.transcript[-1]["text"],
+                         "‹Cannot attach %s: %s.›" % ("notes.txt", "‹only PDF, PNG and JPEG files can be attached›"))
+
     def test_image_whose_content_is_not_png_or_jpeg_is_refused(self):
         self.ready(ALL_CAPS)
         self.refused(self.ctl.add_file(self.file("fake.png", b"GIF89a...")),

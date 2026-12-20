@@ -1422,21 +1422,34 @@ class GlobalToolbarTest(unittest.TestCase):
 
     def setUp(self):
         self.params = {}
+        self.language_calls = []
         qtcore = types.SimpleNamespace(QTimer=QTimer)
         modules = {
             "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: self.params.setdefault(path, ParamGroup()),
                                              Console=mock.MagicMock()),
-            "FreeCADGui": types.SimpleNamespace(addCommand=lambda name, command: None,
-                                                addWorkbench=lambda workbench: None, Workbench=object),
+            "FreeCADGui": types.SimpleNamespace(
+                addCommand=lambda name, command: self.language_calls.append("command"),
+                addWorkbench=lambda workbench: None, Workbench=object,
+                addLanguagePath=lambda path: self.language_calls.append(("path", path)),
+                updateLocale=lambda: self.language_calls.append("locale")),
             "PySide": types.SimpleNamespace(QtCore=qtcore),
             "PySide.QtCore": qtcore,
         }
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        package = vars(importlib.import_module("freecad.maxfcagent"))
         for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
+            # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left; the
+            # attribute is put back afterwards, so the stub-bound module does not leak into later tests either
+            attribute = name.rsplit(".", 1)[1]
+            if attribute in package:
+                self.addCleanup(package.__setitem__, attribute, package[attribute])
+            else:
+                self.addCleanup(package.pop, attribute, None)
+            package.pop(attribute, None)
 
     def toolbars(self):
         return self.params.setdefault("User parameter:BaseApp/Workbench/Global/Toolbar", ParamGroup())
@@ -1444,6 +1457,13 @@ class GlobalToolbarTest(unittest.TestCase):
     def load(self):
         importlib.import_module("freecad.maxfcagent.init_gui")
         return self.toolbars().groups["MaxFCAgent"]
+
+    def test_translations_load_before_the_commands_register(self):
+        """S1, S3: FreeCAD loads MaxFCAgent_<locale>.qm from the package's translations folder."""
+        self.load()
+        folder = os.path.join(REPO, "freecad", "maxfcagent", "translations")
+        self.assertEqual(self.language_calls[:2], [("path", folder), "locale"])
+        self.assertIn("command", self.language_calls[2:])
 
     def test_new_profile_gets_a_toolbar_with_only_the_chat_command(self):
         group = self.load()

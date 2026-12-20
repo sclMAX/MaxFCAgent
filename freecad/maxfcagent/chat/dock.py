@@ -14,6 +14,7 @@ from PySide import QtCore, QtWidgets
 
 from .. import gui_bridge, turns
 from ..commands import NOTE_COMMAND
+from ..i18n import translate
 from . import install_dialog, providers
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, read_agent_preference, resolve_command, session_cwd
@@ -33,7 +34,7 @@ _state = {"dock": None, "quit_hooked": False}
 # during its own emission crashes FreeCAD.
 _retired = set()
 # Native file dialogs may match patterns case-sensitively; a drawing saved as PLANO.PDF must show.
-ATTACH_FILTER = "PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)"
+ATTACH_FILTER = translate("MaxFCAgent", "PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)")
 
 
 def capture_current_view():
@@ -119,14 +120,15 @@ class QProcessTransport:
         self._read_stderr()
         self._read_stdout()
         if status == QtCore.QProcess.ExitStatus.CrashExit:
-            self._deliver(self._on_exit, "the agent crashed")
+            self._deliver(self._on_exit, translate("MaxFCAgent", "the agent crashed"))
         else:
-            self._deliver(self._on_exit, "agent exited with code %d" % code)
+            self._deliver(self._on_exit, translate("MaxFCAgent", "agent exited with code %d") % code)
 
     def _error(self, error):
         if error == QtCore.QProcess.ProcessError.FailedToStart:  # no finished signal follows
             self._deliver(self._on_exit,
-                          "could not start the agent %s: %s" % (self._program, self._proc.errorString()))
+                          translate("MaxFCAgent", "could not start the agent %s: %s")
+                          % (self._program, self._proc.errorString()))
 
 
 def document_name():
@@ -175,7 +177,7 @@ class ChatDock(QtWidgets.QDockWidget):
     controller; the controller tells the dock what to redraw."""
 
     def __init__(self, parent=None):
-        super().__init__("MaxFCAgent chat", parent)
+        super().__init__(translate("MaxFCAgent", "MaxFCAgent chat"), parent)
         self.setObjectName("MaxFCAgentChat")
         body = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(body)
@@ -250,7 +252,8 @@ class ChatDock(QtWidgets.QDockWidget):
             self.config_changed()  # show the agent's value again
 
     def _attach_files(self):
-        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Attach files", "", ATTACH_FILTER)
+        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, translate("MaxFCAgent", "Attach files"), "",
+                                                          ATTACH_FILTER)
         self._add_files(paths)
 
     def _add_files(self, paths):

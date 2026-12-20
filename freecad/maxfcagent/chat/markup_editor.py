@@ -11,17 +11,25 @@ Colors come from theme.tokens(theme.palette_roles(...)), applied with the icons 
 
 from PySide import QtCore, QtGui, QtWidgets
 
+from ..i18n import translate
 from . import theme
-from .markup import COLORS, WIDTHS, Arrow, Markup, Stroke, Text, text_size
+from .markup import COLORS, MEDIUM, THICK, THIN, WIDTHS, Arrow, Markup, Stroke, Text, text_size
 
 # (tool, name, tooltip) of the tool buttons, left to right; each shows icons/<tool>.svg
 TOOLS = (
-    ("select", "Select", "Select: click a line, an arrow or a text, then drag it to move it"),
-    ("pen", "Pen", "Pen: drag to draw freehand"),
-    ("arrow", "Arrow", "Arrow: drag from the tail to the point"),
-    ("text", "Text", "Text: click where it goes, type, Enter writes it, Esc cancels"),
-    ("crop", "Crop", "Crop: drag a rectangle; only that part is shown and attached"),
+    ("select", translate("MaxFCAgent", "Select"),
+     translate("MaxFCAgent", "Select: click a line, an arrow or a text, then drag it to move it")),
+    ("pen", translate("MaxFCAgent", "Pen"), translate("MaxFCAgent", "Pen: drag to draw freehand")),
+    ("arrow", translate("MaxFCAgent", "Arrow"), translate("MaxFCAgent", "Arrow: drag from the tail to the point")),
+    ("text", translate("MaxFCAgent", "Text"),
+     translate("MaxFCAgent", "Text: click where it goes, type, Enter writes it, Esc cancels")),
+    ("crop", translate("MaxFCAgent", "Crop"),
+     translate("MaxFCAgent", "Crop: drag a rectangle; only that part is shown and attached")),
 )
+# Whole phrases, not "%s line and text": a translation may need the width's name inflected or elsewhere
+WIDTH_TOOLTIPS = {THIN: translate("MaxFCAgent", "Thin line and text"),
+                  MEDIUM: translate("MaxFCAgent", "Medium line and text"),
+                  THICK: translate("MaxFCAgent", "Thick line and text")}
 ICON_SIZE = 20
 WIDTH_ICON_PIXELS = {3: 2, 6: 4, 12: 7}  # screen pixels of the line on the thin / medium / thick buttons
 
@@ -211,7 +219,7 @@ class MarkupEditor(QtWidgets.QDialog):
         super().__init__(parent)
         # Closed, it is deleted: else each one would keep its capture alive as a hidden child of the dock.
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("Mark up the 3D view")
+        self.setWindowTitle(translate("MaxFCAgent", "Mark up the 3D view"))
         self._on_attach = on_attach
         self._image = QtGui.QImage.fromData(png, "PNG").convertToFormat(QtGui.QImage.Format.Format_ARGB32)
         self.model = Markup(self._image.width(), self._image.height())
@@ -230,12 +238,15 @@ class MarkupEditor(QtWidgets.QDialog):
         bar.addSpacing(14)
         self.color_buttons = self._toggles(bar, [(rgb, name, name) for name, rgb in COLORS], "color")
         bar.addSpacing(14)
-        self.width_buttons = self._toggles(bar, [(width, name, "%s line and text" % name)
+        self.width_buttons = self._toggles(bar, [(width, name, WIDTH_TOOLTIPS[width])
                                                  for name, width in WIDTHS], "pen_width")
         bar.addStretch(1)
-        self.delete_button = self._icon_button("Delete selection", "Delete the selected mark (Delete key)")
-        self.undo_button = self._icon_button("Undo", "Undo the last stroke, arrow, text, crop, move, delete or change")
-        self.clear_button = self._icon_button("Clear", "Clear all")
+        self.delete_button = self._icon_button(translate("MaxFCAgent", "Delete selection"),
+                                               translate("MaxFCAgent", "Delete the selected mark (Delete key)"))
+        self.undo_button = self._icon_button(
+            translate("MaxFCAgent", "Undo"),
+            translate("MaxFCAgent", "Undo the last stroke, arrow, text, crop, move, delete or change"))
+        self.clear_button = self._icon_button(translate("MaxFCAgent", "Clear"), translate("MaxFCAgent", "Clear all"))
         bar.addWidget(self.delete_button)
         bar.addWidget(self.undo_button)
         bar.addWidget(self.clear_button)
@@ -246,8 +257,10 @@ class MarkupEditor(QtWidgets.QDialog):
 
         row = QtWidgets.QHBoxLayout()
         row.addStretch(1)
-        self.cancel_button = self._button("Cancel", "Close without attaching")
-        self.attach_button = self._button("Attach", "Attach the marked view to the next message")
+        self.cancel_button = self._button(translate("MaxFCAgent", "Cancel"),
+                                          translate("MaxFCAgent", "Close without attaching"))
+        self.attach_button = self._button(translate("MaxFCAgent", "Attach"),
+                                          translate("MaxFCAgent", "Attach the marked view to the next message"))
         self.attach_button.setObjectName("attach")
         row.addWidget(self.cancel_button)
         row.addWidget(self.attach_button)

@@ -12,6 +12,7 @@ import os
 
 from PySide import QtCore, QtGui, QtSvg, QtWidgets
 
+from ..i18n import translate
 from . import theme
 from .markup_editor import _png
 
@@ -20,23 +21,24 @@ ICONS = ("screenshot", "markup", "attach", "note", "send", "stop", "remove", "se
 ATTACHABLE_EXTENSIONS = (".pdf", ".png", ".jpg", ".jpeg")
 # (attribute, accessible text, tooltip description, icon, callback): the icon command bar, left to right
 COMMANDS = (
-    ("screenshot_button", "Screenshot", "attach the 3D view as you see it to the next message", "screenshot",
-     "on_screenshot"),
-    ("markup_button", "Mark up…", "draw on a capture of the 3D view and attach it to the next message", "markup",
+    ("screenshot_button", translate("MaxFCAgent", "Screenshot"),
+     translate("MaxFCAgent", "attach the 3D view as you see it to the next message"), "screenshot", "on_screenshot"),
+    ("markup_button", translate("MaxFCAgent", "Mark up…"),
+     translate("MaxFCAgent", "draw on a capture of the 3D view and attach it to the next message"), "markup",
      "on_markup"),
-    ("attach_button", "Attach file…",
-     "attach a PDF, PNG or JPEG file to the next message. You can also paste (Ctrl+V) or drop files.", "attach",
-     "on_attach"),
-    ("note_button", "Add note",
-     "add a note to the selected object or face, saved in the document. The agent reads notes with "
-     "annotation.list.", "note", "on_add_note"),
+    ("attach_button", translate("MaxFCAgent", "Attach file…"),
+     translate("MaxFCAgent", "attach a PDF, PNG or JPEG file to the next message. You can also paste (Ctrl+V) or "
+                             "drop files."), "attach", "on_attach"),
+    ("note_button", translate("MaxFCAgent", "Add note"),
+     translate("MaxFCAgent", "add a note to the selected object or face, saved in the document. The agent reads "
+                             "notes with annotation.list."), "note", "on_add_note"),
 )
 ATTACH_COMMANDS = ("screenshot_button", "markup_button", "attach_button")  # disabled by set_can_attach(False)
-HINT = "Enter sends · Shift+Enter new line · Esc stops"
-PLACEHOLDER = "Ask the agent… (Ctrl+V pastes images)"
-DROP_TEXT = "Drop PDF or images to attach"
-DROP_DETAIL = "PDF, PNG or JPEG · sent with the next message"
-SELECTION_TOOLTIP = "Sent with the message. Change it by selecting in the 3D view."
+HINT = translate("MaxFCAgent", "Enter sends · Shift+Enter new line · Esc stops")
+PLACEHOLDER = translate("MaxFCAgent", "Ask the agent… (Ctrl+V pastes images)")
+DROP_TEXT = translate("MaxFCAgent", "Drop PDF or images to attach")
+DROP_DETAIL = translate("MaxFCAgent", "PDF, PNG or JPEG · sent with the next message")
+SELECTION_TOOLTIP = translate("MaxFCAgent", "Sent with the message. Change it by selecting in the 3D view.")
 THUMB_WIDTH, THUMB_HEIGHT = 72, 56
 REMOVE_SIZE = 20
 INPUT_MIN_HEIGHT, INPUT_MAX_HEIGHT = 44, 120
@@ -59,8 +61,9 @@ def key_action(key, shift, busy):
 def send_button(busy, can_send):
     """The round button's state: Stop while a turn runs (always enabled), else Send when sending is possible."""
     if busy:
-        return {"icon": "stop", "tooltip": "Stop (Esc)", "busy": True, "enabled": True}
-    return {"icon": "send", "tooltip": "Send (Enter)", "busy": False, "enabled": bool(can_send)}
+        return {"icon": "stop", "tooltip": translate("MaxFCAgent", "Stop (Esc)"), "busy": True, "enabled": True}
+    return {"icon": "send", "tooltip": translate("MaxFCAgent", "Send (Enter)"), "busy": False,
+            "enabled": bool(can_send)}
 
 
 def attachable_paths(paths):
@@ -118,9 +121,10 @@ def size_label(size):
 def attachment_view(attachment):
     """How one pending attachment {name, mimeType, png[, size]} shows: an image thumbnail or a file chip."""
     name = attachment.get("name") or ""
-    remove = "Remove %s" % name
+    remove = translate("MaxFCAgent", "Remove %s") % name
     if attachment.get("png"):
-        return {"kind": "thumbnail", "name": name, "tooltip": "%s — click to open in Mark up" % name,
+        return {"kind": "thumbnail", "name": name,
+                "tooltip": translate("MaxFCAgent", "%s — click to open in Mark up") % name,
                 "remove_tooltip": remove}
     if attachment.get("mimeType") == "application/pdf":
         badge = "PDF"
@@ -131,7 +135,7 @@ def attachment_view(attachment):
 
 
 def selection_label(text):
-    return "Selection: %s" % text if text else ""
+    return translate("MaxFCAgent", "Selection: %s") % text if text else ""
 
 
 def recolor_svg(svg, color):

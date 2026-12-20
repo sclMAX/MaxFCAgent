@@ -1,0 +1,549 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="es">
+<context>
+    <name>MaxFCAgent</name>
+    <message>
+        <source>Screenshot</source>
+        <translation>Captura</translation>
+    </message>
+    <message>
+        <source>attach the 3D view as you see it to the next message</source>
+        <translation>adjuntar la vista 3D tal como se ve al próximo mensaje</translation>
+    </message>
+    <message>
+        <source>Mark up…</source>
+        <translation>Marcar…</translation>
+    </message>
+    <message>
+        <source>draw on a capture of the 3D view and attach it to the next message</source>
+        <translation>dibujar sobre una captura de la vista 3D y adjuntarla al próximo mensaje</translation>
+    </message>
+    <message>
+        <source>Attach file…</source>
+        <translation>Adjuntar archivo…</translation>
+    </message>
+    <message>
+        <source>attach a PDF, PNG or JPEG file to the next message. You can also paste (Ctrl+V) or drop files.</source>
+        <translation>adjuntar un archivo PDF, PNG o JPEG al próximo mensaje. También se pueden pegar (Ctrl+V) o soltar archivos.</translation>
+    </message>
+    <message>
+        <source>Add note</source>
+        <translation>Agregar nota</translation>
+    </message>
+    <message>
+        <source>add a note to the selected object or face, saved in the document. The agent reads notes with annotation.list.</source>
+        <translation>agregar una nota al objeto o cara seleccionados, guardada en el documento. El agente lee las notas con annotation.list.</translation>
+    </message>
+    <message>
+        <source>Enter sends · Shift+Enter new line · Esc stops</source>
+        <translation>Enter envía · Shift+Enter nueva línea · Esc detiene</translation>
+    </message>
+    <message>
+        <source>Ask the agent… (Ctrl+V pastes images)</source>
+        <translation>Preguntar al agente… (Ctrl+V pega imágenes)</translation>
+    </message>
+    <message>
+        <source>Drop PDF or images to attach</source>
+        <translation>Soltar PDF o imágenes para adjuntar</translation>
+    </message>
+    <message>
+        <source>PDF, PNG or JPEG · sent with the next message</source>
+        <translation>PDF, PNG o JPEG · se envía con el próximo mensaje</translation>
+    </message>
+    <message>
+        <source>Sent with the message. Change it by selecting in the 3D view.</source>
+        <translation>Se envía con el mensaje. Se cambia seleccionando en la vista 3D.</translation>
+    </message>
+    <message>
+        <source>Stop (Esc)</source>
+        <translation>Detener (Esc)</translation>
+    </message>
+    <message>
+        <source>Send (Enter)</source>
+        <translation>Enviar (Enter)</translation>
+    </message>
+    <message>
+        <source>Remove %s</source>
+        <translation>Quitar %s</translation>
+    </message>
+    <message>
+        <source>%s — click to open in Mark up</source>
+        <translation>%s — clic para abrir en Marcar</translation>
+    </message>
+    <message>
+        <source>Selection: %s</source>
+        <translation>Selección: %s</translation>
+    </message>
+    <message>
+        <source>an image</source>
+        <translation>una imagen</translation>
+    </message>
+    <message>
+        <source>a PDF</source>
+        <translation>un PDF</translation>
+    </message>
+    <message>
+        <source>images</source>
+        <translation>imágenes</translation>
+    </message>
+    <message>
+        <source>embedded files</source>
+        <translation>archivos incrustados</translation>
+    </message>
+    <message>
+        <source>the agent does not accept %s (it did not advertise promptCapabilities.%s)</source>
+        <translation>el agente no acepta %s (no anunció promptCapabilities.%s)</translation>
+    </message>
+    <message>
+        <source>Cannot start the chat: %s: %s</source>
+        <translation>No se puede iniciar el chat: %s: %s</translation>
+    </message>
+    <message>
+        <source>Starting the agent: %s (in %s)</source>
+        <translation>Iniciando el agente: %s (en %s)</translation>
+    </message>
+    <message>
+        <source>Cannot send: %s. Remove them to send.</source>
+        <translation>No se puede enviar: %s. Hay que quitarlos para enviar.</translation>
+    </message>
+    <message>
+        <source>only PDF, PNG and JPEG files can be attached</source>
+        <translation>solo se pueden adjuntar archivos PDF, PNG y JPEG</translation>
+    </message>
+    <message>
+        <source>Cannot capture the view: %s</source>
+        <translation>No se puede capturar la vista: %s</translation>
+    </message>
+    <message>
+        <source>You chose: %s</source>
+        <translation>Opción elegida: %s</translation>
+    </message>
+    <message>
+        <source>Turn undone: %s</source>
+        <translation>Turno deshecho: %s</translation>
+    </message>
+    <message>
+        <source>%s: %d step</source>
+        <translation>%s: %d paso</translation>
+    </message>
+    <message>
+        <source>%s: %d steps</source>
+        <translation>%s: %d pasos</translation>
+    </message>
+    <message>
+        <source>Agent stderr (last lines):
+%s</source>
+        <translation>stderr del agente (últimas líneas):
+%s</translation>
+    </message>
+    <message>
+        <source>The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. The agent was stopped.</source>
+        <translation>El agente usa la versión %r del protocolo ACP; MaxFCAgent necesita la versión %d. Se detuvo el agente.</translation>
+    </message>
+    <message>
+        <source>Session ready.</source>
+        <translation>Sesión lista.</translation>
+    </message>
+    <message>
+        <source>a tool call</source>
+        <translation>una llamada a herramienta</translation>
+    </message>
+    <message>
+        <source>The agent asked permission outside a turn; it was cancelled: %s</source>
+        <translation>El agente pidió permiso fuera de un turno; se canceló: %s</translation>
+    </message>
+    <message>
+        <source>Turn ended: %s</source>
+        <translation>Turno terminado: %s</translation>
+    </message>
+    <message>
+        <source>The MCP server over HTTP could not start (%s); using the stdio MCP server, which needs python3.</source>
+        <translation>El servidor MCP por HTTP no pudo iniciarse (%s); se usa el servidor MCP por stdio, que necesita python3.</translation>
+    </message>
+    <message>
+        <source>Cannot attach %s: %s.</source>
+        <translation>No se puede adjuntar %s: %s.</translation>
+    </message>
+    <message>
+        <source>it is over the %g MB limit for %s</source>
+        <translation>supera el límite de %g MB para %s</translation>
+    </message>
+    <message>
+        <source>it is not a PNG or JPEG image</source>
+        <translation>no es una imagen PNG ni JPEG</translation>
+    </message>
+    <message>
+        <source>PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)</source>
+        <translation>PDF e imágenes (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)</translation>
+    </message>
+    <message>
+        <source>the agent crashed</source>
+        <translation>el agente falló</translation>
+    </message>
+    <message>
+        <source>agent exited with code %d</source>
+        <translation>el agente terminó con código %d</translation>
+    </message>
+    <message>
+        <source>could not start the agent %s: %s</source>
+        <translation>no se pudo iniciar el agente %s: %s</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent chat</source>
+        <translation>Chat de MaxFCAgent</translation>
+    </message>
+    <message>
+        <source>Attach files</source>
+        <translation>Adjuntar archivos</translation>
+    </message>
+    <message>
+        <source>The agent may ask you to sign in on first use.</source>
+        <translation>El agente puede pedir iniciar sesión en el primer uso.</translation>
+    </message>
+    <message>
+        <source>On Linux, install the nodejs and npm packages of your distribution or use nodejs.org.</source>
+        <translation>En Linux, instalar los paquetes nodejs y npm de la distribución o usar nodejs.org.</translation>
+    </message>
+    <message>
+        <source>On macOS, use the installer from nodejs.org or run &quot;brew install node&quot;.</source>
+        <translation>En macOS, usar el instalador de nodejs.org o ejecutar &quot;brew install node&quot;.</translation>
+    </message>
+    <message>
+        <source>On Windows, use the Windows installer (.msi) from nodejs.org.</source>
+        <translation>En Windows, usar el instalador de Windows (.msi) de nodejs.org.</translation>
+    </message>
+    <message>
+        <source>Reading the ACP registry…</source>
+        <translation>Leyendo el registro ACP…</translation>
+    </message>
+    <message>
+        <source>unknown</source>
+        <translation>desconocido</translation>
+    </message>
+    <message>
+        <source>%d bytes</source>
+        <translation>%d bytes</translation>
+    </message>
+    <message>
+        <source>Agent</source>
+        <translation>Agente</translation>
+    </message>
+    <message>
+        <source>From</source>
+        <translation>Origen</translation>
+    </message>
+    <message>
+        <source>Size</source>
+        <translation>Tamaño</translation>
+    </message>
+    <message>
+        <source>%s (checked before anything is unpacked)</source>
+        <translation>%s (verificado antes de desempaquetar nada)</translation>
+    </message>
+    <message>
+        <source>Installs to</source>
+        <translation>Se instala en</translation>
+    </message>
+    <message>
+        <source>npm package %s, run with npx (it downloads the package on first start)</source>
+        <translation>paquete npm %s, se ejecuta con npx (descarga el paquete en el primer inicio)</translation>
+    </message>
+    <message>
+        <source>%s (the npm package only; its dependencies are not included)</source>
+        <translation>%s (solo el paquete npm; sin sus dependencias)</translation>
+    </message>
+    <message>
+        <source>not found</source>
+        <translation>no encontrado</translation>
+    </message>
+    <message>
+        <source>Node.js %s or newer</source>
+        <translation>Node.js %s o posterior</translation>
+    </message>
+    <message>
+        <source>%s runs with npx, which comes with %s. %s Install Node.js from %s, then restart FreeCAD.</source>
+        <translation>%s se ejecuta con npx, que viene con %s. %s Instalar Node.js desde %s y luego reiniciar FreeCAD.</translation>
+    </message>
+    <message>
+        <source>Install %s</source>
+        <translation>Instalar %s</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Install</source>
+        <translation>Instalar</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Cerrar</translation>
+    </message>
+    <message>
+        <source>Try again</source>
+        <translation>Reintentar</translation>
+    </message>
+    <message>
+        <source>Downloading and checking %s…</source>
+        <translation>Descargando y verificando %s…</translation>
+    </message>
+    <message>
+        <source>Saving the npx command for %s…</source>
+        <translation>Guardando el comando npx para %s…</translation>
+    </message>
+    <message>
+        <source>Select</source>
+        <translation>Seleccionar</translation>
+    </message>
+    <message>
+        <source>Select: click a line, an arrow or a text, then drag it to move it</source>
+        <translation>Seleccionar: clic en una línea, flecha o texto y arrastrar para moverlo</translation>
+    </message>
+    <message>
+        <source>Pen</source>
+        <translation>Lápiz</translation>
+    </message>
+    <message>
+        <source>Pen: drag to draw freehand</source>
+        <translation>Lápiz: arrastrar para dibujar a mano alzada</translation>
+    </message>
+    <message>
+        <source>Arrow</source>
+        <translation>Flecha</translation>
+    </message>
+    <message>
+        <source>Arrow: drag from the tail to the point</source>
+        <translation>Flecha: arrastrar desde la cola hasta la punta</translation>
+    </message>
+    <message>
+        <source>Text</source>
+        <translation>Texto</translation>
+    </message>
+    <message>
+        <source>Text: click where it goes, type, Enter writes it, Esc cancels</source>
+        <translation>Texto: clic donde va, escribir, Enter lo fija, Esc cancela</translation>
+    </message>
+    <message>
+        <source>Crop</source>
+        <translation>Recortar</translation>
+    </message>
+    <message>
+        <source>Crop: drag a rectangle; only that part is shown and attached</source>
+        <translation>Recortar: arrastrar un rectángulo; solo esa parte se muestra y se adjunta</translation>
+    </message>
+    <message>
+        <source>Thin line and text</source>
+        <translation>Línea y texto finos</translation>
+    </message>
+    <message>
+        <source>Medium line and text</source>
+        <translation>Línea y texto medianos</translation>
+    </message>
+    <message>
+        <source>Thick line and text</source>
+        <translation>Línea y texto gruesos</translation>
+    </message>
+    <message>
+        <source>Mark up the 3D view</source>
+        <translation>Marcar la vista 3D</translation>
+    </message>
+    <message>
+        <source>Delete selection</source>
+        <translation>Eliminar selección</translation>
+    </message>
+    <message>
+        <source>Delete the selected mark (Delete key)</source>
+        <translation>Eliminar la marca seleccionada (tecla Delete)</translation>
+    </message>
+    <message>
+        <source>Undo</source>
+        <translation>Deshacer</translation>
+    </message>
+    <message>
+        <source>Undo the last stroke, arrow, text, crop, move, delete or change</source>
+        <translation>Deshacer el último trazo, flecha, texto, recorte, movimiento, borrado o cambio</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Limpiar</translation>
+    </message>
+    <message>
+        <source>Clear all</source>
+        <translation>Limpiar todo</translation>
+    </message>
+    <message>
+        <source>Close without attaching</source>
+        <translation>Cerrar sin adjuntar</translation>
+    </message>
+    <message>
+        <source>Attach</source>
+        <translation>Adjuntar</translation>
+    </message>
+    <message>
+        <source>Attach the marked view to the next message</source>
+        <translation>Adjuntar la vista marcada al próximo mensaje</translation>
+    </message>
+    <message>
+        <source>Red</source>
+        <translation>Rojo</translation>
+    </message>
+    <message>
+        <source>Yellow</source>
+        <translation>Amarillo</translation>
+    </message>
+    <message>
+        <source>Green</source>
+        <translation>Verde</translation>
+    </message>
+    <message>
+        <source>Blue</source>
+        <translation>Azul</translation>
+    </message>
+    <message>
+        <source>Thin</source>
+        <translation>Fino</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation>Mediano</translation>
+    </message>
+    <message>
+        <source>Thick</source>
+        <translation>Grueso</translation>
+    </message>
+    <message>
+        <source>New chat</source>
+        <translation>Nuevo chat</translation>
+    </message>
+    <message>
+        <source>The agent provider. Changing the provider starts a new chat.</source>
+        <translation>El proveedor del agente. Cambiar de proveedor inicia un nuevo chat.</translation>
+    </message>
+    <message>
+        <source>The model the agent offers</source>
+        <translation>El modelo que ofrece el agente</translation>
+    </message>
+    <message>
+        <source>The reasoning effort the agent offers</source>
+        <translation>El esfuerzo de razonamiento que ofrece el agente</translation>
+    </message>
+    <message>
+        <source>Stop this agent and start a fresh agent and session</source>
+        <translation>Detener este agente e iniciar un agente y una sesión nuevos</translation>
+    </message>
+    <message>
+        <source>%s — install…</source>
+        <translation>%s — instalar…</translation>
+    </message>
+    <message>
+        <source>tool call</source>
+        <translation>llamada a herramienta</translation>
+    </message>
+    <message>
+        <source>⚙ %d step</source>
+        <translation>⚙ %d paso</translation>
+    </message>
+    <message>
+        <source>⚙ %d steps</source>
+        <translation>⚙ %d pasos</translation>
+    </message>
+    <message>
+        <source>◌ running</source>
+        <translation>◌ en curso</translation>
+    </message>
+    <message>
+        <source>working… %s · Esc stops</source>
+        <translation>trabajando… %s · Esc detiene</translation>
+    </message>
+    <message>
+        <source>You</source>
+        <translation>Tú</translation>
+    </message>
+    <message>
+        <source>The FreeCAD selection sent with this message</source>
+        <translation>La selección de FreeCAD enviada con este mensaje</translation>
+    </message>
+    <message>
+        <source>↶ undo</source>
+        <translation>↶ deshacer</translation>
+    </message>
+    <message>
+        <source>Undo every step the last agent turn left, together</source>
+        <translation>Deshacer juntos todos los pasos del último turno del agente</translation>
+    </message>
+    <message>
+        <source>Tool steps, expanded</source>
+        <translation>Pasos de herramientas, expandidos</translation>
+    </message>
+    <message>
+        <source>Tool steps, collapsed</source>
+        <translation>Pasos de herramientas, contraídos</translation>
+    </message>
+    <message>
+        <source>%s asks permission</source>
+        <translation>%s pide permiso</translation>
+    </message>
+    <message>
+        <source>The agent</source>
+        <translation>El agente</translation>
+    </message>
+    <message>
+        <source>Note text:</source>
+        <translation>Texto de la nota:</translation>
+    </message>
+    <message>
+        <source>Let an AI agent drive FreeCAD through the MaxFCAgent bridge (MCP)</source>
+        <translation>Permitir que un agente de IA maneje FreeCAD mediante el puente de MaxFCAgent (MCP)</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Personalizado</translation>
+    </message>
+</context>
+<context>
+    <name>MaxFCAgent_AddNote</name>
+    <message>
+        <source>Add note</source>
+        <translation>Agregar nota</translation>
+    </message>
+    <message>
+        <source>Add a note to the selected object or face, saved in the document. The agent reads notes with annotation.list.</source>
+        <translation>Agregar una nota al objeto o cara seleccionados, guardada en el documento. El agente lee las notas con annotation.list.</translation>
+    </message>
+</context>
+<context>
+    <name>MaxFCAgent_OpenChat</name>
+    <message>
+        <source>Agent chat</source>
+        <translation>Chat del agente</translation>
+    </message>
+    <message>
+        <source>Open the chat dock: talk to an ACP agent (Claude by default) that drives this FreeCAD. Starts the agent bridge if it is not running.</source>
+        <translation>Abrir el panel de chat: conversar con un agente ACP (Claude por defecto) que maneja este FreeCAD. Inicia el puente del agente si no está en ejecución.</translation>
+    </message>
+</context>
+<context>
+    <name>MaxFCAgent_StartBridge</name>
+    <message>
+        <source>Start agent bridge</source>
+        <translation>Iniciar el puente del agente</translation>
+    </message>
+    <message>
+        <source>Let an MCP agent (python3 mcp/maxfcagent_mcp.py) drive this FreeCAD over 127.0.0.1. The bridge file path is printed in the report view.</source>
+        <translation>Permitir que un agente MCP (python3 mcp/maxfcagent_mcp.py) maneje este FreeCAD por 127.0.0.1. La ruta del archivo del puente se muestra en la vista de informes.</translation>
+    </message>
+</context>
+<context>
+    <name>MaxFCAgent_StopBridge</name>
+    <message>
+        <source>Stop agent bridge</source>
+        <translation>Detener el puente del agente</translation>
+    </message>
+    <message>
+        <source>Stop the agent bridge and remove its bridge file.</source>
+        <translation>Detener el puente del agente y eliminar su archivo de puente.</translation>
+    </message>
+</context>
+</TS>

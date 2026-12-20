@@ -10,14 +10,15 @@ QEvent.StyleChange (S6).
 
 from PySide import QtCore, QtWidgets
 
+from ..i18n import translate
 from . import theme
 
-NEW_CHAT = "New chat"
-PROVIDER_TOOLTIP = "The agent provider. Changing the provider starts a new chat."
-MODEL_TOOLTIP = "The model the agent offers"
-EFFORT_TOOLTIP = "The reasoning effort the agent offers"
-NEW_CHAT_TOOLTIP = "Stop this agent and start a fresh agent and session"
-INSTALL_ITEM = "%s — install…"
+NEW_CHAT = translate("MaxFCAgent", "New chat")
+PROVIDER_TOOLTIP = translate("MaxFCAgent", "The agent provider. Changing the provider starts a new chat.")
+MODEL_TOOLTIP = translate("MaxFCAgent", "The model the agent offers")
+EFFORT_TOOLTIP = translate("MaxFCAgent", "The reasoning effort the agent offers")
+NEW_CHAT_TOOLTIP = translate("MaxFCAgent", "Stop this agent and start a fresh agent and session")
+INSTALL_ITEM = translate("MaxFCAgent", "%s — install…")
 INSTALL_PREFIX = "install:"
 
 
@@ -54,7 +55,7 @@ def option_items(option):
 
 def agent_label(providers, current, model):
     """The header above agent bubbles: "Claude · Opus"; the provider alone without a model option."""
-    name = next((p["name"] for p in providers if p["id"] == current), "Agent")
+    name = next((p["name"] for p in providers if p["id"] == current), translate("MaxFCAgent", "Agent"))
     if model is None:
         return name
     items, index = option_items(model)

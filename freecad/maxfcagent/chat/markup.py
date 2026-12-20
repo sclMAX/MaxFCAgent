@@ -8,11 +8,15 @@ The editor (markup_editor.py) feeds it mouse positions mapped to image pixels an
 
 import math
 
+from ..i18n import translate
+
 RED, YELLOW, GREEN, BLUE = (255, 0, 0), (255, 204, 0), (0, 170, 60), (0, 110, 255)
-COLORS = (("Red", RED), ("Yellow", YELLOW), ("Green", GREEN), ("Blue", BLUE))
+COLORS = ((translate("MaxFCAgent", "Red"), RED), (translate("MaxFCAgent", "Yellow"), YELLOW),
+          (translate("MaxFCAgent", "Green"), GREEN), (translate("MaxFCAgent", "Blue"), BLUE))
 THIN, MEDIUM, THICK = 3, 6, 12  # image pixels: still visible once the agent's API scales a large capture down
 PEN_WIDTH = MEDIUM
-WIDTHS = (("Thin", THIN), ("Medium", MEDIUM), ("Thick", THICK))
+WIDTHS = ((translate("MaxFCAgent", "Thin"), THIN), (translate("MaxFCAgent", "Medium"), MEDIUM),
+          (translate("MaxFCAgent", "Thick"), THICK))
 TOOLS = ("select", "pen", "arrow", "text", "crop")
 MIN_CROP = 8  # image pixels: a smaller rectangle is a slipped click, not a crop
 HIT_SLOP = 4  # image pixels beyond half its width where a press still picks a stroke or an arrow

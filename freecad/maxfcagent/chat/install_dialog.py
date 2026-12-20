@@ -17,17 +17,19 @@ import threading
 
 from PySide import QtCore, QtWidgets
 
+from ..i18n import translate
 from . import agents, theme
 
 POLL_MS = 50
-SIGN_IN_NOTE = "The agent may ask you to sign in on first use."
+SIGN_IN_NOTE = translate("MaxFCAgent", "The agent may ask you to sign in on first use.")
 NODE_URL = "https://nodejs.org/"
 NODE_HINTS = {
-    "linux": "On Linux, install the nodejs and npm packages of your distribution or use nodejs.org.",
-    "darwin": "On macOS, use the installer from nodejs.org or run \"brew install node\".",
-    "win32": "On Windows, use the Windows installer (.msi) from nodejs.org.",
+    "linux": translate("MaxFCAgent",
+                       "On Linux, install the nodejs and npm packages of your distribution or use nodejs.org."),
+    "darwin": translate("MaxFCAgent", "On macOS, use the installer from nodejs.org or run \"brew install node\"."),
+    "win32": translate("MaxFCAgent", "On Windows, use the Windows installer (.msi) from nodejs.org."),
 }
-READING = "Reading the ACP registry…"
+READING = translate("MaxFCAgent", "Reading the ACP registry…")
 
 
 # Qt-free decisions
@@ -36,9 +38,9 @@ READING = "Reading the ACP registry…"
 def size_text(size):
     """"208.9 MB", "2.0 KB" (1000-based), "512 bytes", or "unknown" for None."""
     if size is None:
-        return "unknown"
+        return translate("MaxFCAgent", "unknown")
     if size < 1000:
-        return "%d bytes" % size
+        return translate("MaxFCAgent", "%d bytes") % size
     if size < 1000 * 1000:
         return "%.1f KB" % (size / 1000)
     return "%.1f MB" % (size / (1000 * 1000))
@@ -46,29 +48,32 @@ def size_text(size):
 
 def rows(plan, root):
     """[(label, value)] describing what Install does for a plan that has a kind."""
-    shown = [("Agent", "%s %s" % (plan["title"], plan["version"]))]
+    shown = [(translate("MaxFCAgent", "Agent"), "%s %s" % (plan["title"], plan["version"]))]
     if plan["kind"] == "binary":
-        shown += [("From", plan["url"]), ("Size", size_text(plan["size"])),
-                  ("SHA-256", plan["sha256"] + " (checked before anything is unpacked)"),
-                  ("Installs to", agents.install_dir(root, plan))]
+        shown += [(translate("MaxFCAgent", "From"), plan["url"]),
+                  (translate("MaxFCAgent", "Size"), size_text(plan["size"])),
+                  ("SHA-256", translate("MaxFCAgent", "%s (checked before anything is unpacked)") % plan["sha256"]),
+                  (translate("MaxFCAgent", "Installs to"), agents.install_dir(root, plan))]
     elif plan["kind"] == "npx":
-        shown.append(("From", "npm package %s, run with npx (it downloads the package on first start)"
-                      % plan["package"]))
+        shown.append((translate("MaxFCAgent", "From"),
+                      translate("MaxFCAgent", "npm package %s, run with npx (it downloads the package on first "
+                                              "start)") % plan["package"]))
         if plan.get("size") is not None:  # unknown, or a plan made without probe
-            shown.append(("Size", "%s (the npm package only; its dependencies are not included)"
+            shown.append((translate("MaxFCAgent", "Size"),
+                          translate("MaxFCAgent", "%s (the npm package only; its dependencies are not included)")
                           % size_text(plan["size"])))
-        shown.append(("Node.js", plan["node"] or "not found"))
+        shown.append(("Node.js", plan["node"] or translate("MaxFCAgent", "not found")))
     return shown
 
 
 def node_help(plan, system=None):
     """Why an npx agent cannot run yet and how to get Node.js."""
     system = sys.platform if system is None else system
-    needs = "Node.js %s or newer" % plan["node_min"] if plan.get("node_min") else "Node.js"
+    needs = translate("MaxFCAgent", "Node.js %s or newer") % plan["node_min"] if plan.get("node_min") else "Node.js"
     hint = NODE_HINTS["linux" if system.startswith("linux") else system] if (
         system.startswith("linux") or system in NODE_HINTS) else ""
-    text = "%s runs with npx, which comes with %s. %s Install Node.js from %s, then restart FreeCAD." % (
-        plan["name"], needs, plan["problem"], NODE_URL)
+    text = translate("MaxFCAgent", "%s runs with npx, which comes with %s. %s Install Node.js from %s, then restart "
+                                   "FreeCAD.") % (plan["name"], needs, plan["problem"], NODE_URL)
     return (text + " " + hint) if hint else text
 
 
@@ -167,7 +172,7 @@ class InstallDialog(QtWidgets.QDialog):
         self._entry = agents.curated(provider_id)
         self._plan = None
         self._job = None
-        self.setWindowTitle("Install %s" % self._entry["name"])
+        self.setWindowTitle(translate("MaxFCAgent", "Install %s") % self._entry["name"])
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self._body = QtWidgets.QWidget()
@@ -191,8 +196,8 @@ class InstallDialog(QtWidgets.QDialog):
             layout.addWidget(widget)
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
-        self.cancel_button = self._button("Cancel", self._cancel)
-        self.install_button = self._button("Install", self._install)
+        self.cancel_button = self._button(translate("MaxFCAgent", "Cancel"), self._cancel)
+        self.install_button = self._button(translate("MaxFCAgent", "Install"), self._install)
         self.install_button.setObjectName("install")
         self.install_button.setEnabled(False)
         buttons.addWidget(self.cancel_button)
@@ -273,7 +278,7 @@ class InstallDialog(QtWidgets.QDialog):
             return
         self.install_button.setEnabled(False)
         self.install_button.hide()
-        self.cancel_button.setText("Close")
+        self.cancel_button.setText(translate("MaxFCAgent", "Close"))
         if plan["kind"] == "npx":
             text = html.escape(node_help(plan))
             self.help.setText(text.replace(NODE_URL, '<a href="%s">%s</a>' % (NODE_URL, NODE_URL)))
@@ -287,11 +292,11 @@ class InstallDialog(QtWidgets.QDialog):
         self.error.setText(message)
         self.error.show()
         if self._plan is not None and self._plan["ready"]:
-            self.install_button.setText("Try again")
+            self.install_button.setText(translate("MaxFCAgent", "Try again"))
             self.install_button.setEnabled(True)
         else:
             self.install_button.setEnabled(False)
-            self.cancel_button.setText("Close")
+            self.cancel_button.setText(translate("MaxFCAgent", "Close"))
 
     def _install(self):
         plan = self._plan
@@ -299,8 +304,9 @@ class InstallDialog(QtWidgets.QDialog):
             return
         self.install_button.setEnabled(False)
         self.error.hide()
-        self.status.setText("Downloading and checking %s…" % plan["title"] if plan["kind"] == "binary"
-                            else "Saving the npx command for %s…" % plan["title"])
+        self.status.setText(translate("MaxFCAgent", "Downloading and checking %s…") % plan["title"]
+                            if plan["kind"] == "binary"
+                            else translate("MaxFCAgent", "Saving the npx command for %s…") % plan["title"])
         self.status.show()
         self.progress.setValue(0)
         self.progress.show()
