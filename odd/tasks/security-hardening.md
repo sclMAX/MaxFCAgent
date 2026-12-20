@@ -55,7 +55,7 @@ Each spec is refined after T1 research and the user's design decisions; the quot
 | T3b | S3a | inline: the chat's session folder becomes an allowed folder until the session ends | f1d3e44, hardened in next commit |
 | V1 | S3 | worker: fixes for the verifier's B1/B2/should-fix | ff64cfd |
 | T4 | S2, S2a, S2b | worker (worktree `MaxFCAgent-t45`): Claude `_meta` tools allowlist and `settingSources: []`, Codex `INITIAL_AGENT_MODE=read-only` | 703eecb (merged) |
-| T5 | S1, S1a | same worker: `chat/sandbox.py` bwrap argv, `AgentSandbox` preference (default on), CI installs bubblewrap | 703eecb (merged) |
+| T5 | S1, S1a | same worker: `chat/sandbox.py` bwrap argv, `AgentSandbox` preference (default on), CI installs bubblewrap | 703eecb (merged), 3f3b443, 6459e96 |
 | T4 | S2 | (after T1) restrict the agent's own tools per provider | |
 | T5 | S1 | (after T1) bwrap sandbox for the agent process | |
 
@@ -142,6 +142,31 @@ Each spec is refined after T1 research and the user's design decisions; the quot
   - Asked for its tools, the agent answered: "Glob, Grep, Read, WebFetch, WebSearch, mcp__maxfcagent__call_command, mcp__maxfcagent__find_commands, mcp__maxfcagent__inspect_document, mcp__maxfcagent__screenshot".
   - No permission prompts.
   - The test session folders were removed afterwards.
+- L10: Escalated native review of `9149f53..90cefa3` (lenses risk, reliability and resilience, item 2): `review-3fb4f13a4385cb81`.
+  - It asked for one correction, R3-001/R4-001: missing agent state folders could not be created in the read-only home.
+  - Fixed in `3f3b443`. The validator approved it.
+- L11: Second verify of T4/T5/V1:
+  - S1a, S2, S2a, S2b and S3 met.
+  - S1 met, with two should-fixes: F1, a symlinked cwd breaks bwrap; F2, the system D-Bus and libvirt sockets are reachable.
+  - Notes: a home-wide cwd; the session folder is left on refusal; other notes in its report.
+- L12: Hardening round `6459e96`, from the review advisories and the verifier findings:
+  - realpath of the cwd;
+  - hides `/run/dbus`, `/run/libvirt`, `/run/podman`, `/run/containerd` and the docker sockets (real bwrap: hidden, and DNS still works);
+  - refuses a project folder that is `$HOME` or above it, and does not bind such an allowed folder;
+  - a user-namespace preflight with a clear error;
+  - the empty session folder is removed on refusal;
+  - system font folders are readable for `draft.shape_string`;
+  - preference-page tests and a pathsep guard;
+  - provider-lock test; `object.set ExpressionEngine` is already refused (tested);
+  - a "Known limits" section in `docs/security.md`.
+  - Suites: host 823 OK; FreeCAD 1744 OK, skipped=0.
+  - Review `review-fda29510323bd59f` approved. Its 7 advisories are follow-ups:
+    - other root-equivalent sockets (LXD/Incus) are not hidden;
+    - the real-bwrap symlink test lacks the userns skip guard;
+    - the preflight runs on the GUI thread for each New chat (cache it per process);
+    - the dock's `_shown_folder` is not reset by a later document-folder start;
+    - a silently dropped pathsep folder in the preference page;
+    - the system-font acceptance test is conditional.
 - L6: The user said "cuando termines apaga la pc": when the work is finished, shut down the PC. This happens after delivery, a session summary and a final report.
 - L3: Design decisions (ask_user_question), recorded as S3a, S4a and S4b.
   - Open: there is no MaxFCAgent preference page today. Decide between a FreeCAD Python preference page and a parameter only.
