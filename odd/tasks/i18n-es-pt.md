@@ -30,9 +30,9 @@ English stays the source language. Branch `feat/i18n-es-pt` from main `9a480fc`.
 
 | ID | Specs | Route | Commit |
 |---|---|---|---|
-| T1 | S1, S2 | inline + worker: `i18n.py` helper, mark every UI string, host test that labels go through the translator | done (uncommitted) |
-| T2 | S1, S3, S4 | inline: `.ts`/`.qm` for es and pt, `addLanguagePath`, update script, catalog and `.qm` tests | |
-| T3 | S1, S5 | inline: docs, GUI check in Spanish and Portuguese | |
+| T1 | S1, S2 | inline + worker: `i18n.py` helper, mark every UI string, host test that labels go through the translator | 7aea9ad |
+| T2 | S1, S3, S4 | inline + 2 workers (es, pt): `.ts`/`.qm` for es and pt, `addLanguagePath`, update script, catalog and `.qm` tests | next commit |
+| T3 | S1, S5 | inline: docs, GUI check in Spanish and Portuguese | next commit |
 
 ## Log
 
@@ -58,3 +58,18 @@ English stays the source language. Branch `feat/i18n-es-pt` from main `9a480fc`.
   - Spanish is neutral, with no voseo and no vosotros, and one `.ts` covers `es-ES` and `es-AR`.
   - Portuguese uses Brazilian spelling, and one `.ts` covers `pt-BR` and `pt-PT`.
   - Two workers translate in parallel, one `.ts` each.
+  - The parent made four wording fixes:
+    - Portuguese "Esc para" became "Esc interrompe" in both strings, because "para" can read as a preposition.
+    - Spanish "You" became "Tú" (it was "Usuario").
+    - Spanish "Quitarlos para enviar" became "Hay que quitarlos para enviar".
+  - `test_chat_dock.GlobalToolbarTest` depended on test order: a `freecad.maxfcagent.commands` attribute left on the package by an earlier test was reused. `setUp` now pops that attribute too, which fixes the failure in the full run.
+  - Results: host 729 OK. FreeCAD `ran=1719 failures=0 errors=0 skipped=0 -> OK`, including `test_translations`.
+- L5: T3 GUI check.
+  - Method: `/tmp/i18n-gui/check.FCMacro` with `Gui.setLocale`, run through `tools/freecad-dev.py`.
+  - `es-AR`: `Gui.getLocale()` reported "Spanish (Argentina)".
+    - Command "Chat del agente", dock "Chat de MaxFCAgent", "Nuevo chat", "Sesión lista.".
+    - Composer placeholder and hint in Spanish.
+    - Markup editor "Marcar la vista 3D" with Spanish tooltips, Cancelar/Adjuntar.
+  - `pt-BR`: "Chat do agente", "Chat do MaxFCAgent", "Novo chat", "Sessão pronta.", "Marcar a vista 3D", Cancelar/Anexar.
+  - The check found the provider name "Custom" (`chat/providers.py`) still in English. It is now marked and translated as "Personalizado" in both languages, for 132 strings in total.
+  - Model and effort names such as "Default (recommended)" come from the agent, so they stay as the agent sends them.

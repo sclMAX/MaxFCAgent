@@ -135,3 +135,41 @@ It refuses, changes nothing and says why when:
 - the turn left more steps than FreeCAD kept. This happens only where MaxFCAgent cannot raise FreeCAD's undo limit (it reaches it through the FreeCAD library's exported symbols).
 
 When it refuses, undo step by step with Ctrl+Z instead.
+
+## Language
+
+The chat and the MaxFCAgent commands follow FreeCAD's language (Preferences > General > Language):
+
+- Spanish for Spanish and Spanish (Argentina);
+- Portuguese for Portuguese and Portuguese (Brazilian);
+- English for any other language.
+
+Restart FreeCAD after changing the language. A chat that is already open keeps its language until FreeCAD
+restarts.
+
+The agent answers in the language you write to it, whatever FreeCAD's language is.
+
+Some text stays in English in every language:
+
+- what MaxFCAgent sends to the agent;
+- the tools' messages, which the agent reads;
+- error details from the agent process and its protocol;
+- the names of FreeCAD's undo steps.
+
+The translations are in `freecad/maxfcagent/translations`:
+
+- `MaxFCAgent_es.ts` and `MaxFCAgent_pt.ts` are the sources.
+- The `.qm` files beside them are compiled, one for each FreeCAD locale.
+
+To update them after you change a UI string:
+
+1. Run `tools/update-translations.sh` (it needs `lupdate6` and `lrelease6` from Qt 6). It adds the new strings
+   to each `.ts` and compiles the `.qm` files.
+2. Translate the new strings, in Qt Linguist (`linguist6`) or by hand. Remove `type="unfinished"` from each one
+   you translate.
+3. Run `tools/update-translations.sh compile` to compile them again.
+4. Commit the `.ts` and `.qm` files.
+
+The host test `tests/host/test_translations.py` fails when a marked string has no finished translation, or when
+a translation drops or adds a `%s` or `%d`. The FreeCAD test `tests/freecad/test_translations.py` fails when a
+`.qm` file is older than its `.ts`.

@@ -12,6 +12,7 @@ import os
 import shlex
 import shutil
 
+from ..i18n import translate
 from . import agents
 
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
@@ -133,7 +134,7 @@ def available_providers(custom_command, which=shutil.which, installed=None):
                   ("antigravity", "Antigravity", lambda: _first(lambda: _on_path(which, ANTIGRAVITY_CLI, "acp"),
                                                                 mine("antigravity-acp")))]
     if custom_command.strip():
-        candidates.append(("custom", "Custom", lambda: resolve_command(custom_command, which)))
+        candidates.append(("custom", translate("MaxFCAgent", "Custom"), lambda: resolve_command(custom_command, which)))
     offered, problems = [], {}
     for provider_id, name, resolve in candidates:
         try:

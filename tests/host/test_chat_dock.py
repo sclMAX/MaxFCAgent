@@ -1438,9 +1438,12 @@ class GlobalToolbarTest(unittest.TestCase):
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        package = vars(importlib.import_module("freecad.maxfcagent"))
         for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
+            # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left
+            package.pop(name.rsplit(".", 1)[1], None)
 
     def toolbars(self):
         return self.params.setdefault("User parameter:BaseApp/Workbench/Global/Toolbar", ParamGroup())
