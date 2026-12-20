@@ -1,26 +1,80 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The markup editor (S4): a window showing a capture, where the user draws freehand strokes over it.
+"""The markup editor (S4): a window showing a capture, where the user draws, writes and crops on it.
 
-A thin PySide view over markup.Markup. Attach paints the strokes on a copy of the capture at its full
-resolution and hands the PNG to ``on_attach``; Cancel or closing the window attaches nothing.
+A thin PySide view over markup.Markup. A toolbar picks the tool (Pen, Arrow, Text, Crop), one of four colors
+and one of three widths. Attach paints the items on a copy of the shown region (the crop, or the whole capture)
+at its full resolution and hands the PNG to ``on_attach``; Cancel or closing the window attaches nothing.
+Colors come from theme.tokens(theme.palette_roles(...)), applied with the icons when the window shows.
 """
 
 from PySide import QtCore, QtGui, QtWidgets
 
-from .markup import Markup, fit, to_image
+from . import theme
+from .markup import COLORS, WIDTHS, Arrow, Markup, Stroke, Text, text_size
+
+# (tool, name, tooltip) of the tool buttons, left to right; each shows icons/<tool>.svg
+TOOLS = (
+    ("pen", "Pen", "Pen: drag to draw freehand"),
+    ("arrow", "Arrow", "Arrow: drag from the tail to the point"),
+    ("text", "Text", "Text: click where it goes, type, Enter writes it, Esc cancels"),
+    ("crop", "Crop", "Crop: drag a rectangle; only that part is shown and attached"),
+)
+ICON_SIZE = 20
+WIDTH_ICON_PIXELS = {3: 2, 6: 4, 12: 7}  # screen pixels of the line on the thin / medium / thick buttons
 
 
-def _paint_strokes(painter, strokes):
-    """Paint ``strokes`` in image pixels."""
-    for stroke in strokes:
-        pen = QtGui.QPen(QtGui.QColor(*stroke.color), stroke.width, QtCore.Qt.PenStyle.SolidLine,
-                         QtCore.Qt.PenCapStyle.RoundCap, QtCore.Qt.PenJoinStyle.RoundJoin)
-        painter.setPen(pen)
-        points = [QtCore.QPointF(x, y) for x, y in stroke.points]
-        if len(points) == 1:  # a click: a dot
-            painter.drawPoint(points[0])
-        else:
-            painter.drawPolyline(points)
+def stylesheet(t):
+    """The editor's QSS from theme tokens ``t``, set on its body and styling widgets by object name."""
+    return """
+QWidget#markupBody {{ background: {window}; }}
+QPushButton {{ background: {button}; color: {button_text}; border: 1px solid {border}; border-radius: 6px;
+    padding: 4px 10px; min-height: 22px; }}
+QPushButton:hover {{ border-color: {accent}; }}
+QPushButton:disabled {{ background: {window}; color: {muted}; }}
+QPushButton#tool {{ padding: 4px; min-width: 22px; }}
+QPushButton#tool:checked {{ background: {user_bubble}; border: 2px solid {accent}; }}
+QPushButton#attach {{ background: {accent}; color: {accent_text}; border-color: {accent}; font-weight: bold; }}
+QPushButton#attach:disabled {{ background: {window}; color: {muted}; border-color: {border}; }}
+""".format(**t)
+
+
+def _pen(color, width):
+    return QtGui.QPen(QtGui.QColor(*color), width, QtCore.Qt.PenStyle.SolidLine, QtCore.Qt.PenCapStyle.RoundCap,
+                      QtCore.Qt.PenJoinStyle.RoundJoin)
+
+
+def _font(pixels):
+    font = QtGui.QFont()
+    font.setPixelSize(pixels)
+    font.setBold(True)
+    return font
+
+
+def _paint_items(painter, items):
+    """Paint the strokes, arrows and texts of ``items`` in image pixels, oldest first."""
+    for item in items:
+        if isinstance(item, Stroke):
+            painter.setPen(_pen(item.color, item.width))
+            points = [QtCore.QPointF(x, y) for x, y in item.points]
+            if len(points) == 1:  # a click: a dot
+                painter.drawPoint(points[0])
+            else:
+                painter.drawPolyline(points)
+        elif isinstance(item, Arrow):
+            left, tip, right = item.head()
+            painter.setPen(_pen(item.color, item.width))  # the shaft stops where the head starts
+            painter.drawLine(QtCore.QPointF(*item.start),
+                             QtCore.QPointF((left[0] + right[0]) / 2, (left[1] + right[1]) / 2))
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(*item.color))
+            painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(*point) for point in (left, tip, right)]))
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+        elif isinstance(item, Text):
+            font = _font(item.size)
+            painter.setFont(font)
+            painter.setPen(QtGui.QColor(*item.color))
+            x, y = item.anchor
+            painter.drawText(QtCore.QPointF(x, y + QtGui.QFontMetricsF(font).ascent()), item.text)
 
 
 def _png(image):
@@ -32,20 +86,30 @@ def _png(image):
     return bytes(data.data())
 
 
+def _cropped(model):
+    return model.region != (0, 0, model.width, model.height)
+
+
 class MarkupCanvas(QtWidgets.QWidget):
-    """Shows the image scaled to fit, with the strokes; left-button drags draw strokes in image pixels."""
+    """Shows the region (the crop, or the whole image) scaled to fit, with the items; left-button drags use the
+    current tool in image pixels, and with the Text tool a click opens a text field there."""
 
     def __init__(self, image, model, changed):
         super().__init__()
         self._image, self._model, self._changed = image, model, changed
+        self._field, self._anchor = None, None  # the QLineEdit of the text being typed, and its image point
         self.setMinimumSize(320, 240)
 
+    @property
+    def editing_text(self):
+        return self._field is not None
+
     def _view(self):
-        return fit(self._image.width(), self._image.height(), self.width(), self.height())
+        return self._model.fit(self.width(), self.height())
 
     def _point(self, event):
         position = event.position()
-        return to_image(self._view(), position.x(), position.y())
+        return self._model.to_image(self._view(), position.x(), position.y())
 
     def paintEvent(self, event):
         scale, dx, dy = self._view()
@@ -54,28 +118,84 @@ class MarkupCanvas(QtWidgets.QWidget):
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.translate(dx, dy)
         painter.scale(scale, scale)
+        if _cropped(self._model):
+            rx, ry, rw, rh = self._model.region
+            painter.translate(-rx, -ry)
+            painter.setClipRect(QtCore.QRectF(rx, ry, rw, rh))
         painter.drawImage(QtCore.QPointF(0, 0), self._image)
-        _paint_strokes(painter, self._model.strokes)
+        _paint_items(painter, self._model.items)
+        if self._model.crop_drag:
+            (x0, y0), (x1, y1) = self._model.crop_drag
+            rect = QtCore.QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0))
+            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+            for color, style in (((0, 0, 0), QtCore.Qt.PenStyle.SolidLine),
+                                 ((255, 255, 255), QtCore.Qt.PenStyle.DashLine)):
+                painter.setPen(QtGui.QPen(QtGui.QColor(*color), 0, style))  # 0: one screen pixel at any scale
+                painter.drawRect(rect)
         painter.end()
 
     def mousePressEvent(self, event):
-        if event.button() == QtCore.Qt.MouseButton.LeftButton:
-            self._model.begin_stroke(*self._point(event))
+        if event.button() != QtCore.Qt.MouseButton.LeftButton:
+            return
+        self.finish_text(True)
+        x, y = self._point(event)
+        if self._model.tool == "text":
+            self._open_text(*self._model.clamp(x, y))
+        else:
+            self._model.press(x, y)
             self.update()
 
     def mouseMoveEvent(self, event):
         if self._model.drawing:
-            self._model.extend_stroke(*self._point(event))
+            self._model.move(*self._point(event))
             self.update()
 
     def mouseReleaseEvent(self, event):
         if event.button() == QtCore.Qt.MouseButton.LeftButton and self._model.drawing:
-            self._model.end_stroke()
+            self._model.release()
             self._changed()
+
+    def _open_text(self, x, y):
+        """A borderless field at image point ``x``, ``y``, in the text's color and on-screen size."""
+        scale, dx, dy = self._view()
+        rx, ry, _, _ = self._model.region
+        field = QtWidgets.QLineEdit(self)
+        field.setObjectName("markupText")
+        field.setFrame(False)
+        field.setFont(_font(max(1, round(text_size(self._model.pen_width) * scale))))
+        color = theme.hex_color(self._model.color)
+        field.setStyleSheet("QLineEdit#markupText { background: transparent; color: %s; border: 1px dashed %s;"
+                            " padding: 0; }" % (color, color))
+        field.move(round(dx + (x - rx) * scale), round(dy + (y - ry) * scale))
+        field.textChanged.connect(lambda *_: self._fit_field(field))
+        field.editingFinished.connect(lambda: self._field_done(field))  # Enter, or the focus going elsewhere
+        self._field, self._anchor = field, (x, y)
+        self._fit_field(field)
+        field.show()
+        field.setFocus()
+
+    def _fit_field(self, field):
+        metrics = field.fontMetrics()
+        field.resize(metrics.horizontalAdvance(field.text() + "MM"), metrics.height() + 4)
+
+    def _field_done(self, field):
+        if field is self._field:  # not a field already finished, losing its focus as it hides
+            self.finish_text(True)
+
+    def finish_text(self, keep):
+        """Close the text field, writing its text if ``keep`` (a blank text writes nothing)."""
+        field, self._field = self._field, None
+        if field is None:
+            return
+        if keep:
+            self._model.add_text(*self._anchor, field.text())
+        field.hide()
+        field.deleteLater()
+        self._changed()
 
 
 class MarkupEditor(QtWidgets.QDialog):
-    """Draw on ``png`` (a capture); Attach calls ``on_attach(marked_png_bytes)`` and closes the window."""
+    """Mark up ``png`` (a capture); Attach calls ``on_attach(marked_png_bytes)`` and closes the window."""
 
     def __init__(self, png, on_attach, parent=None):
         super().__init__(parent)
@@ -85,29 +205,82 @@ class MarkupEditor(QtWidgets.QDialog):
         self._on_attach = on_attach
         self._image = QtGui.QImage.fromData(png, "PNG").convertToFormat(QtGui.QImage.Format.Format_ARGB32)
         self.model = Markup(self._image.width(), self._image.height())
-        layout = QtWidgets.QVBoxLayout(self)
+
+        # The stylesheet goes on this body, not on the dialog (see composer.Composer).
+        outer = QtWidgets.QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self._body = QtWidgets.QWidget()
+        self._body.setObjectName("markupBody")
+        outer.addWidget(self._body)
+        layout = QtWidgets.QVBoxLayout(self._body)
+
+        bar = QtWidgets.QHBoxLayout()
+        bar.setSpacing(4)
+        self.tool_buttons = self._toggles(bar, TOOLS, "tool")
+        bar.addSpacing(14)
+        self.color_buttons = self._toggles(bar, [(rgb, name, name) for name, rgb in COLORS], "color")
+        bar.addSpacing(14)
+        self.width_buttons = self._toggles(bar, [(width, name, "%s line and text" % name)
+                                                 for name, width in WIDTHS], "pen_width")
+        bar.addStretch(1)
+        self.undo_button = self._button("Undo", "Undo the last stroke, arrow, text or crop")
+        self.clear_button = self._button("Clear", "Remove every mark and the crop")
+        bar.addWidget(self.undo_button)
+        bar.addWidget(self.clear_button)
+        layout.addLayout(bar)
+
         self.canvas = MarkupCanvas(self._image, self.model, self._changed)
         layout.addWidget(self.canvas, 1)
+
         row = QtWidgets.QHBoxLayout()
-        self.undo_button = QtWidgets.QPushButton("Undo stroke")
-        self.clear_button = QtWidgets.QPushButton("Clear")
-        self.attach_button = QtWidgets.QPushButton("Attach")
-        self.attach_button.setToolTip("Attach the marked view to the next message")
-        self.cancel_button = QtWidgets.QPushButton("Cancel")
-        for button in (self.undo_button, self.clear_button, self.attach_button, self.cancel_button):
-            row.addWidget(button)
+        row.addStretch(1)
+        self.cancel_button = self._button("Cancel", "Close without attaching")
+        self.attach_button = self._button("Attach", "Attach the marked view to the next message")
+        self.attach_button.setObjectName("attach")
+        row.addWidget(self.cancel_button)
+        row.addWidget(self.attach_button)
         layout.addLayout(row)
+
         self.undo_button.clicked.connect(self._undo)
         self.clear_button.clicked.connect(self._clear)
         self.attach_button.clicked.connect(self._attach)
         self.cancel_button.clicked.connect(self.reject)
-        self.resize(960, 680)
+        self.resize(960, 720)
+        self._changed()
+
+    def _button(self, text, tooltip):
+        button = QtWidgets.QPushButton(text)
+        button.setToolTip(tooltip)
+        button.setAutoDefault(False)  # Enter confirms a text; it never presses a button
+        return button
+
+    def _toggles(self, bar, choices, attribute):
+        """One checkable icon button per ``(value, name, tooltip)``; a click sets ``model.<attribute>``."""
+        buttons = {}
+        for value, name, tooltip in choices:
+            button = self._button("", tooltip)
+            button.setObjectName("tool")
+            button.setAccessibleName(name)
+            button.setCheckable(True)
+            button.clicked.connect(lambda *_, v=value: self._choose(attribute, v))
+            bar.addWidget(button)
+            buttons[value] = button
+        return buttons
+
+    def _choose(self, attribute, value):
+        setattr(self.model, attribute, value)
         self._changed()
 
     def _changed(self):
-        drawn = not self.model.is_empty
+        model = self.model
         for button in (self.undo_button, self.clear_button, self.attach_button):
-            button.setEnabled(drawn)
+            button.setEnabled(not model.is_empty)
+        for buttons, current in ((self.tool_buttons, model.tool), (self.color_buttons, model.color),
+                                 (self.width_buttons, model.pen_width)):
+            for value, button in buttons.items():
+                button.setChecked(value == current)
+        shape = QtCore.Qt.CursorShape
+        self.canvas.setCursor(shape.IBeamCursor if model.tool == "text" else shape.CrossCursor)
         self.canvas.update()
 
     def _undo(self):
@@ -118,14 +291,78 @@ class MarkupEditor(QtWidgets.QDialog):
         self.model.clear()
         self._changed()
 
+    def keyPressEvent(self, event):
+        """Esc while typing a text cancels that text; Enter never reaches the dialog's default button."""
+        keys = QtCore.Qt.Key
+        if event.key() == keys.Key_Escape and self.canvas.editing_text:
+            self.canvas.finish_text(False)
+        elif event.key() not in (keys.Key_Return, keys.Key_Enter):
+            super().keyPressEvent(event)
+
+    def showEvent(self, event):
+        self._apply_theme()
+        super().showEvent(event)
+
+    def _apply_theme(self):
+        tokens = theme.tokens(theme.palette_roles(self.palette()))
+        self._body.setStyleSheet(stylesheet(tokens))
+        self._paint_icons(tokens)
+
+    def _paint_icons(self, t):
+        """Tool icons from icons/<tool>.svg, color dots and width lines, in the theme's colors."""
+        from PySide import QtSvg
+
+        from .composer import icon_svg
+
+        def pixmap(paint):
+            ratio = self.devicePixelRatioF()
+            image = QtGui.QPixmap(round(ICON_SIZE * ratio), round(ICON_SIZE * ratio))
+            image.fill(QtCore.Qt.GlobalColor.transparent)
+            painter = QtGui.QPainter(image)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            painter.scale(ratio, ratio)
+            paint(painter)
+            painter.end()
+            image.setDevicePixelRatio(ratio)
+            return QtGui.QIcon(image)
+
+        def svg(name):
+            renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(icon_svg(name, t["button_text"]).encode("utf-8")))
+            return lambda painter: renderer.render(painter, QtCore.QRectF(0, 0, ICON_SIZE, ICON_SIZE))
+
+        def dot(rgb):
+            def paint(painter):
+                painter.setPen(QtGui.QPen(QtGui.QColor(t["border"]), 1))
+                painter.setBrush(QtGui.QColor(*rgb))
+                painter.drawEllipse(QtCore.QRectF(3, 3, ICON_SIZE - 6, ICON_SIZE - 6))
+            return paint
+
+        def line(pixels):
+            def paint(painter):
+                painter.setPen(QtGui.QPen(QtGui.QColor(t["button_text"]), pixels, QtCore.Qt.PenStyle.SolidLine,
+                                          QtCore.Qt.PenCapStyle.RoundCap))
+                painter.drawLine(QtCore.QPointF(4, ICON_SIZE / 2), QtCore.QPointF(ICON_SIZE - 4, ICON_SIZE / 2))
+            return paint
+
+        for buttons, paint in ((self.tool_buttons, svg), (self.color_buttons, dot),
+                               (self.width_buttons, lambda width: line(WIDTH_ICON_PIXELS[width]))):
+            for value, button in buttons.items():
+                button.setIcon(pixmap(paint(value)))
+                button.setIconSize(QtCore.QSize(ICON_SIZE, ICON_SIZE))
+
     def _attach(self):
-        """An unmarked capture is not a markup (Screenshot attaches one): nothing happens until a stroke exists."""
+        """An unmarked, uncropped capture is not a markup (Screenshot attaches one): nothing happens then."""
+        self.canvas.finish_text(True)
         if self.model.is_empty:
             return
-        image = self._image.copy()
+        rx, ry, rw, rh = self.model.region
+        cropped = _cropped(self.model)
+        image = self._image.copy(rx, ry, rw, rh) if cropped else self._image.copy()
         painter = QtGui.QPainter(image)
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        _paint_strokes(painter, self.model.strokes)
+        if cropped:
+            painter.translate(-rx, -ry)
+        _paint_items(painter, self.model.items)
         painter.end()
         self._on_attach(_png(image))
         self.accept()

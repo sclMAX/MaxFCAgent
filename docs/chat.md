@@ -106,12 +106,18 @@ The capture needs an open document with its 3D view or a TechDraw page active. I
 
 **Mark up** captures the view as **Screenshot** does and opens it in the **Mark up the 3D view** window:
 
-- drag with the left mouse button to draw red freehand strokes (circles, arrows, crosses);
-- **Undo stroke** removes the last stroke and **Clear** removes them all;
-- **Attach** adds the marked image, at the capture's full resolution, to the pending list as `markup-1.png`, `markup-2.png`, ...;
+The toolbar at the top picks a tool, a color and a width:
+
+- **Pen**: drag with the left mouse button to draw freehand strokes (circles, crosses); a click is a dot;
+- **Arrow**: drag from the tail to the point; the arrow shows while you drag and its head is at the point where you release; a click without a drag makes no arrow;
+- **Text**: click where the text goes and type; **Enter** writes it (a click elsewhere too), **Esc** cancels it; the text's top-left corner is where you clicked;
+- **Crop**: drag a rectangle; the window then shows only that part, you keep marking on it, and only that part is attached;
+- the four colors (red, yellow, green, blue) and the three widths (thin, medium, thick) apply to the next stroke, arrow or text; a text's size follows the width. Red and medium are the default;
+- **Undo** removes the last stroke, arrow, text or crop, in the order you made them (undoing a crop shows the whole capture again); **Clear** removes them all, crop included;
+- **Attach** adds the marked image to the pending list as `markup-1.png`, `markup-2.png`, ...: the crop, or the whole capture, at the capture's full resolution;
 - **Cancel**, or closing the window, attaches nothing.
 
-**Undo stroke**, **Clear** and **Attach** stay disabled until you draw a stroke: an unmarked capture is not a markup, use **Screenshot** for that.
+Marks stay inside the capture, or inside the crop once you have cropped. **Undo**, **Clear** and **Attach** stay disabled until you mark or crop: an unmarked capture is not a markup, use **Screenshot** for that. A capture that is only cropped can be attached.
 
 ## Undo a turn
 
