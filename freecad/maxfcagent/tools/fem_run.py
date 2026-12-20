@@ -8,19 +8,23 @@ fem.solve, fem.status and fem.cancel call advances every run: it polls the proce
 the previous one exited with 0, and finds the runs whose document, analysis or solver is gone. Such a run is
 "orphaned": its process is killed and its results are never loaded, not even into a new document of the same
 name. ``fem.status`` loads a finished run's results the first time it sees it, in one transaction on the calling
-thread, with the solver's own tools; never again after that.
+thread, with the solver's own tools; never again after that. Commands that exit with 0 but leave no result (Elmer's
+loader ignores a missing or unreadable result file) are a failed load, the document unchanged.
 
 Each command's output goes to ``solver.log`` in the run's working directory (no pipe that could fill and block the
 solver); fem.status returns a bounded tail. Each command starts in its own process group, so fem.cancel and an
-orphaned run kill the solver with any child it started, and then reap it. When FreeCAD exits normally (Python's
-atexit), every running solver is killed and reaped too; ``headless_serve.py``, which ends with ``os._exit``, calls
-``_kill_all`` itself; a process killed outright skips it, and its solvers keep running.
+orphaned run kill the solver with any child it started, and then reap it. A command that exits has its group killed
+before it is reaped (its zombie still holds the group id), so a background child it left dies with it. When FreeCAD
+exits normally (Python's atexit), every running solver is killed and reaped too; ``headless_serve.py``, which ends
+with ``os._exit``, calls ``_kill_all`` itself; a process killed outright skips it, and its solvers keep running.
 
 A finished run keeps its working directory (input, results, log) until a new ``fem.solve`` or ``fem.write_input``
 of its solver replaces it (``release``): then the run is forgotten and its directory removed. A run whose document,
 analysis or solver is gone drops its references at once; the next fem.status reports it one last time, then it is
-forgotten and its directory removed. Only directories of ours (``fem_common.working_dir``) that no active run uses
-are removed."""
+forgotten and its directory removed; nobody asking, any fem.* run call forgets it ``_DETACHED_GRACE`` seconds after.
+When a load puts the solver's WorkingDirectory back to the run's, the directory it replaces (a fem.write_input made
+during the run) is removed. Only directories this process made (``fem_solver._MADE``) that no active run uses are
+removed: another session may run a solver in one it made for the same saved document."""
 
 import atexit
 import importlib
@@ -29,7 +33,7 @@ import os
 import shutil
 import signal
 import subprocess
-import tempfile
+import time
 import uuid
 
 import FreeCAD as App
@@ -46,7 +50,7 @@ LOG = "solver.log"
 _TAIL_LINES = 20
 _TAIL_BYTES = 4096
 _MYSTRAN_READER = "hfcMystranNeuIn"  # femsolver/mystran/tasks.py loads Mystran's results with it
-_PREFIX = "maxfcagent-fem-"  # fem_common.working_dir's directories
+_DETACHED_GRACE = 300  # seconds a run whose objects are gone stays reportable when nobody asks fem.status for it
 _RUNS = {}  # run id: _Run
 
 
@@ -64,6 +68,7 @@ class _Run:
         self.exit_code = None
         self.message = None
         self.results = []
+        self.detached_at = None  # time.monotonic() when its document, analysis or solver was found gone
 
     def start(self):
         """Start the current command, its output appended to the log."""
@@ -76,18 +81,27 @@ class _Run:
                                             env=dict(os.environ, **self.prepared.env))  # fmt: skip
 
     def kill(self):
-        """Kill the running command and every process of its group, then reap it (no zombie)."""
-        if self.process is None:
+        """Kill the running command and every process of its group, then reap it (no zombie). A command already
+        reaped had its group killed then (``poll``)."""
+        if self.process is None or self.process.returncode is not None:
             return
-        if self.process.poll() is None:  # not reaped yet, so its pid (and group id) is still ours
-            try:
-                if hasattr(os, "killpg"):
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                else:
-                    self.process.kill()
-            except ProcessLookupError:
-                pass
+        _kill_group(self.process)  # not reaped yet, so its pid (and group id) is still ours
         self.process.wait()
+
+    def poll(self):
+        """The current command's exit code, or None while it runs. An exited command is not reaped before its process
+        group is killed: its zombie still holds the group id, so a background child it left is killed, and nothing
+        else."""
+        process = self.process
+        if process.returncode is not None or not hasattr(os, "waitid"):
+            return process.poll()
+        try:
+            if os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is None:
+                return None
+        except ChildProcessError:  # reaped elsewhere: Popen.wait reports it
+            return process.wait()
+        _kill_group(process)
+        return process.wait()
 
     def gone(self):
         """Why the run's document, analysis or solver is no longer the one it started with, or None."""
@@ -112,11 +126,12 @@ class _Run:
                 self.kill()
                 self.state, self.message = ORPHANED, "%s; the run was stopped and its results are not loaded" % reason
             self.doc = self.solver = self.analysis = None
+            self.detached_at = time.monotonic()
             return
         if self.state not in (RUNNING, _FINISHED):
             return
         while self.state == RUNNING:
-            code = self.process.poll()
+            code = self.poll()
             if code is None:
                 return
             self.exit_code = code
@@ -155,25 +170,38 @@ class _Run:
         return result
 
 
+def _kill_group(process):
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(process.pid, signal.SIGKILL)
+        else:
+            process.kill()
+    except ProcessLookupError:
+        pass
+
+
 def _advance_all():
-    for run in _RUNS.values():
+    """Advance every run; forget a run whose objects are gone once its grace is over."""
+    for run in list(_RUNS.values()):
         run.advance()
+        if run.detached_at is not None and time.monotonic() - run.detached_at >= _DETACHED_GRACE:
+            _forget(run)
 
 
 def _active_dirs():
-    return {run.prepared.working_dir for run in _RUNS.values() if run.state in (RUNNING, _FINISHED)}
+    return {os.path.realpath(run.prepared.working_dir) for run in _RUNS.values() if run.state in (RUNNING, _FINISHED)}
 
 
 def _remove(folder):
-    """Remove ``folder`` if it is one of ours (under the system temp dir, our prefix) and no active run uses it."""
+    """Remove ``folder`` if this process made it (``fem_solver._MADE``) and no active run uses it."""
     real = os.path.realpath(folder) if folder else ""
-    if (real and os.path.dirname(real) == os.path.realpath(tempfile.gettempdir())
-            and os.path.basename(real).startswith(_PREFIX) and real not in _active_dirs()):  # fmt: skip
+    if real in fem_solver._MADE and real not in _active_dirs():
         shutil.rmtree(real, ignore_errors=True)
+        fem_solver._MADE.discard(real)
 
 
 def _forget(run):
-    del _RUNS[run.id]
+    _RUNS.pop(run.id, None)
     _remove(run.prepared.working_dir)
 
 
@@ -209,8 +237,8 @@ def _find_run(params):
     if run is None:
         raise ToolError(BAD_REFERENCE, "params.run: no FEM run %r in this FreeCAD session; fem.solve returns the id. "
                         "A finished run is forgotten when a new fem.solve or fem.write_input of its solver replaces "
-                        "it, and a run whose document or solver is gone after fem.status reported it"
-                        % params["run"], {"path": "params.run"})  # fmt: skip
+                        "it, and a run whose document or solver is gone after fem.status reported it, or %d s after "
+                        "it was found gone" % (params["run"], _DETACHED_GRACE), {"path": "params.run"})  # fmt: skip
     return run
 
 
@@ -272,10 +300,20 @@ def solve(params):
 # --- fem.status ----------------------------------------------------------------------------------------------------
 
 
-def _load_elmer(tools):
+def _load_elmer(run):
     """``ElmerTools.update_properties``. Its ``_load_vtk_results`` sets a new pipeline's view defaults without
     checking GuiUp (L8), after the results are read: headless a pipeline made by this load has no ViewObject, so
-    only that fails. Any other AttributeError (a reused pipeline is never given view defaults) is a failed load."""
+    only that fails. Any other AttributeError (a reused pipeline is never given view defaults) is a failed load.
+    It ignores a missing or unreadable result file, so no result file, or a pipeline with no points, is a failed
+    load too (a reused pipeline would keep the previous run's data)."""
+    from femsolver.elmer import writer
+
+    tools = run.prepared.tools
+    folder = os.path.join(run.prepared.working_dir, writer.RESULT_DIRECTORY)
+    found = os.listdir(folder) if os.path.isdir(folder) else []
+    if not any(name.endswith(tools._result_format) for name in found):
+        raise ToolError(EXECUTION_ERROR, "ElmerSolver exited with 0 but left no result: no %s file in %s"
+                        % (tools._result_format, folder))  # fmt: skip
     before = {o.Name for o in tools.obj.Results}
     try:
         tools._load_vtk_results()
@@ -283,6 +321,10 @@ def _load_elmer(tools):
         made = [r for r in tools.obj.Results if r.Name not in before and r.isDerivedFrom("Fem::FemPostPipeline")]
         if App.GuiUp or len(made) != 1 or made[0].ViewObject is not None:
             raise
+    pipelines = [r for r in tools.obj.Results if r.isDerivedFrom("Fem::FemPostPipeline")]
+    if not pipelines or not pipelines[-1].Data.GetNumberOfPoints():  # FEM loads into the last one
+        raise ToolError(EXECUTION_ERROR, "ElmerSolver exited with 0 but left no result: the result in %s has no "
+                        "points" % folder)  # fmt: skip
     tools._load_dat_results()
 
 
@@ -299,13 +341,14 @@ def _load_mystran(run):
 
 def _load(run):
     """Load a finished run's results with the solver's own tools; (result names, verification)."""
-    solver, tools = run.solver, run.prepared.tools
+    solver, tools, replaced = run.solver, run.prepared.tools, []
 
     def body(tx):
-        if solver.WorkingDirectory != run.prepared.working_dir:  # e.g. fem.solve was undone
+        if solver.WorkingDirectory != run.prepared.working_dir:  # e.g. fem.solve was undone, or fem.write_input ran
+            replaced.append(solver.WorkingDirectory)
             solver.WorkingDirectory = run.prepared.working_dir
         if run.prepared.kind == "elmer":
-            _load_elmer(tools)
+            _load_elmer(run)
         elif run.prepared.kind == "mystran":
             _load_mystran(run)
         else:
@@ -314,6 +357,8 @@ def _load(run):
 
     names = {o.Name for o in run.doc.Objects}
     result = executor.run_transaction(run.doc, "fem.status", body)
+    for folder in replaced:  # nothing refers to it any more
+        _remove(folder)
     found = [o.Name for o in solver.Results] or sorted({o.Name for o in run.doc.Objects} - names)
     return found, result["verification"]
 
@@ -329,7 +374,8 @@ def status(params):
             run.state = DONE
         except Exception as exc:
             run.state = FAILED
-            run.message = "the solver finished, but loading its results failed: %s: %s" % (type(exc).__name__, exc)
+            run.message = "the solver finished, but loading its results failed: %s" % (
+                exc.message if isinstance(exc, ToolError) else "%s: %s" % (type(exc).__name__, exc))
     result = run.report()
     if verification is not None:
         result["verification"] = verification

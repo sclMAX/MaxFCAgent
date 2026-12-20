@@ -10,6 +10,8 @@ afterwards: FreeCAD's undo does not restore a FemMesh, so a remesh or clear says
 
 FEM's ``GmshTools`` writes text settings into the .geo between quotes without escaping them, and gmsh runs any
 ``System`` command of the .geo, so text settings refuse the characters that could end the string or statement.
+``fem.mesh_gmsh`` checks them again, on every refinement the .geo is written from, before anything changes: a value
+set with ``object.set`` or stored in a saved document never went through ``fem.mesh_refinement``.
 
 FEM's tools open preference groups as they run (``ParamGet`` creates a missing group; ``femmesh.netgentools`` does
 it when imported), so they run inside ``_no_new_fem_preferences``, which removes the empty FEM groups they made.
@@ -23,7 +25,7 @@ import subprocess
 import FreeCAD as App
 
 from .. import refs
-from ..errors import EXECUTION_ERROR, ToolError
+from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from . import fem_common as fc
 from .partdesign import _with_example
 
@@ -69,6 +71,31 @@ _INFO_COUNTS = _ELEMENT_COUNTS + (("triangles", "TriangleCount"), ("quadrangles"
 
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _geo_safe(text):
+    """True when ``text`` cannot end or escape the .geo string GmshTools writes it into."""
+    return not any(c in _GEO_BREAKOUT or ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def _check_geo_text(mesh):
+    """Refuse ``mesh`` when a text setting of a refinement GmshTools writes into the .geo (its MeshRefinementList and
+    the refinements they link, as ``GmshTools._get_recursive_size_field_data`` follows them) is not ``_geo_safe``."""
+    seen, todo = [], list(mesh.MeshRefinementList)
+    while todo:
+        obj = todo.pop(0)
+        if obj is None or obj in seen:
+            continue
+        seen.append(obj)
+        for prop in _settings_of(obj):
+            if obj.getTypeIdOfProperty(prop) == "App::PropertyString" and not _geo_safe(getattr(obj, prop)):
+                raise ToolError(INVALID_PARAMS, "params.mesh: the refinement %r of %r has %s %r, with a quote, "
+                                "semicolon, backslash or control character that would end its string in the Gmsh "
+                                ".geo file, which gmsh runs. Set %s to plain text (object.set) and remesh; nothing "
+                                "was changed" % (obj.Name, mesh.Name, prop, getattr(obj, prop), prop),
+                                {"path": "params.mesh", "refinement": obj.Name, "property": prop})  # fmt: skip
+        todo.extend(getattr(obj, "Refinements", None) or [])
+        todo.append(getattr(obj, "Refinement", None))
 
 
 # --- preferences, runs and the mesh --------------------------------------------------------------------------------
@@ -252,6 +279,8 @@ def mesh_gmsh(params):
 
     doc = refs.find_document(params.get("document"))
     obj = _target(doc, params, "Gmsh", (GMSH,))
+    if obj is not None:
+        _check_geo_text(obj)
     note = {} if obj is None else {"note": _REMESH_NOTE}
     if obj is None:
         shape, analysis = fc.shaped(doc, params["shape"], "params.shape"), _analysis(doc, params)
@@ -353,7 +382,7 @@ def _setting(doc, mesh, obj, key, value, where):
         options = obj.getEnumerationsOfProperty(key)
         ok, need = value in options, "one of %s" % ", ".join(options)
     elif kind == "App::PropertyString":  # written into the .geo that gmsh runs
-        ok = isinstance(value, str) and not any(c in _GEO_BREAKOUT or ord(c) < 32 or ord(c) == 127 for c in value)
+        ok = isinstance(value, str) and _geo_safe(value)
         need = "text without quotes, semicolons, backslashes or control characters (it is written into the Gmsh "
         need += ".geo file)"
     elif kind in ("App::PropertyVector", "App::PropertyVectorDistance"):

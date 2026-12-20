@@ -38,7 +38,8 @@ def temp_entries():
 
 UNDO_NOTE = "FreeCAD's undo does not restore a FEM mesh"
 # Characters that end or escape a .geo string or statement (FEM's GmshTools writes text settings unescaped).
-BREAKOUT = ("'", '"', ";", "\\", "\n", "\r")
+# Tab, another C0 control and DEL too (L14 R3-006).
+BREAKOUT = ("'", '"', ";", "\\", "\n", "\r", "\t", "\x1b", "\x7f")
 
 
 def geo_payload(marker):
@@ -404,6 +405,50 @@ class RefinementTest(MeshTestCase):
                 with self.subTest(setting=key, char=char):
                     self.refused("fem.mesh_refinement", {"mesh": self.mesh, "kind": "advanced", "settings": {
                         key: "x %s 1" % char}}, "invalid_params", "params.settings." + key)  # fmt: skip
+
+    def test_stored_text_settings_are_checked_before_gmsh_runs(self):
+        """L14 R1-001 / R3-004: a text setting that never went through fem.mesh_refinement (set with object.set, or
+        stored in a saved document, also on a refinement reached only through another one's Refinements) is checked
+        when fem.mesh_gmsh is about to write the .geo: refused naming the refinement and the property, gmsh never
+        runs, the document is unchanged."""
+        import ObjectsFem
+
+        folder = tempfile.mkdtemp(prefix="maxfcagent-test-geo-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        name = self.call("fem.mesh_refinement", {"mesh": self.mesh, "kind": "advanced", "settings": {
+            "Type": "MathEval", "Equation": "1 + x / 10"}})["name"]  # fmt: skip
+        with self.subTest(route="object.set"):
+            marker = os.path.join(folder, "set")
+            self.call("object.set", {"object": name, "property": "Equation", "value": geo_payload(marker)})
+            err = self.refused("fem.mesh_gmsh", {"mesh": self.mesh}, "invalid_params", "params.mesh")
+            self.assertEqual((err.details.get("refinement"), err.details.get("property")), (name, "Equation"))
+            self.assertIn("%r" % name, err.message)
+            self.assertIn("Equation", err.message)
+            self.assertFalse(os.path.exists(marker), "gmsh ran a System command set with object.set")
+        with self.subTest(route="saved document"):
+            marker = os.path.join(folder, "saved")
+            self.doc.getObject(name).Equation = geo_payload(marker)
+            path = os.path.join(folder, "Saved.FCStd")
+            self.doc.saveAs(path)
+            App.closeDocument(self.doc.Name)
+            self.doc = App.openDocument(path)
+            self.doc_name = self.doc.Name
+            err = self.refused("fem.mesh_gmsh", {"mesh": self.mesh}, "invalid_params", "params.mesh")
+            self.assertEqual((err.details.get("refinement"), err.details.get("property")), (name, "Equation"))
+            self.assertFalse(os.path.exists(marker), "gmsh ran a System command stored in a saved document")
+        with self.subTest(route="a refinement linked from another"):
+            marker = os.path.join(folder, "linked")
+            mesh = self.doc.getObject(self.mesh)
+            self.doc.getObject(name).Equation = "1 + x / 10"
+            child = ObjectsFem.makeMeshAdvanced(self.doc, mesh)
+            child.Type, child.Equation = "MathEval", geo_payload(marker)
+            mesh.MeshRefinementList = [r for r in mesh.MeshRefinementList if r is not child]
+            parent = self.doc.getObject(name)
+            parent.Refinements = [child]
+            self.doc.recompute()
+            err = self.refused("fem.mesh_gmsh", {"mesh": self.mesh}, "invalid_params", "params.mesh")
+            self.assertEqual((err.details.get("refinement"), err.details.get("property")), (child.Name, "Equation"))
+            self.assertFalse(os.path.exists(marker), "gmsh ran a System command of a linked refinement")
 
     def test_a_setting_of_an_unknown_property_type_is_refused(self):
         """R3-003: a setting whose property type the tool does not know is refused, not read as refinement links."""

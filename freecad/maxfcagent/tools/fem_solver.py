@@ -50,6 +50,9 @@ _VERSION_TIMEOUT = 10  # seconds for "<program> -v"
 _VERSIONS = {"ccx": ("-v", r"Version\s+(\S+)"), "ElmerSolver": ("-v", r"Version:\s*(.*\S)")}
 
 Prepared = collections.namedtuple("Prepared", "kind tools working_dir input_file commands env")
+# The working directories this FreeCAD process made (real paths): the only ones fem_run ever removes. Another
+# session, with the same saved document open, may run a solver in one it made (L14 R1-002).
+_MADE = set()
 
 
 # --- settings ------------------------------------------------------------------------------------------------------
@@ -327,6 +330,7 @@ def prepare(tool, solver, programs=False):
     pyNastran or, with ``programs``, a program of the run is missing (the S2 error). Call inside a transaction."""
     kind, analysis, mesh, paths = _checked(tool, solver, programs)
     work = fc.working_dir(kind)
+    _MADE.add(work)
     try:
         solver.WorkingDirectory = work  # before the tools object, which otherwise makes one where preferences say
         tools, input_file = _write(kind, solver, analysis, mesh, work)
@@ -402,9 +406,9 @@ _TOOLS = (
     ("fem.write_input", write_input, False,  # its own transaction (write_input's doc)
      ("Write a FEM solver's input without running it, into a new directory under the system temp dir (never the "
       "preference's folder or beside the document), and set the solver's WorkingDirectory there. The solver's "
-      "previous working directory, when it is one of these, is removed with its finished runs (fem.solve), unless "
-      "a run still uses it. Returns the files and the commands a run would execute there. Mystran needs the "
-      "pyNastran module. Not inside a batch.", {"solver": "SolverCalculiX"}),
+      "previous working directory, when this FreeCAD session made it, is removed with its finished runs "
+      "(fem.solve), unless a run still uses it. Returns the files and the commands a run would execute there. "
+      "Mystran needs the pyNastran module. Not inside a batch.", {"solver": "SolverCalculiX"}),
      fc.schema([], {"solver": _SOLVER_PARAM})),
 )  # fmt: skip
 

@@ -367,8 +367,9 @@ class WriteInputTest(SolverTestCase):
         self.assertEqual(targets - lines, set(), "every body and boundary of case.sif is a group of mesh.unv")
 
     def test_a_new_input_removes_the_previous_working_directory(self):
-        """R4-002: a solver's previous working directory is removed when a new one replaces it, only if it is ours
-        (under the temp dir, maxfcagent-fem- prefix)."""
+        """R4-002: a solver's previous working directory is removed when a new one replaces it, only if it is ours.
+        L14 R1-002: ours means made by this FreeCAD process; one with our name and place that another session made
+        (the same saved document open there, its run may still use it) is kept."""
         name = self.solver("calculix")
         solver = self.doc.getObject(name)
         first = self.written(self.call("fem.write_input", {"solver": name}))["working_dir"]
@@ -380,6 +381,11 @@ class WriteInputTest(SolverTestCase):
         solver.WorkingDirectory = keep
         self.written(self.call("fem.write_input", {"solver": name}))
         self.assertTrue(os.path.isdir(keep), "a directory that is not ours is kept")
+        other = tempfile.mkdtemp(prefix="maxfcagent-fem-calculix-")  # as another session's fem_common.working_dir
+        self.addCleanup(shutil.rmtree, other, True)
+        solver.WorkingDirectory = other
+        self.written(self.call("fem.write_input", {"solver": name}))
+        self.assertTrue(os.path.isdir(other), "a directory another session made is kept")
 
     def test_an_aborted_write_removes_its_new_directory(self):
         """R4-002: when the call's transaction aborts after the input was written, the new directory is removed and

@@ -3,6 +3,9 @@
 Skipped when the extracted 26.3 binary is missing.
 """
 
+import contextlib
+import importlib.util
+import io
 import json
 import os
 import shutil
@@ -10,9 +13,12 @@ import signal
 import socket
 import stat
 import subprocess
+import sys
 import tempfile
 import time
+import types
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 FREECADCMD = os.path.join(REPO, ".freecad-test", "26.3", "squashfs-root", "usr", "bin", "freecadcmd")
@@ -163,6 +169,46 @@ class HeadlessServeTest(unittest.TestCase):
         while os.path.exists(self.bridge_file) and time.monotonic() < deadline:
             time.sleep(0.1)
         self.assertFalse(os.path.exists(self.bridge_file), "bridge file removed on exit")
+
+
+class StopFemSolversTest(unittest.TestCase):
+    """headless_serve.main in this Python, with a fake bridge and a fake fem_run (no FreeCAD needed)."""
+
+    def test_solvers_are_killed_even_when_the_bridge_fails_to_stop(self):
+        """L14 R3-005: bridge.stop() raising does not skip killing the FEM solvers."""
+        spec = importlib.util.spec_from_file_location("maxfcagent_headless_serve_under_test", SERVE)
+        serve = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(serve)  # not run: its __name__ is neither __main__ nor headless_serve
+        killed = []
+
+        class Bridge:
+            port, bridge_file = 0, "bridge.json"
+
+            def start(self):
+                return self
+
+            def add_reader(self, fd, callback):
+                pass
+
+            def poll(self, timeout):
+                raise RuntimeError("poll failed")
+
+            def stop(self):
+                raise RuntimeError("stop failed")
+
+        package = types.ModuleType("freecad")
+        bridge = types.ModuleType("freecad.maxfcagent.bridge")
+        bridge.Bridge = Bridge
+        fem_run = types.ModuleType("freecad.maxfcagent.tools.fem_run")
+        fem_run._kill_all = lambda: killed.append(True)
+        modules = {"freecad": package, "freecad.maxfcagent": package, "freecad.maxfcagent.bridge": bridge,
+                   "freecad.maxfcagent.tools.fem_run": fem_run}
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        with mock.patch.dict(sys.modules, modules), mock.patch.object(serve, "_expose_package"), \
+                mock.patch.object(serve, "_term_on_parent_death"), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                serve.main()
+        self.assertEqual(killed, [True], "the FEM solvers were not killed")
 
 
 if __name__ == "__main__":

@@ -80,8 +80,8 @@ def main():
         while not state["stop"]:
             bridge.poll(POLL_INTERVAL)
     finally:
+        _stop_fem_solvers()  # first: a failing bridge.stop() must not leave solvers running
         bridge.stop()
-        _stop_fem_solvers()
     print("MaxFCAgent bridge stopped")
     return 0
 

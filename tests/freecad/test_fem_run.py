@@ -14,8 +14,11 @@ import subprocess
 import sys
 import tempfile
 import time
+from unittest import mock
 
 import FreeCAD as App
+
+from freecad.maxfcagent.registry import ToolError
 
 from freecad.maxfcagent.tools import fem_common as fc
 from freecad.maxfcagent.tools import fem_run
@@ -35,14 +38,20 @@ VTU = """<?xml version="1.0"?>
 0 0 0 0 0 0 0 0 0 0 0 0.5</DataArray></PointData>
 </Piece></UnstructuredGrid></VTKFile>
 """
+# Writes its pid, waits for a "go" file in its directory, then writes an Elmer result (a run held mid-way).
+GATED = 'echo $$ > pid\necho solving\nwhile [ ! -f go ]; do sleep 0.02; done\nmkdir -p Result\n' \
+        "cat > Result/case_t0001.vtu <<'EOF'\n%sEOF\n" % VTU
 
 
 def children():
     """The pids of this process's child processes (Linux /proc), zombies included."""
     found = set()
     for task in os.listdir("/proc/self/task"):
-        with open("/proc/self/task/%s/children" % task, encoding="ascii") as listing:
-            found.update(map(int, listing.read().split()))
+        try:
+            with open("/proc/self/task/%s/children" % task, encoding="ascii") as listing:
+                found.update(map(int, listing.read().split()))
+        except FileNotFoundError:  # the thread exited after the listing (L15 F3)
+            continue
     return found
 
 
@@ -102,13 +111,14 @@ class RunTestCase(SolverTestCase):
             time.sleep(0.05)
         self.assertFalse(alive(sleep), "the solver's own child process outlived the run")
 
-    def fake_elmer(self, solver, grid="echo ElmerGrid \"$@\"\n"):
-        """ElmerGrid and ElmerSolver scripts first on PATH; an Elmer solver with an equation. Its name."""
+    def fake_elmer(self, solver, grid="echo ElmerGrid \"$@\"\n", shebang=True):
+        """ElmerGrid and ElmerSolver scripts first on PATH (without a shebang: they cannot start); an Elmer solver
+        with an equation. Its name."""
         folder = tempfile.mkdtemp(prefix="maxfcagent-test-elmer-")
         self.addCleanup(shutil.rmtree, folder, True)
         for name, body in (("ElmerGrid", grid), ("ElmerSolver", solver)):
             with open(os.path.join(folder, name), "w", encoding="utf-8") as script:
-                script.write("#!/bin/sh\n" + body)
+                script.write(("#!/bin/sh\n" if shebang else "") + body)
             os.chmod(os.path.join(folder, name), 0o755)
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
@@ -230,15 +240,18 @@ class CalculiXRunTest(RunTestCase):
         self.assertEqual(self.call("fem.status", {"run": result["run"]})["state"], "done")
 
     def test_undo_of_solve_still_loads_from_the_runs_directory(self):
-        """R3-004 (D10): fem.solve undone puts WorkingDirectory back; loading sets the run's directory again."""
+        """R3-004 (D10): fem.solve undone puts WorkingDirectory back; loading sets the run's directory again. L15 N2:
+        a directory fem.write_input made after the undo is removed when the load replaces it."""
         name = self.call("fem.solver", {"kind": "calculix"})["name"]
         solver = self.doc.getObject(name)
         result = self.solve({"solver": name})
         self.doc.undo()
         self.assertEqual(solver.WorkingDirectory, "")
+        written = self.call("fem.write_input", {"solver": name})["working_dir"]
         status = self.wait(result["run"])
         self.assertEqual(status["state"], "done", status)
         self.assertEqual(solver.WorkingDirectory, result["working_dir"])
+        self.assertFalse(os.path.exists(written), "the load left fem.write_input's directory unreferenced")
         self.assertEqual([o.TypeId for o in solver.Results], ["Fem::FemPostPipeline", "App::TextDocument"])
         self.assertGreater(solver.Results[0].Data.GetNumberOfPoints(), 0)
 
@@ -260,6 +273,35 @@ class CalculiXRunTest(RunTestCase):
         self.addCleanup(shutil.rmtree, written["working_dir"], True)
         self.assertFalse(os.path.exists(second["working_dir"]), "fem.write_input replaces it too")
         self.assertNotIn(second["run"], fem_run._RUNS)
+
+
+    def test_cancel_racing_the_end_of_a_run_leaves_no_process(self):
+        """L15: fem.cancel right after fem.solve races ccx's own end (0.1 s): cancelled or finished, no process of
+        ours is left, not even a zombie."""
+        name = self.call("fem.solver", {"kind": "calculix"})["name"]
+        procs = children()
+        result = self.solve({"solver": name})
+        try:
+            state = self.reg.call("fem.cancel", {"run": result["run"]})["state"]
+        except ToolError as err:
+            state = (err.details or {}).get("state")
+        self.assertIn(state, ("cancelled", "finished"))
+        self.assertEqual(children() - procs, set())
+
+    def test_two_solvers_of_one_document_run_concurrently(self):
+        """L15: two solvers of one analysis run at the same time, each in its directory with its own results."""
+        names = [self.call("fem.solver", {"kind": "calculix"})["name"] for _ in range(2)]
+        runs = [self.solve({"solver": n}) for n in names]
+        self.assertNotEqual(runs[0]["working_dir"], runs[1]["working_dir"])
+        found = []
+        for name, run in zip(names, runs):
+            status = self.wait(run["run"])
+            self.assertEqual(status["state"], "done", status)
+            solver = self.doc.getObject(name)
+            self.assertEqual(solver.WorkingDirectory, run["working_dir"])
+            self.assertGreater(solver.Results[0].Data.GetNumberOfPoints(), 0)
+            found.append(solver.Results[0].Name)
+        self.assertNotEqual(found[0], found[1], "each solver has its own result pipeline")
 
 
 class CancelTest(RunTestCase):
@@ -292,19 +334,86 @@ class CancelTest(RunTestCase):
         again = self.solve({"solver": name})  # a cancelled run no longer blocks the solver
         self.assertEqual(self.call("fem.cancel", {"run": again["run"]})["state"], "cancelled")
 
-    def test_new_input_keeps_the_directory_of_a_running_run(self):
-        """R4-002 with T5: fem.write_input while the solver's run goes does not remove that run's directory."""
+    def test_new_input_during_a_run_is_removed_when_the_run_loads(self):
+        """R4-002 with T5: fem.write_input while the solver's run goes (running, or finished and unread) does not
+        remove that run's directory. L14 R3-003 / R4-002 (L15 N2): the load puts WorkingDirectory back to the run's
+        (D10) and removes the directory fem.write_input made."""
+        name = self.fake_elmer(GATED)
+        solver = self.doc.getObject(name)
+        for when in ("running", "finished"):
+            with self.subTest(when=when):
+                result = self.solve({"solver": name})
+                work = result["working_dir"]
+                pid = os.path.join(work, "pid")
+                deadline = time.monotonic() + RUN_TIMEOUT
+                while not (os.path.exists(pid) and open(pid, encoding="ascii").read().endswith("\n")):
+                    self.assertLess(time.monotonic(), deadline, "the fake solver never started")
+                    self.assertEqual(self.call("fem.status", {"run": result["run"]})["state"], "running")
+                    time.sleep(0.02)
+                if when == "finished":
+                    open(os.path.join(work, "go"), "w").close()
+                    with open(pid, encoding="ascii") as found:
+                        shell = int(found.read())
+                    while alive(shell):
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.02)
+                    err = self.call_error("fem.cancel", {"run": result["run"]})
+                    self.assertEqual(err.details.get("state"), "finished", err.message)
+                written = self.call("fem.write_input", {"solver": name})["working_dir"]
+                self.assertTrue(os.path.isdir(work), "the run's directory is kept")
+                self.assertEqual(solver.WorkingDirectory, written)
+                open(os.path.join(work, "go"), "w").close()
+                status = self.wait(result["run"])
+                self.assertEqual(status["state"], "done", status)
+                self.assertEqual(solver.WorkingDirectory, work)
+                self.assertFalse(os.path.exists(written), "the load left fem.write_input's directory unreferenced")
+
+    def test_a_symlinked_temp_dir_keeps_a_running_runs_directory(self):
+        """L14 R3-001 / R4-001: with the system temp dir reached through a symlink (TMPDIR, macOS /var), fem.write_input
+        during a run still keeps the running solver's directory."""
+        real = tempfile.mkdtemp(prefix="maxfcagent-test-realtmp-")
+        self.addCleanup(shutil.rmtree, real, True)
+        link = real + "-link"
+        os.symlink(real, link)
+        self.addCleanup(os.unlink, link)
+        self.addCleanup(setattr, tempfile, "tempdir", tempfile.tempdir)
+        tempfile.tempdir = link
+        self.assertEqual(tempfile.gettempdir(), link)
         name = self.fake_elmer(SLOW)
         result = self.solve({"solver": name})
+        self.assertEqual(os.path.dirname(result["working_dir"]), real)
         shell, sleep = self.pids(result)
-        written = self.call("fem.write_input", {"solver": name})
-        self.addCleanup(shutil.rmtree, written["working_dir"], True)
-        self.assertTrue(os.path.isdir(result["working_dir"]))
+        self.call("fem.write_input", {"solver": name})
+        self.assertTrue(os.path.isdir(result["working_dir"]), "the running solver's directory was removed")
         status = self.call("fem.status", {"run": result["run"]})
         self.assertEqual(status["state"], "running")
         self.assertIn("solving", status["log_tail"])
         self.call("fem.cancel", {"run": result["run"]})
         self.assertGone(shell, sleep)
+
+    def test_a_child_left_by_a_finished_command_is_killed(self):
+        """L15 F2: a command that exits leaving a background child: the child dies with its command's process group,
+        when the run is done and when it is cancelled at a later command."""
+        grid = 'sleep 300 &\necho $! > grid.child\n'
+        body = ("sleep 300 &\necho $! > solver.child\nmkdir -p Result\ncat > Result/case_t0001.vtu <<'EOF'\n%sEOF\n"
+                % VTU)  # fmt: skip
+        name = self.fake_elmer(body, grid=grid)
+        result = self.solve({"solver": name})
+        self.assertEqual(self.wait(result["run"])["state"], "done")
+        name = self.fake_elmer(SLOW, grid=grid)
+        cancelled = self.solve({"solver": name})
+        self.pids(cancelled)
+        self.call("fem.cancel", {"run": cancelled["run"]})
+        for work, child in ((result["working_dir"], "grid.child"), (result["working_dir"], "solver.child"),
+                            (cancelled["working_dir"], "grid.child")):  # fmt: skip
+            with self.subTest(child=child, work=work):
+                with open(os.path.join(work, child), encoding="ascii") as found:
+                    pid = int(found.read())
+                self.addCleanup(lambda pid=pid: alive(pid) and os.kill(pid, 9))  # a test that fails leaves no process
+                deadline = time.monotonic() + GONE_TIMEOUT
+                while alive(pid) and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                self.assertFalse(alive(pid), "a child its command left outlived the run")
 
     def test_running_solvers_are_killed_when_freecad_exits(self):
         name = self.fake_elmer(SLOW)
@@ -383,6 +492,64 @@ class ElmerRunTest(RunTestCase):
         third = self.wait(self.solve({"solver": name})["run"])
         self.assertEqual(third["state"], "failed", third)
         self.assertIn("simulated loader failure", third["message"])
+
+    def test_an_elmer_run_without_results_fails(self):
+        """L15 F1: commands that exit 0 but leave no result (no file, or one with no points) are a failed load, the
+        document unchanged, as CalculiX's; a reused pipeline is never reported with the previous run's data."""
+        folder = tempfile.mkdtemp(prefix="maxfcagent-test-mode-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        mode = os.path.join(folder, "mode")
+        body = ('case "$(cat %s)" in\nnone) echo ok ;;\n'
+                "corrupt) mkdir -p Result; echo garbage > Result/case_t0001.vtu ;;\n"
+                "*) mkdir -p Result\ncat > Result/case_t0001.vtu <<'EOF'\n%sEOF\n;;\nesac\n" % (mode, VTU))  # fmt: skip
+        name = self.fake_elmer(body)
+        solver = self.doc.getObject(name)
+        for what, pipeline in (("none", None), ("good", None), ("none", 4), ("corrupt", 4)):
+            with self.subTest(what=what, pipeline=pipeline):
+                with open(mode, "w", encoding="ascii") as out:
+                    out.write(what)
+                result = self.solve({"solver": name})
+                before = self.state()
+                status = self.wait(result["run"])
+                if what == "good":
+                    self.assertEqual(status["state"], "done", status)
+                    self.assertEqual(solver.Results[0].Data.GetNumberOfPoints(), 4)
+                    continue
+                self.assertEqual((status["state"], status["exit_code"]), ("failed", 0), status)
+                self.assertIn("no result", status["message"])
+                self.assertEqual(self.state(), before, "a failed load changes nothing")
+                if pipeline is None:
+                    self.assertEqual(solver.Results, [])
+                else:
+                    self.assertEqual(solver.Results[0].Data.GetNumberOfPoints(), pipeline)
+
+    def test_a_first_command_that_cannot_start_changes_nothing(self):
+        """L15: ElmerGrid and ElmerSolver without a shebang cannot be executed: fem.solve fails (could not start),
+        nothing changes, no run, directory or process is left."""
+        name = self.fake_elmer("echo ok\n", grid="echo ok\n", shebang=False)
+        before, dirs, procs, runs = self.state(), solver_dirs("elmer"), children(), set(fem_run._RUNS)
+        err = self.call_error("fem.solve", {"solver": name})
+        self.assertEqual(err.code, "execution_error", err.message)
+        self.assertIn("could not start", err.message)
+        self.assertEqual((self.state(), solver_dirs("elmer"), children(), set(fem_run._RUNS)),
+                         (before, dirs, procs, runs))  # fmt: skip
+
+    def test_a_detached_run_nobody_queries_is_forgotten_after_a_grace(self):
+        """L14 R3-002 / R4-003 (L15 N1): a run whose solver is gone is reported by fem.status until a grace ends;
+        after it, any fem.* run call forgets it and removes its directory, even if nobody asked for it."""
+        name = self.fake_elmer(SLOW)
+        result = self.solve({"solver": name})
+        shell, sleep = self.pids(result)
+        other = self.call("fem.solver", {"kind": "calculix"})["name"]
+        self.call("object.delete", {"object": name})
+        with mock.patch.object(fem_run, "_DETACHED_GRACE", 0):
+            self.wait(self.solve({"solver": other})["run"])
+        self.assertGone(shell, sleep)
+        self.assertNotIn(result["run"], fem_run._RUNS)
+        self.assertFalse(os.path.exists(result["working_dir"]))
+        err = self.call_error("fem.status", {"run": result["run"]})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("forgotten", err.message)
 
     def test_a_failing_command_stops_the_chain(self):
         name = self.fake_elmer("touch solver.ran\n", grid="echo cannot read the mesh\nexit 3\n")
