@@ -216,3 +216,45 @@ L9: 2026-12-20. T6, by the worker: `bim.material`, `multi_material`, `ifc_type`,
   - N37: `bim.classification` stores `StandardCode = "<system> <code>"`, which the classic exporter turns into an IfcClassificationReference.
   - N38: `bim.ifc_properties` covers the IfcQuantities export flags. Property values are type-checked.
   - N39: `bim.check` takes a `checks` subset. `bim.query` takes either `sql` or filters, not both.
+
+L10: 2026-12-20. T8, by the worker: GUI macro check (`/tmp/w9t8/gui_check.FCMacro`, through `tools/freecad-dev.py`
+with the isolated profile). It calls the tools through `bridge.registry_methods()["call"]`. 17 PASS, 2 FAIL.
+- **PASS:** `bim.project_setup` (2 levels and an axis grid; `ViewProviderBuildingPart`), `bim.wall` on a closed wire
+  (`_ViewProviderWall`), `bim.window` hosted (the wall loses 2.88e8 mm³), `bim.slab` (z -200..0), `bim.column`,
+  `document.undo` of the column, `bim.stairs` (2 railings), `bim.space` (9 m²), `bim.schedule` (`Result` sheet),
+  `bim.report` (its GUI `resetEdit` path leaves nothing in edit; L9), `bim.section_plane` (`_ViewProviderSectionPlane`,
+  `DisplayLength` 9020 mm), `techdraw.page` + `bim.techdraw_view` (5099-character symbol), `bim.section_svg` with the
+  GUI-only `Solid` render, `bim.ifc_export` (IFC4, 30697 bytes, with IfcGrid, IfcStair, IfcSpace), `view.screenshot`
+  (800x600 PNG), both import target documents left empty after the failures below, and no invalid object.
+- **FAIL, tool bug:** `bim.ifc_import` of the exported model: "'tuple' object has no attribute 'append'"
+  (`importIFCHelper.py:209`, `buildRelProductsAnnotations`: ifcopenshell 0.9's `by_type` returns a tuple, and the
+  importer appends each IfcGrid to it). Expected: the model imported; observed: refused, nothing imported. It fails
+  headless too, on any file with an IfcGrid (axes from `project_setup` `axes`, `axis_system` or `axis`); without
+  axes the headless import works. The N1 shim does not cover it.
+- **FAIL, tool bug, GUI only:** `bim.ifc_import` of a file with only a project, a wall and a window: "type must be
+  int, dict or tuple, not float" (`importIFC.py:977`, `obj.ViewObject.Transparency = 1.0 - colors[pid][3]`: the
+  integer property gets a float). Expected: imported; observed: refused, nothing imported. The same file imports
+  headless. So `bim.ifc_import` does not work in the GUI today.
+- Also seen: in the profile's Spanish locale Arch labels are translated (the wall is "Muro"), so the skill tells
+  the agent to use the returned names. `bim.check` on the whole document reports a PartDesign body's origin planes
+  as "is not closed" (Arch.check); the skill passes `objects`.
+- The tool modules were not changed: the fixes belong to `bim_ifc.py` and are for the parent to schedule.
+
+L11: 2026-12-20. T8, by the worker. Wave 9 is done: 60 `bim.*` tools.
+- **Tools per module:** `bim_spatial` 11, `bim_walls` 8 (7 in `_TOOLS` plus `bim.window_presets`), `bim_structure`
+  8, `bim_building` 9, `bim_systems` 9, `bim_data` 9 and `bim_ifc` 6. `bim_common` holds the shared helpers.
+- **Branches:** #99 = T0+T1, #100 = T2-T4, #101 = T5-T7, `feat/wave9-close` = T8.
+- **Skill:** `skills/bim.md` teaches the project to walls to openings to structure to data to IFC and 2D workflow,
+  global coordinates with levels that only parent (N5), each tool group, and a Pitfalls section for the L2-L10
+  surprises (sizes that are GUI preferences, join walls keeping the first wall, `bim.remove`'s host, the IfcType undo
+  quirk, the IFC import shim and its two remaining failures, `doc.Meta`'s colour table). Its worked example (a room
+  on `Level 0`: a wall around a closed wire, a window and a door hosted in it, a floor slab, a PartDesign kitchen
+  unit as equipment, a concrete material, a schedule in a Spreadsheet and `bim.check`) runs in `test_skills`; the
+  IFC round trip and the plan are described after it, since they write files.
+- **GUI macro check (S14):** L10, 17 PASS and 2 FAIL (`bim.ifc_import`, above).
+- **Suites:** FreeCAD 1567 OK (0 skipped); host 647 OK.
+- **`user.cfg`:** its md5 was `13a021ae97a2f2dfb8417d0f6fbd46ae` before and after every FreeCAD run (probes with
+  `FREECAD_USER_HOME`, `FREECAD_USER_DATA`, `FREECAD_USER_TEMP`, `XDG_CONFIG_HOME` and `XDG_DATA_HOME` in a temp dir,
+  the suite and the GUI check).
+- Night decisions N1-N39 (L2-L9) are still for the user to review.
+- The chat try is the user's. Next is wave 10, FEM.

@@ -52,7 +52,7 @@ S3. **User decisions (2026-12-17):**
 | W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
 | W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#94, `feat/wave7-close` |
 | W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#97, `feat/wave8-close` |
-| W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): BIM | `feat/wave9-*` (in progress) |
+| W9 | S2, S3 | Wave 9 feature doc (`odd/tasks/wave9-bim.md`): 60 tools (`bim.*`) and `skills/bim.md` | PRs #99-#101, `feat/wave9-close` |
 | W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
@@ -97,3 +97,10 @@ L10: 2026-12-20. Wave 8 is done: 7 `surface.*` tools (3 for filling, geom fill a
 curve and cut, 1 for sewing), plus `skills/surface.md` (PRs #96-#97, `feat/wave8-close`). Curve on mesh reuses
 wave 5's `mesh.curve_on_mesh` and closing into a solid wave 3's `part.make_solid`. The GUI macro check passed
 (wave 8 L5). Night decisions N1-N3 are for the user to review. The chat try is the user's. Next is wave 9, BIM.
+
+L11: 2026-12-20. Wave 9 is done: 60 `bim.*` tools (11 for the spatial structure and axes, 8 for walls, windows and
+doors, 8 for structure and rebar, 9 for roofs, stairs, spaces and equipment, 9 for pipes, panels, frames, trusses and
+fences, 9 for materials, IFC data, checks, schedules and reports, 6 for IFC and 2D views), plus `skills/bim.md` (PRs
+#99-#101, `feat/wave9-close`). The GUI macro check (wave 9 L10) passed 17 checks and failed 2: `bim.ifc_import`
+fails on files with an IfcGrid, and in the GUI even on a plain wall-and-window file; IFC export works. Night
+decisions N1-N39 are for the user to review. The chat try is the user's. Next is wave 10, FEM.
