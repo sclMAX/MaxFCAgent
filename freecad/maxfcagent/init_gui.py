@@ -5,10 +5,17 @@ note) in a minimal workbench's menu.
 Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
 
+import os
+
 import FreeCAD as App
 import FreeCADGui as Gui
 
 from freecad.maxfcagent import commands
+from freecad.maxfcagent.i18n import translate
+
+# MaxFCAgent_<locale>.qm for FreeCAD's language, loaded before anything below translates (S1, S3)
+Gui.addLanguagePath(os.path.join(os.path.dirname(os.path.abspath(commands.__file__)), "translations"))
+Gui.updateLocale()
 
 GLOBAL_TOOLBARS = "User parameter:BaseApp/Workbench/Global/Toolbar"
 TOOLBAR = "MaxFCAgent"
@@ -60,7 +67,7 @@ _ensure_global_toolbar()
 
 class MaxFCAgentWorkbench(Gui.Workbench):
     MenuText = "MaxFCAgent"
-    ToolTip = "Let an AI agent drive FreeCAD through the MaxFCAgent bridge (MCP)"
+    ToolTip = translate("MaxFCAgent", "Let an AI agent drive FreeCAD through the MaxFCAgent bridge (MCP)")
 
     def GetClassName(self):
         return "Gui::PythonWorkbench"

@@ -35,6 +35,7 @@ from .. import mcp_http, skill_index
 from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient,
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
+from ..i18n import QT_TRANSLATE_NOOP, translate
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
 
@@ -46,12 +47,15 @@ IMAGE_MAX_BYTES = 5 * MB * 3 // 4
 # Claude's API takes requests up to 32 MB and a PDF travels as base64 (4/3 of the file): a 20 MB PDF is about
 # 28 MB encoded, which leaves room for the rest of the conversation.
 PDF_MAX_BYTES = 20 * MB
-# kind -> (the promptCapabilities flag its ACP block needs, size limit, what the size message calls it)
-ATTACHMENT_KINDS = {"image": ("image", IMAGE_MAX_BYTES, "an image"),
-                    "pdf": ("embeddedContext", PDF_MAX_BYTES, "a PDF")}
+# kind -> (the promptCapabilities flag its ACP block needs, size limit, what the size message calls it); the
+# what is marked for the catalog here and translated where the message is built
+ATTACHMENT_KINDS = {"image": ("image", IMAGE_MAX_BYTES, QT_TRANSLATE_NOOP("MaxFCAgent", "an image")),
+                    "pdf": ("embeddedContext", PDF_MAX_BYTES, QT_TRANSLATE_NOOP("MaxFCAgent", "a PDF"))}
 FILE_KINDS = {".pdf": "pdf", ".png": "image", ".jpg": "image", ".jpeg": "image"}
 IMAGE_SIGNATURES = ((b"\x89PNG\r\n\x1a\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"))
-CAPABILITY_NAMES = {"image": "images", "embeddedContext": "embedded files"}
+# Marked for the catalog here, translated where the message is built
+CAPABILITY_NAMES = {"image": QT_TRANSLATE_NOOP("MaxFCAgent", "images"),
+                    "embeddedContext": QT_TRANSLATE_NOOP("MaxFCAgent", "embedded files")}
 # Told to the agent at the start of every session: as its system prompt when it advertises
 # sessionCapabilities.systemPrompt, else as a text block before the user's first message. Without it an agent
 # with other CAD MCP servers in its own config may model outside FreeCAD. It ends with the core skill index, as the
@@ -144,8 +148,8 @@ def _offers(option, value):
 
 
 def _not_accepted(capability):
-    return "the agent does not accept %s (it did not advertise promptCapabilities.%s)" % (
-        CAPABILITY_NAMES[capability], capability)
+    return translate("MaxFCAgent", "the agent does not accept %s (it did not advertise promptCapabilities.%s)") % (
+        translate("MaxFCAgent", CAPABILITY_NAMES[capability]), capability)  # values marked by QT_TRANSLATE_NOOP
 
 
 class ChatController(AcpListener):
@@ -234,7 +238,7 @@ class ChatController(AcpListener):
             cwd = self._session_cwd()
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
-                      "Cannot start the chat: %s: %s" % (type(exc).__name__, exc))
+                      translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._view.state_changed()
             return
         generation = self._generation
@@ -245,7 +249,7 @@ class ChatController(AcpListener):
             lambda data: self._on_stderr(generation, data),
             lambda reason: self._on_exit(generation, reason))
         self._client = AcpClient(self._transport.write, self)
-        self._add("info", "Starting the agent: %s (in %s)" % (" ".join(argv), cwd))
+        self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
         self._transport.start(argv[0], argv[1:], cwd)
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
@@ -261,7 +265,7 @@ class ChatController(AcpListener):
             if self.prompt_capabilities.get(attachment["capability"]) is not True:
                 unaccepted.setdefault(attachment["capability"], []).append(attachment["name"])
         if unaccepted:
-            self._add("error", "Cannot send: %s. Remove them to send." % "; ".join(
+            self._add("error", translate("MaxFCAgent", "Cannot send: %s. Remove them to send.") % "; ".join(
                 "%s: %s" % (_not_accepted(capability), ", ".join(names)) for capability, names in unaccepted.items()))
             return False
         selection = self._selection()
@@ -310,7 +314,7 @@ class ChatController(AcpListener):
         name = os.path.basename(path)
         kind = FILE_KINDS.get(os.path.splitext(name)[1].lower())
         if kind is None:
-            return self._refuse(name, "only PDF, PNG and JPEG files can be attached")
+            return self._refuse(name, translate("MaxFCAgent", "only PDF, PNG and JPEG files can be attached"))
         if not self._accepts(name, kind):
             return False
         try:
@@ -334,13 +338,13 @@ class ChatController(AcpListener):
             return self._capture()
         except Exception as exc:
             reason = exc.message if isinstance(exc, ToolError) else "%s: %s" % (type(exc).__name__, exc)
-            self._add("error", "Cannot capture the view: %s" % reason)
+            self._add("error", translate("MaxFCAgent", "Cannot capture the view: %s") % reason)
             return None
 
     def attach_screenshot(self):
         """Screenshot: attach the current 3D view as a PNG. False, with the reason shown, if it failed."""
         data = self.capture_view()
-        return data is not None and self.add_image("Screenshot", data)
+        return data is not None and self.add_image(translate("MaxFCAgent", "Screenshot"), data)
 
     def set_config(self, config_id, value):
         """Ask the agent to set config option ``config_id`` to one of its offered ``value``s, and remember the
@@ -384,7 +388,7 @@ class ChatController(AcpListener):
         del self.permissions[request_id]
         sent = self._client is not None and self._client.respond_permission(request_id, option_id)
         if sent:
-            self._add("info", "You chose: %s" % (names[option_id] or option_id))
+            self._add("info", translate("MaxFCAgent", "You chose: %s") % (names[option_id] or option_id))
         self._view.permissions_changed()
         return sent
 
@@ -398,8 +402,9 @@ class ChatController(AcpListener):
             self._add("error", str(exc))
             return
         self._finished_turn = False
-        self._add("info", "Turn undone: " + ", ".join(
-            "%s: %d step%s" % (name, count, "" if count == 1 else "s") for name, count in sorted(undone.items())))
+        self._add("info", translate("MaxFCAgent", "Turn undone: %s") % ", ".join(
+            (translate("MaxFCAgent", "%s: %d step") if count == 1 else translate("MaxFCAgent", "%s: %d steps"))
+            % (name, count) for name, count in sorted(undone.items())))
         self._view.state_changed()
 
     def close(self):
@@ -423,7 +428,7 @@ class ChatController(AcpListener):
         self._client.connection_closed(reason)  # reports it and fails the pending prompt, ending the turn
         tail = "\n".join(self._stderr.strip().splitlines()[-STDERR_TAIL_LINES:])
         if tail:
-            self._add("error", "Agent stderr (last lines):\n" + tail)
+            self._add("error", translate("MaxFCAgent", "Agent stderr (last lines):\n%s") % tail)
         self._drop_process()
         self._view.state_changed()
 
@@ -441,20 +446,20 @@ class ChatController(AcpListener):
             server = self._mcp_server(isinstance(mcp, dict) and mcp.get("http") is True)
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, AcpError) else
-                      "Cannot start the chat: %s: %s" % (type(exc).__name__, exc))
+                      translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._drop_process()
             self._view.state_changed()
             return
         self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None)
 
     def on_version_mismatch(self, version):
-        self._add("error", "The agent speaks ACP protocol version %r; MaxFCAgent needs version %d. "
-                           "The agent was stopped." % (version, PROTOCOL_VERSION))
+        self._add("error", translate("MaxFCAgent", "The agent speaks ACP protocol version %r; MaxFCAgent needs "
+                                                   "version %d. The agent was stopped.") % (version, PROTOCOL_VERSION))
         self._drop_process()
         self._view.state_changed()
 
     def on_session_created(self, session_id):
-        self._add("info", "Session ready.")
+        self._add("info", translate("MaxFCAgent", "Session ready."))
         for config_id, value in self._picks.get(self.provider, {}).items():  # New chat keeps the user's picks
             if self._client.closed:  # a write failed; it is in the transcript
                 break
@@ -481,10 +486,11 @@ class ChatController(AcpListener):
     def on_permission_request(self, request_id, params):
         tool_call = params.get("toolCall") if isinstance(params.get("toolCall"), dict) else {}
         known = self._tools.get(tool_call.get("toolCallId"))
-        title = tool_call.get("title") or (known["title"] if known else "a tool call")
+        title = tool_call.get("title") or (known["title"] if known else translate("MaxFCAgent", "a tool call"))
         if not self._turn_running:  # nobody is there to approve it: no buttons
             if self._client.cancel_permission(request_id):  # else the failed write is reported as an error
-                self._add("info", "The agent asked permission outside a turn; it was cancelled: %s" % title)
+                self._add("info", translate("MaxFCAgent", "The agent asked permission outside a turn; it was "
+                                                          "cancelled: %s") % title)
             return
         options = [o for o in params["options"] if isinstance(o, dict) and isinstance(o.get("optionId"), str)]
         self.permissions[request_id] = {"title": str(title), "options": options}
@@ -499,7 +505,7 @@ class ChatController(AcpListener):
             return
         self._end_turn()
         if stop_reason != "end_turn":
-            self._add("info", "Turn ended: %s" % stop_reason)
+            self._add("info", translate("MaxFCAgent", "Turn ended: %s") % stop_reason)
 
     def on_error(self, message, method=None):
         self._add("error", message)
@@ -516,8 +522,8 @@ class ChatController(AcpListener):
                 self._mcp_http = mcp_http.start(self._bridge_file)
             except Exception as exc:  # any failure here still leaves the stdio server
                 reason = str(exc) if isinstance(exc, OSError) else "%s: %s" % (type(exc).__name__, exc)
-                self._add("info", "The MCP server over HTTP could not start (%s); using the stdio MCP server, "
-                                  "which needs python3." % reason)
+                self._add("info", translate("MaxFCAgent", "The MCP server over HTTP could not start (%s); using the "
+                                                          "stdio MCP server, which needs python3.") % reason)
             else:
                 self.mcp_transport = "http"
                 return maxfcagent_mcp_http_server(self._mcp_http.url, self._mcp_http.secret)
@@ -543,7 +549,7 @@ class ChatController(AcpListener):
         return next(p["argv"] for p in offered if p["id"] == current)
 
     def _refuse(self, name, reason):
-        self._add("error", "Cannot attach %s: %s." % (name, reason))
+        self._add("error", translate("MaxFCAgent", "Cannot attach %s: %s.") % (name, reason))
         return False
 
     def _accepts(self, name, kind):
@@ -562,11 +568,12 @@ class ChatController(AcpListener):
         """The pending attachment for ``data``, or False with the reason in the transcript."""
         capability, limit, what = ATTACHMENT_KINDS[kind]
         if len(data) > limit:
-            return self._refuse(name, "it is over the %g MB limit for %s" % (limit / MB, what))
+            return self._refuse(name, translate("MaxFCAgent", "it is over the %g MB limit for %s")
+                                % (limit / MB, translate("MaxFCAgent", what)))  # what: marked by QT_TRANSLATE_NOOP
         if kind == "image":
             mime = next((mime for signature, mime in IMAGE_SIGNATURES if data.startswith(signature)), None)
             if mime is None:
-                return self._refuse(name, "it is not a PNG or JPEG image")
+                return self._refuse(name, translate("MaxFCAgent", "it is not a PNG or JPEG image"))
         encoded = base64.b64encode(data).decode("ascii")
         if kind == "image":
             block = {"type": "image", "mimeType": mime, "data": encoded}

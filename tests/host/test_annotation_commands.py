@@ -97,6 +97,8 @@ class GuiStubTestCase(unittest.TestCase):
             "FreeCADGui": types.SimpleNamespace(
                 addCommand=lambda name, command: self.added.update({name: command}),
                 addWorkbench=self.workbenches.append,
+                addLanguagePath=lambda path: None,
+                updateLocale=lambda: None,
                 Workbench=Workbench,
                 getMainWindow=lambda: "main window",
                 Selection=types.SimpleNamespace(getSelectionEx=lambda: list(self.selection)),

@@ -7,6 +7,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 from . import annotations, gui_bridge  # annotations: imported at GUI start-up, so FreeCAD restores note proxies
+from .i18n import QT_TRANSLATE_NOOP, translate
 
 NOTE_COMMAND = "MaxFCAgent_AddNote"
 COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", NOTE_COMMAND]
@@ -22,9 +23,10 @@ class OpenChat:
     def GetResources(self):
         return {
             "Pixmap": icon("chat"),
-            "MenuText": "Agent chat",
-            "ToolTip": "Open the chat dock: talk to an ACP agent (Claude by default) that drives this FreeCAD. "
-            "Starts the agent bridge if it is not running.",
+            "MenuText": QT_TRANSLATE_NOOP("MaxFCAgent_OpenChat", "Agent chat"),
+            "ToolTip": QT_TRANSLATE_NOOP("MaxFCAgent_OpenChat",
+                                         "Open the chat dock: talk to an ACP agent (Claude by default) that drives "
+                                         "this FreeCAD. Starts the agent bridge if it is not running."),
         }
 
     def IsActive(self):
@@ -40,9 +42,10 @@ class StartBridge:
     def GetResources(self):
         return {
             "Pixmap": icon("start_bridge"),
-            "MenuText": "Start agent bridge",
-            "ToolTip": "Let an MCP agent (python3 mcp/maxfcagent_mcp.py) drive this FreeCAD over 127.0.0.1. "
-            "The bridge file path is printed in the report view.",
+            "MenuText": QT_TRANSLATE_NOOP("MaxFCAgent_StartBridge", "Start agent bridge"),
+            "ToolTip": QT_TRANSLATE_NOOP("MaxFCAgent_StartBridge",
+                                         "Let an MCP agent (python3 mcp/maxfcagent_mcp.py) drive this FreeCAD over "
+                                         "127.0.0.1. The bridge file path is printed in the report view."),
         }
 
     def IsActive(self):
@@ -56,8 +59,8 @@ class StopBridge:
     def GetResources(self):
         return {
             "Pixmap": icon("stop_bridge"),
-            "MenuText": "Stop agent bridge",
-            "ToolTip": "Stop the agent bridge and remove its bridge file.",
+            "MenuText": QT_TRANSLATE_NOOP("MaxFCAgent_StopBridge", "Stop agent bridge"),
+            "ToolTip": QT_TRANSLATE_NOOP("MaxFCAgent_StopBridge", "Stop the agent bridge and remove its bridge file."),
         }
 
     def IsActive(self):
@@ -102,9 +105,10 @@ class AddNote:
     def GetResources(self):
         return {
             "Pixmap": icon("add_note"),
-            "MenuText": "Add note",
-            "ToolTip": "Add a note to the selected object or face, saved in the document. The agent reads notes "
-            "with annotation.list.",
+            "MenuText": QT_TRANSLATE_NOOP("MaxFCAgent_AddNote", "Add note"),
+            "ToolTip": QT_TRANSLATE_NOOP("MaxFCAgent_AddNote",
+                                         "Add a note to the selected object or face, saved in the document. The "
+                                         "agent reads notes with annotation.list."),
         }
 
     def IsActive(self):
@@ -115,7 +119,8 @@ class AddNote:
 
         doc = App.ActiveDocument
         selection = [(s.DocumentName, s.ObjectName, s.SubElementNames) for s in Gui.Selection.getSelectionEx()]
-        text, ok = QtWidgets.QInputDialog.getMultiLineText(Gui.getMainWindow(), "Add note", "Note text:")
+        text, ok = QtWidgets.QInputDialog.getMultiLineText(Gui.getMainWindow(), translate("MaxFCAgent", "Add note"),
+                                                         translate("MaxFCAgent", "Note text:"))
         if ok:
             add_note(doc, selection, text)
 

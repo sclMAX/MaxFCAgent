@@ -1,0 +1,60 @@
+# i18n: Spanish and Portuguese UI
+
+Translate MaxFCAgent's own UI (commands, workbench, chat dock) with Qt translations, the FreeCAD way.
+English stays the source language. Branch `feat/i18n-es-pt` from main `9a480fc`.
+
+## Specs
+
+- S1: The user asked for "Español y portugues". MaxFCAgent's UI text follows FreeCAD's language setting:
+  - Spanish when it is Spanish (`es-ES`) or Spanish (Argentina) (`es-AR`).
+  - Portuguese when it is Portuguese (`pt-PT`) or Portuguese (Brazilian) (`pt-BR`).
+  - English otherwise.
+  - Covered: command menu texts and tooltips, the workbench menu, and the chat dock (top bar, composer, transcript, markup editor, install dialog and the chat's own status messages).
+- S2: Some text stays English because it is not UI chrome:
+  - text sent to the agent (agent context, selection blocks), skills, and `tools/` with its `ToolError` messages;
+  - protocol keys, persisted parameter names and command ids;
+  - brand and provider names (MaxFCAgent, Claude, Codex, Gemini, Antigravity);
+  - technical error texts raised in `turns.py`, `chat/agents.py` and `acp/client.py`.
+- S3: Sources and compiled files live in `freecad/maxfcagent/translations/`:
+  - The sources are Qt `.ts` files.
+  - The compiled `.qm` files are committed, because the Addon Manager installs from git with no build step.
+  - FreeCAD loads `*_<locale>.qm`, so each language ships one `.qm` per locale it covers.
+  - `tools/update-translations.sh` regenerates them with `lupdate6` and `lrelease6`.
+- S4: Checks:
+  - The existing English UI tests still pass unchanged.
+  - A host test proves every translatable string in the source is in each `.ts` with a finished translation.
+  - A FreeCAD test proves each committed `.qm` translates every `.ts` message, which catches a stale `.qm`.
+- S5: `docs/chat.md` says how the language is chosen and how to update the translations.
+
+## Tasks
+
+| ID | Specs | Route | Commit |
+|---|---|---|---|
+| T1 | S1, S2 | inline + worker: `i18n.py` helper, mark every UI string, host test that labels go through the translator | done (uncommitted) |
+| T2 | S1, S3, S4 | inline: `.ts`/`.qm` for es and pt, `addLanguagePath`, update script, catalog and `.qm` tests | |
+| T3 | S1, S5 | inline: docs, GUI check in Spanish and Portuguese | |
+
+## Log
+
+- L1: Request. I asked whether to add i18n starting with Spanish as the first language or leave the UI in English. The user's verbatim answer: "Español y portugues".
+- L2: Findings:
+  - `lupdate6`/`lrelease6` 6.12.1 are on the host, and `lupdate6` extracts `translate(...)` and `QT_TRANSLATE_NOOP(...)` from Python. The AppImage and CI have no lrelease.
+  - In freecadcmd 26.3, `FreeCAD.Qt` provides `translate` and `QT_TRANSLATE_NOOP`.
+  - FreeCAD's language table holds `es-ES`, `es-AR`, `pt-PT` and `pt-BR`, and its `Translator::installQMFiles` loads `*_<locale>.qm`.
+  - Command strings use the command id as the context, as Draft does with `QT_TRANSLATE_NOOP("Draft_Line", "Line")`.
+  - The host tests stub `FreeCAD` and `PySide` without `Qt`, so the helper must fall back to identity.
+- L3: T1 decisions and evidence.
+  - Chat modules translate their constants at import. They are imported when the chat opens, after `init_gui` has loaded the `.qm`.
+  - Controller messages translate when they are called.
+  - The dict values (`ATTACHMENT_KINDS`, `CAPABILITY_NAMES`) are marked with `QT_TRANSLATE_NOOP` and translated where they are used.
+  - English plurals become singular and plural strings, chosen by the count.
+  - The width tooltips are whole phrases.
+  - Stays English (S2): `format_elapsed` units, the "PDF " badge, the SHA-256 and Node.js labels, `openTransaction("Add note")` and the `_tool_call` "tool call" default, which is stored state.
+  - RED: `test_i18n` failed because `i18n` was missing. GREEN: 9 OK.
+  - Host suite: 729 tests. The only failures were `test_translations`, because the catalogs did not exist yet.
+  - `lupdate6` 6.12 skips `.py` files when it is given a directory, so `tools/update-translations.sh` passes the file list. That finds 131 strings.
+  - `init_gui` now calls `addLanguagePath` and `updateLocale` before `commands.register()`. This is pinned by `test_chat_dock.GlobalToolbarTest`.
+- L4: T2 translations.
+  - Spanish is neutral, with no voseo and no vosotros, and one `.ts` covers `es-ES` and `es-AR`.
+  - Portuguese uses Brazilian spelling, and one `.ts` covers `pt-BR` and `pt-PT`.
+  - Two workers translate in parallel, one `.ts` each.

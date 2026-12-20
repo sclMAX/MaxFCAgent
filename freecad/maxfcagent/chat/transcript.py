@@ -16,6 +16,7 @@ import time
 
 from PySide import QtCore, QtGui, QtWidgets
 
+from ..i18n import translate
 from . import theme
 
 DONE, RUNNING, FAILED = "done", "running", "failed"
@@ -43,7 +44,8 @@ def _attachments(value):
 
 def _step(entry):
     command = entry.get("command")
-    label = command if isinstance(command, str) and command else (_text(entry.get("title")) or "tool call")
+    label = command if isinstance(command, str) and command else (
+        _text(entry.get("title")) or translate("MaxFCAgent", "tool call"))
     return label, _text(entry.get("status")) or "pending"
 
 
@@ -85,9 +87,10 @@ def group_summary(steps):
     """(text, [(part, state), ...]) of a tool group: running while any step runs, else how many steps passed and
     failed, each part in its own state's color ("38 ✓" green, "6 ✗" red)."""
     states = [step_symbol(status)[1] for _, status in steps]
-    text = "⚙ %d step%s" % (len(steps), "" if len(steps) == 1 else "s")
+    count = len(steps)
+    text = (translate("MaxFCAgent", "⚙ %d step") if count == 1 else translate("MaxFCAgent", "⚙ %d steps")) % count
     if RUNNING in states:
-        return text, [("◌ running", RUNNING)]
+        return text, [(translate("MaxFCAgent", "◌ running"), RUNNING)]
     if FAILED in states:
         done = states.count(DONE)
         failed = ("%d ✗" % states.count(FAILED), FAILED)
@@ -103,7 +106,7 @@ def format_elapsed(seconds):
 
 
 def working_text(seconds):
-    return "working… %s · Esc stops" % format_elapsed(seconds)
+    return translate("MaxFCAgent", "working… %s · Esc stops") % format_elapsed(seconds)
 
 
 def diff_items(old, new):
@@ -236,7 +239,7 @@ class _UserRow(QtWidgets.QFrame):
         self.bubble.setObjectName("userBubble")
         row.addWidget(self.bubble)
         column = _box(QtWidgets.QVBoxLayout, self.bubble, (11, 7, 11, 7), 2)
-        column.addWidget(_label("You", "userWho"))
+        column.addWidget(_label(translate("MaxFCAgent", "You"), "userWho"))
         self.text = _selectable(_label(name="userText"))
         column.addWidget(self.text)
         self.meta = QtWidgets.QFrame()
@@ -260,7 +263,7 @@ class _UserRow(QtWidgets.QFrame):
             self.meta_layout.addWidget(_thumbnail(name, mime, data))
         if item["selection"]:
             chip = _label("⌖ " + item["selection"], "chip")
-            chip.setToolTip("The FreeCAD selection sent with this message")
+            chip.setToolTip(translate("MaxFCAgent", "The FreeCAD selection sent with this message"))
             self.meta_layout.addWidget(chip)
         self.meta_layout.addStretch(1)
         self.meta.setVisible(bool(item["attachments"] or item["selection"]))
@@ -304,9 +307,9 @@ class _AgentRow(QtWidgets.QFrame):
         row.addWidget(self.bubble)
         row.addStretch(1)
         column.addLayout(row)
-        self.undo = QtWidgets.QPushButton("↶ undo")
+        self.undo = QtWidgets.QPushButton(translate("MaxFCAgent", "↶ undo"))
         self.undo.setObjectName("undoLink")
-        self.undo.setToolTip("Undo every step the last agent turn left, together")
+        self.undo.setToolTip(translate("MaxFCAgent", "Undo every step the last agent turn left, together"))
         self.undo.setCursor(QtCore.Qt.CursorShape.PointingHandCursor)
         self.undo.clicked.connect(lambda *_: on_undo())
         undo_row = _box(QtWidgets.QHBoxLayout, None)
@@ -385,7 +388,8 @@ class _ToolsRow(QtWidgets.QFrame):
     def set_expanded(self, expanded):
         self.steps.setVisible(expanded)
         self.header.chevron.setText("▾" if expanded else "▸")
-        self.header.setAccessibleName("Tool steps, %s" % ("expanded" if expanded else "collapsed"))
+        self.header.setAccessibleName(translate("MaxFCAgent", "Tool steps, expanded") if expanded
+                                      else translate("MaxFCAgent", "Tool steps, collapsed"))
 
     def update_item(self, item):
         self.key = item["key"]
@@ -465,7 +469,7 @@ class Transcript(QtWidgets.QScrollArea):
         self._expanded = set()  # keys of the tool groups the user expanded
         self._can_undo = False
         self._busy_since = None
-        self._agent_label = "Agent"
+        self._agent_label = translate("MaxFCAgent", "Agent")
         self._permissions = ()
         self._permission_box = QtWidgets.QFrame()
         self._permission_layout = _box(QtWidgets.QVBoxLayout, self._permission_box, spacing=8)
@@ -614,7 +618,8 @@ class Transcript(QtWidgets.QScrollArea):
                 row.undo.setVisible(index == target)
 
     def _permission_header(self):
-        return "%s asks permission" % (self._agent_label or "The agent")
+        return translate("MaxFCAgent", "%s asks permission") % (
+            self._agent_label or translate("MaxFCAgent", "The agent"))
 
     def _permission_card(self, request_id, title, options):
         card = QtWidgets.QFrame()
