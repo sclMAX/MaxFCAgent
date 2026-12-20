@@ -86,3 +86,17 @@ L2: 2026-12-19. T0 inventoried the bundled 26.3 `Mod/Surface` and probed it head
   - **N2 — sewing:** `Surface::Sewing` has no command in 26.3 but is in the plan row ("sew"), so it becomes `surface.sew`, a parametric feature that follows its inputs. The other option was only wave 3's one-off `part.build shell`.
   - **N3 — filling edge order:** `surface.filling` puts the boundary edges in consecutive order itself, carrying each edge's continuity and support face, reports the order it used, and refuses edges that do not form one chain. The other option was to refuse any out-of-order list.
 - **`user.cfg`:** its md5 was `72dbc0147544d4c84e3660e0f75ed9b3` before and after each probe.
+
+L3: 2026-12-20. T1, by the worker: `surface.filling`, `surface.geom_fill` and `surface.sections`, plus the shared helpers in `tools/surface_common.py` (`invalid`, `JOIN`, `ref_schema`, `link`, `links`, `shape`, `chain`, `report`).
+- **The L2 failures are real, not probe artefacts:**
+  - Filling with edges out of order is handled by N3's chaining.
+  - Filling fails on a single closed edge, with or without a point, so it is refused: "give 2 edges or more".
+  - G1/G2 to two perpendicular faces that meet at a corner gives an invalid face. It is caught after recompute and rolled back.
+  - Coons works only when every edge is a Bézier curve. B-splines and lines fail for all 16 reversal combinations, so they are refused up front. This rule is empirical.
+- **Also refused up front:**
+  - an open chain, which gives an invalid face with negative area;
+  - G1 without a support face;
+  - a support face that does not hold its edge, which silently gives a wrong face;
+  - Curved from 2 disjoint edges;
+  - geom_fill on 3 edges that do not meet.
+- Surface features read elements in the object's own coordinates. Objects inside a moved Body or App::Part are not handled.
