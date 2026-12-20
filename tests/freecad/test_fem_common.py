@@ -160,8 +160,9 @@ class BinaryLookupTest(FemCommonTestCase):
         open(hang, "w").close()  # a cold first start that is too slow
         self.preference("Netgen", "NetgenPythonPath", python)
         self.only_preferred_python()
-        with mock.patch.object(fc, "_PROBE_TIMEOUT", 0.5), mock.patch.object(fc, "_PROBE_RETRY", 1.5):
-            self.assertIsNone(fc.find_binary("netgen"))
+        with mock.patch.object(fc, "_PROBE_RETRY", 1.5):
+            with mock.patch.object(fc, "_PROBE_TIMEOUT", 0.5):  # only the hung leg is short
+                self.assertIsNone(fc.find_binary("netgen"))
             os.remove(hang)  # now it imports netgen (e.g. a warm start, or netgen installed)
             self.assertIsNone(fc.find_binary("netgen"))  # within the retry time: not probed again
             self.assertEqual(open(count).read(), "x\n")
