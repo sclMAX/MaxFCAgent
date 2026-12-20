@@ -50,7 +50,8 @@ S3. **User decisions (2026-12-17):**
 | W4 | S2, S3 | Wave 4 feature doc (`odd/tasks/wave4-cam.md`): 54 `cam.*` tools and `skills/cam.md`, files only (S4) | PRs #63-#71 |
 | W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
 | W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
-| W7–W10 | S2, S3 | One feature per wave, in order | |
+| W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): Draft | `feat/wave7-*` (in progress) |
+| W8–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
 
