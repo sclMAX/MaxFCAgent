@@ -1,6 +1,7 @@
 """S4-S8 chat controller (freecad/maxfcagent/chat/controller.py): host python, no FreeCAD, no Qt."""
 
 import base64
+import contextlib
 import datetime
 import json
 import os
@@ -1984,6 +1985,28 @@ class SandboxStartTests(Base):
         self.ctl.start()
         self.ctl.close()
         self.assertEqual(self.stops, [[1]])
+
+    def test_an_agent_launch_that_fails_after_the_decision_runs_its_stop_once(self):
+        """R3-003: the decision started its proxy, then the agent did not: the transport's start raised, the agent
+        exited at once, or initialize could not be written. The stop still runs, once."""
+        def raising(transport, *args):
+            raise RuntimeError("cannot start")
+
+        def exiting(transport, *args):
+            transport.on_exit("failed to start")
+
+        def unwritable(transport, *args):
+            transport.write_error = OSError("broken pipe")
+
+        for name, start in (("raising", raising), ("exiting", exiting), ("unwritable", unwritable)):
+            with self.subTest(name), mock.patch.object(FakeTransport, "start", start):
+                FakeTransport.instances.clear()
+                self.with_stops()
+                with contextlib.suppress(RuntimeError):
+                    self.ctl.start()
+                self.ctl.close()
+                self.ctl.close()
+                self.assertEqual(self.stops, [[1]])
 
 
 class PopenTransport:

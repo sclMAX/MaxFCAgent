@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 
 from ..i18n import translate
 from .providers import PREF_GROUP, ChatError
@@ -54,7 +55,8 @@ ALL_STATE_PATHS = tuple(dict.fromkeys(rel for rels in STATE_PATHS.values() for r
 _GEMINI_SETTINGS = (".gemini/settings.json", ".gemini/settings.json.bak", ".gemini/config", ".gemini/extensions",
                     ".gemini/commands", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
                     ".gemini/antigravity-cli/mcp_config.json", ".gemini/antigravity-cli/plugins",
-                    ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/mcp", ".gemini/antigravity-cli/bin")
+                    ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/mcp", ".gemini/antigravity-cli/bin",
+                    ".gemini/antigravity-cli/builtin")
 STATE_READONLY_PATHS = {
     "claude": (".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/plugins",
                ".claude/agents", ".claude/commands", ".claude/skills", ".claude/output-styles", ".claude/CLAUDE.md"),
@@ -186,25 +188,58 @@ class _KeyringProxy:
         shutil.rmtree(self._folder, ignore_errors=True)
 
 
+def _unix_path(address):
+    """The socket path of a single ``unix:`` D-Bus address with a ``path=``, else None (abstract, other transports,
+    a list of addresses)."""
+    transport, _, params = address.partition(":")
+    if transport != "unix" or ";" in params:
+        return None
+    for param in params.split(","):
+        key, _, value = param.partition("=")
+        if key == "path":
+            return urllib.parse.unquote(value)
+    return None
+
+
 def _bus_address(environ, runtime_dir):
-    """The session bus address: ``DBUS_SESSION_BUS_ADDRESS``, else ``runtime_dir/bus`` when it is a socket."""
+    """The session bus address: ``DBUS_SESSION_BUS_ADDRESS`` unless its ``unix:path`` is no socket (left from an
+    ended session), else ``runtime_dir/bus`` when it is a socket."""
     address = environ.get("DBUS_SESSION_BUS_ADDRESS")
     if address:
-        return address
+        path = _unix_path(address)
+        if path is None or _is_socket(path):
+            return address
     bus = os.path.join(runtime_dir, "bus")
     return "unix:path=" + bus if _is_socket(bus) else None
+
+
+def _remove_leftover_folders(runtime_dir):
+    """Remove the empty ``maxfcagent-dbus-*`` folders in ``runtime_dir``, left when FreeCAD ended without the stop
+    (a crash). A running proxy's folder holds its socket, so it stays."""
+    try:
+        names = os.listdir(runtime_dir)
+    except OSError:
+        return
+    for name in names:
+        if name.startswith("maxfcagent-dbus-"):
+            try:
+                os.rmdir(os.path.join(runtime_dir, name))
+            except OSError:  # not empty, or not a folder
+                pass
 
 
 def _start_keyring_proxy(proxy, address, runtime_dir, popen):
     """Start ``proxy`` (xdg-dbus-proxy) on ``address``, letting through only ``org.freedesktop.secrets``, with its
     socket in a new private folder in ``runtime_dir``; wait until it is ready. Returns ``(socket path, stop)``. The
     proxy holds one end of a socketpair as its --fd, writes a byte on it when ready and exits when the other end,
-    kept here, closes (also when FreeCAD exits). Raises ChatError when it does not start."""
+    kept here, closes (also when FreeCAD exits). Raises ChatError when it does not start, leaving no socket, process
+    or folder behind."""
+    _remove_leftover_folders(runtime_dir)
     folder = tempfile.mkdtemp(prefix="maxfcagent-dbus-", dir=runtime_dir)  # mode 0700
     path = os.path.join(folder, "bus")
-    sync, theirs = socket.socketpair()
-    process = None
+    sync = process = None
     try:
+        sync, theirs = socket.socketpair()
         try:
             process = popen([proxy, "--fd=%d" % theirs.fileno(), address, path, "--filter",
                              "--talk=org.freedesktop.secrets"], pass_fds=(theirs.fileno(),), stdin=subprocess.DEVNULL,
@@ -225,9 +260,10 @@ def _start_keyring_proxy(proxy, address, runtime_dir, popen):
                 process.kill()
                 code = process.wait()
             detail = translate("MaxFCAgent", "exit code %d") % code
-    except OSError as exc:
+    except Exception as exc:  # noqa: BLE001 - whatever stopped it, nothing it started is left behind
         detail = str(exc)
-    sync.close()
+    if sync is not None:
+        sync.close()
     if process is not None and process.poll() is None:
         process.kill()
         process.wait()

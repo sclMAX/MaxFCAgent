@@ -5,10 +5,12 @@ The last class runs the real bwrap, when it is installed, on a temporary home, p
 
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -45,7 +47,7 @@ PROXY_FAILED = ("Cannot start the agent in its sandbox: xdg-dbus-proxy, which gi
                 "start (%s). Turn the sandbox off in Edit > Preferences > MaxFCAgent.")
 ANTIGRAVITY_CLI = [".gemini/antigravity-cli/settings.json", ".gemini/antigravity-cli/mcp_config.json",
                    ".gemini/antigravity-cli/plugins", ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/mcp",
-                   ".gemini/antigravity-cli/bin"]
+                   ".gemini/antigravity-cli/bin", ".gemini/antigravity-cli/builtin"]
 
 
 class FakeProxy:
@@ -466,10 +468,25 @@ class KeyringProxyTests(HomeFixture):
 
     def setUp(self):
         super().setUp()
-        self.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/run/user/1000/bus"
+        self.session_bus = self.socket_file("session", "bus")
+        self.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=" + self.session_bus
         self.proxies = []
         self.mode = "ready"
         self.tools = {"bwrap": BWRAP, "xdg-dbus-proxy": PROXY}
+        self.pairs = []  # every socketpair the start made
+        real_socketpair = socket.socketpair
+
+        def socketpair(*args):
+            self.pairs.append(real_socketpair(*args))
+            return self.pairs[-1]
+
+        patch = mock.patch.object(sandbox.socket, "socketpair", socketpair)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def assert_sockets_closed(self):
+        self.assertTrue(self.pairs)
+        self.assertEqual([sock.fileno() for pair in self.pairs for sock in pair], [-1] * 2 * len(self.pairs))
 
     def popen(self, argv, **kwargs):
         proxy = FakeProxy(argv, self.mode, **kwargs)
@@ -495,7 +512,7 @@ class KeyringProxyTests(HomeFixture):
         self.assertEqual(os.stat(folder).st_mode & 0o777, 0o700)
         socket_path = os.path.join(folder, "bus")
         [proxy] = self.proxies
-        self.assertEqual(proxy.argv, [PROXY, proxy.argv[1], "unix:path=/run/user/1000/bus", socket_path, "--filter",
+        self.assertEqual(proxy.argv, [PROXY, proxy.argv[1], "unix:path=" + self.session_bus, socket_path, "--filter",
                                       "--talk=org.freedesktop.secrets"])
         self.assertRegex(proxy.argv[1], r"^--fd=\d+$")
         self.assertEqual(argv[len(HEAD):len(HEAD) + 8], [
@@ -530,6 +547,41 @@ class KeyringProxyTests(HomeFixture):
         self.start()
         self.assertEqual(self.proxies[0].argv[2], "unix:path=" + bus)
 
+    def test_a_stale_unix_path_address_falls_back_to_the_runtime_bus_or_to_no_bus(self):
+        """R4: DBUS_SESSION_BUS_ADDRESS left from an ended session names a path that is no socket."""
+        for address in ("unix:path=%s/gone" % self.root, "unix:path=%s/gone,guid=0123abcd" % self.root,
+                        "unix:guid=0123abcd,path=" + self.touch("session", "file")):
+            with self.subTest(address):
+                self.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+                argv, line, stop = self.start()
+                self.assertEqual((self.bus_binds(argv), stop, self.proxies), ([], None, []))
+                self.assertTrue(line.endswith(" in a private /tmp. " + NO_BUS), line)
+        bus = self.socket_file("run", "bus")
+        self.start()
+        self.assertEqual(self.proxies[0].argv[2], "unix:path=" + bus)
+
+    def test_a_live_unix_path_or_another_transport_is_passed_through_unchecked(self):
+        for address in ("unix:path=%s,guid=0123abcd" % self.session_bus, "unix:abstract=/tmp/dbus-x,guid=0123abcd",
+                        "tcp:host=127.0.0.1,port=1"):
+            with self.subTest(address):
+                self.proxies.clear()
+                self.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+                self.start()
+                self.assertEqual(self.proxies[0].argv[2], address)
+
+    def test_empty_leftover_proxy_folders_are_removed_at_the_start(self):
+        """R3-002: a crash leaves the proxy's folder empty; only empty maxfcagent-dbus-* folders go."""
+        old = self.mkdir("run", "maxfcagent-dbus-old")
+        live = self.touch("run", "maxfcagent-dbus-live", "bus")
+        other = self.mkdir("run", "maxfcagent-other")
+        named = self.touch("run", "maxfcagent-dbus-file")
+        self.start()
+        self.assertFalse(os.path.exists(old))
+        for path in (live, other, named):
+            self.assertTrue(os.path.exists(path), path)
+        self.assertEqual(len([name for name in self.private_folders()
+                              if name not in ("maxfcagent-dbus-live", "maxfcagent-other", "maxfcagent-dbus-file")]), 1)
+
     def test_without_xdg_dbus_proxy_antigravity_starts_as_before_and_the_line_says_why(self):
         del self.tools["xdg-dbus-proxy"]
         argv, line, stop = self.start()
@@ -556,6 +608,7 @@ class KeyringProxyTests(HomeFixture):
         self.assertEqual(str(caught.exception), PROXY_FAILED % "timed out after 1 seconds")
         self.assertIn("kill", self.proxies[0].calls)
         self.assertEqual(self.private_folders(), [])
+        self.assert_sockets_closed()
 
     def test_a_proxy_that_exits_or_cannot_run_stops_the_start_and_leaves_nothing(self):
         self.mode = "exit"
@@ -563,6 +616,7 @@ class KeyringProxyTests(HomeFixture):
             self.start()
         self.assertEqual(str(caught.exception), PROXY_FAILED % "exit code 1")
         self.assertEqual(self.private_folders(), [])
+        self.assert_sockets_closed()
 
         def missing(argv, **kwargs):
             raise FileNotFoundError(2, "No such file or directory", argv[0])
@@ -572,6 +626,26 @@ class KeyringProxyTests(HomeFixture):
         self.assertEqual(str(caught.exception),
                          PROXY_FAILED % "[Errno 2] No such file or directory: '%s'" % PROXY)
         self.assertEqual(self.private_folders(), [])
+        self.assert_sockets_closed()
+
+    def test_any_failure_to_make_the_socketpair_or_run_the_proxy_stops_the_start_and_leaves_nothing(self):
+        """R3-001: not only OSError; the socketpair is made inside the guarded part too."""
+        def invalid(argv, **kwargs):
+            raise ValueError("bad argument")
+
+        with self.assertRaises(ChatError) as caught:
+            self.launch("antigravity", which=self.tools.get, popen=invalid)
+        self.assertEqual(str(caught.exception), PROXY_FAILED % "bad argument")
+        self.assertEqual(self.private_folders(), [])
+        self.assert_sockets_closed()
+
+        def no_sockets(*args):
+            raise OSError(24, "Too many open files")
+
+        with mock.patch.object(sandbox.socket, "socketpair", no_sockets), self.assertRaises(ChatError) as caught:
+            self.start()
+        self.assertEqual(str(caught.exception), PROXY_FAILED % "[Errno 24] Too many open files")
+        self.assertEqual((self.private_folders(), self.proxies), ([], []))
 
     def test_no_other_provider_gets_the_proxy_or_the_bus(self):
         self.socket_file("run", "bus")
@@ -703,48 +777,118 @@ class RealBwrapTests(HomeFixture):
         """S3: ~/.gemini/antigravity-cli holds its working state (brain/, conversations, databases, logs): only its
         config is read-only."""
         settings = self.touch("home", ".gemini", "antigravity-cli", "settings.json")
-        with open(settings, "w") as fh:
-            fh.write("{}")
+        plugin = self.touch("home", ".gemini", "antigravity-cli", "builtin", "plugins", "p", "plugin.json")
+        for path in (settings, plugin):
+            with open(path, "w") as fh:
+                fh.write("{}")
         cli = os.path.join(self.home, ".gemini", "antigravity-cli")
         result = self.run_inside(
             'mkdir -p "%s/brain/s1" && touch "%s/brain/s1/step" "%s/state.db" && echo state-written; '
-            'echo x >> "%s/settings.json" 2>/dev/null && echo settings-writable; echo done'
-            % (cli, cli, cli, cli), provider_id="antigravity")
+            'echo x >> "%s/settings.json" 2>/dev/null && echo settings-writable; '
+            'echo x >> "%s/builtin/plugins/p/plugin.json" 2>/dev/null && echo builtin-writable; '
+            'touch "%s/builtin/plugins/p/new.js" 2>/dev/null && echo builtin-extendable; echo done'
+            % (cli, cli, cli, cli, cli, cli), provider_id="antigravity")
         self.assertEqual((result.returncode, result.stdout), (0, "state-written\ndone\n"), result.stderr)
         self.assertTrue(os.path.isfile(os.path.join(cli, "brain", "s1", "step")))
-        with open(settings) as fh:
-            self.assertEqual(fh.read(), "{}")
+        for path in (settings, plugin):
+            with open(path) as fh:
+                self.assertEqual(fh.read(), "{}")
+        self.assertEqual(os.listdir(os.path.dirname(plugin)), ["plugin.json"])
 
-    @unittest.skipUnless(shutil.which("xdg-dbus-proxy") and shutil.which("busctl"), "needs xdg-dbus-proxy and busctl")
-    def test_antigravity_reaches_the_session_bus_only_through_the_filtered_proxy(self):
-        """S2: through the proxy bound at $XDG_RUNTIME_DIR/bus, the bus answers (ListNames) but systemd does not; the
-        stop ends the proxy and removes its folder."""
+    def session_bus(self):
+        """This machine's session bus address (DBUS_SESSION_BUS_ADDRESS, else $XDG_RUNTIME_DIR/bus); skips without
+        one or without xdg-dbus-proxy and busctl."""
+        if not (shutil.which("xdg-dbus-proxy") and shutil.which("busctl")):
+            self.skipTest("needs xdg-dbus-proxy and busctl")
         address = os.environ.get("DBUS_SESSION_BUS_ADDRESS")
         runtime_bus = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent", "bus")
         if not address and sandbox._is_socket(runtime_bus):
             address = "unix:path=" + runtime_bus
         if not address:
             self.skipTest("no session D-Bus")
-        self.environ["DBUS_SESSION_BUS_ADDRESS"] = address
+        return address
+
+    def run_with_proxy(self, script):
+        """``script`` run as Antigravity in the sandbox, its keyring proxy a real xdg-dbus-proxy on this machine's
+        session bus; returns ``(result, proxy process)``."""
+        self.environ["DBUS_SESSION_BUS_ADDRESS"] = self.session_bus()
         procs = []
 
         def popen(argv, **kwargs):
             procs.append(subprocess.Popen(argv, **kwargs))
             return procs[-1]
 
-        result = self.run_inside(
+        result = self.run_inside(script, provider_id="antigravity", popen=popen)
+        [proxy] = procs
+        return result, proxy
+
+    def test_antigravity_reaches_the_session_bus_only_through_the_filtered_proxy(self):
+        """S2: through the proxy bound at $XDG_RUNTIME_DIR/bus, the bus answers (ListNames) but systemd does not; the
+        stop ends the proxy and removes its folder."""
+        result, proxy = self.run_with_proxy(
             'busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 '
             'org.freedesktop.systemd1.Manager GetDefaultTarget >/dev/null 2>&1 && echo systemd-reached; '
             'busctl --user call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ListNames '
-            '>/dev/null && echo bus-answers', provider_id="antigravity", popen=popen)
+            '>/dev/null && echo bus-answers')
         self.assertEqual((result.returncode, result.stdout), (0, "bus-answers\n"), result.stderr)
         [socket_path] = [self.argv[i + 1] for i, arg in enumerate(self.argv)
                          if arg == "--ro-bind" and self.argv[i + 2] == os.path.join(self.runtime, "bus")]
-        [proxy] = procs
         self.assertIsNone(proxy.poll(), "the proxy runs while the session does")
         self.stop()
         self.assertIsNotNone(proxy.poll(), "the stop ended the proxy")
         self.assertFalse(os.path.exists(os.path.dirname(socket_path)))
+
+    def test_the_proxy_refuses_monitoring_the_environment_names_and_other_services(self):
+        """S2 (L5 verify): BecomeMonitor, AddMatch eavesdrop=true, UpdateActivationEnvironment, owning
+        org.freedesktop.secrets and org.freedesktop.Notifications are refused; ListNames still answers."""
+        call = "busctl --user call org.freedesktop.DBus /org/freedesktop/DBus "
+        checks = (
+            ("monitor", call + "org.freedesktop.DBus.Monitoring BecomeMonitor asu 0 0"),
+            ("eavesdrop", call + "org.freedesktop.DBus AddMatch s eavesdrop=true"),
+            ("environment", call + "org.freedesktop.DBus UpdateActivationEnvironment 'a{ss}' 1 MAXFCAGENT_TEST 1"),
+            ("secrets-owned", call + "org.freedesktop.DBus RequestName su org.freedesktop.secrets 4"),
+            ("notifications", "busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications "
+                              "org.freedesktop.Notifications GetServerInformation"),
+        )
+        result, _ = self.run_with_proxy("; ".join("%s >/dev/null 2>&1 && echo %s-allowed" % (command, name)
+                                                  for name, command in checks)
+                                        + "; %s org.freedesktop.DBus ListNames >/dev/null && echo bus-answers" % call)
+        self.assertEqual((result.returncode, result.stdout), (0, "bus-answers\n"), result.stderr)
+
+    def test_the_proxy_exits_when_the_process_holding_its_fd_is_killed(self):
+        """S2: --fd ends the proxy when FreeCAD dies without its stop (SIGKILL)."""
+        address = self.session_bus()
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import shutil, subprocess, sys, time; sys.path.insert(0, sys.argv[1]); "
+             "from freecad.maxfcagent.chat import sandbox; "
+             "_, stop = sandbox._start_keyring_proxy(shutil.which('xdg-dbus-proxy'), sys.argv[2], sys.argv[3], "
+             "subprocess.Popen); print(stop._process.pid, flush=True); time.sleep(60)", REPO, address, self.runtime],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        pid = int(holder.stdout.readline())
+        holder.stdout.close()
+        self.addCleanup(self.kill_if_alive, pid)
+        self.assertTrue(self.alive(pid), "the proxy runs while its holder does")
+        holder.send_signal(signal.SIGKILL)
+        holder.wait()
+        deadline = time.monotonic() + 2
+        while self.alive(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.alive(pid), "the proxy is gone within 2 s")
+
+    @staticmethod
+    def alive(pid):
+        """``pid`` runs: it exists and is no zombie waiting for its new parent to reap it."""
+        try:
+            with open("/proc/%d/stat" % pid) as fh:
+                return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    def kill_if_alive(self, pid):
+        if self.alive(pid):
+            os.kill(pid, signal.SIGKILL)
 
     def test_a_symlinked_project_folder_starts(self):
         link = os.path.join(self.root, "projlink")
