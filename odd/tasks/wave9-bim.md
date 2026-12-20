@@ -176,3 +176,15 @@ L6: 2026-12-20. T3, by the worker: `bim.column`, `beam`, `slab`, `structure`, `p
   - N23: `bim.structural_system` takes one structure.
   - N24: rebar `points` are global, become a sketch attached to the host face, and must lie in its plane. `spacing` sets the bar count from Arch's span. `diameter` is required. The host must be a Structure or Precast.
   - N25: precast details default to 0, not to the user's preferences. Dents are not exposed.
+
+L7: 2026-12-20. T5, by the worker: `bim.pipe`, `pipe_connector`, `panel`, `panel_cut`, `panel_sheet`, `nest`, `frame`, `truss` and `fence`.
+- `ArchNesting` works headless. Its only GUI use is `processEvents`.
+- `makePanel` ignores its `placement` argument, so the tool sets Placement itself.
+- `makePipeConnector` shortens the connected pipes. Pipes that share no end point give a null shape.
+- A panel sheet with cuts is a Compound, which would abort `Nester.addContainer`, so the tool passes `Faces[0]`. Arch_Nest in the GUI may hit the same problem.
+- Arch's default IfcTypes are passed through: frame is "Railing", fence "Actuator", truss "Beam", panel "Plate".
+- **Night decisions** (recommended option), for the user to review:
+  - N26: `bim.nest` uses Arch's default rotations, tolerance and subdivisions. If nothing fits it refuses, and the document is unchanged. Overflow pieces go to the right of the container.
+  - N27: `panel_cut` defaults to `make_face` true, so cuts can be nested. `panel_sheet` always sets MakeFace and requires width and height.
+  - N28: `pipe` requires `diameter` or a profile, never the preference. `truss` takes one straight line. `fence` takes solid section and post and an edge-only path.
+  - N29: left out are pipe Square/Rectangle profile types (a profile object covers them), pipe offsets, frame align/rotation, and nest rotations.
