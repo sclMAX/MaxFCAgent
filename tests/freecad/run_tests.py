@@ -11,6 +11,7 @@ when at least one test ran and all passed.
 """
 
 import os
+import shutil
 import sys
 import unittest
 
@@ -32,6 +33,10 @@ def _expose_package():
 
 def main():
     _expose_package()
+    sys.path.insert(0, HERE)
+    import _support
+
+    allowed = _support.allow_test_folder()  # the tools may write only in allowed folders (path_policy)
     suite = unittest.defaultTestLoader.discover(HERE, pattern="test_*.py", top_level_dir=HERE)
     result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
     print(
@@ -44,6 +49,7 @@ def main():
             "OK" if result.wasSuccessful() else "FAILED",
         )
     )
+    shutil.rmtree(allowed, True)
     sys.stdout.flush()
     sys.stderr.flush()
     # FreeCADCmd drops buffered output on sys.exit; flush, then leave hard.

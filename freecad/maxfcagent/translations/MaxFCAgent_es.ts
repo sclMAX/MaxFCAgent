@@ -501,6 +501,26 @@
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
+    <message>
+        <source>Allowed folders</source>
+        <translation>Carpetas permitidas</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent&apos;s tools read and write files only in the folder of the active document (once it is saved), in the chat session folder and in the folders listed here. Any other path is refused.</source>
+        <translation>Las herramientas de MaxFCAgent leen y escriben archivos solo en la carpeta del documento activo (una vez guardado), en la carpeta de la sesión del chat y en las carpetas de esta lista. Cualquier otra ruta se rechaza.</translation>
+    </message>
+    <message>
+        <source>Add…</source>
+        <translation>Agregar…</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>Choose a folder MaxFCAgent may use</source>
+        <translation>Elegir una carpeta que MaxFCAgent puede usar</translation>
+    </message>
 </context>
 <context>
     <name>MaxFCAgent_AddNote</name>

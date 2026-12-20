@@ -67,7 +67,7 @@ from . import cam_common as cam
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
-from .techdraw_export import _check_path
+from .safe_write import check_target
 
 # 26.3, L2 and the T8 probe (a Profile op of the test block): why each bundled post is refused.
 _REFUSED = {
@@ -333,10 +333,8 @@ def _load(job, name):
 
 
 def _check_target(path, ext, overwrite):
-    """``_check_path`` plus: never a symbolic link, dangling or not (it would write elsewhere)."""
-    if os.path.islink(path):
-        raise invalid("params.path", "%r is a symbolic link; give the path of a regular file" % path)
-    _check_path(path, ext, overwrite)
+    """safe_write's rules for an output file (allowed folder, never a symbolic link, dangling or not)."""
+    check_target(path, ("." + ext.lower(),), overwrite)
 
 
 def _outputs(path, sections, split, overwrite):

@@ -5,7 +5,7 @@ import os
 
 import Part
 
-from .. import fmt, refs
+from .. import fmt, path_policy, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
 from .part_create import _checked
@@ -89,6 +89,7 @@ def _check_path(path):
         raise _invalid("params.path", "give an absolute file path, got %r" % path)
     if os.path.splitext(path)[1].lower() not in _CURVE_NET_FORMATS:
         raise _invalid("params.path", "a curve network is a %s file, got %r" % (", ".join(_CURVE_NET_FORMATS), path))
+    path_policy.check(path, write=False)
     if not os.path.isfile(path):
         raise _invalid("params.path", "the file %r does not exist" % path)
 

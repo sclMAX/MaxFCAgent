@@ -9,6 +9,7 @@ import FreeCAD as App
 from .. import refs
 from ..errors import EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
+from .safe_write import check_target
 from .techdraw import find_page
 
 FORMATS = ("pdf", "dxf")
@@ -18,22 +19,11 @@ def _invalid_path(message):
     return ToolError(INVALID_PARAMS, "params.path: " + message, {"path": "params.path"})
 
 
-def _check_path(path, fmt, overwrite):
-    if not os.path.isabs(path):
-        raise _invalid_path("give an absolute file path, got %r" % path)
-    if os.path.splitext(path)[1].lower() != "." + fmt:
-        raise _invalid_path("a %s export needs a .%s file, got %r" % (fmt, fmt, path))
-    if not os.path.isdir(os.path.dirname(path)):
-        raise _invalid_path("the directory %r does not exist" % os.path.dirname(path))
-    if os.path.exists(path) and not overwrite:
-        raise _invalid_path("%r already exists; pass overwrite true to replace it" % path)
-
-
 def export(params):
     doc = refs.find_document(params.get("document"))
     page = find_page(doc, params["page"])
     fmt, path = params["format"], params["path"]
-    _check_path(path, fmt, params.get("overwrite", False))
+    check_target(path, ("." + fmt,), params.get("overwrite", False))
     before = os.stat(path).st_mtime_ns if os.path.exists(path) else None
     if fmt == "pdf":
         if not App.GuiUp:

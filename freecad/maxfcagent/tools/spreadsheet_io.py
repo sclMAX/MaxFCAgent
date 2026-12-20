@@ -15,7 +15,7 @@ import os
 
 import FreeCAD as App
 
-from .. import refs
+from .. import path_policy, refs
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 from .spreadsheet import (
@@ -31,7 +31,8 @@ from .spreadsheet import (
     parse_cell,
     snapshot,
 )
-from .techdraw_export import _check_path, _invalid_path
+from .safe_write import check_target
+from .techdraw_export import _invalid_path
 
 IMPORT_FORMATS = ("csv", "tsv", "xlsx")
 EXPORT_FORMATS = ("csv", "tsv")
@@ -59,6 +60,7 @@ def _source_format(path):
     fmt = os.path.splitext(path)[1].lower()[1:]
     if fmt not in IMPORT_FORMATS:
         raise _invalid_path("import reads .csv, .tsv or .xlsx files, got %r" % path)
+    path_policy.check(path, write=False)
     if not os.path.exists(path):
         raise _invalid_path("%r does not exist" % path)
     if not os.path.isfile(path):
@@ -201,7 +203,7 @@ def export_file(params):
     sheet = find_sheet(doc, params["sheet"])
     fmt, path = params.get("format", "csv"), params["path"]
     delimiter, quote, escape = _characters(params, fmt)
-    _check_path(path, fmt, params.get("overwrite", False))
+    check_target(path, ("." + fmt,), params.get("overwrite", False))
     cells = sheet.getNonEmptyCells()
     table = []
     used = None

@@ -7,7 +7,7 @@ import os
 
 import FreeCAD as App
 
-from .. import fmt, refs
+from .. import fmt, path_policy, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import cam_common as cam
 from .cam_common import invalid
@@ -215,6 +215,7 @@ def _template(path):
         raise invalid(field, "give an absolute file path, got %r" % path)
     if os.path.splitext(path)[1].lower() != ".json":
         raise invalid(field, "a job template is a .json file, got %r" % path)
+    path_policy.check(path, write=False, field=field)
     if not os.path.isfile(path):
         raise invalid(field, "%r does not exist or is not a file" % path)
     try:

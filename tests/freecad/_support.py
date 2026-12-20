@@ -3,14 +3,36 @@
 
 import json
 import math
+import os
+import shutil
+import tempfile
 import unittest
 
 import FreeCAD as App
 
+from freecad.maxfcagent import path_policy
 from freecad.maxfcagent.registry import ToolError
 from freecad.maxfcagent.tools import build_registry
 
 PLATE_VOLUME = 100 * 60 * 8
+# The system temp dir before allow_test_folder moved tempfile's into the allowed test folder: outside_folder's home.
+SYSTEM_TEMP = tempfile.gettempdir()
+
+
+def allow_test_folder():
+    """A new folder the tools may use for the whole run (S3a: the chat session folder), made tempfile's default
+    directory so every temp file and folder the tests make is inside it. Returns it; the caller removes it."""
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-tests-", dir=SYSTEM_TEMP))
+    tempfile.tempdir = folder
+    path_policy.set_session_folder(folder)
+    return folder
+
+
+def outside_folder(test):
+    """A new folder outside every folder the tools may use, removed after ``test``."""
+    folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-outside-", dir=SYSTEM_TEMP))
+    test.addCleanup(shutil.rmtree, folder, True)
+    return folder
 
 
 def rectangle_sketch(width, height, corner=(0, 0)):

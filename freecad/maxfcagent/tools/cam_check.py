@@ -26,7 +26,7 @@ from . import cam_common as cam
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
-from .techdraw_export import _check_path
+from .safe_write import check_target
 
 _MOVES = ("G0", "G00", "G1", "G01", "G2", "G02", "G3", "G03")
 _CYCLES = ("G73", "G74", "G81", "G82", "G83", "G84", "G85", "G88", "G89")
@@ -54,7 +54,7 @@ def sanity(params):
     job = _job(params)
     path = params.get("path")
     if path is not None:
-        _check_path(path, "html", params.get("overwrite", False))
+        check_target(path, (".html",), params.get("overwrite", False))
     module = cam.cam_module("Path.Main.Sanity.Sanity")
     squawks, critical = module.CAMSanity.validate_job(job)
     result = {

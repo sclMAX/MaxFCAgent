@@ -35,7 +35,7 @@ import sys
 
 import FreeCAD as App
 
-from .. import refs
+from .. import path_policy, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError, closest
 
 JOB_PARAM = {"type": "string", "description": "Job name or label; may be left out when the document has one Job."}
@@ -50,13 +50,15 @@ def invalid(path, message):
     return ToolError(INVALID_PARAMS, "%s: %s" % (path, message), {"path": path})
 
 
-def input_file(path, field, what, extensions):
+def input_file(path, field, what, extensions, also=()):
     """``path`` when it is an absolute path to an existing file with one of ``extensions``, also after following
-    symlinks: the rule for every file a CAM tool lets 26.3 read (probe points, Custom G-code)."""
+    symlinks, inside a folder path_policy allows (or one of ``also``, see ``path_policy.check``): the rule for every
+    file a tool reads at a path the agent gives (probe points, Custom G-code, models, IFC, references, fonts)."""
     if not os.path.isabs(path):
         raise invalid(field, "give an absolute file path, got %r" % path)
     if os.path.splitext(path)[1].lower() not in extensions:
         raise invalid(field, "%s is a %s file, got %r" % (what, " or ".join(extensions), path))
+    path_policy.check(path, write=False, field=field, also=also)
     target = os.path.realpath(path)
     if os.path.splitext(target)[1].lower() not in extensions:
         raise invalid(field, "%s is a %s file; %r resolves to %r" % (what, " or ".join(extensions), path, target))

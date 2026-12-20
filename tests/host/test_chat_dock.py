@@ -1423,7 +1423,9 @@ class GlobalToolbarTest(unittest.TestCase):
     def setUp(self):
         self.params = {}
         self.language_calls = []
+        self.preference_pages = []
         qtcore = types.SimpleNamespace(QTimer=QTimer)
+        qtwidgets = types.SimpleNamespace()
         modules = {
             "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: self.params.setdefault(path, ParamGroup()),
                                              Console=mock.MagicMock()),
@@ -1431,15 +1433,18 @@ class GlobalToolbarTest(unittest.TestCase):
                 addCommand=lambda name, command: self.language_calls.append("command"),
                 addWorkbench=lambda workbench: None, Workbench=object,
                 addLanguagePath=lambda path: self.language_calls.append(("path", path)),
-                updateLocale=lambda: self.language_calls.append("locale")),
-            "PySide": types.SimpleNamespace(QtCore=qtcore),
+                updateLocale=lambda: self.language_calls.append("locale"),
+                addPreferencePage=lambda page, group: self.preference_pages.append((page, group))),
+            "PySide": types.SimpleNamespace(QtCore=qtcore, QtWidgets=qtwidgets),
             "PySide.QtCore": qtcore,
+            "PySide.QtWidgets": qtwidgets,
         }
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
         package = vars(importlib.import_module("freecad.maxfcagent"))
-        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
+        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
+                     "freecad.maxfcagent.preferences"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
             # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left; the
@@ -1457,6 +1462,13 @@ class GlobalToolbarTest(unittest.TestCase):
     def load(self):
         importlib.import_module("freecad.maxfcagent.init_gui")
         return self.toolbars().groups["MaxFCAgent"]
+
+    def test_the_allowed_folders_page_is_in_the_preferences(self):
+        """S3a: Edit > Preferences > MaxFCAgent lists the folders the tools may use."""
+        self.load()
+        from freecad.maxfcagent import preferences
+
+        self.assertEqual(self.preference_pages, [(preferences.AllowedFoldersPage, "MaxFCAgent")])
 
     def test_translations_load_before_the_commands_register(self):
         """S1, S3: FreeCAD loads MaxFCAgent_<locale>.qm from the package's translations folder."""
