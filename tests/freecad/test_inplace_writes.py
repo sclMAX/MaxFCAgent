@@ -63,6 +63,28 @@ class WriteAtomicTest(Swap, DocTestCase):
         self.make_folders()
         self.path = os.path.join(self.sub, "part.step")
 
+    def test_the_temp_file_is_closed_before_it_is_put_in_place(self):
+        """R3-001: Windows cannot rename a file that is still open, so no descriptor on the temp file is left open
+        when it is placed (checked here through /proc/self/fd), for a new file and for an overwrite."""
+        def open_on(folder, temp):
+            target = os.path.realpath(os.path.join(folder.path, temp))
+            return [fd for fd in os.listdir("/proc/self/fd")
+                    if os.path.realpath(os.path.join("/proc/self/fd", fd)) == target]
+
+        for method, overwrite in (("place_new", False), ("replace", True)):
+            with self.subTest(overwrite=overwrite):
+                seen, real = [], getattr(safe_write.Folder, method)
+
+                def placing(folder, temp, name, *args, **kwargs):
+                    seen.append(open_on(folder, temp))
+                    return real(folder, temp, name, *args, **kwargs)
+
+                with mock.patch.object(safe_write.Folder, method, placing):
+                    safe_write.write_atomic(self.path, write_bytes(b"data"), overwrite, "model.export")
+                self.assertEqual(seen, [[]])
+                with open(self.path, "rb") as handle:
+                    self.assertEqual(handle.read(), b"data")
+
     def test_a_subfolder_swapped_after_the_check_is_refused(self):
         safe_write.check_target(self.path, (".step",), False)
         self.swap()

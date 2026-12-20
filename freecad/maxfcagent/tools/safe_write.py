@@ -238,6 +238,8 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
             else:
                 os.chmod(os.path.join(folder.path, temp), mode)
             os.fsync(handle)
+            os.close(handle)  # before placing it: Windows cannot rename a file that is still open
+            handle = None
             try:
                 if overwrite:
                     folder.replace(temp, name)
@@ -250,7 +252,8 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
                 raise ToolError(EXECUTION_ERROR, "%s: putting %r in place failed: %s; no file was written"
                                 % (tool, path, _reason(exc, temp, path))) from exc  # fmt: skip
         finally:
-            os.close(handle)
+            if handle is not None:
+                os.close(handle)
             if folder.exists(temp):
                 folder.remove(temp)
     return size
