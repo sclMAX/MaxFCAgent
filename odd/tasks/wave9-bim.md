@@ -77,7 +77,7 @@ Branches are `feat/wave9-*`, with one PR of about 400 lines per slice. Stacked P
 | T4 | S8 | Worker, after T1. `tools/bim_building.py` (`bim.roof`, `bim.stairs`, `bim.railing`, `bim.covering`, `bim.space`, `bim.space_boundaries`, `bim.equipment`, `bim.component`, `bim.reference`) and its tests. | `feat/wave9-elements` |
 | T5 | S9 | Worker, after T1. `tools/bim_systems.py` (`bim.pipe`, `bim.pipe_connector`, `bim.panel`, `bim.panel_cut`, `bim.panel_sheet`, `bim.nest`, `bim.frame`, `bim.truss`, `bim.fence`) and its tests. | `feat/wave9-systems-data` |
 | T6 | S10, S11 | Worker, after T1. `tools/bim_data.py` (`bim.material`, `bim.multi_material`, `bim.ifc_type`, `bim.ifc_properties`, `bim.classification`, `bim.check`, `bim.schedule`, `bim.report`, `bim.query`) and its tests. | `feat/wave9-systems-data` |
-| T7 | S12, S13 | Worker, after T1. `tools/bim_ifc.py` (`bim.ifc_export`, `bim.ifc_import`, `bim.section_plane`, `bim.section_svg`, `bim.techdraw_view`, `bim.drawing_view`) and its tests, including an IFC round trip and the safe-write refusals. | `feat/wave9-ifc-views` |
+| T7 | S12, S13 | Worker, after T1. `tools/bim_ifc.py` (`bim.ifc_export`, `bim.ifc_import`, `bim.section_plane`, `bim.section_svg`, `bim.techdraw_view`, `bim.drawing_view`) and its tests, including an IFC round trip and the safe-write refusals. | `feat/wave9-systems-data` |
 | T8 | S14 | Worker. `skills/bim.md`, the GUI macro and the closing log. | `feat/wave9-close` |
 
 ## Log
