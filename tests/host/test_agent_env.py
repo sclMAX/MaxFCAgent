@@ -76,6 +76,22 @@ class AgentEnvironmentTests(unittest.TestCase):
         env = agent_environment({"path": "/x", "lc_all": "C", "Anthropic_Api_Key": "a", "PATHX": "/y"}, "claude")
         self.assertEqual(env, {})
 
+    def test_windows_gets_its_own_system_variables_case_insensitively(self):
+        """S8a: on Windows the system's own variables pass, in any case, and names match case-insensitively."""
+        environ = {"Path": "C:\\bin", "SystemRoot": "C:\\Windows", "USERPROFILE": "C:\\Users\\u",
+                   "APPDATA": "a", "LOCALAPPDATA": "l", "TEMP": "t", "TMP": "t", "ComSpec": "cmd.exe",
+                   "PATHEXT": ".EXE", "windir": "C:\\Windows", "ProgramData": "p", "ProgramFiles": "f",
+                   "ProgramFiles(x86)": "f86", "CommonProgramFiles": "c", "SystemDrive": "C:",
+                   "Anthropic_Api_Key": "k", "SECRET_TOKEN": "s", "PYTHONPATH": "x"}
+        env = agent_environment(environ, "claude", windows=True)
+        self.assertEqual(env, {name: value for name, value in environ.items()
+                               if name not in ("SECRET_TOKEN", "PYTHONPATH", "CommonProgramFiles")})
+
+    def test_windows_names_do_not_pass_on_posix(self):
+        env = agent_environment({"SYSTEMROOT": "C:\\Windows", "USERPROFILE": "u", "APPDATA": "a"}, "claude",
+                                windows=False)
+        self.assertEqual(env, {})
+
     def test_the_input_is_not_changed(self):
         environ = dict(ENVIRON)
         agent_environment(environ, "claude")

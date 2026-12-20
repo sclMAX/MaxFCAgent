@@ -116,6 +116,8 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.params = Params()
         self.picked = ""  # what the folder dialog returns; "" is Cancel
         dialog = types.SimpleNamespace(getExistingDirectory=lambda parent, title: self.picked)
+        self.warnings = []
+        message_box = types.SimpleNamespace(warning=lambda parent, title, text: self.warnings.append((title, text)))
         buttons = {}
 
         class Button(Widget):
@@ -125,7 +127,7 @@ class AllowedFoldersPageTests(unittest.TestCase):
 
         widgets = types.SimpleNamespace(
             QWidget=Widget, QVBoxLayout=Widget, QHBoxLayout=Widget, QLabel=Widget, QPushButton=Button,
-            QListWidget=ListWidget, QCheckBox=CheckBox, QFileDialog=dialog,
+            QListWidget=ListWidget, QCheckBox=CheckBox, QFileDialog=dialog, QMessageBox=message_box,
             QAbstractItemView=types.SimpleNamespace(SelectionMode=types.SimpleNamespace(ExtendedSelection=3)))
         groups = []
         self.groups = groups
@@ -164,6 +166,7 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.add.clicked.emit()
         self.picked = "/data/a"  # already listed
         self.add.clicked.emit()
+        self.assertEqual(self.warnings, [], "only a folder holding the separator is warned about")
         self.picked = ""  # Cancel
         self.add.clicked.emit()
         self.page.folders.selected = [self.page.folders.items[1]]
@@ -181,6 +184,8 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.picked = "/data/a%sb" % os.pathsep
         self.add.clicked.emit()
         self.assertEqual(self.listed(), [])
+        self.assertEqual(self.warnings, [("MaxFCAgent", "%s cannot be added: its name holds %r, which separates the "
+                                                       "folders in the list." % (self.picked, os.pathsep))])
         self.page.saveSettings()
         self.assertEqual(self.params.strings["AllowedFolders"], "")
 

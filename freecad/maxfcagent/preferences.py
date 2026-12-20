@@ -48,7 +48,11 @@ class AllowedFoldersPage:
         folder = QtWidgets.QFileDialog.getExistingDirectory(
             self.form, translate("MaxFCAgent", "Choose a folder MaxFCAgent may use"))
         # the preference joins folders with os.pathsep (path_policy): a folder holding it would read back as two
-        if folder and os.pathsep not in folder and folder not in self._listed():
+        if folder and os.pathsep in folder:
+            QtWidgets.QMessageBox.warning(self.form, "MaxFCAgent", translate(
+                "MaxFCAgent", "%s cannot be added: its name holds %r, which separates the folders in the list.")
+                % (folder, os.pathsep))
+        elif folder and folder not in self._listed():
             self.folders.addItem(folder)
 
     def _remove(self):

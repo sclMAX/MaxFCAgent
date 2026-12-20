@@ -633,6 +633,17 @@ class ChatDockTest(unittest.TestCase):
         shown = dock.topbar.context.setText.call_args[0][0]
         self.assertNotIn(os.path.join(self.home, "MaxFCAgent"), shown)
 
+    def test_a_later_document_folder_start_keeps_its_context_line(self):
+        """S6: once a start shows the document's folder, removing an earlier session folder does not clear it."""
+        dock, proc = self.open()
+        earlier = dock.controller.session_folder
+        self.assertTrue(earlier and os.path.isdir(earlier))
+        self.freecad.ActiveDocument = types.SimpleNamespace(FileName="/home/max/placas/Placa.FCStd", Label="Placa")
+        dock.controller.start()
+        shutil.rmtree(earlier, ignore_errors=True)
+        dock.state_changed()
+        dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
+
     def test_with_the_sandbox_off_the_agent_runs_as_it_is_and_the_transcript_says_so(self):
         dock, proc = self.open_on_linux("/usr/bin/bwrap")
         self.assertEqual((proc.program, proc.arguments), (sys.executable, ["fake-agent.py"]))
