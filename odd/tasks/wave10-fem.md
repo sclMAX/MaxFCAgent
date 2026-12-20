@@ -121,3 +121,19 @@ L3: 2026-12-20. T1, by the worker: `fem.analysis`, `fem.material`, `fem.vacuum_p
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
 
 L4: 2026-12-20. T1 found that CI fails on any skipped test (`.github/workflows/ci.yml` requires `skipped=0`), which clashes with S2's skips. CI has ccx and gmsh (bundled), but not Elmer, Z88, Mystran with pyNastran, or Netgen. The user chose (verbatim): "Testear el error en vez de saltear (recomendado)". S2 now says so. T1 committed as `8fcba06`.
+
+L5: 2026-12-20. Native review of T1 (`a9feff8..e5a8f97`, lineage `review-ae2fc233016e47be`, lenses risk, resilience, reliability): approved and acknowledged, 8 non-blocking findings. T1 review follow-up, by the worker: the findings on `8fcba06`, test-first. Probe: `/tmp/w10t1r/probe.py`, isolated profile.
+- R1-001 (Netgen probe imports from the working directory): fixed. RED proved it: a `netgen.py` planted in FreeCAD's working directory was imported and run by the bundled python. The probe now runs from a new empty temp directory. It keeps `-E` and the inherited environment, as FEM runs Netgen (`netgentools.py` `compute`: `-X utf8 -E <script>`); `-I` would also drop user site-packages, which that run keeps.
+- R3-005 / R4-001 (uncached, blocking probe): fixed, except the `PYTHONPATH` point.
+  - A hit or a timeout is cached per (interpreter path, mtime). A miss is not cached, so a later install is seen; a miss costs one fast interpreter start.
+  - The timeout went from 30 s to 10 s, and output goes to DEVNULL, so a child process holding the pipe cannot hang the lookup.
+  - The S2 error for netgen adds `details.timed_out` (the interpreters) and "<python> timed out after 10 s … not tried again until it changes or FreeCAD restarts".
+  - `PYTHONPATH`/`PYTHONHOME` not fixed: FreeCAD's own Netgen run uses `-E`, so a netgen reachable only through them would fail there too. The probe and that run agree. T3 must run Netgen the same way (`-E`, inherited environment).
+- R3-001 (liquid map proved for 2 of 11): fixed. A subTest for each liquid type sets one of its own settings and reads it back from the object and the result. It passed at once: all 11 groups match `ElementFluid1D` (probe).
+- R3-002 (yield points rounded by `%g`): fixed. Stored with `%r`, so the validated strains are the stored ones. RED: `[[240.1234567, 0.1234567], [241, 0.12345678]]` was stored as `240.123, 0.123457` / `241, 0.123457`.
+- R3-003 (bundle-before-PATH unproved): fixed. A test puts `ccx` and `gmsh` scripts on PATH and asserts the bundle's real paths win. It passed at once.
+- R3-004 (Integer takes fractions): fixed. A non-whole number is refused (`OgdenExponent` 2.5 → `invalid_params`, `params.values.OgdenExponent`); a whole one is stored as an integer (4.0 → "4").
+- R3-006 (`_card` re-prefix unguarded): not fixed. Every `ToolError` that `material.find_card` raises is built by `_invalid` or `_bad_reference` (`material.py:46-54`), and both always set `details.path`. No real error reaches the unguarded case, so a guard would be code without a producer.
+- Tests: 6 new (`test_fem_common.py` 13, `test_fem_analysis.py` 24); focused run 37 OK, 0 skipped. The full FreeCAD suite's only failures (27) were in T3's then unfinished `test_fem_mesh.py` (`unknown tool 'fem.mesh_*'`); none in T1's files.
+- `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+- T3 decision taken by the parent on the worker's question: Netgen gets `engine` = "builtin" (default; the bundled legacy C++ `Fem::FemMeshShapeNetgenObject`, FreeCAD's own default) or "python" (S2 rule). The alternatives were only the Python module (always an error here and in CI) or only the built-in one.

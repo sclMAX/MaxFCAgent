@@ -175,6 +175,21 @@ class MaterialTest(FemTestCase):
             "fem.material", {"kind": "solid", "uuid": STEEL})["name"], "yield_points": [[240, 0]]})  # fmt: skip
         self.assertEqual(self.obj(default).MaterialModelNonlinearity, "isotropic hardening")
 
+    def test_yield_points_are_stored_with_full_precision(self):
+        self.analysis()
+        base = self.call("fem.material", {"kind": "solid", "uuid": STEEL})["name"]
+        result = self.call("fem.material", {"kind": "nonlinear", "base": base, "yield_points": [
+            [240.1234567, 0.1234567], [241, 0.12345678]]})  # fmt: skip
+        stored = ["240.1234567, 0.1234567", "241, 0.12345678"]  # '%g' made both strains 0.123457
+        self.assertEqual((list(self.obj(result).YieldPoints), result["yield_points"]), (stored, stored))
+
+    def test_an_integer_property_takes_a_whole_number(self):
+        self.analysis()
+        result = self.call("fem.material", {"kind": "solid", "values": {"OgdenExponent": 3}})
+        self.assertEqual(self.obj(result).Material["OgdenExponent"], "3")
+        result = self.call("fem.material", {"kind": "solid", "values": {"OgdenExponent": 4.0}})
+        self.assertEqual(self.obj(result).Material["OgdenExponent"], "4")
+
     def test_the_analysis_is_named_when_there_are_several(self):
         self.analysis()
         second = self.analysis()
@@ -203,6 +218,8 @@ class MaterialTest(FemTestCase):
             ({"kind": "solid", "values": {"YoungsModulus": "7 kg"}}, "invalid_params", "params.values.YoungsModulus"),
             ({"kind": "solid", "values": {"YoungsModulus": 210}}, "invalid_params", "params.values.YoungsModulus"),
             ({"kind": "solid", "values": {"PoissonRatio": "x"}}, "invalid_params", "params.values.PoissonRatio"),
+            ({"kind": "solid", "values": {"OgdenExponent": 2.5}}, "invalid_params",
+             "params.values.OgdenExponent"),  # an Integer property
             ({"kind": "solid", "values": {"DiffuseColor": "(1, 0, 0)"}}, "invalid_params",
              "params.values.DiffuseColor"),
             ({"kind": "solid", "uuid": STEEL, "analysis": "Nope"}, "bad_reference", "params.analysis"),
@@ -312,6 +329,22 @@ class ElementGeometryTest(FemTestCase):
         self.assertEqual(list(pump.PumpHeadLoss), [30, 20])
         inlet = self.obj(self.call("fem.element_geometry", {"kind": "fluid"}))
         self.assertEqual(inlet.LiquidSectionType, "PIPE INLET")
+
+    def test_each_liquid_type_takes_its_own_settings(self):
+        for liquid, setting, value in (
+            ("PIPE MANNING", "ManningCoefficient", 0.01), ("PIPE ENLARGEMENT", "EnlargeArea1", 10),
+            ("PIPE CONTRACTION", "ContractArea2", 10), ("PIPE INLET", "InletPressure", 2.5),
+            ("PIPE OUTLET", "OutletPressure", 1.5), ("PIPE ENTRANCE", "EntranceArea", 10),
+            ("PIPE DIAPHRAGM", "DiaphragmArea", 10), ("PIPE BEND", "BendAngle", 45),
+            ("PIPE GATE VALVE", "GateValveClosingCoeff", 0.5), ("LIQUID PUMP", "PumpHeadLoss", [3, 2]),
+            ("PIPE WHITE-COLEBROOK", "ColebrookeFormFactor", 1.5),
+        ):  # fmt: skip
+            with self.subTest(liquid=liquid):
+                result = self.call("fem.element_geometry", {"kind": "fluid", "liquid_type": liquid,
+                                                            "settings": {setting: value}})  # fmt: skip
+                stored = getattr(self.obj(result), setting)
+                stored = list(stored) if isinstance(value, list) else getattr(stored, "Value", stored)
+                self.assertEqual((stored, result["settings"][setting]), (value, value))
 
     def test_refusals_leave_the_document_unchanged(self):
         for params, code, path in (

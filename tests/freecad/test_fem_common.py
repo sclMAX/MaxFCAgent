@@ -7,7 +7,9 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 import unittest
+from unittest import mock
 
 import FreeCAD as App
 
@@ -26,11 +28,11 @@ def tree(group, path=ROOT):
     return found
 
 
-def program(folder, name, code=0):
-    """An executable shell script ``folder/name`` that exits with ``code``."""
+def program(folder, name, code=0, body=""):
+    """An executable shell script ``folder/name`` that runs ``body`` and exits with ``code``."""
     path = os.path.join(folder, name)
     with open(path, "w", encoding="utf-8") as script:
-        script.write("#!/bin/sh\nexit %d\n" % code)
+        script.write("#!/bin/sh\n%sexit %d\n" % (body, code))
     os.chmod(path, 0o755)
     return os.path.realpath(path)
 
@@ -74,6 +76,11 @@ class BinaryLookupTest(FemCommonTestCase):
         self.assertIsNone(fc.find_binary("z88r"))
         found = program(self.folder, "z88r")
         self.assertEqual(fc.find_binary("z88r"), found)
+        for name in ("ccx", "gmsh"):  # in the bundle and on PATH: the bundle's wins
+            with self.subTest(name=name):
+                program(self.folder, name)
+                self.assertEqual(fc.find_binary(name), os.path.realpath(os.path.join(App.getHomePath(), "bin",
+                                                                                     name)))  # fmt: skip
 
     def test_a_preference_comes_first(self):
         own = program(self.folder, "my-ccx")
@@ -92,6 +99,48 @@ class BinaryLookupTest(FemCommonTestCase):
         python = program(self.folder, "netgen-python")  # exits 0: "import netgen" works
         self.preference("Netgen", "NetgenPythonPath", python)
         self.assertEqual(fc.find_binary("netgen"), python)
+
+    def test_the_netgen_probe_does_not_import_from_the_working_directory(self):
+        planted = os.path.join(self.folder, "planted")
+        os.makedirs(planted)
+        marker = os.path.join(self.folder, "ran")
+        with open(os.path.join(planted, "netgen.py"), "w", encoding="utf-8") as module:
+            module.write("open(%r, 'w').close()\n" % marker)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(planted)  # the bundled python (a candidate) has no netgen of its own (L2)
+        self.assertEqual((fc.find_binary("netgen"), os.path.exists(marker)), (None, False))
+
+    def test_a_netgen_python_is_probed_once_until_it_changes(self):
+        count = os.path.join(self.folder, "count")
+        python = program(self.folder, "netgen-python", body="echo x >> %s\n" % count)
+        self.preference("Netgen", "NetgenPythonPath", python)
+        self.assertEqual((fc.find_binary("netgen"), fc.find_binary("netgen")), (python, python))
+        self.assertEqual(open(count).read(), "x\n")  # found once, then cached
+        os.utime(python, ns=(time.time_ns(), os.stat(python).st_mtime_ns + 10**9))
+        self.assertEqual(fc.find_binary("netgen"), python)
+        self.assertEqual(open(count).read(), "x\nx\n")  # a changed interpreter is probed again
+        missing = os.path.join(self.folder, "missing")
+        self.preference("Netgen", "NetgenPythonPath", program(self.folder, "plain-python", 1,
+                                                               "echo x >> %s\n" % missing))  # fmt: skip
+        self.assertEqual((fc.find_binary("netgen"), fc.find_binary("netgen")), (None, None))
+        self.assertEqual(open(missing).read(), "x\nx\n")  # a miss is not cached: a later install is seen
+
+    def test_a_netgen_probe_that_times_out_is_reported_and_not_repeated(self):
+        count = os.path.join(self.folder, "count")
+        sleep = shutil.which("sleep", path="/usr/bin:/bin")
+        python = program(self.folder, "hung-python", body="echo x >> %s\nexec %s 5\n" % (count, sleep))
+        self.preference("Netgen", "NetgenPythonPath", python)
+        with mock.patch.object(fc, "_PROBE_TIMEOUT", 0.5):
+            for _ in range(2):
+                start = time.monotonic()
+                with self.assertRaises(ToolError) as cm:
+                    fc.require_binary("fem.test", "netgen")
+                err = cm.exception
+                self.assertEqual((err.code, err.details["binary"], err.details["timed_out"]),
+                                 ("execution_error", "netgen", [python]))  # fmt: skip
+                self.assertIn("%s timed out" % python, err.message)
+            self.assertLess(time.monotonic() - start, 0.4)  # the second lookup did not wait again
+        self.assertEqual(open(count).read(), "x\n")
 
     def test_pynastran_is_a_module_of_freecads_python(self):
         self.assertIsNone(fc.find_binary("pyNastran"))  # missing from the bundle (L2)

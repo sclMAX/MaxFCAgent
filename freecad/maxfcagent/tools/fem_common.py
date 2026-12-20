@@ -8,7 +8,8 @@ into the analysis named in ``analysis``, or the document's only one.
 
 Programs are looked up in the FEM preferences, read only from groups that already exist (``ParamGet`` creates a
 missing group, L2), then in the FreeCAD bundle's ``bin`` and on ``PATH``. Netgen is a Python module run by a Python
-interpreter (FEM's ``NetgenPythonPath``); Mystran's writer imports ``pyNastran`` into FreeCAD's own Python. A
+interpreter (FEM's ``NetgenPythonPath``), probed from an empty directory, its hit or timeout kept per interpreter
+file; Mystran's writer imports ``pyNastran`` into FreeCAD's own Python. A
 missing one is an execution error naming what to install, raised before any change. Nothing here imports
 ``femmesh.netgentools``: it opens its preference group when imported."""
 
@@ -30,7 +31,10 @@ invalid, positive, shaped = dc.invalid, dc.positive, dc.shaped
 ANALYSIS = "Fem::FemAnalysis"
 _LISTS = {"Solid": "Solids", "Face": "Faces", "Edge": "Edges", "Vertex": "Vertexes"}
 _SOLID = re.compile(r"^Solid([1-9][0-9]*)$")
-_PROBE_TIMEOUT = 30  # seconds for a Python interpreter to try "import netgen"
+_PROBE_TIMEOUT = 10  # seconds for a Python interpreter to try "import netgen"
+# (real path, mtime) of a Python interpreter: True (imports netgen) or "timeout". A miss is not kept, so a later
+# install is seen; a hit or a timeout is, so a lookup does not block the calling (GUI) thread again.
+_NETGEN_PROBES = {}
 
 # name: (FEM preference group, key, what to install). The keys are femsolver/settings.py's and gmshtools.py's.
 BINARIES = {
@@ -200,11 +204,42 @@ def _program(candidate):
 
 
 def _imports_netgen(python):
+    """True, False or "timeout": whether ``python`` imports netgen. Run as FEM runs Netgen (netgentools.py: ``-E``,
+    the inherited environment), from a new empty directory, since ``-c`` puts the working directory first on
+    sys.path and a netgen planted there would run."""
     try:
-        return subprocess.run([python, "-E", "-c", "import netgen"], capture_output=True,
-                              timeout=_PROBE_TIMEOUT).returncode == 0  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired):
+        key = (python, os.stat(python).st_mtime_ns)
+    except OSError:
         return False
+    if key in _NETGEN_PROBES:
+        return _NETGEN_PROBES[key]
+    with tempfile.TemporaryDirectory(prefix="maxfcagent-netgen-probe-") as empty:
+        try:
+            found = subprocess.run([python, "-E", "-c", "import netgen"], cwd=empty, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=_PROBE_TIMEOUT).returncode == 0  # fmt: skip
+        except subprocess.TimeoutExpired:
+            found = "timeout"
+        except OSError:
+            return False
+    if found:
+        _NETGEN_PROBES[key] = found
+    return found
+
+
+def _netgen():
+    """(the first Python interpreter that imports netgen or None, the interpreters whose probe timed out)."""
+    group, key, _ = BINARIES["netgen"]
+    bundled = os.path.join(App.getHomePath(), "bin", "python")
+    candidates = (_preference(group, key), bundled, shutil.which("python3"))
+    timed_out = []
+    for python in filter(None, map(_program, candidates)):
+        found = _imports_netgen(python)
+        if found is True:
+            return python, timed_out
+        if found == "timeout" and python not in timed_out:
+            timed_out.append(python)
+    return None, timed_out
 
 
 def find_binary(name):
@@ -215,23 +250,27 @@ def find_binary(name):
     if name == "pyNastran":
         spec = importlib.util.find_spec("pyNastran")
         return os.path.realpath(spec.origin) if spec is not None and spec.origin else None
-    bundled = os.path.join(App.getHomePath(), "bin")
     if name == "netgen":
-        candidates = (_preference(group, key), os.path.join(bundled, "python"), shutil.which("python3"))
-        return next((p for p in map(_program, candidates) if p and _imports_netgen(p)), None)
-    candidates = (_preference(group, key), os.path.join(bundled, name), shutil.which(name))
+        return _netgen()[0]
+    candidates = (_preference(group, key), os.path.join(App.getHomePath(), "bin", name), shutil.which(name))
     return next((p for p in map(_program, candidates) if p), None)
 
 
 def require_binary(tool, name):
     """``find_binary(name)``, or the S2 error naming what to install (raise it before any change)."""
-    found = find_binary(name)
+    found, timed_out = _netgen() if name == "netgen" else (find_binary(name), [])
     if found is not None:
         return found
     group, key, install = BINARIES[name]
     where = "FreeCAD's Python" if group is None else _WHERE % (group, key)
-    raise ToolError(EXECUTION_ERROR, "%s needs %s, which was not found in %s. Install it; nothing was changed"
-                    % (tool, install, where), {"binary": name, "install": install})  # fmt: skip
+    details = {"binary": name, "install": install}
+    slow = ""
+    if timed_out:
+        details["timed_out"] = timed_out
+        slow = (" (%s timed out after %g s trying to import netgen; not tried again until it changes or FreeCAD "
+                "restarts)" % (", ".join(timed_out), _PROBE_TIMEOUT))  # fmt: skip
+    raise ToolError(EXECUTION_ERROR, "%s needs %s, which was not found in %s%s. Install it; nothing was changed"
+                    % (tool, install, where, slow), details)  # fmt: skip
 
 
 def working_dir(solver):

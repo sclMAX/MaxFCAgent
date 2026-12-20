@@ -139,7 +139,9 @@ def _values(values, path):
         elif kind in ("Float", "Integer"):
             if not _number(value):
                 raise invalid(where, "must be a number, got %r" % (value,))
-            found[key] = repr(value)
+            if kind == "Integer" and not float(value).is_integer():
+                raise invalid(where, "must be a whole number, got %r" % (value,))
+            found[key] = repr(int(value) if kind == "Integer" else value)
         elif kind == "String":
             if not isinstance(value, str):
                 raise invalid(where, "must be text, got %r" % (value,))
@@ -212,7 +214,7 @@ def _yield_points(params):
         if last is not None and strain <= last:
             raise invalid(where, "the plastic strains must increase, got %s after %s" % (strain, last))
         last = strain
-        found.append("%g, %g" % (stress, strain))
+        found.append("%r, %r" % (stress, strain))  # full precision: the strains checked are the strains stored
     return found
 
 
