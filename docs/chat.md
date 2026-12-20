@@ -106,14 +106,15 @@ The capture needs an open document with its 3D view or a TechDraw page active. I
 
 **Mark up** captures the view as **Screenshot** does and opens it in the **Mark up the 3D view** window:
 
-The toolbar at the top picks a tool, a color and a width:
+The toolbar at the top is a row of icon buttons; hover one to see its name and what it does. It picks a tool, a color and a width:
 
+- **Select** (the pointer): click a stroke, an arrow or a text to select it (it shows a dashed outline), then drag it to move it. A click picks the topmost mark under the pointer: a stroke or an arrow within half its width plus 4 pixels of its line, a text inside its box (estimated from its size: as high as its size, 0.6 of its size wide per character). A click on empty space, **Undo**, **Clear** or another tool ends the selection. A moved mark keeps its color and width and stays inside the capture (or the crop); crops cannot be selected;
 - **Pen**: drag with the left mouse button to draw freehand strokes (circles, crosses); a click is a dot;
 - **Arrow**: drag from the tail to the point; the arrow shows while you drag and its head is at the point where you release; a click without a drag makes no arrow;
 - **Text**: click where the text goes and type; **Enter** writes it (a click elsewhere too), **Esc** cancels it; the text's top-left corner is where you clicked;
 - **Crop**: drag a rectangle; the window then shows only that part, you keep marking on it, and only that part is attached;
 - the four colors (red, yellow, green, blue) and the three widths (thin, medium, thick) apply to the next stroke, arrow or text; a text's size follows the width. Red and medium are the default;
-- **Undo** removes the last stroke, arrow, text or crop, in the order you made them (undoing a crop shows the whole capture again); **Clear** removes them all, crop included;
+- **Undo** (the curved arrow) removes the last stroke, arrow, text or crop, in the order you made them (undoing a crop shows the whole capture again); undoing a move puts the mark back where it was; **Clear** (the bin) removes them all, crop included;
 - **Attach** adds the marked image to the pending list as `markup-1.png`, `markup-2.png`, ...: the crop, or the whole capture, at the capture's full resolution;
 - **Cancel**, or closing the window, attaches nothing.
 

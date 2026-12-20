@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The markup editor (S4): a window showing a capture, where the user draws, writes and crops on it.
 
-A thin PySide view over markup.Markup. A toolbar picks the tool (Pen, Arrow, Text, Crop), one of four colors
-and one of three widths. Attach paints the items on a copy of the shown region (the crop, or the whole capture)
-at its full resolution and hands the PNG to ``on_attach``; Cancel or closing the window attaches nothing.
+A thin PySide view over markup.Markup. A toolbar of icon buttons with tooltips picks the tool (Select, Pen,
+Arrow, Text, Crop), one of four colors and one of three widths, and undoes or clears. Attach paints the items
+on a copy of the shown region (the crop, or the whole capture) at its full resolution and hands the PNG to
+``on_attach``; Cancel or closing the window attaches nothing.
 Colors come from theme.tokens(theme.palette_roles(...)), applied with the icons when the window shows.
 """
 
@@ -14,6 +15,7 @@ from .markup import COLORS, WIDTHS, Arrow, Markup, Stroke, Text, text_size
 
 # (tool, name, tooltip) of the tool buttons, left to right; each shows icons/<tool>.svg
 TOOLS = (
+    ("select", "Select", "Select: click a line, an arrow or a text, then drag it to move it"),
     ("pen", "Pen", "Pen: drag to draw freehand"),
     ("arrow", "Arrow", "Arrow: drag from the tail to the point"),
     ("text", "Text", "Text: click where it goes, type, Enter writes it, Esc cancels"),
@@ -60,7 +62,7 @@ def _paint_items(painter, items):
                 painter.drawPoint(points[0])
             else:
                 painter.drawPolyline(points)
-        elif isinstance(item, Arrow):
+        elif isinstance(item, Arrow) and item.head():  # an arrow without length shows nothing yet
             left, tip, right = item.head()
             painter.setPen(_pen(item.color, item.width))  # the shaft stops where the head starts
             painter.drawLine(QtCore.QPointF(*item.start),
@@ -75,6 +77,14 @@ def _paint_items(painter, items):
             painter.setPen(QtGui.QColor(*item.color))
             x, y = item.anchor
             painter.drawText(QtCore.QPointF(x, y + QtGui.QFontMetricsF(font).ascent()), item.text)
+
+
+def _outline(painter, rect):
+    """A black and white dashed rectangle, one screen pixel wide at any scale: visible on any capture."""
+    painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
+    for color, style in (((0, 0, 0), QtCore.Qt.PenStyle.SolidLine), ((255, 255, 255), QtCore.Qt.PenStyle.DashLine)):
+        painter.setPen(QtGui.QPen(QtGui.QColor(*color), 0, style))  # 0: one screen pixel at any scale
+        painter.drawRect(rect)
 
 
 def _png(image):
@@ -114,25 +124,24 @@ class MarkupCanvas(QtWidgets.QWidget):
     def paintEvent(self, event):
         scale, dx, dy = self._view()
         painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        painter.translate(dx, dy)
-        painter.scale(scale, scale)
-        if _cropped(self._model):
-            rx, ry, rw, rh = self._model.region
-            painter.translate(-rx, -ry)
-            painter.setClipRect(QtCore.QRectF(rx, ry, rw, rh))
-        painter.drawImage(QtCore.QPointF(0, 0), self._image)
-        _paint_items(painter, self._model.items)
-        if self._model.crop_drag:
-            (x0, y0), (x1, y1) = self._model.crop_drag
-            rect = QtCore.QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0))
-            painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-            for color, style in (((0, 0, 0), QtCore.Qt.PenStyle.SolidLine),
-                                 ((255, 255, 255), QtCore.Qt.PenStyle.DashLine)):
-                painter.setPen(QtGui.QPen(QtGui.QColor(*color), 0, style))  # 0: one screen pixel at any scale
-                painter.drawRect(rect)
-        painter.end()
+        try:  # an error while painting must not leave the painter active on the widget
+            painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            painter.translate(dx, dy)
+            painter.scale(scale, scale)
+            if _cropped(self._model):
+                rx, ry, rw, rh = self._model.region
+                painter.translate(-rx, -ry)
+                painter.setClipRect(QtCore.QRectF(rx, ry, rw, rh))
+            painter.drawImage(QtCore.QPointF(0, 0), self._image)
+            _paint_items(painter, self._model.items)
+            if self._model.selection_box:  # shown here only, never attached
+                _outline(painter, QtCore.QRectF(*self._model.selection_box))
+            if self._model.crop_drag:
+                (x0, y0), (x1, y1) = self._model.crop_drag
+                _outline(painter, QtCore.QRectF(min(x0, x1), min(y0, y1), abs(x1 - x0), abs(y1 - y0)))
+        finally:
+            painter.end()
 
     def mousePressEvent(self, event):
         if event.button() != QtCore.Qt.MouseButton.LeftButton:
@@ -223,8 +232,8 @@ class MarkupEditor(QtWidgets.QDialog):
         self.width_buttons = self._toggles(bar, [(width, name, "%s line and text" % name)
                                                  for name, width in WIDTHS], "pen_width")
         bar.addStretch(1)
-        self.undo_button = self._button("Undo", "Undo the last stroke, arrow, text or crop")
-        self.clear_button = self._button("Clear", "Remove every mark and the crop")
+        self.undo_button = self._icon_button("Undo", "Undo the last stroke, arrow, text, crop or move")
+        self.clear_button = self._icon_button("Clear", "Remove every mark and the crop")
         bar.addWidget(self.undo_button)
         bar.addWidget(self.clear_button)
         layout.addLayout(bar)
@@ -254,13 +263,18 @@ class MarkupEditor(QtWidgets.QDialog):
         button.setAutoDefault(False)  # Enter confirms a text; it never presses a button
         return button
 
+    def _icon_button(self, name, tooltip):
+        """A toolbar button that shows an icon (set by _paint_icons), named ``name`` for screen readers."""
+        button = self._button("", tooltip)
+        button.setObjectName("tool")
+        button.setAccessibleName(name)
+        return button
+
     def _toggles(self, bar, choices, attribute):
         """One checkable icon button per ``(value, name, tooltip)``; a click sets ``model.<attribute>``."""
         buttons = {}
         for value, name, tooltip in choices:
-            button = self._button("", tooltip)
-            button.setObjectName("tool")
-            button.setAccessibleName(name)
+            button = self._icon_button(name, tooltip)
             button.setCheckable(True)
             button.clicked.connect(lambda *_, v=value: self._choose(attribute, v))
             bar.addWidget(button)
@@ -280,7 +294,8 @@ class MarkupEditor(QtWidgets.QDialog):
             for value, button in buttons.items():
                 button.setChecked(value == current)
         shape = QtCore.Qt.CursorShape
-        self.canvas.setCursor(shape.IBeamCursor if model.tool == "text" else shape.CrossCursor)
+        self.canvas.setCursor({"text": shape.IBeamCursor, "select": shape.ArrowCursor}.get(model.tool,
+                                                                                            shape.CrossCursor))
         self.canvas.update()
 
     def _undo(self):
@@ -309,7 +324,7 @@ class MarkupEditor(QtWidgets.QDialog):
         self._paint_icons(tokens)
 
     def _paint_icons(self, t):
-        """Tool icons from icons/<tool>.svg, color dots and width lines, in the theme's colors."""
+        """Tool, Undo and Clear icons from icons/<name>.svg, color dots and width lines, in the theme's colors."""
         from PySide import QtSvg
 
         from .composer import icon_svg
@@ -319,10 +334,12 @@ class MarkupEditor(QtWidgets.QDialog):
             image = QtGui.QPixmap(round(ICON_SIZE * ratio), round(ICON_SIZE * ratio))
             image.fill(QtCore.Qt.GlobalColor.transparent)
             painter = QtGui.QPainter(image)
-            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-            painter.scale(ratio, ratio)
-            paint(painter)
-            painter.end()
+            try:
+                painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+                painter.scale(ratio, ratio)
+                paint(painter)
+            finally:
+                painter.end()
             image.setDevicePixelRatio(ratio)
             return QtGui.QIcon(image)
 
@@ -344,7 +361,8 @@ class MarkupEditor(QtWidgets.QDialog):
                 painter.drawLine(QtCore.QPointF(4, ICON_SIZE / 2), QtCore.QPointF(ICON_SIZE - 4, ICON_SIZE / 2))
             return paint
 
-        for buttons, paint in ((self.tool_buttons, svg), (self.color_buttons, dot),
+        for buttons, paint in ((self.tool_buttons, svg), ({"undo": self.undo_button, "clear": self.clear_button}, svg),
+                               (self.color_buttons, dot),
                                (self.width_buttons, lambda width: line(WIDTH_ICON_PIXELS[width]))):
             for value, button in buttons.items():
                 button.setIcon(pixmap(paint(value)))
@@ -359,10 +377,12 @@ class MarkupEditor(QtWidgets.QDialog):
         cropped = _cropped(self.model)
         image = self._image.copy(rx, ry, rw, rh) if cropped else self._image.copy()
         painter = QtGui.QPainter(image)
-        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-        if cropped:
-            painter.translate(-rx, -ry)
-        _paint_items(painter, self.model.items)
-        painter.end()
+        try:
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            if cropped:
+                painter.translate(-rx, -ry)
+            _paint_items(painter, self.model.items)
+        finally:
+            painter.end()
         self._on_attach(_png(image))
         self.accept()
