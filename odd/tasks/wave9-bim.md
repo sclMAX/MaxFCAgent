@@ -144,3 +144,19 @@ L4: 2026-12-20. T2, by the worker: `bim.wall`, `join_walls`, `curtain_wall`, `cu
   - N10: "Opening only" is offered only with `hosts`. It is reported `null: true` and accepted because each host loses volume. Its IFC export is unchecked.
   - N11: a window or door needs a `preset` or a `base`. `bim.window` takes the 8 window presets and `bim.door` the 3 door presets. Sizes and placement apply to presets only. A preset's lower-left corner is at the position, upright in XZ, as `BimWindow` places it.
   - N12: hosts can be Wall, Structure or Roof, as in `BimWindow`. A host that loses no volume is refused. A cut plane must remove volume.
+
+L5: 2026-12-20. T4, by the worker: `bim.roof`, `stairs`, `railing`, `covering`, `space`, `space_boundaries` (works headless), `equipment`, `component` and `reference`.
+- `Arch.makeStairs` always adds Pipe railings. Its default sizes are GUI preferences, which are 0 headless and give a null shape. The top step sits at height − one riser.
+- `Arch.makeRailing` duplicates railings on every call.
+- A single face given to `makeSpace` becomes the whole object as its Base. Real boundary spaces need `makeSpace()` followed by `addSpaceBoundaries`, on inner room faces.
+- Equipment made only from a mesh has a null Shape (it goes into HiRes).
+- A `.dxf` reference would write `Mod/Arch/RefDxfImport` preferences.
+- `makeRoof` silently pads or truncates its per-edge lists.
+- **Night decisions** (recommended option), for the user to review:
+  - N13: stairs require width and height. Without a base they also need length and steps, since Arch's defaults are 0 headless. Steps must be ≥ 2, because 1 makes a landing.
+  - N14: `bim.railing` calls makeRailing only when the stairs has none, so railings are never duplicated.
+  - N15: `bim.reference` takes `.FCStd` only. `.ifc` would need NativeIFC, and `.dxf` writes preferences.
+  - N16: mesh-only equipment is reported with a null shape, as Arch makes it.
+  - N17: covering exposes thickness and predefined_type. Tile sizes go through `object.set`.
+  - N18: the roof's per-edge lists hold 1..edges values. Angles are 0..90. The base must be a closed wire.
+  - N19: a space takes exactly one of a solid `base` or `boundaries`.
