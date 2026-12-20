@@ -6,7 +6,12 @@ by ``fem_common`` runs here, synchronously with a timeout, in a working director
 the run. Netgen has two engines: FreeCAD's built-in one (``Fem::FemMeshShapeNetgenObject``, FEM_MeshNetgenFromShape's
 default), which meshes on recompute inside FreeCAD, and the Python one (``makeMeshNetgen``), run by a Python that
 imports netgen (the S2 rule). A FEM mesh is only replaced once a run made one, and is put back if the call fails
-afterwards: FreeCAD's undo does not restore a FemMesh.
+afterwards: FreeCAD's undo does not restore a FemMesh, so a remesh or clear says so in its result (``note``).
+
+FEM's ``GmshTools`` writes text settings into the .geo between quotes without escaping them, and gmsh runs any
+``System`` command of the .geo, so text settings refuse the characters that could end the string or statement.
+``fem.mesh_gmsh`` checks them again, on every refinement the .geo is written from, before anything changes: a value
+set with ``object.set`` or stored in a saved document never went through ``fem.mesh_refinement``.
 
 FEM's tools open preference groups as they run (``ParamGet`` creates a missing group; ``femmesh.netgentools`` does
 it when imported), so they run inside ``_no_new_fem_preferences``, which removes the empty FEM groups they made.
@@ -20,7 +25,7 @@ import subprocess
 import FreeCAD as App
 
 from .. import refs
-from ..errors import EXECUTION_ERROR, ToolError
+from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from . import fem_common as fc
 from .partdesign import _with_example
 
@@ -51,6 +56,14 @@ _REFINEMENTS = {
     "transfinite_volume": ("makeMeshTransfiniteVolume", ("Solid",), True, ()),
 }  # fmt: skip
 _ELEMENT_COUNTS = (("edges", "EdgeCount"), ("faces", "FaceCount"), ("volumes", "VolumeCount"))
+# FreeCAD's undo does not restore a FemMesh (L7): the result of a remesh or clear says what undo leaves.
+_UNDO = "FreeCAD's undo does not restore a FEM mesh"
+_REMESH_NOTE = _UNDO + ": undoing this remesh puts the mesh's settings back but keeps the new nodes and elements"
+_CLEAR_NOTE = (_UNDO + ": undoing this clear does not bring the cleared nodes, elements or groups back; remesh it "
+               "(fem.mesh_gmsh or fem.mesh_netgen with mesh) to rebuild it")  # fmt: skip
+_REMESH_DOC = " %s: undoing a remesh puts its settings back but keeps the new nodes and elements." % _UNDO
+# Characters that end or escape a .geo string or statement: GmshTools writes text settings as '<text>' unescaped.
+_GEO_BREAKOUT = ("'", '"', ";", "\\")
 _INFO_COUNTS = _ELEMENT_COUNTS + (("triangles", "TriangleCount"), ("quadrangles", "QuadrangleCount"),
                                   ("tetrahedra", "TetraCount"), ("hexahedra", "HexaCount"),
                                   ("pyramids", "PyramidCount"), ("prisms", "PrismCount"))  # fmt: skip
@@ -58,6 +71,31 @@ _INFO_COUNTS = _ELEMENT_COUNTS + (("triangles", "TriangleCount"), ("quadrangles"
 
 def _number(value):
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _geo_safe(text):
+    """True when ``text`` cannot end or escape the .geo string GmshTools writes it into."""
+    return not any(c in _GEO_BREAKOUT or ord(c) < 32 or ord(c) == 127 for c in text)
+
+
+def _check_geo_text(mesh):
+    """Refuse ``mesh`` when a text setting of a refinement GmshTools writes into the .geo (its MeshRefinementList and
+    the refinements they link, as ``GmshTools._get_recursive_size_field_data`` follows them) is not ``_geo_safe``."""
+    seen, todo = [], list(mesh.MeshRefinementList)
+    while todo:
+        obj = todo.pop(0)
+        if obj is None or obj in seen:
+            continue
+        seen.append(obj)
+        for prop in _settings_of(obj):
+            if obj.getTypeIdOfProperty(prop) == "App::PropertyString" and not _geo_safe(getattr(obj, prop)):
+                raise ToolError(INVALID_PARAMS, "params.mesh: the refinement %r of %r has %s %r, with a quote, "
+                                "semicolon, backslash or control character that would end its string in the Gmsh "
+                                ".geo file, which gmsh runs. Set %s to plain text (object.set) and remesh; nothing "
+                                "was changed" % (obj.Name, mesh.Name, prop, getattr(obj, prop), prop),
+                                {"path": "params.mesh", "refinement": obj.Name, "property": prop})  # fmt: skip
+        todo.extend(getattr(obj, "Refinements", None) or [])
+        todo.append(getattr(obj, "Refinement", None))
 
 
 # --- preferences, runs and the mesh --------------------------------------------------------------------------------
@@ -148,6 +186,15 @@ def _python_netgen(obj, python, timeout):
         tools.update_properties()
 
 
+def _builtin_netgen(obj):
+    """FreeCAD's own Netgen meshes on recompute; when it fails it keeps the previous mesh and marks the object."""
+    obj.touch()
+    obj.Document.recompute()
+    if "Invalid" in obj.State or "Error" in obj.State:
+        raise ToolError(EXECUTION_ERROR, "fem.mesh_netgen: Netgen failed on %r: %s. Nothing was changed"
+                        % (obj.Shape.Name, obj.getStatusString()))  # fmt: skip
+
+
 def _mesh_with(tool, what, obj, mesher):
     """Run ``mesher()``; the mesh must have nodes and elements. On any failure the previous FemMesh is put back."""
     before = obj.FemMesh.copy()
@@ -232,6 +279,9 @@ def mesh_gmsh(params):
 
     doc = refs.find_document(params.get("document"))
     obj = _target(doc, params, "Gmsh", (GMSH,))
+    if obj is not None:
+        _check_geo_text(obj)
+    note = {} if obj is None else {"note": _REMESH_NOTE}
     if obj is None:
         shape, analysis = fc.shaped(doc, params["shape"], "params.shape"), _analysis(doc, params)
     current = (obj.CharacteristicLengthMax.Value, obj.CharacteristicLengthMin.Value) if obj is not None else (0, 0)
@@ -253,7 +303,7 @@ def mesh_gmsh(params):
     doc.recompute()
     return _report(obj, order=1 if obj.ElementOrder == "1st" else 2, max_size=obj.CharacteristicLengthMax.Value,
                    min_size=obj.CharacteristicLengthMin.Value, dimension=obj.ElementDimension,
-                   algorithm_2d=obj.Algorithm2D, algorithm_3d=obj.Algorithm3D)  # fmt: skip
+                   algorithm_2d=obj.Algorithm2D, algorithm_3d=obj.Algorithm3D, **note)  # fmt: skip
 
 
 def _value(prop):
@@ -265,6 +315,7 @@ def mesh_netgen(params):
 
     doc = refs.find_document(params.get("document"))
     obj = _target(doc, params, "Netgen", (BUILTIN, NETGEN))
+    note = {} if obj is None else {"note": _REMESH_NOTE}
     if obj is None:
         engine = params.get("engine", "builtin")
         shape, analysis = fc.shaped(doc, params["shape"], "params.shape"), _analysis(doc, params)
@@ -292,13 +343,12 @@ def mesh_netgen(params):
     if "second_order" in params:
         obj.SecondOrder = params["second_order"]
     if engine == "builtin":
-        obj.touch()
-        _mesh_with("fem.mesh_netgen", "Netgen", obj, doc.recompute)  # the builtin Netgen meshes on recompute
+        _mesh_with("fem.mesh_netgen", "Netgen", obj, lambda: _builtin_netgen(obj))
     else:
         _mesh_with("fem.mesh_netgen", "Netgen", obj, lambda: _python_netgen(obj, python, timeout))
     doc.recompute()
     return _report(obj, engine=engine, fineness=obj.Fineness, max_size=_value(obj.MaxSize),
-                   min_size=_value(obj.MinSize), second_order=obj.SecondOrder)  # fmt: skip
+                   min_size=_value(obj.MinSize), second_order=obj.SecondOrder, **note)  # fmt: skip
 
 
 # --- fem.mesh_refinement -------------------------------------------------------------------------------------------
@@ -331,8 +381,10 @@ def _setting(doc, mesh, obj, key, value, where):
     elif kind == "App::PropertyEnumeration":
         options = obj.getEnumerationsOfProperty(key)
         ok, need = value in options, "one of %s" % ", ".join(options)
-    elif kind == "App::PropertyString":
-        ok, need = isinstance(value, str), "text"
+    elif kind == "App::PropertyString":  # written into the .geo that gmsh runs
+        ok = isinstance(value, str) and _geo_safe(value)
+        need = "text without quotes, semicolons, backslashes or control characters (it is written into the Gmsh "
+        need += ".geo file)"
     elif kind in ("App::PropertyVector", "App::PropertyVectorDistance"):
         ok = isinstance(value, list) and len(value) == 3 and all(map(_number, value))
         need, value = "[x, y, z] numbers", App.Vector(*value) if ok else value
@@ -341,10 +393,13 @@ def _setting(doc, mesh, obj, key, value, where):
         if ok:
             value = (_refinement_of(doc, mesh, value, where) if key == "Refinement"
                      else refs.find_object(doc, value, where))  # fmt: skip
-    else:  # App::PropertyLinkList: Refinements
+    elif kind == "App::PropertyLinkList":  # Refinements
         ok, need = isinstance(value, list) and all(isinstance(v, str) for v in value), "a list of refinement names"
         if ok:
             value = [_refinement_of(doc, mesh, v, "%s[%d]" % (where, i)) for i, v in enumerate(value)]
+    else:
+        raise invalid(where, "is a %s property; settings take lengths, numbers, true/false, options, text, "
+                      "[x, y, z] and refinement names" % kind)  # fmt: skip
     if not ok:
         raise invalid(where, "must be %s, got %r" % (need, value))
     if key in ("Refinement", "Refinements") and obj in (value if isinstance(value, list) else [value]):
@@ -420,7 +475,7 @@ def mesh_clear(params):
     obj.FemMesh = mesh
     doc.recompute()
     return {"name": obj.Name, "label": obj.Label, "nodes": obj.FemMesh.NodeCount, "elements": _counts(obj.FemMesh),
-            "groups": obj.FemMesh.GroupCount}  # fmt: skip
+            "groups": obj.FemMesh.GroupCount, "note": _CLEAR_NOTE}  # fmt: skip
 
 
 def mesh_info(params):
@@ -509,7 +564,7 @@ _TOOLS = (
     ("fem.mesh_gmsh", mesh_gmsh, True,
      ("FEM mesh by Gmsh (FEM_MeshGmshFromShape) from a shape, or remesh an existing Gmsh mesh after adding "
       "refinements (fem.mesh_refinement). Runs the gmsh program (FEM preference gmshBinaryPath, FreeCAD's bin or "
-      "PATH) synchronously with a timeout; reports node and element counts. A new mesh is 2nd order.",
+      "PATH) synchronously with a timeout; reports node and element counts. A new mesh is 2nd order." + _REMESH_DOC,
       {"shape": "Box", "max_size": 5, "order": 2}),
      fc.schema([], dict(_NEW, max_size=dict(_SIZE, description="Largest element size, mm >= 0 (0: no limit)."),
                         min_size=dict(_SIZE, description="Smallest element size, mm >= 0."),
@@ -522,7 +577,8 @@ _TOOLS = (
      ("FEM mesh by Netgen (FEM_MeshNetgenFromShape) from a shape, or remesh an existing one. engine builtin "
       "(default, FreeCAD's own Netgen, as FreeCAD does by default) or python (Netgen's Python module, run by the "
       "FEM preference NetgenPythonPath or a Python that imports netgen; refused when none does). Reports node and "
-      "element counts.", {"shape": "Box", "fineness": "Moderate", "max_size": 5, "second_order": True}),
+      "element counts." + _REMESH_DOC,
+      {"shape": "Box", "fineness": "Moderate", "max_size": 5, "second_order": True}),
      fc.schema([], dict(_NEW, engine={"enum": list(_ENGINES), "description": "Default builtin; a remesh keeps it."},
                         fineness={"enum": _FINENESS, "description": "Default Moderate."},
                         max_size=dict(_SIZE, description="Largest element size, mm > 0; default 1000."),
@@ -542,10 +598,11 @@ _TOOLS = (
                                   "kind": {"enum": list(_REFINEMENTS), "description": "The refinement."},
                                   "references": _REFERENCES,
                                   "settings": {"type": "object", "description": "The kind's FreeCAD properties: "
-                                               "lengths in mm, numbers, true/false, an option name, text, [x, y, z] "
-                                               "or refinement names."}})),  # fmt: skip
+                                               "lengths in mm, numbers, true/false, an option name, text (no "
+                                               "quotes, ; or \\), [x, y, z] or refinement names."}})),  # fmt: skip
     ("fem.mesh_clear", mesh_clear, True,
-     ("Clear a FEM mesh (FEM_MeshClear), or only its groups (FEM_MeshClearGroups).",
+     ("Clear a FEM mesh (FEM_MeshClear), or only its groups (FEM_MeshClearGroups). " + _UNDO
+      + ": undoing a clear does not bring the mesh back; remesh it.",
       {"mesh": "FEMMeshGmsh", "groups": True}),
      fc.schema(["mesh"], {"mesh": _MESH_PARAM, "groups": {"type": "boolean", "description": "Remove only the "
                           "mesh's groups; default false: remove the whole mesh."}})),  # fmt: skip

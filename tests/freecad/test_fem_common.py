@@ -44,6 +44,15 @@ class FemCommonTestCase(unittest.TestCase):
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = self.folder  # only this test's programs are on PATH
+        probes = mock.patch.dict(fc._NETGEN_PROBES, clear=True)  # no probe cached by another test leaks in or out
+        probes.start()
+        self.addCleanup(probes.stop)
+
+    def only_preferred_python(self):
+        """Hide the bundled python (and python3: PATH is this test's folder), so only the preference is probed."""
+        home = mock.patch.object(fc.App, "getHomePath", return_value=self.folder + os.sep)
+        home.start()
+        self.addCleanup(home.stop)
 
     def preference(self, group, key, value):
         """Set a FEM preference for this test only (the profile is the run's throwaway FREECAD_USER_HOME)."""
@@ -130,6 +139,7 @@ class BinaryLookupTest(FemCommonTestCase):
         sleep = shutil.which("sleep", path="/usr/bin:/bin")
         python = program(self.folder, "hung-python", body="echo x >> %s\nexec %s 5\n" % (count, sleep))
         self.preference("Netgen", "NetgenPythonPath", python)
+        self.only_preferred_python()
         with mock.patch.object(fc, "_PROBE_TIMEOUT", 0.5):
             for _ in range(2):
                 start = time.monotonic()
@@ -141,6 +151,34 @@ class BinaryLookupTest(FemCommonTestCase):
                 self.assertIn("%s timed out" % python, err.message)
             self.assertLess(time.monotonic() - start, 0.4)  # the second lookup did not wait again
         self.assertEqual(open(count).read(), "x\n")
+
+    def test_a_netgen_probe_that_timed_out_is_tried_again_later(self):
+        count, hang = os.path.join(self.folder, "count"), os.path.join(self.folder, "hang")
+        sleep = shutil.which("sleep", path="/usr/bin:/bin")
+        python = program(self.folder, "slow-python", body="echo x >> %s\nif [ -e %s ]; then exec %s 5; fi\n" % (
+            count, hang, sleep))  # fmt: skip
+        open(hang, "w").close()  # a cold first start that is too slow
+        self.preference("Netgen", "NetgenPythonPath", python)
+        self.only_preferred_python()
+        with mock.patch.object(fc, "_PROBE_RETRY", 1.5):
+            with mock.patch.object(fc, "_PROBE_TIMEOUT", 0.5):  # only the hung leg is short
+                self.assertIsNone(fc.find_binary("netgen"))
+            os.remove(hang)  # now it imports netgen (e.g. a warm start, or netgen installed)
+            self.assertIsNone(fc.find_binary("netgen"))  # within the retry time: not probed again
+            self.assertEqual(open(count).read(), "x\n")
+            time.sleep(1.6)
+            self.assertEqual(fc.find_binary("netgen"), python)  # after it: probed again and found
+        self.assertEqual(open(count).read(), "x\nx\n")
+
+    def test_an_unusable_temp_dir_makes_netgen_a_miss(self):
+        python = program(self.folder, "netgen-python")  # exits 0: "import netgen" works
+        self.preference("Netgen", "NetgenPythonPath", python)
+        with mock.patch.object(tempfile, "tempdir", os.path.join(self.folder, "gone")):  # mkdtemp fails
+            self.assertIsNone(fc.find_binary("netgen"))
+            with self.assertRaises(ToolError) as cm:
+                fc.require_binary("fem.test", "netgen")
+        self.assertEqual((cm.exception.code, cm.exception.details["binary"]), ("execution_error", "netgen"))
+        self.assertEqual(fc.find_binary("netgen"), python)  # the miss was not cached
 
     def test_pynastran_is_a_module_of_freecads_python(self):
         self.assertIsNone(fc.find_binary("pyNastran"))  # missing from the bundle (L2)

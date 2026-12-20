@@ -37,6 +37,20 @@ def _term_on_parent_death():
         pass  # not Linux: SIGTERM and stdin EOF still stop the bridge
 
 
+def _stop_fem_solvers():
+    """Kill the FEM solvers still running: fem_run's atexit handler does it, but this script leaves with os._exit.
+    Only when FEM's run module was imported; a failure is printed and the bridge still exits."""
+    fem_run = sys.modules.get("freecad.maxfcagent.tools.fem_run")
+    if fem_run is None:
+        return
+    try:
+        fem_run._kill_all()
+    except Exception:
+        import traceback
+
+        traceback.print_exc()
+
+
 def main():
     _expose_package()
     from freecad.maxfcagent.bridge import Bridge
@@ -66,6 +80,7 @@ def main():
         while not state["stop"]:
             bridge.poll(POLL_INTERVAL)
     finally:
+        _stop_fem_solvers()  # first: a failing bridge.stop() must not leave solvers running
         bridge.stop()
     print("MaxFCAgent bridge stopped")
     return 0

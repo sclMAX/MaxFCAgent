@@ -8,8 +8,8 @@ into the analysis named in ``analysis``, or the document's only one.
 
 Programs are looked up in the FEM preferences, read only from groups that already exist (``ParamGet`` creates a
 missing group, L2), then in the FreeCAD bundle's ``bin`` and on ``PATH``. Netgen is a Python module run by a Python
-interpreter (FEM's ``NetgenPythonPath``), probed from an empty directory, its hit or timeout kept per interpreter
-file; Mystran's writer imports ``pyNastran`` into FreeCAD's own Python. A
+interpreter (FEM's ``NetgenPythonPath``), probed from an empty directory, its hit kept per interpreter file and a
+timeout for a few minutes; Mystran's writer imports ``pyNastran`` into FreeCAD's own Python. A
 missing one is an execution error naming what to install, raised before any change. Nothing here imports
 ``femmesh.netgentools``: it opens its preference group when imported."""
 
@@ -19,6 +19,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 
 import FreeCAD as App
 
@@ -32,8 +33,10 @@ ANALYSIS = "Fem::FemAnalysis"
 _LISTS = {"Solid": "Solids", "Face": "Faces", "Edge": "Edges", "Vertex": "Vertexes"}
 _SOLID = re.compile(r"^Solid([1-9][0-9]*)$")
 _PROBE_TIMEOUT = 10  # seconds for a Python interpreter to try "import netgen"
-# (real path, mtime) of a Python interpreter: True (imports netgen) or "timeout". A miss is not kept, so a later
-# install is seen; a hit or a timeout is, so a lookup does not block the calling (GUI) thread again.
+_PROBE_RETRY = 300  # seconds before an interpreter whose probe timed out is probed again
+# (real path, mtime) of a Python interpreter: True (imports netgen) or the time.monotonic() its probe timed out. A
+# miss is not kept, so a later install is seen; a hit is, and a timeout for _PROBE_RETRY, so a lookup does not
+# block the calling (GUI) thread on every call, and a slow cold start or a later install is seen after a while.
 _NETGEN_PROBES = {}
 
 # name: (FEM preference group, key, what to install). The keys are femsolver/settings.py's and gmshtools.py's.
@@ -211,19 +214,23 @@ def _imports_netgen(python):
         key = (python, os.stat(python).st_mtime_ns)
     except OSError:
         return False
-    if key in _NETGEN_PROBES:
-        return _NETGEN_PROBES[key]
-    with tempfile.TemporaryDirectory(prefix="maxfcagent-netgen-probe-") as empty:
-        try:
+    cached = _NETGEN_PROBES.get(key)
+    if cached is True:
+        return True
+    if cached is not None and time.monotonic() - cached < _PROBE_RETRY:
+        return "timeout"
+    try:  # an unusable temp dir is a miss, like an interpreter that cannot start
+        with tempfile.TemporaryDirectory(prefix="maxfcagent-netgen-probe-") as empty:
             found = subprocess.run([python, "-E", "-c", "import netgen"], cwd=empty, stdin=subprocess.DEVNULL,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    timeout=_PROBE_TIMEOUT).returncode == 0  # fmt: skip
-        except subprocess.TimeoutExpired:
-            found = "timeout"
-        except OSError:
-            return False
+    except subprocess.TimeoutExpired:
+        _NETGEN_PROBES[key] = time.monotonic()
+        return "timeout"
+    except OSError:
+        return False
     if found:
-        _NETGEN_PROBES[key] = found
+        _NETGEN_PROBES[key] = True
     return found
 
 
@@ -267,8 +274,8 @@ def require_binary(tool, name):
     slow = ""
     if timed_out:
         details["timed_out"] = timed_out
-        slow = (" (%s timed out after %g s trying to import netgen; not tried again until it changes or FreeCAD "
-                "restarts)" % (", ".join(timed_out), _PROBE_TIMEOUT))  # fmt: skip
+        slow = (" (%s timed out after %g s trying to import netgen; not tried again for %g s or until it changes)"
+                % (", ".join(timed_out), _PROBE_TIMEOUT, _PROBE_RETRY))  # fmt: skip
     raise ToolError(EXECUTION_ERROR, "%s needs %s, which was not found in %s%s. Install it; nothing was changed"
                     % (tool, install, where, slow), details)  # fmt: skip
 
