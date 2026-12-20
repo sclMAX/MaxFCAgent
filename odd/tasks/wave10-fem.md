@@ -14,7 +14,7 @@ Branches are `feat/wave10-*`, with one PR of about 400 lines per slice. Stacked 
 - **S1 — scope (plan row, verbatim):** "Analysis, solid/shell/beam, constraints (fixed, force, pressure, displacement, temperature, contact, etc.), materials, mesh (Gmsh, Netgen), solvers (CalculiX, Elmer, Z88, Mystran), running and reading results, result filters"
   - The inventory (L2) widens this to every FEM command it lists. Commands that are out of scope are listed in L2 with the reason.
 - **S2 — the user's decisions for this wave (verbatim):**
-  - External binaries: "Detectar + error claro; tests se saltean (recomendado)". The tools look for each binary in the FEM preferences (read only), in the FreeCAD bundle's `bin` and on `PATH`. If one is missing, the call fails with a clear error naming what to install, and the document is unchanged. Tests that need a missing binary are skipped. Nothing is installed on the host or in CI.
+  - External binaries: "Detectar + error claro; tests se saltean (recomendado)". The tools look for each binary in the FEM preferences (read only), in the FreeCAD bundle's `bin` and on `PATH`. If one is missing, the call fails with a clear error naming what to install, and the document is unchanged. Tests never skip (CI requires `skipped=0`; L4): when the binary is present the test runs it, and when it is missing the test asserts the clear error and an unchanged document. Nothing is installed on the host or in CI.
   - Solvers: "Los cuatro": CalculiX, Elmer, Z88 and Mystran.
   - Long runs: "Asíncrono con estado". `fem.solve` starts the run and returns an id; `fem.status` and `fem.cancel` follow it.
 - **S3 — analysis, materials and element geometry:**
@@ -119,3 +119,5 @@ L3: 2026-12-20. T1, by the worker: `fem.analysis`, `fem.material`, `fem.vacuum_p
 - Open: S2 says tests that need a missing binary are skipped, but CI fails on any skip (`skipped=0`, `ci.yml`). T3–T5 must resolve this, for example with tests that check the S2 error instead of skipping.
 - Tests: 31 new (`test_fem_common.py` 10, `test_fem_analysis.py` 21). RED: every one failed first (no `fem_common` module, `unknown tool 'fem.analysis'`). GREEN after the vacuum permittivity unit fix. Full FreeCAD suite: ran 1600, 0 failures, 0 errors, 5 skipped (MaxProFrame is not installed locally; CI installs it). Host suite: 647 OK.
 - `user.cfg` md5: `fcefff8914c3fd71b41323c5afc57c14` before and after.
+
+L4: 2026-12-20. T1 found that CI fails on any skipped test (`.github/workflows/ci.yml` requires `skipped=0`), which clashes with S2's skips. CI has ccx and gmsh (bundled), but not Elmer, Z88, Mystran with pyNastran, or Netgen. The user chose (verbatim): "Testear el error en vez de saltear (recomendado)". S2 now says so. T1 committed as `8fcba06`.
