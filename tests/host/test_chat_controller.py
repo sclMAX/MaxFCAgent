@@ -1,6 +1,7 @@
 """S4-S8 chat controller (freecad/maxfcagent/chat/controller.py): host python, no FreeCAD, no Qt."""
 
 import base64
+import datetime
 import json
 import os
 import pathlib
@@ -24,6 +25,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
 
 from chat_test_support import FakeProviders, FakeTurns  # noqa: E402
 from fake_bridge import DEFAULT_RESULTS, FakeBridge  # noqa: E402
+from freecad.maxfcagent import path_policy  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
 
@@ -71,8 +73,9 @@ class FakeTransport:
         self.write_error = None
         FakeTransport.instances.append(self)
 
-    def start(self, program, args, cwd):
+    def start(self, program, args, cwd, env):
         self.started = (program, list(args), cwd)
+        self.env = env
 
     def write(self, data):
         if self.write_error:
@@ -1584,15 +1587,15 @@ class CommandTests(unittest.TestCase):
 
     def test_default_falls_back_to_npx(self):
         argv = chat.resolve_command("  ", which=self.which({"npx": "/usr/bin/npx"}))
-        self.assertEqual(argv, ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp"])
+        self.assertEqual(argv, ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
 
     def test_default_missing(self):
         with self.assertRaises(ChatError) as cm:
             chat.resolve_command("", which=self.which({}))
         self.assertEqual(str(cm.exception),
                          "Cannot find the agent: neither claude-agent-acp nor npx is on PATH. Install it with "
-                         "\"npm install -g @agentclientprotocol/claude-agent-acp\" or set the agent command in the "
-                         "preference User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
+                         "\"npm install -g @agentclientprotocol/claude-agent-acp@0.100.0\" or set the agent command "
+                         "in the preference User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
 
     def test_unparsable_preference(self):
         with self.assertRaises(ChatError) as cm:
@@ -1626,10 +1629,270 @@ class CwdTests(unittest.TestCase):
         doc = types.SimpleNamespace(FileName="/home/u/parts/p1.FCStd")
         self.assertEqual(self.cwd_with(doc), "/home/u/parts")
 
-    def test_unsaved_document_or_none_uses_home(self):
-        home = os.path.expanduser("~")
-        self.assertEqual(self.cwd_with(types.SimpleNamespace(FileName="")), home)
-        self.assertEqual(self.cwd_with(None), home)
+    def test_unsaved_document_or_none_has_no_folder(self):
+        self.assertIsNone(self.cwd_with(types.SimpleNamespace(FileName="")))
+        self.assertIsNone(self.cwd_with(None))
+
+
+def clock(*stamp):
+    return lambda: datetime.datetime(*stamp)
+
+
+class SessionFolderTests(unittest.TestCase):
+    """S4a: a session without a saved document works in a new ~/MaxFCAgent/<date-time> folder."""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="maxfcagent-home-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.root = os.path.join(self.home, "MaxFCAgent")
+
+    def test_creates_the_root_and_a_folder_named_by_local_date_and_time(self):
+        folder = chat.new_session_folder(self.home, clock(2026, 12, 20, 9, 5, 7))
+        self.assertEqual(folder, os.path.join(self.root, "2026-12-20_09-05-07"))
+        self.assertTrue(os.path.isdir(folder))
+        self.assertEqual(os.listdir(folder), [])
+
+    def test_an_existing_name_gets_a_numbered_suffix(self):
+        now = clock(2026, 12, 20, 9, 5, 7)
+        folders = [chat.new_session_folder(self.home, now) for _ in range(3)]
+        self.assertEqual([os.path.basename(f) for f in folders],
+                         ["2026-12-20_09-05-07", "2026-12-20_09-05-07-2", "2026-12-20_09-05-07-3"])
+        self.assertEqual(sorted(os.listdir(self.root)), sorted(os.path.basename(f) for f in folders))
+
+    def test_an_existing_root_is_reused_as_it_is(self):
+        os.mkdir(self.root, 0o750)
+        open(os.path.join(self.root, "keep.txt"), "w").close()
+        chat.new_session_folder(self.home, clock(2026, 1, 2, 3, 4, 5))
+        self.assertEqual(os.stat(self.root).st_mode & 0o777, 0o750)
+        self.assertEqual(sorted(os.listdir(self.root)), ["2026-01-02_03-04-05", "keep.txt"])
+
+    def test_the_default_home_is_the_user_home(self):
+        with mock.patch.dict(os.environ, {"HOME": self.home}):
+            folder = chat.new_session_folder(now=clock(2026, 1, 2, 3, 4, 5))
+        self.assertEqual(folder, os.path.join(self.root, "2026-01-02_03-04-05"))
+
+
+class SessionFolderPolicyTests(Base):
+    """S3a: the folder the agent works in is an allowed folder of MaxFCAgent's tools while its session lives."""
+
+    def setUp(self):
+        super().setUp()
+        self.folder = tempfile.mkdtemp(prefix="maxfcagent-policy-test-")
+        self.addCleanup(shutil.rmtree, self.folder)
+        self.ctl._session_cwd = lambda: self.folder
+        freecad = types.SimpleNamespace(
+            ActiveDocument=None, ParamGet=lambda path: types.SimpleNamespace(GetString=lambda key, default: ""))
+        patcher = mock.patch.dict(sys.modules, {"FreeCAD": freecad})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(path_policy.set_session_folder, None)
+
+    def test_an_agent_crash_drops_the_session_folder(self):
+        self.ctl.start()
+        self.transport.on_exit("crashed")
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+    def test_a_new_chat_that_cannot_start_leaves_no_folder_allowed(self):
+        self.ctl.start()
+
+        def missing():
+            raise ChatError("Cannot find the agent")
+
+        self.ctl._agent_command = missing
+        self.ctl.start()
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+    def test_a_failing_shutdown_still_drops_the_session_folder(self):
+        self.ctl.start()
+        self.transport.terminate = mock.Mock(side_effect=RuntimeError("kill failed"))
+        with self.assertRaises(RuntimeError):
+            self.ctl.close()
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+    def test_the_session_folder_is_allowed_until_the_chat_closes(self):
+        self.assertEqual(path_policy.allowed_folders(), [])
+        self.ctl.start()
+        self.assertEqual(path_policy.allowed_folders(), [os.path.realpath(self.folder)])
+        self.ctl.close()
+        self.assertEqual(path_policy.allowed_folders(), [])
+
+
+class SessionFolderStartTests(Base):
+    """S4a in the controller: the document's folder when saved, else a new session folder per start."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = tempfile.mkdtemp(prefix="maxfcagent-home-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.folders = []
+        self.document_folder = None
+        times = iter([clock(2026, 12, 20, 9, 5, 7), clock(2026, 12, 20, 9, 6, 0)])
+
+        def new_folder():
+            folder = chat.new_session_folder(self.home, next(times))
+            self.folders.append(folder)
+            return folder
+
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: self.document_folder, selection=list, turns=self.turns, capture=no_capture,
+            new_session_folder=new_folder)
+
+    def test_no_saved_document_starts_in_a_new_folder_and_new_chat_makes_another(self):
+        self.ctl.start()
+        first = os.path.join(self.home, "MaxFCAgent", "2026-12-20_09-05-07")
+        self.assertEqual(self.transport.started, ("/usr/bin/agent", ["--acp"], first))
+        self.assertEqual(self.ctl.session_folder, first)
+        self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/agent --acp (in %s)" % first])
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        self.assertEqual(t.last()["params"]["cwd"], first)
+        self.ctl.start()
+        second = os.path.join(self.home, "MaxFCAgent", "2026-12-20_09-06-00")
+        self.assertEqual((self.transport.started[2], self.ctl.session_folder), (second, second))
+        self.assertEqual(self.folders, [first, second])
+
+    def test_a_saved_document_uses_its_folder_and_creates_none(self):
+        self.document_folder = CWD
+        self.ctl.start()
+        self.assertEqual(self.transport.started[2], CWD)
+        self.assertIsNone(self.ctl.session_folder)
+        self.assertEqual(self.folders, [])
+
+    def test_no_folder_is_created_when_no_agent_resolves(self):
+        def missing():
+            raise ChatError("Cannot find the agent")
+
+        self.ctl._agent_command = missing
+        self.ctl.start()
+        self.assertEqual((self.folders, FakeTransport.instances), ([], []))
+        self.assertIsNone(self.ctl.session_folder)
+
+    def test_a_folder_that_cannot_be_created_is_shown_and_nothing_starts(self):
+        def refuse():
+            raise PermissionError(13, "Permission denied")
+
+        self.ctl._new_session_folder = refuse
+        self.ctl.start()
+        self.assertEqual(FakeTransport.instances, [])
+        self.assertEqual(self.texts("error"), ["Cannot start the chat: PermissionError: [Errno 13] Permission denied"])
+
+    def refusing_sandbox(self, argv, cwd, bridge_file, provider_id):
+        self.sandbox_cwds.append(cwd)
+        raise ChatError("Install bubblewrap.")
+
+    def test_a_refused_sandbox_leaves_no_new_session_folder_behind(self):
+        self.sandbox_cwds = []
+        self.ctl._sandbox = self.refusing_sandbox
+        self.ctl.start()
+        made = os.path.join(self.home, "MaxFCAgent", "2026-12-20_09-05-07")
+        self.assertEqual((self.sandbox_cwds, self.folders), ([made], [made]))
+        self.assertEqual(os.listdir(os.path.join(self.home, "MaxFCAgent")), [])
+        self.assertIsNone(self.ctl.session_folder)
+        self.assertEqual((self.texts("error"), FakeTransport.instances), (["Install bubblewrap."], []))
+
+    def test_a_refused_sandbox_keeps_the_saved_documents_folder(self):
+        self.sandbox_cwds = []
+        self.document_folder = tempfile.mkdtemp(prefix="maxfcagent-doc-")
+        self.addCleanup(shutil.rmtree, self.document_folder, True)
+        self.ctl._sandbox = self.refusing_sandbox
+        self.ctl.start()
+        self.assertEqual(self.sandbox_cwds, [self.document_folder])
+        self.assertTrue(os.path.isdir(self.document_folder), "an empty document folder is the user's: kept")
+        self.assertEqual(self.folders, [])
+
+
+class AgentEnvironmentStartTests(Base):
+    """S4b: the agent process gets only the allowlisted environment of its provider."""
+
+    ENVIRON = {"PATH": "/usr/bin", "HOME": "/home/u", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o",
+               "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}
+
+    def start_with(self, offered):
+        providers = FakeProviders(offered) if offered is not None else None
+        ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture, providers=providers)
+        with mock.patch.dict(os.environ, self.ENVIRON, clear=True):
+            ctl.start()
+        return self.transport.env
+
+    def test_the_provider_decides_which_variables_pass(self):
+        base = {"PATH": "/usr/bin", "HOME": "/home/u"}
+        self.assertEqual(self.start_with([CLAUDE]), dict(base, ANTHROPIC_API_KEY="a"))
+        self.assertEqual(self.start_with([CODEX]), dict(base, OPENAI_API_KEY="o", INITIAL_AGENT_MODE="read-only"))
+        self.assertEqual(self.start_with([CUSTOM]), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"))
+        self.assertEqual(self.start_with(None), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"),
+                         "the agent command without providers gets every provider's variables")
+
+
+class SessionMetaTests(Base):
+    """S2: the provider's session/new _meta restricts the agent's own tools (Claude); others send none."""
+
+    def session_new(self, offered):
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
+            providers=FakeProviders(offered) if offered is not None else None)
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        new = t.last()
+        self.assertEqual(new["method"], "session/new")
+        return new["params"]
+
+    def test_claude_gets_its_tool_list_and_no_setting_sources(self):
+        self.assertEqual(self.session_new([CLAUDE])["_meta"], {"claudeCode": {"options": {
+            "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": []}}})
+
+    def test_other_providers_and_the_agent_command_send_no_meta(self):
+        for offered in ([CODEX], [CUSTOM], None):
+            with self.subTest(offered):
+                self.assertNotIn("_meta", self.session_new(offered))
+
+
+class SandboxStartTests(Base):
+    """S1: the sandbox decision wraps the agent's argv, adds its line, or stops the start with its error."""
+
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+    def with_sandbox(self, decide):
+        def sandbox(argv, cwd, bridge_file, provider_id):
+            self.calls.append((argv, cwd, bridge_file, provider_id))
+            return decide(argv)
+
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=lambda: list(AGENT_ARGV),
+            session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
+            providers=FakeProviders([CLAUDE]), sandbox=sandbox)
+
+    def test_a_sandboxed_agent_runs_inside_bwrap_with_one_info_line(self):
+        self.with_sandbox(lambda argv: (["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", *argv], "In a sandbox."))
+        self.ctl.start()
+        self.assertEqual(self.calls, [(["/usr/bin/claude-agent-acp"], CWD, BRIDGE_FILE, "claude")])
+        self.assertEqual(self.transport.started,
+                         ("/usr/bin/bwrap", ["--ro-bind", "/", "/", "--", "/usr/bin/claude-agent-acp"], CWD))
+        self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/claude-agent-acp (in %s)" % CWD,
+                                              "In a sandbox."])
+        self.assertEqual(self.transport.last()["method"], "initialize")
+
+    def test_no_line_when_the_decision_has_none(self):
+        self.with_sandbox(lambda argv: (argv, None))
+        self.ctl.start()
+        self.assertEqual(self.transport.started, ("/usr/bin/claude-agent-acp", [], CWD))
+        self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/claude-agent-acp (in %s)" % CWD])
+
+    def test_a_refused_sandbox_shows_its_error_and_nothing_starts(self):
+        def refuse(argv):
+            raise ChatError("Install bubblewrap.")
+
+        self.with_sandbox(refuse)
+        self.ctl.start()
+        self.assertEqual(FakeTransport.instances, [])
+        self.assertEqual((self.texts("error"), self.texts("info")), (["Install bubblewrap."], []))
+        self.assertFalse(self.ctl.running)
 
 
 class PopenTransport:
@@ -1641,9 +1904,9 @@ class PopenTransport:
         self.proc = None
         self.readers = []
 
-    def start(self, program, args, cwd):
-        self.proc = subprocess.Popen([program, *args], cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE)
+    def start(self, program, args, cwd, env):
+        self.proc = subprocess.Popen([program, *args], cwd=cwd, env=env, stdin=subprocess.PIPE,
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.readers = [threading.Thread(target=self._read, args=(self.proc.stdout, "out"), daemon=True),
                         threading.Thread(target=self._read, args=(self.proc.stderr, "err"), daemon=True)]
         for reader in self.readers:

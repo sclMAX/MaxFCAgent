@@ -7,6 +7,8 @@ import FreeCAD as App
 
 from .. import context, executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from ..path_policy import check
+from .safe_write import check_target
 
 DOCUMENT_PARAM = {"type": "string", "description": "Document name or label; default: the active document."}
 
@@ -68,21 +70,18 @@ def save(params):
     doc = refs.find_document(params.get("document"))
     path = params.get("path")
     if path:
-        target = os.path.abspath(os.path.expanduser(path))
-        if not target.lower().endswith(".fcstd"):
+        if not os.path.isabs(path):
+            raise ToolError(INVALID_PARAMS, "params.path: give an absolute file path, got %r" % path, {"path": "params.path"})
+        if not path.lower().endswith(".fcstd"):
             raise ToolError(
                 INVALID_PARAMS,
                 "params.path: must be a .FCStd file, got %r; document.save writes FreeCAD documents only" % path,
                 {"path": "params.path"},
             )
-        if os.path.exists(target) and not params.get("overwrite", False):
-            raise ToolError(
-                INVALID_PARAMS,
-                "params.path: %s already exists; pass overwrite: true to replace it, or choose another path" % target,
-                {"path": "params.path"},
-            )
-        doc.saveAs(target)
+        check_target(path, (".fcstd",), params.get("overwrite", False))  # allowed folder, no link, overwrite
+        doc.saveAs(path)
     elif doc.FileName:
+        check(doc.FileName, write=True)  # its folder is allowed when it is the active document's (S3a)
         doc.save()
     else:
         raise ToolError(INVALID_PARAMS, "params.path: is required, the document has never been saved", {"path": "params.path"})
@@ -135,7 +134,7 @@ def register(registry):
             "additionalProperties": False,
             "properties": {
                 "document": DOCUMENT_PARAM,
-                "path": {"type": "string", "description": "Target file; must end in .FCStd."},
+                "path": {"type": "string", "description": "Absolute target file; must end in .FCStd."},
                 "overwrite": {"type": "boolean", "description": "Replace an existing file at path (default false)."},
             },
         },

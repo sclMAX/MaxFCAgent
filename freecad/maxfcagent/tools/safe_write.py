@@ -2,11 +2,10 @@
 """The safe-write rules every file export shares (S5, odd/tasks/wave5-measure-material-io.md): ``check_target``
 checks the path before any work, ``write_atomic`` writes the file in full beside it and only then puts it in place.
 
-Exporters written from wave 5 on use this module. Older exporters keep their own copy of these rules for now:
-``cam_post`` (``_check_target``, ``_write_temp``, ``_write_all``, which also places several files in one go) and
-``techdraw_export`` (``_check_path``, which writes in place and allows symbolic links). Each can adopt it by
-calling ``check_target(path, (".ext",), overwrite)`` and passing its writer to ``write_atomic``; ``cam_post`` would
-keep its multi-file placement on top of it.
+``check_target`` is the one check of every file a tool writes at a path the agent gives (S3,
+odd/tasks/security-hardening.md), and it only lets a file be written inside the folders path_policy allows.
+Some writers keep their own way of writing: ``cam_post`` (``_write_temp``, ``_write_all``, which also places several
+files in one go), and techdraw.export, spreadsheet.export, cam.sanity and document.save, which write in place.
 """
 
 import errno
@@ -14,6 +13,7 @@ import os
 import secrets
 import stat
 
+from .. import path_policy
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 
 # ``os.link`` errors that mean the file system has no hard links, so ``_place_new`` falls back to a placeholder.
@@ -26,13 +26,15 @@ def _invalid(path, message):
 
 def check_target(path, extensions, overwrite, field="params.path"):
     """The lower-case extension of ``path`` once it may be written: an absolute path ending in one of
-    ``extensions`` (lower case, with the dot), not a symbolic link (dangling or not: it would write elsewhere), in an
-    existing directory, and either free or, with ``overwrite``, a regular file."""
+    ``extensions`` (lower case, with the dot), inside a folder path_policy allows, not a symbolic link (dangling or
+    not: it would write elsewhere), in an existing directory, and either free or, with ``overwrite``, a regular file.
+    The allowed folders are checked before the file system is looked at, so an outside path tells nothing about it."""
     if not os.path.isabs(path):
         raise _invalid(field, "give an absolute file path, got %r" % path)
     ext = os.path.splitext(path)[1].lower()
     if ext not in extensions:
         raise _invalid(field, "the file must end in %s, got %r" % (", ".join(extensions), path))
+    path_policy.check(path, write=True, field=field)
     if os.path.islink(path):
         raise _invalid(field, "%r is a symbolic link; give the path of a regular file" % path)
     if not os.path.isdir(os.path.dirname(path)):

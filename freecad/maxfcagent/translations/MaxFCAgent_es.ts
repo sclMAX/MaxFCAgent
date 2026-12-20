@@ -501,6 +501,58 @@
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
+    <message>
+        <source>Allowed folders</source>
+        <translation>Carpetas permitidas</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent&apos;s tools read and write files only in the folder of the active document (once it is saved), in the chat session folder and in the folders listed here. Any other path is refused.</source>
+        <translation>Las herramientas de MaxFCAgent leen y escriben archivos solo en la carpeta del documento activo (una vez guardado), en la carpeta de la sesión del chat y en las carpetas de esta lista. Cualquier otra ruta se rechaza.</translation>
+    </message>
+    <message>
+        <source>Add…</source>
+        <translation>Agregar…</translation>
+    </message>
+    <message>
+        <source>Remove</source>
+        <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>Run the agent in a sandbox (bwrap, Linux)</source>
+        <translation>Ejecutar el agente en un sandbox (bwrap, Linux)</translation>
+    </message>
+    <message>
+        <source>Choose a folder MaxFCAgent may use</source>
+        <translation>Elegir una carpeta que MaxFCAgent puede usar</translation>
+    </message>
+    <message>
+        <source>timed out after %d seconds</source>
+        <translation>se agotó el tiempo después de %d segundos</translation>
+    </message>
+    <message>
+        <source>exit code %d</source>
+        <translation>código de salida %d</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: bwrap cannot create a sandbox on this system (%s). Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: bwrap no puede crear un sandbox en este sistema (%s). Desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>El agente se ejecuta sin sandbox: puede escribir donde pueda tu usuario. El sandbox está desactivado en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: its project folder is your home folder (or contains it), so the sandbox would let the agent write anywhere in it. Save the document in a project folder, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: su carpeta de proyecto es la carpeta personal (o la contiene), así que el sandbox le permitiría escribir en cualquier parte de ella. Guardar el documento en una carpeta de proyecto o desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
+        <translation>No se puede iniciar el agente en su sandbox: no se encontró bwrap. Instalar bubblewrap o desactivar el sandbox en Editar &gt; Preferencias &gt; MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings folders and in a private /tmp.</source>
+        <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en %s, en sus propias carpetas de configuración y en un /tmp privado.</translation>
+    </message>
 </context>
 <context>
     <name>MaxFCAgent_AddNote</name>

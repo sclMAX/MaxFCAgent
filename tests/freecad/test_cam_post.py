@@ -21,6 +21,7 @@ import FreeCAD as App
 from freecad.maxfcagent.tools import cam_common, cam_post
 
 from _cam_support import CamTestCase
+from _support import outside_folder
 
 _PLANTED = '''import FreeCAD
 FreeCAD.maxfc_planted_post = True
@@ -239,7 +240,8 @@ class PostTest(CamPostCase):
     def test_path_rules(self):
         open(self.file("old.nc"), "w").close()
         for path, words in (("out.nc", ["absolute"]), (self.file("out.svg"), [".nc", ".gcode"]),
-                            (self.file("nope/out.nc"), ["does not exist"]), (self.file("old.nc"), ["overwrite"])):  # fmt: skip
+                            (self.file("nope/out.nc"), ["does not exist"]), (self.file("old.nc"), ["overwrite"]),
+                            (os.path.join(outside_folder(self), "out.nc"), ["is outside the folders"])):  # fmt: skip
             with self.subTest(path=path):
                 self.assertUnchanged("cam.post", {"post": "grbl", "path": path}, "invalid_params", "params.path", words)
         self.call("cam.post", {"post": "grbl", "path": self.file("old.nc"), "overwrite": True})

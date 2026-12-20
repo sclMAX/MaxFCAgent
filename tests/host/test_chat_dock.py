@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -331,6 +332,16 @@ class ByteArray:
         return self._data
 
 
+class QProcessEnvironment:
+    """Starts empty, like ``QProcessEnvironment()``; ``insert`` records the pairs."""
+
+    def __init__(self):
+        self.pairs = {}
+
+    def insert(self, name, value):
+        self.pairs[name] = value
+
+
 class QProcess:
     """Records what the transport does; tests emit its signals as Qt would."""
 
@@ -350,7 +361,7 @@ class QProcess:
         self.readyReadStandardError = Signal()
         self.finished = Signal()
         self.errorOccurred = Signal()
-        self.program, self.arguments, self.cwd = None, None, None
+        self.program, self.arguments, self.cwd, self.environment = None, None, None, None
         self.written = []
         self.stdout, self.stderr = b"", b""
         self.running = False
@@ -366,8 +377,12 @@ class QProcess:
     def setWorkingDirectory(self, cwd):
         self.cwd = cwd
 
+    def setProcessEnvironment(self, environment):
+        self.environment = dict(environment.pairs)
+
     def start(self):
         self.calls.append("start")
+        self.started_with = self.environment
         self.running = True
 
     def waitForStarted(self, ms):
@@ -436,7 +451,13 @@ class ChatDockTest(unittest.TestCase):
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
         self.qt = mock.MagicMock(name="Qt")
-        qtcore = types.SimpleNamespace(QProcess=QProcess, Qt=self.qt, QTimer=QTimer, QPointF=QPointF,
+        self.home = tempfile.mkdtemp(prefix="maxfcagent-dock-home-")  # the session folders go here, not in ~
+        self.addCleanup(shutil.rmtree, self.home, True)
+        home_patch = mock.patch.dict(os.environ, {"HOME": self.home})
+        home_patch.start()
+        self.addCleanup(home_patch.stop)
+        qtcore = types.SimpleNamespace(QProcess=QProcess, QProcessEnvironment=QProcessEnvironment, Qt=self.qt,
+                                       QTimer=QTimer, QPointF=QPointF,
                                        QBuffer=QBuffer, QByteArray=QByteArray, QIODevice=mock.MagicMock(),
                                        QEvent=mock.MagicMock(name="QEvent"),
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
@@ -449,10 +470,13 @@ class ChatDockTest(unittest.TestCase):
         self.selection = []
         self.observers = []
         self.saved_params = {}
+        # S1: these tests run the agent unsandboxed; SandboxedStartTest turns the sandbox on
+        self.saved_bools = {"AgentSandbox": False}
         self.run_command = mock.MagicMock(name="runCommand")
         params = types.SimpleNamespace(GetString=lambda key, default="": self.saved_params.get(
                                            key, sys.executable + " fake-agent.py"),
-                                       SetString=lambda key, value: self.saved_params.update({key: value}))
+                                       SetString=lambda key, value: self.saved_params.update({key: value}),
+                                       GetBool=lambda key, default=False: self.saved_bools.get(key, default))
         self.user_data = "/home/u/.local/share/FreeCAD/"
         self.freecad = types.SimpleNamespace(ParamGet=lambda path: params, ActiveDocument=None,
                                              Console=mock.MagicMock(), getUserAppDataDir=lambda: self.user_data)
@@ -526,8 +550,12 @@ class ChatDockTest(unittest.TestCase):
     def test_open_chat_starts_bridge_and_agent_once(self):
         dock, proc = self.open()
         self.assertEqual(self.bridge_starts, 1)
-        self.assertEqual((proc.program, proc.arguments, proc.cwd),
-                         (sys.executable, ["fake-agent.py"], os.path.expanduser("~")))
+        self.assertEqual((proc.program, proc.arguments), (sys.executable, ["fake-agent.py"]))
+        self.assertEqual(os.path.dirname(proc.cwd), os.path.join(self.home, "MaxFCAgent"))
+        self.assertRegex(os.path.basename(proc.cwd), r"^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$")
+        self.assertTrue(os.path.isdir(proc.cwd))
+        self.assertEqual(dock.controller.session_folder, proc.cwd)
+        dock.topbar.context.setText.assert_called_with(proc.cwd)
         self.assertEqual(proc.messages()[0]["method"], "initialize")
         self.main_window.addDockWidget.assert_called_once()
         self.assertIs(self.main_window.addDockWidget.call_args[0][1], dock)
@@ -553,6 +581,72 @@ class ChatDockTest(unittest.TestCase):
         dock, proc = self.open()
         self.assertEqual(proc.cwd, "/home/max/placas")
         dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
+        self.assertIsNone(dock.controller.session_folder)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "MaxFCAgent")), "no session folder is made")
+
+    def test_the_agent_process_gets_only_the_allowlisted_environment(self):
+        environ = {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8", "ANTHROPIC_API_KEY": "a",
+                   "OPENAI_API_KEY": "o", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}
+        self.saved_params["Provider"] = "claude"
+        with mock.patch.dict(os.environ, environ, clear=True):
+            dock, proc = self.open()
+        self.assertEqual(dock.controller.provider, "claude")
+        self.assertEqual(proc.environment, {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8",
+                                            "ANTHROPIC_API_KEY": "a"})
+
+    def open_on_linux(self, bwrap):
+        """open() with the sandbox module seeing Linux and ``bwrap`` (or None) as the bwrap found on PATH."""
+        sandbox = self.dock_module.sandbox
+        passing = types.SimpleNamespace(run=lambda argv, **kwargs: subprocess.CompletedProcess(argv, 0, "", ""),
+                                        TimeoutExpired=subprocess.TimeoutExpired)  # bwrap's preflight run
+        with mock.patch.object(sandbox, "sys", types.SimpleNamespace(platform="linux")), \
+                mock.patch.object(sandbox, "subprocess", passing), \
+                mock.patch.object(sandbox, "shutil", types.SimpleNamespace(which=lambda name: bwrap)):
+            return self.open() if bwrap else self.dock_module.open_chat()
+
+    def test_by_default_the_agent_runs_in_bwrap_and_the_transcript_says_where_it_writes(self):
+        """S1, S1a: the AgentSandbox preference is on unless set."""
+        del self.saved_bools["AgentSandbox"]
+        dock, proc = self.open_on_linux("/usr/bin/bwrap")
+        self.assertEqual(proc.program, "/usr/bin/bwrap")
+        args = proc.arguments
+        self.assertEqual(args[-3:], ["--", sys.executable, "fake-agent.py"])
+        self.assertEqual(args[args.index("--bind"):args.index("--bind") + 3], ["--bind", proc.cwd, proc.cwd])
+        infos = [e["text"] for e in dock.controller.transcript if e["kind"] == "info"]
+        self.assertEqual(infos[1], "The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings "
+                                   "folders and in a private /tmp." % proc.cwd)
+
+    def test_without_bwrap_the_sandboxed_agent_does_not_start(self):
+        self.saved_bools["AgentSandbox"] = True
+        dock = self.open_on_linux(None)
+        self.assertEqual(QProcess.instances, [])
+        self.assertEqual([e["text"] for e in dock.controller.transcript if e["kind"] == "error"], [
+            "Cannot start the agent in its sandbox: bwrap was not found. Install bubblewrap, or turn the sandbox off "
+            "in Edit > Preferences > MaxFCAgent."])
+
+    def test_a_refused_sandbox_removes_the_new_session_folder_and_the_context_line_drops_it(self):
+        self.saved_bools["AgentSandbox"] = True
+        dock = self.open_on_linux(None)
+        self.assertEqual(QProcess.instances, [])
+        self.assertEqual(os.listdir(os.path.join(self.home, "MaxFCAgent")), [])
+        self.assertIsNone(dock.controller.session_folder)
+        shown = dock.topbar.context.setText.call_args[0][0]
+        self.assertNotIn(os.path.join(self.home, "MaxFCAgent"), shown)
+
+    def test_with_the_sandbox_off_the_agent_runs_as_it_is_and_the_transcript_says_so(self):
+        dock, proc = self.open_on_linux("/usr/bin/bwrap")
+        self.assertEqual((proc.program, proc.arguments), (sys.executable, ["fake-agent.py"]))
+        infos = [e["text"] for e in dock.controller.transcript if e["kind"] == "info"]
+        self.assertEqual(infos[1], "The agent runs without a sandbox: it can write wherever your user can. The "
+                                   "sandbox is turned off in Edit > Preferences > MaxFCAgent.")
+
+    def test_the_transport_sets_exactly_the_given_environment_before_starting(self):
+        transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
+        transport.start("/usr/bin/agent", ["--acp"], "/tmp", {"PATH": "/usr/bin", "HOME": "/home/u"})
+        proc = QProcess.instances[-1]
+        self.assertEqual((proc.program, proc.arguments, proc.cwd), ("/usr/bin/agent", ["--acp"], "/tmp"))
+        self.assertEqual(proc.started_with, {"PATH": "/usr/bin", "HOME": "/home/u"})
+        self.assertEqual(proc.calls, ["start"])
 
     def test_closing_the_dock_terminates_the_agent(self):
         dock, proc = self.ready()
@@ -606,7 +700,7 @@ class ChatDockTest(unittest.TestCase):
 
     def test_second_terminate_does_nothing(self):
         transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
-        transport.start("/usr/bin/agent", [], "/tmp")
+        transport.start("/usr/bin/agent", [], "/tmp", {})
         proc = QProcess.instances[-1]
         transport.terminate()
         transport.terminate()
@@ -1423,7 +1517,9 @@ class GlobalToolbarTest(unittest.TestCase):
     def setUp(self):
         self.params = {}
         self.language_calls = []
+        self.preference_pages = []
         qtcore = types.SimpleNamespace(QTimer=QTimer)
+        qtwidgets = types.SimpleNamespace()
         modules = {
             "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: self.params.setdefault(path, ParamGroup()),
                                              Console=mock.MagicMock()),
@@ -1431,15 +1527,18 @@ class GlobalToolbarTest(unittest.TestCase):
                 addCommand=lambda name, command: self.language_calls.append("command"),
                 addWorkbench=lambda workbench: None, Workbench=object,
                 addLanguagePath=lambda path: self.language_calls.append(("path", path)),
-                updateLocale=lambda: self.language_calls.append("locale")),
-            "PySide": types.SimpleNamespace(QtCore=qtcore),
+                updateLocale=lambda: self.language_calls.append("locale"),
+                addPreferencePage=lambda page, group: self.preference_pages.append((page, group))),
+            "PySide": types.SimpleNamespace(QtCore=qtcore, QtWidgets=qtwidgets),
             "PySide.QtCore": qtcore,
+            "PySide.QtWidgets": qtwidgets,
         }
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
         package = vars(importlib.import_module("freecad.maxfcagent"))
-        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge"):
+        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
+                     "freecad.maxfcagent.preferences"):
             sys.modules.pop(name, None)
             self.addCleanup(sys.modules.pop, name, None)
             # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left; the
@@ -1457,6 +1556,13 @@ class GlobalToolbarTest(unittest.TestCase):
     def load(self):
         importlib.import_module("freecad.maxfcagent.init_gui")
         return self.toolbars().groups["MaxFCAgent"]
+
+    def test_the_allowed_folders_page_is_in_the_preferences(self):
+        """S3a: Edit > Preferences > MaxFCAgent lists the folders the tools may use."""
+        self.load()
+        from freecad.maxfcagent import preferences
+
+        self.assertEqual(self.preference_pages, [(preferences.AllowedFoldersPage, "MaxFCAgent")])
 
     def test_translations_load_before_the_commands_register(self):
         """S1, S3: FreeCAD loads MaxFCAgent_<locale>.qm from the package's translations folder."""

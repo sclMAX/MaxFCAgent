@@ -7,10 +7,10 @@ output by calling back into the controller, never from another thread.
 
 The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` returns one per process):
 
-- ``start(program, args, cwd)`` launches the agent; ``write(bytes)`` feeds its stdin (raises
-  ``OSError`` on failure); ``terminate()`` stops it and returns once it is gone (no-op if it is),
-  except when called from inside one of the transport's own callbacks: then it may finish on the
-  next event-loop pass. The controller forgets the transport after ``terminate()``.
+- ``start(program, args, cwd, env)`` launches the agent with exactly the ``env`` variables (a dict);
+  ``write(bytes)`` feeds its stdin (raises ``OSError`` on failure); ``terminate()`` stops it and returns once it
+  is gone (no-op if it is), except when called from inside one of the transport's own callbacks: then it may
+  finish on the next event-loop pass. The controller forgets the transport after ``terminate()``.
 - ``on_stdout(bytes)`` and ``on_stderr(bytes)`` deliver its output; ``on_exit(reason)`` reports that
   it exited or could not start.
 
@@ -21,23 +21,31 @@ The view is told what changed: ``transcript_changed()``, ``permissions_changed()
 ``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo``, ``can_attach``, ``busy_since``,
 ``providers`` and ``provider``).
 
+The session works in ``session_cwd()``, the saved active document's folder; when that is None, in a new folder
+from ``new_session_folder()`` (S4a), kept in ``session_folder``.
+
 With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()`` and
 ``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
+
+With a ``sandbox(argv, cwd, bridge_file, provider_id)`` decision (``chat/sandbox.py`` ``for_chat``) the agent runs
+the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts.
 """
 
 import base64
+import datetime
 import json
 import os
 import pathlib
 import time
 
-from .. import mcp_http, skill_index
+from .. import mcp_http, path_policy, skill_index
 from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListener, AcpClient,
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
+from .agent_env import agent_environment
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
-    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command)
+    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command, session_meta)
 
 STDERR_TAIL_LINES = 20
 STDERR_TAIL_CHARS = 2000
@@ -90,12 +98,28 @@ def _call_command_arguments(title, raw_input):
 
 
 def session_cwd():
-    """The active document's folder if it was saved, else the home directory."""
+    """The active document's folder if it was saved, else None."""
     import FreeCAD as App
 
     doc = App.ActiveDocument
     path = getattr(doc, "FileName", "") if doc is not None else ""
-    return os.path.dirname(os.path.abspath(path)) if path else os.path.expanduser("~")
+    return os.path.dirname(os.path.abspath(path)) if path else None
+
+
+def new_session_folder(home=None, now=datetime.datetime.now):
+    """Create and return a new ``<home>/MaxFCAgent/<YYYY-MM-DD_HH-MM-SS>`` folder (local time ``now()``; ``-2``,
+    ``-3``... when the name is taken). ``home`` defaults to the user's home; MaxFCAgent is created when missing."""
+    root = os.path.join(home or os.path.expanduser("~"), "MaxFCAgent")
+    os.makedirs(root, exist_ok=True)
+    stamp = now().strftime("%Y-%m-%d_%H-%M-%S")
+    path, number = os.path.join(root, stamp), 1
+    while True:
+        try:
+            os.mkdir(path)
+            return path
+        except FileExistsError:
+            number += 1
+            path = os.path.join(root, "%s-%d" % (stamp, number))
 
 
 def selection_blocks(selection):
@@ -156,8 +180,11 @@ class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
     def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
-                 providers=None):
+                 providers=None, new_session_folder=new_session_folder, sandbox=None):
         self._view = view
+        self._sandbox = sandbox
+        self._new_session_folder = new_session_folder
+        self.session_folder = None  # the folder new_session_folder made for this session; None: the document's
         self._provider_source = providers
         self.providers = []  # offered providers, {"id", "name", "argv"}, as of the last start
         self.provider = None  # the id of the provider in use
@@ -232,17 +259,30 @@ class ChatController(AcpListener):
     def start(self):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()
+        self.session_folder = None
+        folder = None
         try:
             bridge = self._start_bridge()
             argv = self._resolve_agent()
             cwd = self._session_cwd()
+            folder = None if cwd else self._new_session_folder()
+            launch, sandbox_line = (argv, None) if self._sandbox is None else self._sandbox(
+                argv, cwd or folder, bridge.bridge_file, self.provider)
         except Exception as exc:
+            if folder:  # made for this start, which did not happen: not left behind while still empty
+                try:
+                    os.rmdir(folder)
+                except OSError:
+                    pass
             self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._view.state_changed()
             return
         generation = self._generation
         self._stderr = ""
+        self.session_folder = folder
+        cwd = cwd or folder
+        path_policy.set_session_folder(cwd)  # the agent's folder stays allowed to the tools for this session (S3a)
         self._cwd, self._bridge_file = cwd, bridge.bridge_file
         self._transport = self._make_transport(
             lambda data: self._on_stdout(generation, data),
@@ -250,7 +290,9 @@ class ChatController(AcpListener):
             lambda reason: self._on_exit(generation, reason))
         self._client = AcpClient(self._transport.write, self)
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
-        self._transport.start(argv[0], argv[1:], cwd)
+        if sandbox_line:
+            self._add("info", sandbox_line)
+        self._transport.start(launch[0], launch[1:], cwd, agent_environment(os.environ, self.provider))
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
         self._view.state_changed()
@@ -450,7 +492,8 @@ class ChatController(AcpListener):
             self._drop_process()
             self._view.state_changed()
             return
-        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None)
+        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None,
+                                 session_meta(self.provider))
 
     def on_version_mismatch(self, version):
         self._add("error", translate("MaxFCAgent", "The agent speaks ACP protocol version %r; MaxFCAgent needs "
@@ -632,6 +675,7 @@ class ChatController(AcpListener):
     def _drop_process(self):
         """Forget the current process (its late callbacks are ignored) and terminate it."""
         self._generation += 1
+        path_policy.set_session_folder(None)  # first: a failing shutdown below must not leave the folder allowed
         self.prompt_capabilities = {}  # the next agent advertises its own
         if self._client is not None:  # before the process goes: the agent must not wait for a click
             self._client.cancel_permissions()

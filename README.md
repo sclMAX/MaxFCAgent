@@ -39,6 +39,8 @@ Tests: `python3 -m unittest discover -s tests/host` (host side, including an end
 
 Notes saved in the document, which you and the agent leave on objects and faces: see [docs/notes.md](docs/notes.md).
 
+The tools read and write files only in the active document's folder, the chat session folder and the folders listed in **Edit > Preferences > MaxFCAgent**: see [docs/security.md](docs/security.md).
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets; it never runs Claude or the eval.

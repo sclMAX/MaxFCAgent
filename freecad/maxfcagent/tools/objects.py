@@ -1,9 +1,19 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """object.set and object.delete."""
 
-from .. import fmt, refs
+from .. import fmt, path_policy, refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
+
+# Properties holding a file or folder FreeCAD reads or writes (a TechDraw template, a G-code file); a CurveNet's
+# FileName, which it reads on recompute, is a plain string property, hence the names.
+_FILE_PROPERTIES = ("App::PropertyFile", "App::PropertyFileIncluded", "App::PropertyPath")
+_FILE_NAMES = ("File", "FileName")
+
+
+def _is_file_property(obj, name):
+    kind = obj.getTypeIdOfProperty(name)
+    return kind in _FILE_PROPERTIES or (kind == "App::PropertyString" and name.endswith(_FILE_NAMES))
 
 
 def set_property(params):
@@ -17,6 +27,8 @@ def set_property(params):
             "params.property: %s has no property %r; closest: %s" % (obj.Name, name, ", ".join(near) or "none"),
             {"path": "params.property", "closest": near, "options": sorted(obj.PropertiesList)},
         )
+    if _is_file_property(obj, name) and params["value"] != "":
+        path_policy.check(params["value"], write=False, field="params.value")
     try:
         setattr(obj, name, params["value"])
     except Exception as exc:

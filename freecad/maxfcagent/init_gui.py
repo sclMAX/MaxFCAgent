@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""FreeCAD GUI entry point: the chat command on a global toolbar, and every MaxFCAgent command (chat, bridge, Add
-note) in a minimal workbench's menu.
+"""FreeCAD GUI entry point: the chat command on a global toolbar, every MaxFCAgent command (chat, bridge, Add
+note) in a minimal workbench's menu, and the MaxFCAgent preferences page (allowed folders).
 
 Nothing starts automatically: the user opens the chat (MaxFCAgent_OpenChat) or runs MaxFCAgent_StartBridge.
 """
@@ -10,7 +10,7 @@ import os
 import FreeCAD as App
 import FreeCADGui as Gui
 
-from freecad.maxfcagent import commands
+from freecad.maxfcagent import commands, preferences
 from freecad.maxfcagent.i18n import translate
 
 # MaxFCAgent_<locale>.qm for FreeCAD's language, loaded before anything below translates (S1, S3)
@@ -32,6 +32,8 @@ OLD_DEFAULTS = [
 ]
 
 commands.register()
+# Edit > Preferences > MaxFCAgent: the folders the tools may use (S3a, path_policy)
+Gui.addPreferencePage(preferences.AllowedFoldersPage, "MaxFCAgent")
 
 
 def _ensure_global_toolbar():

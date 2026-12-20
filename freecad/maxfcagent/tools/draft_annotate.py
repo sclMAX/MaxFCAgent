@@ -22,6 +22,7 @@ from .partdesign import _with_example
 
 _HINT = "Check the references and sizes in the tool doc."
 _FONTS = (".ttc", ".ttf", ".otf", ".pfb")  # what Draft's ShapeString reads (draftobjects/shapestring.py)
+_SYSTEM_FONT_DIRS = ("/usr/share/fonts", "/usr/local/share/fonts", "~/.local/share/fonts", "~/.fonts")
 _DIMENSIONS = ("LinearDimension", "AngularDimension", "Dimension")
 _Z = App.Vector(0, 0, 1)
 
@@ -159,7 +160,7 @@ def _flip_dimension(doc, params):
 def _shape_string(doc, params):
     if not params["string"]:
         raise dc.invalid("params.string", "give at least one character")
-    font = input_file(params["font"], "params.font", "a font", _FONTS)
+    font = input_file(params["font"], "params.font", "a font", _FONTS, also=_font_dirs())
     size = dc.positive(params, "size") if "size" in params else 10
     obj = Draft.make_shape_string(params["string"], font, size, params.get("tracking", 0))
     if obj is not None:
@@ -169,7 +170,7 @@ def _shape_string(doc, params):
 
 def _hatch(doc, params):
     default = os.path.join(App.getResourceDir(), "Mod", "TechDraw", "PAT", "FCPAT.pat")
-    path = input_file(params.get("file", default), "params.file", "a PAT file", (".pat",))
+    path = input_file(params.get("file", default), "params.file", "a PAT file", (".pat",), also=(os.path.dirname(default),))
     patterns = Hatch.getPatterns(None, path)  # Draft's own reader; it uses no state
     if params["pattern"] not in patterns:
         raise dc.invalid("params.pattern", "%r is not in %s; patterns: %s" % (params["pattern"], path,
@@ -195,8 +196,20 @@ def _facebinder(doc, params):
     return dc.created(Draft.make_facebinder(_links(doc, params)), "draft.facebinder", _HINT)
 
 
+def _fonts_dir():
+    """FreeCAD's bundled fonts, which draft.fonts lists: readable besides the allowed folders (path_policy)."""
+    return os.path.join(App.getHomePath(), "fonts")
+
+
+def _font_dirs():
+    """The folders draft.shape_string may read a font from besides the allowed ones (path_policy): FreeCAD's bundled
+    fonts, then the system's standard font folders that exist."""
+    system = [os.path.expanduser(folder) for folder in _SYSTEM_FONT_DIRS]
+    return (_fonts_dir(), *[folder for folder in system if os.path.isdir(folder)])
+
+
 def _fonts(params):
-    directory = os.path.join(App.getHomePath(), "fonts")
+    directory = _fonts_dir()
     names = sorted(n for n in os.listdir(directory) if os.path.splitext(n)[1].lower() in _FONTS)
     return {"directory": os.path.normpath(directory),
             "fonts": [{"name": n, "path": os.path.normpath(os.path.join(directory, n))} for n in names]}  # fmt: skip
@@ -278,7 +291,8 @@ _TOOLS = (
                                            "high, at position. draft.fonts lists the bundled fonts." + _PLANE,
                                            {"string": "MAX", "font": "/usr/share/fonts/DejaVuSans.ttf", "size": 10}),
      _schema(["string", "font"], {"string": {"type": "string"}, "font": {"type": "string", "description":
-             "Absolute path of a .ttf, .ttc, .otf or .pfb file."}, "size": dict(_POSITIVE, description="mm > 0; "
+             "Absolute path of a .ttf, .ttc, .otf or .pfb file: a bundled font (draft.fonts) or one in a "
+             "folder MaxFCAgent may use."}, "size": dict(_POSITIVE, description="mm > 0; "
              "default 10."), "tracking": {"type": "number", "description": "Extra spacing between characters; "
              "default 0."}, "position": _POSITION})),
     ("draft.hatch", _hatch, ("Draft hatch: a PAT pattern on planar faces of objects. file defaults to FreeCAD's "

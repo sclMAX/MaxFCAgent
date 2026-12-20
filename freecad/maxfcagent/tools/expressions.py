@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """expression.set, expression.clear and expression.list: bind any property to an expression (wave 2, T6, S5)."""
 
-from .. import refs
+from .. import path_policy, refs
 from ..errors import INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
-from .objects import _json_value
+from .objects import _is_file_property, _json_value
 from .partdesign import _with_example
 from .sketch_edit import DIMENSIONS
 
@@ -55,6 +55,26 @@ def _target(doc, binding, index):
     return obj, prop
 
 
+def _check_file_expression(obj, prop, expression, path):
+    """A file property FreeCAD reads on recompute (object.set's rule) takes only a string literal <<path>> whose
+    path is in an allowed folder (S3): any other expression could compute a path outside them."""
+    if "." in prop or not _is_file_property(obj, prop):
+        return
+    text = expression.strip()
+    if not (text.startswith("<<") and text.endswith(">>") and ">>" not in text[2:-2]):
+        raise _invalid(
+            path,
+            "%s.%s is a file property: give a string literal <<absolute path>>, got %r; a computed expression "
+            "could name a file outside the folders MaxFCAgent may use" % (obj.Name, prop, expression),
+        )
+    try:
+        value = obj.evalExpression(text)
+    except RuntimeError as exc:  # Base.ParserError, e.g. <<a>>>
+        raise _invalid(path, "%s.%s = %r: %s; give a string literal <<absolute path>>" % (obj.Name, prop, expression, exc)) from exc
+    if value != "":
+        path_policy.check(value, write=False, field=path)
+
+
 def _constraint(sketch, parts, path):
     """``Constraints.<name>`` once it names a driving dimension of ``sketch``; FreeCAD also takes an index or
     any named constraint, but an index shifts when constraints are added or deleted and only dimensions have
@@ -99,6 +119,8 @@ def _constraint(sketch, parts, path):
 def set_expressions(params):
     doc = refs.find_document(params.get("document"))
     targets = [_target(doc, b, i) for i, b in enumerate(params["bindings"])]
+    for index, ((obj, prop), binding) in enumerate(zip(targets, params["bindings"])):
+        _check_file_expression(obj, prop, binding["expression"], "params.bindings[%d].expression" % index)
     # (object, property, expression before this call or None, constraint value or None), to undo a failed recompute
     previous = []
     for index, ((obj, prop), binding) in enumerate(zip(targets, params["bindings"])):

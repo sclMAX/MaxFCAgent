@@ -54,15 +54,15 @@ def page(params):
     standard = params.get("standard", "iso")
     orientation = params.get("orientation", "landscape").capitalize()
     size = params.get("size", _DEFAULT_SIZE[standard])
-    relative = _TEMPLATES[standard].format(size=size, orientation=orientation)
-    path = os.path.join(_templates_dir(), relative)
-    if not os.path.isfile(path):
-        options = _sizes(standard, orientation)
+    options = _sizes(standard, orientation)
+    if size not in options:  # only a template FreeCAD ships: a size naming a path would load any SVG (S3)
         raise ToolError(
             INVALID_PARAMS,
             "params.size: no %s %s template of size %r; sizes: %s" % (standard, orientation.lower(), size, ", ".join(options)),
             {"path": "params.size", "options": options},
         )
+    relative = _TEMPLATES[standard].format(size=size, orientation=orientation)
+    path = os.path.join(_templates_dir(), relative)
     new_page = doc.addObject(PAGE, "Page")
     template = doc.addObject("TechDraw::DrawSVGTemplate", "Template")
     template.Template = path

@@ -14,7 +14,7 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 MODULES = ("freecad.maxfcagent.annotations", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
-           "freecad.maxfcagent.init_gui")
+           "freecad.maxfcagent.init_gui", "freecad.maxfcagent.preferences")
 
 
 class FakeObject:
@@ -99,6 +99,7 @@ class GuiStubTestCase(unittest.TestCase):
                 addWorkbench=self.workbenches.append,
                 addLanguagePath=lambda path: None,
                 updateLocale=lambda: None,
+                addPreferencePage=lambda page, group: None,
                 Workbench=Workbench,
                 getMainWindow=lambda: "main window",
                 Selection=types.SimpleNamespace(getSelectionEx=lambda: list(self.selection)),

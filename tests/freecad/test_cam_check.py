@@ -11,6 +11,7 @@ from unittest import mock
 from freecad.maxfcagent.tools import cam_common
 
 from _cam_support import CamTestCase
+from _support import outside_folder
 
 # The 5 mm endmill clears the 15x20 top pocket (rounded corners) from the stock top (11) to its floor (6).
 POCKET_REMOVED = (15 * 20 - 4 * (2.5**2 - math.pi * 2.5**2 / 4)) * 5
@@ -75,7 +76,10 @@ class SanityTest(CamCheckCase):
         for params, code, path, words in (
             ({"path": "report.html"}, "invalid_params", "params.path", ["absolute"]),
             ({"path": os.path.join(tempfile.gettempdir(), "report.txt")}, "invalid_params", "params.path", [".html"]),
-            ({"path": "/nonexistent-maxfc/report.html"}, "invalid_params", "params.path", ["does not exist"]),
+            ({"path": os.path.join(tempfile.gettempdir(), "nonexistent-maxfc", "report.html")}, "invalid_params",
+             "params.path", ["does not exist"]),
+            ({"path": os.path.join(outside_folder(self), "report.html")}, "invalid_params", "params.path",
+             ["is outside the folders MaxFCAgent may use"]),
             ({"job": "Jb"}, "bad_reference", "params.job", [self.job.Name]),
         ):
             with self.subTest(params=params):

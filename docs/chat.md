@@ -14,9 +14,11 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 - Switch to the **MaxFCAgent** workbench and choose **MaxFCAgent > Agent chat**.
 - The MaxFCAgent toolbar, shown in every workbench, has the **Agent chat** button and nothing else; the bridge and Add note commands are in the workbench menu. A toolbar from an earlier version that still holds the old default buttons is reduced to Agent chat at the next start; a toolbar you customized is left as it is, and a button you remove stays removed.
 
-Opening the chat starts the agent bridge if it is not running, then starts the agent and a session. The session's working directory is the folder of the active document if it was saved, else your home directory. The agent uses its own file and terminal tools there.
+Opening the chat starts the agent bridge if it is not running, then starts the agent and a session. The session's working directory is the folder of the active document if it was saved. Otherwise each session (and each **New chat**) gets a new folder `~/MaxFCAgent/<date-time>`, for example `~/MaxFCAgent/2026-12-20_09-05-07` (local time; `-2`, `-3`... when that name is taken); what the agent exports ends up there. What the agent's own tools may do there depends on the provider and on the sandbox, which is on by default on Linux; see [Security](security.md#the-agents-own-tools).
 
-Each session starts by telling the agent that it runs inside your open FreeCAD session, in this dock, and that it must use only the `maxfcagent` MCP tools to inspect or change your model. With no document open, it asks you before creating one. This matters because the agent loads your own Claude configuration too: another CAD MCP server there would otherwise build the part outside FreeCAD. The text goes as the session's system prompt when the agent supports it (ACP `sessionCapabilities.systemPrompt`; `claude-agent-acp` does), and otherwise before your first message.
+The agent process gets only an allowlisted environment: `PATH`, `HOME`, `LANG`, `LANGUAGE`, `LC_*`, `XDG_*`, `TERM`, the proxies (`http_proxy`, `https_proxy`, `no_proxy`, `all_proxy`, lower and upper case) and the variables of its provider: `ANTHROPIC_*` and `CLAUDE_*` for Claude, `OPENAI_*` and `CODEX_*` for Codex, `GEMINI_*` and `GOOGLE_*` for Gemini, `GOOGLE_*` and `ANTIGRAVITY_*` for Antigravity, and all of them for a custom command. Everything else (other tokens, FreeCAD's `PYTHONHOME`, `LD_LIBRARY_PATH`...) does not pass.
+
+Each session starts by telling the agent that it runs inside your open FreeCAD session, in this dock, and that it must use only the `maxfcagent` MCP tools to inspect or change your model. With no document open, it asks you before creating one. This matters because an agent may load your own configuration too: another CAD MCP server there would otherwise build the part outside FreeCAD. (Claude in the chat no longer loads your Claude settings files; see [Security](security.md#the-agents-own-tools).) The text goes as the session's system prompt when the agent supports it (ACP `sessionCapabilities.systemPrompt`; `claude-agent-acp` does), and otherwise before your first message.
 
 Closing the dock or quitting FreeCAD stops the agent.
 
@@ -24,7 +26,7 @@ Closing the dock or quitting FreeCAD stops the agent.
 
 The top bar's first selector picks the provider. It offers the providers whose command is found on this machine, an agent on `PATH` first, then one MaxFCAgent installed:
 
-- **Claude**: `claude-agent-acp` on `PATH`, else the installed Claude, else `npx -y @agentclientprotocol/claude-agent-acp`;
+- **Claude**: `claude-agent-acp` on `PATH`, else the installed Claude, else `npx -y @agentclientprotocol/claude-agent-acp@0.100.0` (a pinned version);
 - **Codex**: `codex-acp` on `PATH`, else the installed Codex;
 - **Gemini**: the installed Gemini;
 - **Antigravity**: `agy acp` (Antigravity's CLI, `agy`, on `PATH`), else the installed Antigravity;
