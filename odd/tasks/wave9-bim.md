@@ -188,3 +188,19 @@ L7: 2026-12-20. T5, by the worker: `bim.pipe`, `pipe_connector`, `panel`, `panel
   - N27: `panel_cut` defaults to `make_face` true, so cuts can be nested. `panel_sheet` always sets MakeFace and requires width and height.
   - N28: `pipe` requires `diameter` or a profile, never the preference. `truss` takes one straight line. `fence` takes solid section and post and an edge-only path.
   - N29: left out are pipe Square/Rectangle profile types (a profile object covers them), pipe offsets, frame align/rotation, and nest rotations.
+
+L8: 2026-12-20. T7, by the worker: `bim.ifc_export`, `ifc_import`, `section_plane`, `section_svg`, `techdraw_view` and `drawing_view`.
+- **IFC round trip works.** Site, building, storey, wall with a window, slab and column export to IFC4 and import back with the same types. The wall's volume, opening included, matches.
+- **The N1 shim needs more than L2 said.** `importIFC.insert` also uses `SEW_SHELLS`, which ifcopenshell 0.9 removed. The shim adds `USE_BREP_DATA` (mapped to `ITERATOR_OUTPUT=SERIALIZED`) and `SEW_SHELLS` (ignored) and overrides `settings.set`. It touches only the class, inside the import, and a `finally` restores it. This is tested after a good import and after a failing one.
+- **Residual risk:** the shim is not thread-safe if another thread iterates ifcopenshell geometry during an import.
+- **Export side effects:**
+  - `exportIFC` defaults to `STORE_UID` True, which would write IfcUID into objects outside a transaction, so the export forces it False.
+  - The importer writes a colordict into `doc.Meta`, which undo does not revert.
+- **SVG:** `getSVG` returns a fragment without extent. The tool wraps it in a full `<svg>` with a viewBox from `TechDraw.project`. The "Solid" render needs the GUI.
+- `draft.shape2dview`'s code accepts a section plane, so N9 is confirmed and the code is reused.
+- **Night decisions** (recommended option), for the user to review:
+  - N30: `section_plane` has no size. The size is a view-provider property and does not change the cut.
+  - N31: `section_svg` needs a path, as `draft.export_svg` does.
+  - N32: `drawing_view` follows BIM_DrawingView: a 2D container plus viewed and cut Shape2DViews.
+  - N33: `techdraw_view` needs a page from `techdraw.page`.
+  - N34: export with no objects exports the root objects. Its only option is `schema` (IFC4 or IFC2X3). Import exposes no merge mode.
