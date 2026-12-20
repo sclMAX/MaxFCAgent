@@ -77,7 +77,7 @@ class AllowedFoldersTest(PolicyTestCase):
         self.preferences = [extra]
         self.assertEqual(path_policy.allowed_folders(), [self.document, self.allowed, extra])
 
-    def test_missing_relative_and_repeated_folders_are_skipped(self):
+    def test_missing_relative_and_repeated_folders_are_left_out(self):
         self.preferences = [os.path.join(self.root, "gone"), "relative/folder", self.allowed]
         self.assertEqual(path_policy.allowed_folders(), [self.allowed])
 
