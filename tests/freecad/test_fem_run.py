@@ -18,6 +18,7 @@ import time
 import FreeCAD as App
 
 from freecad.maxfcagent.tools import fem_common as fc
+from freecad.maxfcagent.tools import fem_run
 
 from test_fem_solver import RUN_TIMEOUT, SolverTestCase, solver_dirs
 
@@ -66,7 +67,9 @@ class RunTestCase(SolverTestCase):
         return result
 
     def stop(self, run):
-        """Cleanup: cancel the run if it still runs, so no process outlives the test."""
+        """Cleanup: cancel the run if it still runs, so no process outlives the test. A forgotten run is gone."""
+        if run not in fem_run._RUNS:
+            return
         if self.call("fem.status", {"run": run})["state"] == "running":
             self.call("fem.cancel", {"run": run})
 
@@ -200,7 +203,63 @@ class CalculiXRunTest(RunTestCase):
         status = self.call("fem.status", {"run": result["run"]})
         self.assertEqual(status["state"], "orphaned")
         self.assertIn("closed", status["message"])
+        self.assertIn("Job finished", status["log_tail"], "the report that says orphaned still has the log")
         self.assertEqual((other.Objects, other.UndoCount), ([], 0))
+        # R4-001: once reported, an orphaned run is forgotten and its directory removed.
+        self.assertFalse(os.path.exists(result["working_dir"]))
+        err = self.call_error("fem.status", {"run": result["run"]})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("forgotten", err.message)
+
+    def test_cancel_of_a_finished_unread_run_names_its_state(self):
+        """R3-001: every command exited 0, the results are not loaded yet: cancel is refused, details.state says
+        finished, and the next fem.status loads the results."""
+        name = self.call("fem.solver", {"kind": "calculix"})["name"]
+        procs = children()
+        result = self.solve({"solver": name})
+        (ccx,) = children() - procs
+        deadline = time.monotonic() + RUN_TIMEOUT
+        while alive(ccx):  # exited (a zombie until fem.cancel polls it)
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        before = self.state()
+        err = self.call_error("fem.cancel", {"run": result["run"]})
+        self.assertEqual((err.code, err.details.get("state")), ("invalid_params", "finished"), err.message)
+        self.assertIn("finished", err.message)
+        self.assertEqual(self.state(), before)
+        self.assertEqual(self.call("fem.status", {"run": result["run"]})["state"], "done")
+
+    def test_undo_of_solve_still_loads_from_the_runs_directory(self):
+        """R3-004 (D10): fem.solve undone puts WorkingDirectory back; loading sets the run's directory again."""
+        name = self.call("fem.solver", {"kind": "calculix"})["name"]
+        solver = self.doc.getObject(name)
+        result = self.solve({"solver": name})
+        self.doc.undo()
+        self.assertEqual(solver.WorkingDirectory, "")
+        status = self.wait(result["run"])
+        self.assertEqual(status["state"], "done", status)
+        self.assertEqual(solver.WorkingDirectory, result["working_dir"])
+        self.assertEqual([o.TypeId for o in solver.Results], ["Fem::FemPostPipeline", "App::TextDocument"])
+        self.assertGreater(solver.Results[0].Data.GetNumberOfPoints(), 0)
+
+    def test_a_new_run_forgets_the_previous_one_and_removes_its_directory(self):
+        """R4-001: a finished run keeps its directory (log) until a new run or input of its solver replaces it."""
+        name = self.call("fem.solver", {"kind": "calculix"})["name"]
+        first = self.solve({"solver": name})
+        self.assertEqual(self.wait(first["run"])["state"], "done")
+        self.assertTrue(os.path.isdir(first["working_dir"]), "a done run keeps its log")
+        self.assertIn("Job finished", self.call("fem.status", {"run": first["run"]})["log_tail"])
+        second = self.solve({"solver": name})
+        self.assertFalse(os.path.exists(first["working_dir"]))
+        err = self.call_error("fem.status", {"run": first["run"]})
+        self.assertEqual(err.code, "bad_reference")
+        self.assertIn("forgotten", err.message)
+        self.assertNotIn(first["run"], fem_run._RUNS)
+        self.assertEqual(self.wait(second["run"])["state"], "done")
+        written = self.call("fem.write_input", {"solver": name})
+        self.addCleanup(shutil.rmtree, written["working_dir"], True)
+        self.assertFalse(os.path.exists(second["working_dir"]), "fem.write_input replaces it too")
+        self.assertNotIn(second["run"], fem_run._RUNS)
 
 
 class CancelTest(RunTestCase):
@@ -232,6 +291,20 @@ class CancelTest(RunTestCase):
         self.assertIn("cancelled", err.message)
         again = self.solve({"solver": name})  # a cancelled run no longer blocks the solver
         self.assertEqual(self.call("fem.cancel", {"run": again["run"]})["state"], "cancelled")
+
+    def test_new_input_keeps_the_directory_of_a_running_run(self):
+        """R4-002 with T5: fem.write_input while the solver's run goes does not remove that run's directory."""
+        name = self.fake_elmer(SLOW)
+        result = self.solve({"solver": name})
+        shell, sleep = self.pids(result)
+        written = self.call("fem.write_input", {"solver": name})
+        self.addCleanup(shutil.rmtree, written["working_dir"], True)
+        self.assertTrue(os.path.isdir(result["working_dir"]))
+        status = self.call("fem.status", {"run": result["run"]})
+        self.assertEqual(status["state"], "running")
+        self.assertIn("solving", status["log_tail"])
+        self.call("fem.cancel", {"run": result["run"]})
+        self.assertGone(shell, sleep)
 
     def test_running_solvers_are_killed_when_freecad_exits(self):
         name = self.fake_elmer(SLOW)
@@ -286,6 +359,31 @@ class ElmerRunTest(RunTestCase):
         self.assertEqual([o.TypeId for o in solver.Results], ["Fem::FemPostPipeline", "App::TextDocument"])
         self.assertEqual(solver.Results[0].Data.GetNumberOfPoints(), 4)
 
+    def test_a_second_elmer_run_reuses_its_pipeline_and_a_failed_load_fails(self):
+        """R3-002: the second run loads into the pipeline the first one made (FreeCAD reuses it, no view defaults);
+        an AttributeError from FEM's loader then is a failed load, never the old pipeline reported as results."""
+        from femsolver.elmer.elmertools import ElmerTools
+
+        body = "mkdir -p Result\ncat > Result/case_t0001.vtu <<'EOF'\n%sEOF\n" % VTU
+        name = self.fake_elmer(body)
+        solver = self.doc.getObject(name)
+        first = self.wait(self.solve({"solver": name})["run"])
+        self.assertEqual(first["state"], "done", first)
+        pipeline = solver.Results[0]
+        second = self.wait(self.solve({"solver": name})["run"])
+        self.assertEqual((second["state"], second["results"][0]), ("done", pipeline.Name), second)
+        self.assertEqual((solver.Results[0], pipeline.Data.GetNumberOfPoints()), (pipeline, 4))
+        load = ElmerTools._load_vtk_results
+
+        def broken(tools):
+            raise AttributeError("simulated loader failure before reading")
+
+        ElmerTools._load_vtk_results = broken
+        self.addCleanup(setattr, ElmerTools, "_load_vtk_results", load)
+        third = self.wait(self.solve({"solver": name})["run"])
+        self.assertEqual(third["state"], "failed", third)
+        self.assertIn("simulated loader failure", third["message"])
+
     def test_a_failing_command_stops_the_chain(self):
         name = self.fake_elmer("touch solver.ran\n", grid="echo cannot read the mesh\nexit 3\n")
         result = self.solve({"solver": name})
@@ -312,6 +410,21 @@ class ElmerRunTest(RunTestCase):
                 self.assertIn(remove, status["message"])
                 self.assertGone(shell, sleep)
                 self.assertEqual(self.state(), before, "an orphaned run loads nothing")
+
+
+    def test_a_solver_removed_from_its_analysis_orphans_its_run(self):
+        """R3-003 (D4): the solver leaves its analysis (fem.analysis remove) while the run goes: killed, never
+        loaded."""
+        name = self.fake_elmer(SLOW)
+        result = self.solve({"solver": name})
+        shell, sleep = self.pids(result)
+        self.call("fem.analysis", {"analysis": self.analysis_name, "remove": [name]})
+        before = self.state()
+        status = self.call("fem.status", {"run": result["run"]})
+        self.assertEqual(status["state"], "orphaned")
+        self.assertIn("no longer in the analysis", status["message"])
+        self.assertGone(shell, sleep)
+        self.assertEqual((self.state(), self.doc.getObject(name).Results), (before, []), "nothing is loaded")
 
 
 class MissingProgramTest(RunTestCase):

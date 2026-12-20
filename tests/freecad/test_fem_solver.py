@@ -6,12 +6,14 @@ one is run (L4: tests never skip)."""
 
 import glob
 import os
+import re
 import shutil
 import subprocess
 import tempfile
 
 import FreeCAD as App
 
+from freecad.maxfcagent import executor
 from freecad.maxfcagent.tools import fem_common as fc
 from freecad.maxfcagent.tools import fem_solver
 
@@ -237,6 +239,25 @@ class SolversTest(SolverTestCase):
         self.assertEqual((nastran["found"], nastran["path"]), (fc.find_binary("pyNastran") is not None,
                                                                fc.find_binary("pyNastran")))
 
+    def test_versions_run_in_a_fresh_empty_directory(self):
+        """R1-002: "<program> -v" runs in a new empty temp directory, removed afterwards, never FreeCAD's cwd."""
+        folder = tempfile.mkdtemp(prefix="maxfcagent-test-fem-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        elmer = os.path.join(folder, "ElmerSolver")
+        with open(elmer, "w", encoding="utf-8") as script:  # reports its directory and its entry count as version
+            script.write('#!/bin/sh\necho "Version: $(pwd -P) $(ls -A | wc -l)"\ntouch stray\n')
+        os.chmod(elmer, 0o755)
+        path = os.environ.get("PATH", "")
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        os.environ["PATH"] = folder + os.pathsep + path  # the fake first; the shell's ls, wc and touch after it
+        cwd = os.getcwd()
+        self.addCleanup(lambda: os.path.exists(os.path.join(cwd, "stray")) and os.remove(os.path.join(cwd, "stray")))
+        where, count = self.call("fem.solvers", {})["elmer"]["ElmerSolver"]["version"].rsplit(" ", 1)
+        self.assertEqual((os.path.dirname(where), count), (os.path.realpath(tempfile.gettempdir()), "0"))
+        self.assertNotEqual(where, os.path.realpath(cwd))
+        self.assertFalse(os.path.exists(where), "the version directory is removed")
+        self.assertFalse(os.path.exists(os.path.join(cwd, "stray")), "nothing is written in FreeCAD's cwd")
+
 
 class WriteInputTest(SolverTestCase):
     def setUp(self):
@@ -313,6 +334,76 @@ class WriteInputTest(SolverTestCase):
         z88 = fc.find_binary("z88r") or "z88r"
         self.assertEqual(result["commands"], [[z88, "-t", "-sorcg"], [z88, "-c", "-sorcg"]])
         self.run_or_refuse(name, "z88", ("z88r",))
+
+    def test_z88_test_analysis_runs_only_the_test_pass(self):
+        """R3-006: analysis_type test runs z88r's test pass alone."""
+        name = self.solver("z88", analysis_type="test", settings={"SolverType": "sorcg"})
+        result = self.written(self.call("fem.write_input", {"solver": name}))
+        self.assertEqual(result["commands"], [[fc.find_binary("z88r") or "z88r", "-t", "-sorcg"]])
+
+    def test_elmer_mesh_carries_the_groups_its_sif_targets(self):
+        """R3-005: mesh.unv is what FEM's own ElmerTools.prepare exports (its writer part, without ElmerGrid), and it
+        has a group for every body and boundary case.sif names."""
+        from femsolver.elmer import writer
+
+        name = self.solver("elmer")
+        self.call("fem.equation", {"kind": "elasticity"})
+        result = self.written(self.call("fem.write_input", {"solver": name}))
+        own = tempfile.mkdtemp(prefix="maxfcagent-test-elmer-")
+        self.addCleanup(shutil.rmtree, own, True)
+        fem = writer.Writer(self.doc.getObject(name), own)  # ElmerTools.prepare up to its ElmerGrid QProcess
+        fem.write_solver_input()
+        fem.getMesh().FemMesh.write(os.path.join(own, "mesh.unv"))
+        with open(os.path.join(result["working_dir"], "mesh.unv"), "rb") as ours, open(
+                os.path.join(own, "mesh.unv"), "rb") as theirs:  # fmt: skip
+            unv = ours.read()
+            self.assertEqual(unv, theirs.read())
+        with open(result["input_file"], encoding="utf-8") as sif:
+            sections = sif.read().split("\nEnd")
+        targets = {re.search(r'\bName = [^"\n]*"([^"]+)"', s).group(1) for s in sections
+                   if re.match(r"\s*(Body|Boundary Condition) \d+", s)}  # fmt: skip
+        self.assertTrue({"Solid1", "Face1", "Face2"} <= targets, targets)  # the body, the fixed and force faces
+        lines = {line.strip() for line in unv.decode("ascii", "replace").splitlines()}
+        self.assertEqual(targets - lines, set(), "every body and boundary of case.sif is a group of mesh.unv")
+
+    def test_a_new_input_removes_the_previous_working_directory(self):
+        """R4-002: a solver's previous working directory is removed when a new one replaces it, only if it is ours
+        (under the temp dir, maxfcagent-fem- prefix)."""
+        name = self.solver("calculix")
+        solver = self.doc.getObject(name)
+        first = self.written(self.call("fem.write_input", {"solver": name}))["working_dir"]
+        second = self.written(self.call("fem.write_input", {"solver": name}))["working_dir"]
+        self.assertFalse(os.path.exists(first), "the replaced working directory is removed")
+        self.assertEqual((os.path.isdir(second), solver.WorkingDirectory), (True, second))
+        keep = tempfile.mkdtemp(prefix="maxfcagent-test-keep-")  # not ours: a directory the user chose
+        self.addCleanup(shutil.rmtree, keep, True)
+        solver.WorkingDirectory = keep
+        self.written(self.call("fem.write_input", {"solver": name}))
+        self.assertTrue(os.path.isdir(keep), "a directory that is not ours is kept")
+
+    def test_an_aborted_write_removes_its_new_directory(self):
+        """R4-002: when the call's transaction aborts after the input was written, the new directory is removed and
+        the previous one kept; inside a batch, whose rollback cannot take files back, it is refused."""
+        name = self.solver("calculix")
+        previous = self.written(self.call("fem.write_input", {"solver": name}))["working_dir"]
+        before, dirs = self.state(), solver_dirs("calculix")
+        recompute = executor.Transaction.recompute
+
+        def failing(tx):
+            raise RuntimeError("simulated recompute failure")
+
+        executor.Transaction.recompute = failing
+        try:
+            err = self.call_error("fem.write_input", {"solver": name})
+        finally:
+            executor.Transaction.recompute = recompute
+        self.assertIn("simulated recompute failure", err.message)
+        self.assertEqual((self.state(), solver_dirs("calculix")), (before, dirs))
+        self.assertTrue(os.path.isdir(previous))
+        err = self.call_error("batch", {"steps": [{"command": "fem.write_input", "params": {"solver": name}}]})
+        self.assertEqual(err.code, "invalid_params", err.message)
+        self.assertIn("transaction", err.message)
+        self.assertEqual((self.state(), solver_dirs("calculix")), (before, dirs))
 
     def test_mystran_needs_pynastran(self):
         name = self.solver("mystran")

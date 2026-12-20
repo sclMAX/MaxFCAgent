@@ -13,8 +13,14 @@ thread, with the solver's own tools; never again after that.
 Each command's output goes to ``solver.log`` in the run's working directory (no pipe that could fill and block the
 solver); fem.status returns a bounded tail. Each command starts in its own process group, so fem.cancel and an
 orphaned run kill the solver with any child it started, and then reap it. When FreeCAD exits normally (Python's
-atexit), every running solver is killed and reaped too; a process that ends with ``os._exit`` or is killed skips
-that, and its solvers keep running."""
+atexit), every running solver is killed and reaped too; ``headless_serve.py``, which ends with ``os._exit``, calls
+``_kill_all`` itself; a process killed outright skips it, and its solvers keep running.
+
+A finished run keeps its working directory (input, results, log) until a new ``fem.solve`` or ``fem.write_input``
+of its solver replaces it (``release``): then the run is forgotten and its directory removed. A run whose document,
+analysis or solver is gone drops its references at once; the next fem.status reports it one last time, then it is
+forgotten and its directory removed. Only directories of ours (``fem_common.working_dir``) that no active run uses
+are removed."""
 
 import atexit
 import importlib
@@ -23,6 +29,7 @@ import os
 import shutil
 import signal
 import subprocess
+import tempfile
 import uuid
 
 import FreeCAD as App
@@ -39,6 +46,7 @@ LOG = "solver.log"
 _TAIL_LINES = 20
 _TAIL_BYTES = 4096
 _MYSTRAN_READER = "hfcMystranNeuIn"  # femsolver/mystran/tasks.py loads Mystran's results with it
+_PREFIX = "maxfcagent-fem-"  # fem_common.working_dir's directories
 _RUNS = {}  # run id: _Run
 
 
@@ -94,13 +102,18 @@ class _Run:
         return None
 
     def advance(self):
-        """Poll: start the next command after a 0 exit, stop at a failure, orphan a run whose objects are gone."""
-        if self.state not in (RUNNING, _FINISHED):
+        """Poll: start the next command after a 0 exit, stop at a failure, orphan a run whose objects are gone (and
+        drop the references of any run whose objects are gone)."""
+        if self.solver is None:  # detached: its objects are gone
             return
         reason = self.gone()
         if reason is not None:
-            self.kill()
-            self.state, self.message = ORPHANED, "%s; the run was stopped and its results are not loaded" % reason
+            if self.state in (RUNNING, _FINISHED):
+                self.kill()
+                self.state, self.message = ORPHANED, "%s; the run was stopped and its results are not loaded" % reason
+            self.doc = self.solver = self.analysis = None
+            return
+        if self.state not in (RUNNING, _FINISHED):
             return
         while self.state == RUNNING:
             code = self.process.poll()
@@ -147,6 +160,34 @@ def _advance_all():
         run.advance()
 
 
+def _active_dirs():
+    return {run.prepared.working_dir for run in _RUNS.values() if run.state in (RUNNING, _FINISHED)}
+
+
+def _remove(folder):
+    """Remove ``folder`` if it is one of ours (under the system temp dir, our prefix) and no active run uses it."""
+    real = os.path.realpath(folder) if folder else ""
+    if (real and os.path.dirname(real) == os.path.realpath(tempfile.gettempdir())
+            and os.path.basename(real).startswith(_PREFIX) and real not in _active_dirs()):  # fmt: skip
+        shutil.rmtree(real, ignore_errors=True)
+
+
+def _forget(run):
+    del _RUNS[run.id]
+    _remove(run.prepared.working_dir)
+
+
+def release(solver, previous):
+    """A new input of ``solver`` replaced its working directory ``previous``: forget the solver's finished runs and
+    remove their directories and ``previous``, each only if it is ours and no active run uses it."""
+    folders = {previous}
+    for run in [r for r in _RUNS.values() if r.solver is solver and r.state not in (RUNNING, _FINISHED)]:
+        folders.add(run.prepared.working_dir)
+        del _RUNS[run.id]
+    for folder in folders - {solver.WorkingDirectory}:
+        _remove(folder)
+
+
 @atexit.register
 def _kill_all():
     """At FreeCAD's exit, kill and reap every running solver."""
@@ -156,17 +197,19 @@ def _kill_all():
             run.state, run.message = CANCELLED, "FreeCAD exited"
 
 
-def _no_open_transaction(tool):
+def _no_open_transaction(tool, reason="a started solver cannot be rolled back"):
     """A started solver cannot be rolled back, and loading results is its own undo step: refuse inside a batch."""
     if App.getActiveTransaction() is not None:
-        raise ToolError(INVALID_PARAMS, "%s cannot run inside a batch or another open transaction: a started solver "
-                        "cannot be rolled back; call it on its own" % tool, {"path": "params"})  # fmt: skip
+        raise ToolError(INVALID_PARAMS, "%s cannot run inside a batch or another open transaction: %s; call it on "
+                        "its own" % (tool, reason), {"path": "params"})  # fmt: skip
 
 
 def _find_run(params):
     run = _RUNS.get(params["run"])
     if run is None:
-        raise ToolError(BAD_REFERENCE, "params.run: no FEM run %r in this FreeCAD session; fem.solve returns the id"
+        raise ToolError(BAD_REFERENCE, "params.run: no FEM run %r in this FreeCAD session; fem.solve returns the id. "
+                        "A finished run is forgotten when a new fem.solve or fem.write_input of its solver replaces "
+                        "it, and a run whose document or solver is gone after fem.status reported it"
                         % params["run"], {"path": "params.run"})  # fmt: skip
     return run
 
@@ -198,7 +241,7 @@ def solve(params):
                         {"path": "params.solver", "run": active.id})  # fmt: skip
     if fc.fem_type(solver) == "Fem::SolverMystran":
         _check_mystran("fem.solve")
-    started = []
+    previous, started = solver.WorkingDirectory, []
 
     def body(tx):
         prepared = fem_solver.prepare("fem.solve", solver, programs=True)
@@ -220,6 +263,7 @@ def solve(params):
         raise
     run = started[0]
     _RUNS[run.id] = run
+    release(solver, previous)
     report = run.report()
     del report["log_tail"], report["results"], report["exit_code"]
     return dict(result, **dict(report, analysis=run.analysis_name, commands=run.prepared.commands))
@@ -230,12 +274,14 @@ def solve(params):
 
 def _load_elmer(tools):
     """``ElmerTools.update_properties``. Its ``_load_vtk_results`` sets a new pipeline's view defaults without
-    checking GuiUp (L8), after the results are read: headless the pipeline has no ViewObject, so only that fails."""
+    checking GuiUp (L8), after the results are read: headless a pipeline made by this load has no ViewObject, so
+    only that fails. Any other AttributeError (a reused pipeline is never given view defaults) is a failed load."""
+    before = {o.Name for o in tools.obj.Results}
     try:
         tools._load_vtk_results()
     except AttributeError:
-        pipeline = next((r for r in reversed(tools.obj.Results) if r.isDerivedFrom("Fem::FemPostPipeline")), None)
-        if App.GuiUp or pipeline is None or pipeline.ViewObject is not None:
+        made = [r for r in tools.obj.Results if r.Name not in before and r.isDerivedFrom("Fem::FemPostPipeline")]
+        if App.GuiUp or len(made) != 1 or made[0].ViewObject is not None:
             raise
     tools._load_dat_results()
 
@@ -287,6 +333,8 @@ def status(params):
     result = run.report()
     if verification is not None:
         result["verification"] = verification
+    if run.solver is None:  # its objects are gone: this was its last report
+        _forget(run)
     return result
 
 
@@ -297,9 +345,10 @@ def cancel(params):
     run = _find_run(params)
     _advance_all()
     if run.state != RUNNING:
-        state = "finished (fem.status loads its results)" if run.state == _FINISHED else run.state
-        raise ToolError(INVALID_PARAMS, "params.run: the run %s is %s; only a running run can be cancelled"
-                        % (run.id, state), {"path": "params.run", "state": run.report()["state"]})  # fmt: skip
+        state = "finished" if run.state == _FINISHED else run.state
+        raise ToolError(INVALID_PARAMS, "params.run: the run %s is %s%s; only a running run can be cancelled"
+                        % (run.id, state, " (fem.status loads its results)" if run.state == _FINISHED else ""),
+                        {"path": "params.run", "state": state})  # fmt: skip
     run.kill()
     run.exit_code = run.process.returncode
     run.state, run.message = CANCELLED, "cancelled by fem.cancel"
@@ -315,7 +364,8 @@ _TOOLS = (
     ("fem.solve", solve,
      ("Run a FEM solver asynchronously: writes its input into a new directory under the system temp dir, starts the "
       "solver program(s) and returns a run id at once. Follow it with fem.status (which loads the results, once, "
-      "when the run is done) and stop it with fem.cancel. One run per solver at a time. A missing program "
+      "when the run is done) and stop it with fem.cancel. One run per solver at a time; a new run removes the "
+      "solver's previous working directory and forgets its finished runs. A missing program "
       "(CalculiX ccx; ElmerGrid and ElmerSolver; z88r; mystran with pyNastran) fails before anything changes. Not "
       "inside a batch.", {"solver": "SolverCalculiX"}),
      fc.schema([], {"solver": fem_solver._SOLVER_PARAM})),

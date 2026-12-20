@@ -21,10 +21,11 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 
 import FreeCAD as App
 
-from .. import fmt, refs
+from .. import executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError, closest
 from . import fem_common as fc
 from .partdesign import _with_example
@@ -200,9 +201,10 @@ def _version(name, path):
     if name not in _VERSIONS:
         return None
     flag, pattern = _VERSIONS[name]
-    try:
-        done = subprocess.run([path, flag], capture_output=True, text=True, errors="replace", timeout=_VERSION_TIMEOUT,
-                              stdin=subprocess.DEVNULL)  # fmt: skip
+    try:  # in a new empty directory, removed afterwards: whatever the program writes never lands in FreeCAD's cwd
+        with tempfile.TemporaryDirectory(prefix="maxfcagent-version-") as folder:
+            done = subprocess.run([path, flag], cwd=folder, capture_output=True, text=True, errors="replace",
+                                  timeout=_VERSION_TIMEOUT, stdin=subprocess.DEVNULL)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return None
     match = re.search(pattern, done.stdout + done.stderr, re.M)
@@ -339,12 +341,30 @@ def prepare(tool, solver, programs=False):
 
 
 def write_input(params):
+    """Its own transaction (not registry-mutating): the new directory is removed if it aborts, and the solver's
+    previous one (with its finished runs, fem_run.release) only after it commits."""
+    from . import fem_run  # the run registry; fem_run imports this module
+
+    fem_run._no_open_transaction("fem.write_input", "a rollback cannot take back the files it writes and removes")
     doc = refs.find_document(params.get("document"))
     solver = find_solver(doc, params.get("solver"))
-    prepared = prepare("fem.write_input", solver)
-    return {"solver": solver.Name, "kind": prepared.kind, "analysis": fc.analysis_of(solver).Name,
-            "working_dir": prepared.working_dir, "input_file": prepared.input_file,
-            "files": sorted(os.listdir(prepared.working_dir)), "commands": prepared.commands}  # fmt: skip
+    previous, written = solver.WorkingDirectory, []
+
+    def body(tx):
+        prepared = prepare("fem.write_input", solver)
+        written.append(prepared.working_dir)
+        return {"solver": solver.Name, "kind": prepared.kind, "analysis": fc.analysis_of(solver).Name,
+                "working_dir": prepared.working_dir, "input_file": prepared.input_file,
+                "files": sorted(os.listdir(prepared.working_dir)), "commands": prepared.commands}  # fmt: skip
+
+    try:
+        result = executor.run_transaction(doc, "fem.write_input", body)
+    except BaseException:
+        for folder in written:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
+    fem_run.release(solver, previous)
+    return result
 
 
 # --- registration --------------------------------------------------------------------------------------------------
@@ -379,10 +399,12 @@ _TOOLS = (
       "in the FEM preferences, FreeCAD's bin and PATH: found or not, path, version (when the program reports one) "
       "and, if missing, what to install. Writes nothing.", {}),
      {"type": "object", "additionalProperties": False, "properties": {}}),
-    ("fem.write_input", write_input, True,
+    ("fem.write_input", write_input, False,  # its own transaction (write_input's doc)
      ("Write a FEM solver's input without running it, into a new directory under the system temp dir (never the "
-      "preference's folder or beside the document), and set the solver's WorkingDirectory there. Returns the files "
-      "and the commands a run would execute there. Mystran needs the pyNastran module.", {"solver": "SolverCalculiX"}),
+      "preference's folder or beside the document), and set the solver's WorkingDirectory there. The solver's "
+      "previous working directory, when it is one of these, is removed with its finished runs (fem.solve), unless "
+      "a run still uses it. Returns the files and the commands a run would execute there. Mystran needs the "
+      "pyNastran module. Not inside a batch.", {"solver": "SolverCalculiX"}),
      fc.schema([], {"solver": _SOLVER_PARAM})),
 )  # fmt: skip
 

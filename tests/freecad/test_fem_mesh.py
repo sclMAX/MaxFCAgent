@@ -3,6 +3,7 @@
 fem.mesh_node_set (wave 10 T3, S5): each tool, refusals and failed runs leave the document unchanged, one undo step
 per call, no preference written. Tests never skip (L4): a missing program is asserted as the S2 error."""
 
+import glob
 import json
 import os
 import shutil
@@ -31,7 +32,18 @@ def tree(group, path=ROOT):
 
 
 def temp_entries():
-    return set(os.listdir(tempfile.gettempdir()))
+    """The FEM working directories under the system temp dir (other processes may write there too)."""
+    return set(glob.glob(os.path.join(tempfile.gettempdir(), "maxfcagent-fem-*")))
+
+
+UNDO_NOTE = "FreeCAD's undo does not restore a FEM mesh"
+# Characters that end or escape a .geo string or statement (FEM's GmshTools writes text settings unescaped).
+BREAKOUT = ("'", '"', ";", "\\", "\n", "\r")
+
+
+def geo_payload(marker):
+    """An advanced refinement equation that, written into the .geo as '<equation>', makes gmsh run System."""
+    return "1'; System \"touch %s\"; Field[1].F = '1" % marker
 
 
 class MeshTestCase(DocTestCase):
@@ -135,6 +147,24 @@ class GmshTest(MeshTestCase):
         self.assertEqual(result["name"], name)
         self.assertGreater(result["nodes"], coarse)
         self.assertEqual(self.doc.getObject(name).ElementOrder, "1st")  # kept
+
+    def test_undo_of_a_remesh_restores_its_settings_not_its_mesh(self):
+        """R3-001: undo removes a new mesh object, but a remesh's undo keeps the new FemMesh (L7); the result says
+        so."""
+        new = self.call("fem.mesh_gmsh", {"shape": "Box", "max_size": 5, "order": 1})
+        self.assertNotIn("note", new, "undo removes a new mesh with its FemMesh")
+        name = new["name"]
+        obj = self.doc.getObject(name)
+        coarse = self.counts(name)
+        result = self.call("fem.mesh_gmsh", {"mesh": name, "max_size": 2.5})
+        self.assertIn(UNDO_NOTE, result["note"])
+        fine = self.counts(name)
+        self.assertNotEqual(fine, coarse)
+        self.doc.undo()
+        self.assertEqual(obj.CharacteristicLengthMax.Value, 5, "undo restores the settings")
+        self.assertEqual(self.counts(name), fine, "undo keeps the new nodes and elements")
+        doc = next(t for t in self.reg.find("fem.mesh_gmsh", 30) if t["id"] == "fem.mesh_gmsh")["doc"]
+        self.assertIn(UNDO_NOTE, doc)
 
     def test_a_timeout_leaves_the_document_unchanged(self):
         err = self.failed("fem.mesh_gmsh", {"shape": "Box", "max_size": 1, "timeout": 0.001})
@@ -241,6 +271,30 @@ class NetgenTest(MeshTestCase):
         self.assertEqual(tree(App.ParamGet(ROOT)), before)
         self.assertEqual(temp_entries() - files, set())
 
+    def test_a_failed_builtin_remesh_is_not_reported_as_success(self):
+        """R3-002: the builtin Netgen keeps its previous mesh when its recompute fails; the call fails, nothing
+        changes."""
+        import Part
+
+        solid = self.doc.addObject("Part::Feature", "Solid")
+        solid.Shape = Part.makeBox(10, 10, 10)
+        self.doc.recompute()
+        result = self.call("fem.mesh_netgen", {"shape": "Solid", "fineness": "VeryCoarse"})
+        self.assertGreater(result["nodes"], 0)
+        solid.Shape = Part.Shape()  # FreeCAD's Netgen fails on it: "Bnd_Box is void" (probe)
+        err = self.failed("fem.mesh_netgen", {"mesh": result["name"], "max_size": 3})
+        self.assertIn("Bnd_Box is void", err.message)
+        self.assertEqual(self.counts(result["name"])["nodes"], result["nodes"])
+
+    def test_a_remesh_says_undo_keeps_its_mesh(self):
+        """R3-001 for Netgen: a remesh's result and the tool's doc say undo does not restore the FemMesh."""
+        new = self.call("fem.mesh_netgen", {"shape": "Box", "fineness": "VeryCoarse"})
+        self.assertNotIn("note", new)
+        result = self.call("fem.mesh_netgen", {"mesh": new["name"], "fineness": "Coarse"})
+        self.assertIn(UNDO_NOTE, result["note"])
+        doc = next(t for t in self.reg.find("fem.mesh_netgen", 30) if t["id"] == "fem.mesh_netgen")["doc"]
+        self.assertIn(UNDO_NOTE, doc)
+
     def test_refusals_leave_the_document_unchanged(self):
         mesh = self.call("fem.mesh_netgen", {"shape": "Box", "fineness": "VeryCoarse"})["name"]
         gmsh = self.gmsh()
@@ -318,6 +372,58 @@ class RefinementTest(MeshTestCase):
         self.assertEqual(self.obj(advanced).Refinements, [self.doc.getObject(distance)])
         result = self.call("fem.mesh_gmsh", {"mesh": self.mesh})
         self.assertGreater(result["nodes"], 0)
+
+    def test_text_settings_cannot_break_out_of_the_geo_file(self):
+        """R1-001: GmshTools writes text settings into the .geo between quotes, unescaped, and gmsh runs the .geo's
+        System commands. Every text setting refuses the characters that could end the string; the payload never
+        runs. A label (mesh group name) does not reach the .geo, so it may hold them."""
+        folder = tempfile.mkdtemp(prefix="maxfcagent-test-geo-")
+        self.addCleanup(shutil.rmtree, folder, True)
+        marker = os.path.join(folder, "marker")
+        with self.subTest("the System payload is refused"):
+            self.refused("fem.mesh_refinement", {"mesh": self.mesh, "kind": "advanced", "settings": {
+                "Type": "MathEval", "Equation": geo_payload(marker)}}, "invalid_params",
+                "params.settings.Equation")  # fmt: skip
+        label = 'G"; System "touch %s"; x = "' % os.path.join(folder, "label")
+        self.call("fem.mesh_refinement", {"mesh": self.mesh, "kind": "group", "name": label, "references": [
+            {"object": "Box", "sub": "Face1"}], "settings": {"UseLabel": True}})  # fmt: skip
+        self.call("fem.mesh_gmsh", {"mesh": self.mesh})
+        self.assertEqual(os.listdir(folder), [], "gmsh ran a System command from a setting or label")
+        self.assertIn(label, [g["name"] for g in self.call("fem.mesh_info", {"mesh": self.mesh})["groups"]])
+        texts = ("Equation", "M11", "M12", "M13", "M22", "M23", "M33", "ResultField")
+        import ObjectsFem
+
+        probe = ObjectsFem.makeMeshAdvanced(self.doc, self.doc.getObject(self.mesh))
+        self.assertEqual(sorted(p for p in probe.PropertiesList if probe.getTypeIdOfProperty(p) ==
+                                "App::PropertyString" and probe.getGroupOfProperty(p) not in ("", "Base")),
+                         sorted(texts), "the advanced kind's, the only text settings of any kind (probe)")  # fmt: skip
+        self.doc.removeObject(probe.Name)
+        self.doc.recompute()
+        for key in texts:
+            for char in BREAKOUT:
+                with self.subTest(setting=key, char=char):
+                    self.refused("fem.mesh_refinement", {"mesh": self.mesh, "kind": "advanced", "settings": {
+                        key: "x %s 1" % char}}, "invalid_params", "params.settings." + key)  # fmt: skip
+
+    def test_a_setting_of_an_unknown_property_type_is_refused(self):
+        """R3-003: a setting whose property type the tool does not know is refused, not read as refinement links."""
+        import ObjectsFem
+
+        make = ObjectsFem.makeMeshRegion
+
+        def planted(*args, **kwargs):
+            obj = make(*args, **kwargs)
+            obj.addProperty("App::PropertyColor", "Tint", "Test")
+            return obj
+
+        ObjectsFem.makeMeshRegion = planted
+        self.addCleanup(setattr, ObjectsFem, "makeMeshRegion", make)
+        for value in (["Box"], []):
+            with self.subTest(value=value):
+                err = self.refused("fem.mesh_refinement", {"mesh": self.mesh, "kind": "region", "references": [
+                    "Box"], "settings": {"CharacteristicLength": 1, "Tint": value}}, "invalid_params",
+                    "params.settings.Tint")  # fmt: skip
+                self.assertIn("App::PropertyColor", err.message)
 
     def test_netgen_takes_only_regions(self):
         builtin = self.call("fem.mesh_netgen", {"shape": "Box", "fineness": "VeryCoarse"})["name"]
@@ -401,8 +507,22 @@ class MeshDataTest(MeshTestCase):
         result = self.create("fem.mesh_clear", {"mesh": self.mesh, "groups": True})
         mesh = self.doc.getObject(self.mesh).FemMesh
         self.assertEqual((mesh.GroupCount, mesh.NodeCount, result["groups"], result["nodes"]), (0, nodes, 0, nodes))
+        self.assertIn(UNDO_NOTE, result["note"])
         result = self.create("fem.mesh_clear", {"mesh": self.mesh})
         self.assertEqual((self.doc.getObject(self.mesh).FemMesh.NodeCount, result["nodes"]), (0, 0))
+        self.assertIn(UNDO_NOTE, result["note"])
+        doc = next(t for t in self.reg.find("fem.mesh_clear", 30) if t["id"] == "fem.mesh_clear")["doc"]
+        self.assertIn(UNDO_NOTE, doc)
+
+    def test_undo_of_a_clear_keeps_the_mesh_cleared(self):
+        """R3-001: undo restores the document's objects, not the cleared FemMesh (L7)."""
+        before = self.snapshot()[0]
+        self.call("fem.mesh_clear", {"mesh": self.mesh})
+        self.doc.undo()
+        self.assertEqual(self.snapshot()[0], before)
+        self.assertEqual(self.counts(self.mesh)["nodes"], 0, "the cleared mesh stays cleared after undo")
+        self.call("fem.mesh_gmsh", {"mesh": self.mesh})
+        self.assertGreater(self.counts(self.mesh)["nodes"], 0, "a remesh rebuilds it")
         self.refused("fem.mesh_clear", {"mesh": "Box"}, "bad_reference", "params.mesh")
 
     def test_fem_mesh_to_mesh(self):
