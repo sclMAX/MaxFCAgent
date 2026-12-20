@@ -133,7 +133,7 @@ _TOOLS = (
     ), _schema(["start", "end"], dict(_end("start"), **_end("end")))),
     ("surface.cut", _cut, (
         "Surface cut (Surface::Cut): trim a surface or shell by another whole object; a freeform face cut by a "
-        "cylinder gives a shell with a hole. For solids use part.cut.",
+        "cylinder gives a shell with a hole. For solids use part.boolean (operation cut).",
         {"shape": "Filling", "tool": "Cylinder"},
     ), _schema(["shape", "tool"], {
         "shape": {"type": "string", "description": "Name or label of the object to trim (its whole shape)."},

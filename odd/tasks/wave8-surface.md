@@ -110,3 +110,35 @@ L4: 2026-12-20. T2 and T3, by two parallel workers.
 - **T3:** `surface.sew` reports shells, free edges and `closed` (one shell, no free edges), ready for `part.make_solid` (N1).
   - `SewingOption=False` always fails with "Resulting shape is null", so it is not offered.
   - The default tolerance of 1e-7 leaves a 0.05 mm gap open; tolerance 0.1 closes it. A tolerance of 0 or less is refused.
+
+L5: 2026-12-20. T4, by the worker: GUI macro check (`/tmp/w8t4/gui_check.FCMacro`, through `tools/freecad-dev.py`
+with the isolated profile). It calls the tools through `bridge.registry_methods()["call"]`. 10 PASS, 0 FAIL.
+- `surface.filling` (a dome over a box's 4 top edges through a point at z 14), `surface.geom_fill` (2 B-splines
+  apart), `surface.sections` (3 B-splines), `surface.extend`, `surface.blend_curve` and `surface.cut` (the dome
+  by a cylinder, a 1-face shell) each give a valid shape with a visible view provider (`SurfaceGui::ViewProvider*`
+  for Filling, GeomFillSurface, Sections, Extend and BlendCurve; `PartGui::ViewProviderPart` for Cut and Sewing).
+- `surface.sew` of the box's 5 other faces and the dome, tolerance 0.01: `closed` true; `part.make_solid` on it
+  gives a valid solid of 1139.34 mm³ (N1).
+- `document.undo` after a `surface.extend` removes it; no object is invalid after the checks.
+- `view.screenshot` returns an 800x600 PNG.
+- No tool bug was found. A doc slip: `surface.cut`'s description says "For solids use part.cut", a tool id that
+  does not exist (it is `part.boolean` with `operation` cut); the skill names the right one.
+
+L6: 2026-12-20. T4, by the worker. Wave 8 is done: 7 `surface.*` tools.
+- **Tools per module:** `surface_fill` 3 (filling, geom_fill, sections), `surface_edit` 3 (extend, blend_curve,
+  cut) and `surface_sew` 1 (sew). `surface_common` holds the shared helpers. Curve on mesh is wave 5's
+  `mesh.curve_on_mesh` (S7) and closing into a solid is wave 3's `part.make_solid` (N1).
+- **Branches:** #96 = T0+T1, #97 = T2+T3, `feat/wave8-close` = T4.
+- **Skill:** `skills/surface.md` teaches the boundary to surface to shell to solid workflow, the references, each
+  tool (edge order, continuity and support faces, Coons on Bézier curves, extensions as fractions, the sewing
+  tolerance), curve on mesh with `mesh.curve_on_mesh`, and a Pitfalls section for the L2-L4 surprises. Its
+  worked example (a 10 mm cube in a body, a filling dome through a point, sewn with the 5 other faces and closed
+  by `part.make_solid` into a 1139.34 mm³ solid) runs in `test_skills`.
+- **GUI macro check (S8):** L5, 10 PASS.
+- **Suites:** FreeCAD 1480 OK (0 skipped); host 647 OK.
+- **`user.cfg`:** a prototype run of the example through `tools/freecadcmd-locked` with the real profile changed
+  the real `user.cfg` md5 from `72dbc0147544d4c84e3660e0f75ed9b3` to `13a021ae97a2f2dfb8417d0f6fbd46ae`; later
+  prototypes ran with `FREECAD_USER_HOME` in a temp dir. It was `13a021ae…` before and after the FreeCAD suite and
+  the GUI check.
+- Night decisions N1-N3 (L2) are still for the user to review.
+- The chat try is the user's. Next is wave 9, BIM.

@@ -51,7 +51,7 @@ S3. **User decisions (2026-12-17):**
 | W5 | S2, S3 | Wave 5 feature doc (`odd/tasks/wave5-measure-material-io.md`): 41 tools (`measure.*`, `material.*`, `model.export`/`model.import`, `mesh.*`) and four skills | PRs #79-#86, `feat/wave5-close` |
 | W6 | S2, S3 | Wave 6 feature doc (`odd/tasks/wave6-assembly.md`): 23 tools (`assembly.*`) and `skills/assembly.md` | PRs #89, #90, `feat/wave6-motion` |
 | W7 | S2, S3 | Wave 7 feature doc (`odd/tasks/wave7-draft.md`): 59 tools (`draft.*`) and `skills/draft.md` | PRs #92-#94, `feat/wave7-close` |
-| W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): Surface | `feat/wave8-*` (in progress) |
+| W8 | S2, S3 | Wave 8 feature doc (`odd/tasks/wave8-surface.md`): 7 tools (`surface.*`) and `skills/surface.md` | PRs #96-#97, `feat/wave8-close` |
 | W9–W10 | S2, S3 | One feature per wave, in order | |
 
 ## Log
@@ -91,3 +91,8 @@ L9: 2026-12-19. Wave 7 is done: 59 `draft.*` tools (12 for 2D objects, 10 for an
 7 for conversions with trim and extend, 7 for arrays, 11 for layers, groups, the working plane, the GUI-only styles
 and the SVG export), plus `skills/draft.md` (PRs #92-#94, `feat/wave7-close`). The GUI macro check passed (wave 7
 L6). DXF stays with `model.export`. The chat try is the user's. Next is wave 8, Surface.
+
+L10: 2026-12-20. Wave 8 is done: 7 `surface.*` tools (3 for filling, geom fill and sections, 3 for extend, blend
+curve and cut, 1 for sewing), plus `skills/surface.md` (PRs #96-#97, `feat/wave8-close`). Curve on mesh reuses
+wave 5's `mesh.curve_on_mesh` and closing into a solid wave 3's `part.make_solid`. The GUI macro check passed
+(wave 8 L5). Night decisions N1-N3 are for the user to review. The chat try is the user's. Next is wave 9, BIM.
