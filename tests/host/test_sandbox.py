@@ -42,21 +42,28 @@ class SandboxArgvTests(unittest.TestCase):
         self.assertEqual(sandbox.sandbox_argv(AGENT, cwd="/p", bwrap=BWRAP),
                          HEAD + ["--bind", "/p", "/p", "--chdir", "/p", "--", *AGENT])
 
-    def test_runtime_dir_is_hidden_then_the_bridge_folder_read_only_then_writable_then_masks(self):
+    def test_runtime_dir_is_hidden_then_the_bridge_folder_read_only_then_writable_then_read_only_then_masks(self):
         argv = sandbox.sandbox_argv(
-            AGENT + ["--x"], cwd="/p", writable=["/h/.claude", "/p", "/extra"], hidden_dirs=["/h/.ssh", "/h/.aws"],
+            AGENT + ["--x"], cwd="/p", writable=["/h/.claude", "/p", "/extra"],
+            readonly=["/h/.claude/settings.json", "/h/.claude/hooks"], hidden_dirs=["/h/.ssh", "/h/.aws"],
             hidden_files=["/h/.netrc"], runtime_dir="/run/user/1", bridge_dir="/run/user/1/maxfcagent", bwrap=BWRAP)
         self.assertEqual(argv, HEAD + [
             "--tmpfs", "/run/user/1", "--ro-bind", "/run/user/1/maxfcagent", "/run/user/1/maxfcagent",
             "--bind", "/p", "/p", "--bind", "/h/.claude", "/h/.claude", "--bind", "/extra", "/extra",
+            "--ro-bind", "/h/.claude/settings.json", "/h/.claude/settings.json",
+            "--ro-bind", "/h/.claude/hooks", "/h/.claude/hooks",
             "--tmpfs", "/h/.ssh", "--tmpfs", "/h/.aws", "--ro-bind", "/dev/null", "/h/.netrc",
             "--chdir", "/p", "--", *AGENT, "--x"])
 
     def test_the_system_socket_list_leaves_dns_and_the_runtime_dir_alone(self):
-        """/run/systemd/resolve (resolv.conf points there) and /run/user stay as they are."""
+        """/run/systemd/resolve (resolv.conf points there) and /run/user stay as they are; LXD and Incus are hidden."""
         self.assertEqual(sandbox.SYSTEM_SOCKET_DIRS,
-                         ("/run/dbus", "/run/libvirt", "/run/podman", "/run/containerd", "/var/run/docker"))
-        self.assertEqual(sandbox.SYSTEM_SOCKET_FILES, ("/run/docker.sock", "/var/run/docker.sock"))
+                         ("/run/dbus", "/run/libvirt", "/run/podman", "/run/containerd", "/var/run/docker",
+                          "/var/lib/lxd", "/var/snap/lxd/common/lxd", "/var/lib/incus", "/run/lxd", "/run/incus"))
+        self.assertEqual(sandbox.SYSTEM_SOCKET_FILES,
+                         ("/run/docker.sock", "/var/run/docker.sock", "/var/lib/lxd/unix.socket",
+                          "/var/snap/lxd/common/lxd/unix.socket", "/var/lib/incus/unix.socket",
+                          "/run/lxd/unix.socket", "/run/incus/unix.socket"))
 
     def test_the_network_is_shared(self):
         self.assertNotIn("--unshare-net", sandbox.sandbox_argv(AGENT, cwd="/p", bwrap=BWRAP))
@@ -82,6 +89,9 @@ class HomeFixture(unittest.TestCase):
             patch = mock.patch.object(sandbox, name, ())
             patch.start()
             self.addCleanup(patch.stop)
+        patch = mock.patch.object(sandbox, "_PREFLIGHT_PASSED", set())  # each test starts unchecked
+        patch.start()
+        self.addCleanup(patch.stop)
         self.preflights = []
 
     def passing_preflight(self, argv, **kwargs):
@@ -186,15 +196,72 @@ class PrepareTests(HomeFixture):
         self.assertFalse(os.path.exists(os.path.join(self.home, ".npm")))
 
     def test_existing_credential_folders_are_emptied_and_files_blanked_last(self):
+        """Each one made with its real kind (browser profiles are folders, the X cookie a file) is hidden."""
         dirs = [".ssh", ".gnupg", ".aws", ".config/gcloud", ".azure", ".config/gh", ".kube", ".docker",
-                ".local/share/keyrings", ".password-store"]
+                ".local/share/keyrings", ".password-store", ".mozilla", ".thunderbird", ".config/google-chrome",
+                ".config/chromium", ".config/BraveSoftware", ".var/app/org.mozilla.firefox",
+                ".var/app/org.mozilla.Thunderbird", ".var/app/com.google.Chrome", ".var/app/org.chromium.Chromium",
+                ".var/app/com.brave.Browser"]
         for rel in dirs:
             self.mkdir("home", rel)
-        files = [self.touch("home", ".netrc"), self.touch("home", ".git-credentials")]
+        self.mkdir("home", ".var", "app", "org.freecad.FreeCAD")  # other Flatpak apps stay visible
+        files = [self.touch("home", rel) for rel in (".netrc", ".git-credentials", ".npmrc", ".pypirc", ".Xauthority")]
         argv, _ = self.prepare("custom")
         tail = argv[argv.index("--bind") + 3:argv.index("--chdir")]
         self.assertEqual(tail, [arg for rel in dirs for arg in ("--tmpfs", os.path.join(self.home, rel))]
                          + [arg for path in files for arg in ("--ro-bind", "/dev/null", path)])
+
+    def test_the_x_authority_file_the_environment_names_is_blanked(self):
+        """$XAUTHORITY, often in the runtime folder; once when it is ~/.Xauthority; not when missing, a folder or
+        relative."""
+        cookie = self.touch("run", "xauth_test")
+        for value, expected in ((cookie, [cookie]), (os.path.join(self.root, "gone"), []),
+                                (self.mkdir("xauth-dir"), []), ("relative/xauth", [])):
+            with self.subTest(value):
+                self.environ["XAUTHORITY"] = value
+                argv, _ = self.prepare("custom")
+                self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "/dev/null"], expected)
+        home_cookie = self.touch("home", ".Xauthority")
+        self.environ["XAUTHORITY"] = home_cookie
+        argv, _ = self.prepare("custom")
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "/dev/null"], [home_cookie])
+
+    def test_each_provider_gets_its_existing_settings_bound_read_only_over_its_state(self):
+        """Settings, hooks, plugins and instructions inside the writable state folders are bound read-only after them;
+        logins and sessions stay writable."""
+        rels = {
+            "claude": [".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/plugins",
+                       ".claude/agents", ".claude/commands", ".claude/skills", ".claude/output-styles",
+                       ".claude/CLAUDE.md"],
+            "codex": [".codex/config.toml", ".codex/hooks.json", ".codex/plugins", ".codex/packages", ".codex/rules",
+                      ".codex/AGENTS.md"],
+            "gemini": [".gemini/settings.json", ".gemini/settings.json.bak", ".gemini/config", ".gemini/extensions",
+                       ".gemini/commands", ".gemini/GEMINI.md", ".gemini/antigravity-cli"],
+        }
+        for rel in (rel for group in rels.values() for rel in group):
+            if os.path.splitext(rel)[1] or rel.endswith(".bak"):
+                self.touch("home", rel)
+            else:
+                self.mkdir("home", rel)
+        for rel in (".claude/.credentials.json", ".claude/projects/s.jsonl", ".codex/auth.json",
+                    ".codex/sessions/s.jsonl", ".gemini/oauth_creds.json", ".gemini/tmp/s.json"):
+            self.touch("home", rel)
+        expected = {"claude": rels["claude"], "codex": rels["codex"], "gemini": rels["gemini"],
+                    "antigravity": rels["gemini"], "custom": rels["claude"] + rels["codex"] + rels["gemini"],
+                    None: rels["claude"] + rels["codex"] + rels["gemini"]}
+        for provider_id, want in expected.items():
+            with self.subTest(provider_id):
+                argv, _ = self.prepare(provider_id)
+                last_bind = max(i for i, arg in enumerate(argv) if arg == "--bind")
+                self.assertEqual(argv[last_bind + 3:argv.index("--chdir")],
+                                 [arg for rel in want for arg in ("--ro-bind", os.path.join(self.home, rel),
+                                                                  os.path.join(self.home, rel))])
+
+    def test_missing_settings_are_neither_created_nor_bound(self):
+        argv, _ = self.prepare("claude")
+        self.assertEqual(sorted(os.listdir(os.path.join(self.home, ".claude"))), [])
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--ro-bind" and i >= len(HEAD)],
+                         [self.bridge_dir])
 
     def test_a_credential_path_of_the_wrong_kind_or_missing_is_left_alone(self):
         self.touch("home", ".ssh")  # a file where a folder is expected
@@ -271,6 +338,26 @@ class PrepareTests(HomeFixture):
         self.assertTrue(kwargs.get("timeout"))
         self.assertEqual((kwargs.get("capture_output"), kwargs.get("text")), (True, True))
 
+    def test_a_passing_preflight_is_not_repeated_for_the_same_bwrap(self):
+        """Once per process and bwrap path: a second chat does not run bwrap again on the GUI thread."""
+        self.prepare()
+        self.prepare("custom")
+        self.assertEqual([argv[0] for argv, _ in self.preflights], [BWRAP])
+        self.prepare(which=lambda name: "/opt/bwrap")
+        self.assertEqual([argv[0] for argv, _ in self.preflights], [BWRAP, "/opt/bwrap"])
+
+    def test_a_failing_preflight_is_checked_again_next_time(self):
+        def failing(argv, **kwargs):
+            self.preflights.append((argv, kwargs))
+            return subprocess.CompletedProcess(argv, 1, "", "bwrap: setting up uid map: Permission denied\n")
+
+        for _ in range(2):
+            with self.assertRaises(ChatError):
+                self.prepare(run=failing)
+        self.prepare()
+        self.prepare()
+        self.assertEqual(len(self.preflights), 3)
+
     def test_a_bwrap_that_cannot_make_its_sandbox_stops_the_start_with_its_first_error_line(self):
         def failing(argv, **kwargs):
             return subprocess.CompletedProcess(argv, 1, "", "bwrap: setting up uid map: Permission denied\nmore\n")
@@ -332,16 +419,17 @@ class RealBwrapTests(HomeFixture):
 
     TEMP = "/var/tmp"
 
-    def run_inside(self, script, allowed=()):
+    def run_inside(self, script, allowed=(), cwd=None, provider_id="claude"):
         self.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+        cwd = cwd or self.project
         try:
-            argv, _ = sandbox.prepare(["/bin/sh", "-c", script], self.project, self.bridge_file, "claude",
+            argv, _ = sandbox.prepare(["/bin/sh", "-c", script], cwd, self.bridge_file, provider_id,
                                       enabled=True, allowed=allowed, platform=sys.platform, environ=self.environ)
         except ChatError as exc:  # the preflight ran the real bwrap
             if "uid map" in str(exc) or "No permissions" in str(exc):
                 self.skipTest("bwrap cannot create a user namespace here: %s" % exc)
             raise
-        result = subprocess.run(argv, cwd=self.project, env=self.environ, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(argv, cwd=cwd, env=self.environ, capture_output=True, text=True, timeout=30)
         if result.returncode != 0 and ("setting up uid map" in result.stderr or "No permissions" in result.stderr):
             self.skipTest("bwrap cannot create a user namespace here: %s" % result.stderr.strip())
         return result
@@ -360,6 +448,30 @@ class RealBwrapTests(HomeFixture):
             self.assertTrue(os.path.isfile(path), path)
         self.assertFalse(os.path.exists(os.path.join(self.home, "outside")))
         self.assertFalse(os.path.exists(os.path.join(self.root, "outside")))
+
+    def test_settings_inside_a_writable_state_folder_stay_read_only(self):
+        settings = self.touch("home", ".claude", "settings.json")
+        with open(settings, "w") as fh:
+            fh.write("{}")
+        hooks = self.mkdir("home", ".claude", "hooks")
+        result = self.run_inside(
+            'cat "$HOME/.claude/settings.json"; echo; echo x >> "$HOME/.claude/settings.json" 2>/dev/null '
+            '&& echo settings-writable; touch "$HOME/.claude/hooks/h" 2>/dev/null && echo hooks-writable; '
+            'mv "$HOME/.claude/settings.json" "$HOME/.claude/moved" 2>/dev/null && echo settings-movable; '
+            'touch "$HOME/.claude/.credentials.json" && echo sibling-written')
+        self.assertEqual((result.returncode, result.stdout), (0, "{}\nsibling-written\n"), result.stderr)
+        with open(settings) as fh:
+            self.assertEqual(fh.read(), "{}")
+        self.assertEqual(os.listdir(hooks), [])
+        self.assertTrue(os.path.isfile(os.path.join(self.home, ".claude", ".credentials.json")))
+
+    def test_the_x_authority_cookie_in_the_runtime_folder_cannot_be_read(self):
+        cookie = self.touch("run", "xauth_test")
+        with open(cookie, "w") as fh:
+            fh.write("cookie")
+        self.environ["XAUTHORITY"] = cookie
+        result = self.run_inside('cat "$XAUTHORITY" 2>/dev/null || echo unreadable')
+        self.assertEqual((result.returncode, result.stdout), (0, "unreadable\n"), result.stderr)
 
     def test_credentials_are_hidden_the_runtime_dir_emptied_and_the_bridge_readable(self):
         self.touch("home", ".ssh", "id_test")
@@ -386,10 +498,7 @@ class RealBwrapTests(HomeFixture):
     def test_a_symlinked_project_folder_starts(self):
         link = os.path.join(self.root, "projlink")
         os.symlink(self.project, link)
-        self.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
-        argv, _ = sandbox.prepare(["/bin/sh", "-c", 'touch in-link; pwd'], link, self.bridge_file, "custom",
-                                  enabled=True, platform=sys.platform, environ=self.environ)
-        result = subprocess.run(argv, cwd=link, env=self.environ, capture_output=True, text=True, timeout=30)
+        result = self.run_inside('touch in-link; pwd', cwd=link, provider_id="custom")
         self.assertEqual((result.returncode, result.stdout), (0, self.project + "\n"), result.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.project, "in-link")))
 
