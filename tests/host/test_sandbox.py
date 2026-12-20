@@ -99,7 +99,7 @@ class PrepareTests(HomeFixture):
         self.assertEqual(str(caught.exception), MISSING)
 
     def test_a_bare_home_gets_the_runtime_dir_hidden_the_bridge_readable_and_the_project_writable(self):
-        argv, note = self.prepare()
+        argv, note = self.prepare("custom")  # custom: no state folders are created
         self.assertEqual(argv, HEAD + [
             "--tmpfs", self.runtime, "--ro-bind", self.bridge_dir, self.bridge_dir,
             "--bind", self.project, self.project, "--chdir", self.project, "--", *AGENT])
@@ -108,7 +108,7 @@ class PrepareTests(HomeFixture):
 
     def test_existing_allowed_folders_are_writable_and_named_in_the_line(self):
         allowed = self.mkdir("allowed")
-        argv, note = self.prepare(allowed=[allowed, os.path.join(self.root, "gone"), "relative/x", allowed])
+        argv, note = self.prepare("custom", allowed=[allowed, os.path.join(self.root, "gone"), "relative/x", allowed])
         self.assertEqual(argv[argv.index("--chdir") - 6:argv.index("--chdir")],
                          ["--bind", self.project, self.project, "--bind", allowed, allowed])
         self.assertIn("only in %s, %s, in its own" % (self.project, allowed), note)
@@ -134,11 +134,22 @@ class PrepareTests(HomeFixture):
                 binds = [argv[i + 1] for i, arg in enumerate(argv) if arg == "--bind"]
                 self.assertEqual(binds, [self.project] + [state[rel] for rel in rels])
 
-    def test_missing_state_paths_are_not_bound(self):
-        self.mkdir("home", ".claude")
+    def test_a_first_run_gets_its_missing_state_folders_created_and_bound(self):
+        """The home is read-only inside, so an agent that never ran (no ~/.claude, no ~/.npm for npx) could not create
+        them there: they are created first, private, and bound like existing ones."""
         argv, _ = self.prepare("claude")
+        state = [os.path.join(self.home, rel) for rel in sandbox.STATE_PATHS["claude"]]
+        self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--bind"], [self.project] + state)
+        for path in state:
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o700, path)
+
+    def test_a_custom_command_creates_no_state_folders(self):
+        """Its agent is unknown: only the state folders that already exist are bound."""
+        self.mkdir("home", ".claude")
+        argv, _ = self.prepare("custom")
         self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--bind"],
                          [self.project, os.path.join(self.home, ".claude")])
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".npm")))
 
     def test_existing_credential_folders_are_emptied_and_files_blanked_last(self):
         dirs = [".ssh", ".gnupg", ".aws", ".config/gcloud", ".azure", ".config/gh", ".kube", ".docker",
@@ -146,7 +157,7 @@ class PrepareTests(HomeFixture):
         for rel in dirs:
             self.mkdir("home", rel)
         files = [self.touch("home", ".netrc"), self.touch("home", ".git-credentials")]
-        argv, _ = self.prepare()
+        argv, _ = self.prepare("custom")
         tail = argv[argv.index("--bind") + 3:argv.index("--chdir")]
         self.assertEqual(tail, [arg for rel in dirs for arg in ("--tmpfs", os.path.join(self.home, rel))]
                          + [arg for path in files for arg in ("--ro-bind", "/dev/null", path)])

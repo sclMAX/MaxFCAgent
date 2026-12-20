@@ -101,6 +101,11 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
                                                 "MaxFCAgent."))
     home = environ.get("HOME") or os.path.expanduser("~")
     folders = [folder for folder in _existing(allowed, os.path.isdir) if folder != os.path.realpath(cwd)]
+    for rel in STATE_PATHS.get(provider_id, ()):  # the home is read-only inside: a first run could not make them
+        try:
+            os.makedirs(os.path.join(home, rel), mode=0o700, exist_ok=True)
+        except OSError:  # then it is not bound, as before
+            pass
     state = _existing([os.path.join(home, rel) for rel in STATE_PATHS.get(provider_id, ALL_STATE_PATHS)],
                       os.path.exists)
     runtime = _existing([environ.get("XDG_RUNTIME_DIR")], os.path.isdir)
