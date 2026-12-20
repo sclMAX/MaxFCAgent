@@ -126,3 +126,11 @@ L2: 2026-12-19. T0 inventoried the bundled 26.3 `Mod/BIM` by reading its code an
   - **N8 — materials:** `bim.material` and `bim.multi_material` make Arch material objects in the `MaterialContainer`, which walls layer by and the IFC export reads. Wave 5's `material.*` (shape material cards) stays for Part objects. The other option was to map BIM materials onto wave 5's cards, which the IFC exporter does not read.
   - **N9 — 2D views:** a section plane's Draft Shape2DView reuses `draft.shape2dview` if it accepts the plane as source (T7 checks; otherwise `bim.section_plane` creates it). The SVG goes through `bim.section_svg` with safe-write; render modes that need Coin are `gui_required`. TechDraw pages stay `techdraw.page`; `bim.techdraw_view` adds the `DrawViewArch`. The other option was a separate BIM page tool.
 - **`user.cfg`:** its md5 was `13a021ae97a2f2dfb8417d0f6fbd46ae` before and after each of the three probes.
+
+L3: 2026-12-20. T1, by the worker: 11 spatial tools (`bim.project`, `site`, `building`, `level`, `building_part`, `project_setup`, `add`, `remove`, `axis`, `axis_system`, `grid`), plus the shared `tools/bim_common.py` (`source`, `parent`, `report`, `created`, `run`, `require_gui`, `bim_type`, `is_container`, the schema pieces, and re-exports from draft_common and surface_common).
+- `Arch.removeComponents` without a host crashes headless (`o.ViewObject.show()` on None). So `bim.remove` takes a required `host` and does its own take-out unless `subtract` is set.
+- `Arch.makeWall`'s positional order is `(baseobj, height, length, width)`.
+- Axes turned 90° run toward -x, so `project_setup` moves the y axes and adds a 1000 mm overhang so every pair crosses.
+- A BuildingPart moves its children when its placement changes, so levels get their placement before anything is added.
+- `Arch.addComponents` fails silently, so `bim.add` refuses when nothing changed.
+- Spatial objects may have an empty shape. They are reported (`null: true`), not refused.
