@@ -10,13 +10,18 @@ so is ``$XDG_RUNTIME_DIR`` (session D-Bus, keyring and display sockets) except t
 MaxFCAgent MCP server reads, and so are the system daemons' sockets (system D-Bus, libvirt, podman, containerd,
 docker, LXD, Incus). The network is shared: the agent needs its API and the bridge on 127.0.0.1.
 The sandbox refuses a project folder that is the home folder or above it, which would make the whole home writable.
+Antigravity reads its sign-in from the keyring over the session D-Bus: for it alone an ``xdg-dbus-proxy`` that lets
+through only ``org.freedesktop.secrets`` runs outside the sandbox, its socket bound at ``$XDG_RUNTIME_DIR/bus`` inside
+(S2, odd/tasks/antigravity-keyring.md).
 """
 
 import os
 import shutil
+import socket
 import stat
 import subprocess
 import sys
+import tempfile
 
 from ..i18n import translate
 from .providers import PREF_GROUP, ChatError
@@ -26,6 +31,8 @@ PREFLIGHT_TIMEOUT = 10  # seconds for the one bwrap run that checks it can make 
 # The bwrap paths whose preflight passed in this process (S5a, odd/tasks/security-followups.md): not run again on the
 # GUI thread for each chat. A failure is not kept, so the next chat checks again. Tests patch it with a fresh set.
 _PREFLIGHT_PASSED = set()
+PROXY_TIMEOUT = 5  # seconds xdg-dbus-proxy has to say it is ready
+PROXY_STOP_TIMEOUT = 2  # seconds it has to exit once its --fd closes, before it is killed
 NAMESPACE_FLAGS = ("--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
                    "--unshare-uts")
 # The paths, relative to the home folder, each agent writes its own state to (sessions, logins, caches). npm's cache
@@ -42,9 +49,12 @@ ALL_STATE_PATHS = tuple(dict.fromkeys(rel for rels in STATE_PATHS.values() for r
 # The paths inside the state folders, relative to the home folder, that hold what runs or is read later outside the
 # sandbox (settings, hooks, plugins, instructions): bound read-only over the writable state folder when they exist
 # (S1a, odd/tasks/security-followups.md). Logins and sessions stay writable. A missing one is not created, so the
-# agent could still create it.
+# agent could still create it. In ~/.gemini/antigravity-cli only Antigravity's config: the rest is its working state
+# (brain/, conversations, databases, logs; S3, odd/tasks/antigravity-keyring.md).
 _GEMINI_SETTINGS = (".gemini/settings.json", ".gemini/settings.json.bak", ".gemini/config", ".gemini/extensions",
-                    ".gemini/commands", ".gemini/GEMINI.md", ".gemini/antigravity-cli")
+                    ".gemini/commands", ".gemini/GEMINI.md", ".gemini/antigravity-cli/settings.json",
+                    ".gemini/antigravity-cli/mcp_config.json", ".gemini/antigravity-cli/plugins",
+                    ".gemini/antigravity-cli/skills", ".gemini/antigravity-cli/mcp", ".gemini/antigravity-cli/bin")
 STATE_READONLY_PATHS = {
     "claude": (".claude/settings.json", ".claude/settings.local.json", ".claude/hooks", ".claude/plugins",
                ".claude/agents", ".claude/commands", ".claude/skills", ".claude/output-styles", ".claude/CLAUDE.md"),
@@ -86,16 +96,19 @@ def set_enabled(value):
 
 
 def sandbox_argv(argv, *, cwd, writable=(), readonly=(), hidden_dirs=(), hidden_files=(), runtime_dir=None,
-                 bridge_dir=None, bwrap="bwrap"):
+                 bridge_dir=None, bus_socket=None, bwrap="bwrap"):
     """``argv`` run by ``bwrap`` in ``cwd``. Later mounts cover earlier ones: the root read-only, a fresh /dev, /proc
-    and /tmp, ``runtime_dir`` emptied, ``bridge_dir`` read-only, then ``cwd`` and ``writable`` writable, ``readonly``
-    read-only again over them, and last the ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing writable
-    uncovers them."""
+    and /tmp, ``runtime_dir`` emptied, ``bridge_dir`` read-only, ``bus_socket`` (with a ``runtime_dir``) at
+    ``runtime_dir/bus``, then ``cwd`` and ``writable`` writable, ``readonly`` read-only again over them, and last the
+    ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing writable uncovers them. A socket bound read-only
+    still connects."""
     args = [bwrap, *NAMESPACE_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     if runtime_dir:
         args += ["--tmpfs", runtime_dir]
     if bridge_dir:
         args += ["--ro-bind", bridge_dir, bridge_dir]
+    if runtime_dir and bus_socket:
+        args += ["--ro-bind", bus_socket, os.path.join(runtime_dir, "bus")]
     for path in dict.fromkeys([cwd, *writable]):
         args += ["--bind", path, path]
     for path in readonly:
@@ -153,24 +166,98 @@ def _preflight(bwrap, run):
                                             "MaxFCAgent.") % detail)
 
 
+class _KeyringProxy:
+    """A running xdg-dbus-proxy: calling it ends the proxy (its --fd closes) and removes its private folder. Calling
+    it again does nothing."""
+
+    def __init__(self, process, sync, folder):
+        self._process, self._sync, self._folder = process, sync, folder
+
+    def __call__(self):
+        sync, self._sync = self._sync, None
+        if sync is None:
+            return
+        sync.close()  # the proxy stops when its --fd closes
+        try:
+            self._process.wait(timeout=PROXY_STOP_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            self._process.kill()
+            self._process.wait()
+        shutil.rmtree(self._folder, ignore_errors=True)
+
+
+def _bus_address(environ, runtime_dir):
+    """The session bus address: ``DBUS_SESSION_BUS_ADDRESS``, else ``runtime_dir/bus`` when it is a socket."""
+    address = environ.get("DBUS_SESSION_BUS_ADDRESS")
+    if address:
+        return address
+    bus = os.path.join(runtime_dir, "bus")
+    return "unix:path=" + bus if _is_socket(bus) else None
+
+
+def _start_keyring_proxy(proxy, address, runtime_dir, popen):
+    """Start ``proxy`` (xdg-dbus-proxy) on ``address``, letting through only ``org.freedesktop.secrets``, with its
+    socket in a new private folder in ``runtime_dir``; wait until it is ready. Returns ``(socket path, stop)``. The
+    proxy holds one end of a socketpair as its --fd, writes a byte on it when ready and exits when the other end,
+    kept here, closes (also when FreeCAD exits). Raises ChatError when it does not start."""
+    folder = tempfile.mkdtemp(prefix="maxfcagent-dbus-", dir=runtime_dir)  # mode 0700
+    path = os.path.join(folder, "bus")
+    sync, theirs = socket.socketpair()
+    process = None
+    try:
+        try:
+            process = popen([proxy, "--fd=%d" % theirs.fileno(), address, path, "--filter",
+                             "--talk=org.freedesktop.secrets"], pass_fds=(theirs.fileno(),), stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL)
+        finally:
+            theirs.close()
+        sync.settimeout(PROXY_TIMEOUT)
+        try:
+            ready = sync.recv(1)
+        except socket.timeout:
+            detail = translate("MaxFCAgent", "timed out after %d seconds") % PROXY_TIMEOUT
+        else:
+            if ready:
+                return path, _KeyringProxy(process, sync, folder)
+            try:
+                code = process.wait(timeout=PROXY_STOP_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                code = process.wait()
+            detail = translate("MaxFCAgent", "exit code %d") % code
+    except OSError as exc:
+        detail = str(exc)
+    sync.close()
+    if process is not None and process.poll() is None:
+        process.kill()
+        process.wait()
+    shutil.rmtree(folder, ignore_errors=True)
+    raise ChatError(translate("MaxFCAgent", "Cannot start the agent in its sandbox: xdg-dbus-proxy, which gives "
+                                            "Antigravity its keyring, did not start (%s). Turn the sandbox off in "
+                                            "Edit > Preferences > MaxFCAgent.") % detail)
+
+
 def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platform=None, which=None, environ=None,
-            run=None):
-    """How the chat starts the agent ``argv`` of ``provider_id`` in ``cwd``: ``(argv, line)``, the argv to run and
-    the info line the chat shows (None for none). Raises ChatError when the sandbox is on and ``cwd`` is the home
-    folder or above it, bwrap is missing, or bwrap cannot make its sandbox here (one quick ``run`` of it). ``cwd`` is
-    bound and entered by its real path: bwrap cannot mount on a symbolic link. ``allowed`` are the preference
-    folders; those that exist, other than the home folder or above it, are writable too. ``platform``, ``which``,
-    ``environ`` and ``run`` default to ``sys.platform``, ``shutil.which``, ``os.environ`` and ``subprocess.run``."""
+            run=None, popen=None):
+    """How the chat starts the agent ``argv`` of ``provider_id`` in ``cwd``: ``(argv, line, stop)``, the argv to run,
+    the info line the chat shows (None for none) and a callable that ends what was started for this agent (the
+    keyring proxy), or None. Raises ChatError when the sandbox is on and ``cwd`` is the home folder or above it,
+    bwrap is missing, bwrap cannot make its sandbox here (one quick ``run`` of it), or Antigravity's keyring proxy does
+    not start. ``cwd`` is bound and entered by its real path: bwrap cannot mount on a symbolic link. ``allowed`` are
+    the preference folders; those that exist, other than the home folder or above it, are writable too. ``platform``,
+    ``which``, ``environ``, ``run`` and ``popen`` default to ``sys.platform``, ``shutil.which``, ``os.environ``,
+    ``subprocess.run`` and ``subprocess.Popen``."""
     platform = sys.platform if platform is None else platform
     which = shutil.which if which is None else which
     environ = os.environ if environ is None else environ
     run = subprocess.run if run is None else run
+    popen = subprocess.Popen if popen is None else popen
     if not platform.startswith("linux"):
-        return list(argv), None
+        return list(argv), None, None
     if not enabled:
         return list(argv), translate(
             "MaxFCAgent", "The agent runs without a sandbox: it can write wherever your user can. The sandbox is "
-                          "turned off in Edit > Preferences > MaxFCAgent.")
+                          "turned off in Edit > Preferences > MaxFCAgent."), None
     home = environ.get("HOME") or os.path.expanduser("~")
     real_home, cwd = os.path.realpath(home), os.path.realpath(cwd)
     if _inside(real_home, cwd):
@@ -197,6 +284,25 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
                           for rel in STATE_READONLY_PATHS.get(provider_id, ALL_STATE_READONLY_PATHS)], os.path.exists)
     runtime = _existing([environ.get("XDG_RUNTIME_DIR")], os.path.isdir)
     bridge = _existing([os.path.dirname(bridge_file)], os.path.isdir)
+    line = translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings "
+                                   "folders and in a private /tmp.") % ", ".join([cwd, *folders])
+    bus_socket = stop = None
+    if provider_id == "antigravity":  # it reads its sign-in from the keyring (org.freedesktop.secrets)
+        address = _bus_address(environ, runtime[0]) if runtime else None
+        proxy = which("xdg-dbus-proxy")
+        if address is None:
+            note = translate("MaxFCAgent", "Antigravity cannot reach your keyring in the sandbox (no session D-Bus was "
+                                           "found), so it may not sign in. Turn the sandbox off in Edit > Preferences "
+                                           "> MaxFCAgent if it does not.")
+        elif proxy is None:
+            note = translate("MaxFCAgent", "Antigravity cannot reach your keyring in the sandbox (xdg-dbus-proxy was "
+                                           "not found), so it may not sign in. Install xdg-dbus-proxy, or turn the "
+                                           "sandbox off in Edit > Preferences > MaxFCAgent.")
+        else:  # last: nothing after it raises, so a started proxy always reaches the caller
+            bus_socket, stop = _start_keyring_proxy(proxy, address, runtime[0], popen)
+            note = translate("MaxFCAgent", "Its keyring is reachable through a filtered D-Bus proxy "
+                                           "(org.freedesktop.secrets only).")
+        line += " " + note
     full = sandbox_argv(
         argv, cwd=cwd, writable=folders + state, readonly=settings, bwrap=bwrap,
         hidden_dirs=_existing([os.path.join(home, rel) for rel in HIDDEN_DIRS] + list(SYSTEM_SOCKET_DIRS),
@@ -204,9 +310,8 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
         hidden_files=_existing([os.path.join(home, rel) for rel in HIDDEN_FILES] + [environ.get("XAUTHORITY")],
                                os.path.isfile)
         + _existing(SYSTEM_SOCKET_FILES, _is_socket),
-        runtime_dir=runtime[0] if runtime else None, bridge_dir=bridge[0] if bridge else None)
-    return full, translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in %s, in its own "
-                                         "settings folders and in a private /tmp.") % ", ".join([cwd, *folders])
+        runtime_dir=runtime[0] if runtime else None, bridge_dir=bridge[0] if bridge else None, bus_socket=bus_socket)
+    return full, line, stop
 
 
 def for_chat(argv, cwd, bridge_file, provider_id):

@@ -1406,8 +1406,8 @@ class ProviderTests(Base):
                     self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=list,
                     session_cwd=lambda: CWD, selection=list, turns=self.turns, capture=no_capture,
                     providers=FakeProviders([CUSTOM]),
-                    sandbox=lambda argv, *rest: (["/usr/bin/bwrap", "--", *argv], "In a sandbox.") if wrap
-                    else (argv, "Sandbox off."))
+                    sandbox=lambda argv, *rest: (["/usr/bin/bwrap", "--", *argv], "In a sandbox.", None) if wrap
+                    else (argv, "Sandbox off.", None))
                 self.ctl.start()
                 self.assertEqual(self.texts("info")[1:], ["In a sandbox." if wrap else "Sandbox off.", notice])
 
@@ -1914,7 +1914,7 @@ class SandboxStartTests(Base):
             providers=FakeProviders([CLAUDE]), sandbox=sandbox)
 
     def test_a_sandboxed_agent_runs_inside_bwrap_with_one_info_line(self):
-        self.with_sandbox(lambda argv: (["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", *argv], "In a sandbox."))
+        self.with_sandbox(lambda argv: (["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", *argv], "In a sandbox.", None))
         self.ctl.start()
         self.assertEqual(self.calls, [(["/usr/bin/claude-agent-acp"], CWD, BRIDGE_FILE, "claude")])
         self.assertEqual(self.transport.started,
@@ -1924,7 +1924,7 @@ class SandboxStartTests(Base):
         self.assertEqual(self.transport.last()["method"], "initialize")
 
     def test_no_line_when_the_decision_has_none(self):
-        self.with_sandbox(lambda argv: (argv, None))
+        self.with_sandbox(lambda argv: (argv, None, None))
         self.ctl.start()
         self.assertEqual(self.transport.started, ("/usr/bin/claude-agent-acp", [], CWD))
         self.assertEqual(self.texts("info"), ["Starting the agent: /usr/bin/claude-agent-acp (in %s)" % CWD])
@@ -1938,6 +1938,52 @@ class SandboxStartTests(Base):
         self.assertEqual(FakeTransport.instances, [])
         self.assertEqual((self.texts("error"), self.texts("info")), (["Install bubblewrap."], []))
         self.assertFalse(self.ctl.running)
+
+    def with_stops(self):
+        """A sandbox decision whose every start hands back a stop (Antigravity's keyring proxy) that records, when
+        called, how many times its agent's transport was terminated by then."""
+        self.stops = []
+
+        def decide(argv):
+            index = len(self.stops)
+            self.stops.append([])
+            return argv, "In a sandbox.", lambda: self.stops[index].append(FakeTransport.instances[index].terminated)
+
+        self.with_sandbox(decide)
+
+    def test_the_decisions_stop_runs_once_after_its_agent_is_terminated_when_the_agent_is_dropped(self):
+        """S2 (odd/tasks/antigravity-keyring.md): what the sandbox started for an agent ends with it: New chat, the
+        agent's exit, closing the dock."""
+        self.with_stops()
+        self.ctl.start()
+        self.assertEqual(self.stops, [[]], "runs while the agent does")
+        self.ctl.start()  # New chat
+        self.assertEqual(self.stops, [[1], []])
+        self.transport.on_exit("exited with code 1")
+        self.assertEqual(self.stops, [[1], [1]])
+        self.ctl.start()
+        self.ctl.close()
+        self.ctl.close()
+        self.assertEqual(self.stops, [[1], [1], [1]])
+
+    def test_a_provider_change_runs_the_stop(self):
+        self.with_stops()
+        self.ctl._provider_source = FakeProviders([CLAUDE, CODEX])
+        self.ctl.start()
+        self.assertTrue(self.ctl.set_provider("codex"))
+        self.assertEqual(self.stops, [[1], []])
+
+    def test_a_refused_start_after_a_stopped_session_runs_no_stop_again(self):
+        self.with_stops()
+        self.ctl.start()
+
+        def refuse(argv, cwd, bridge_file, provider_id):
+            raise ChatError("Install bubblewrap.")
+
+        self.ctl._sandbox = refuse
+        self.ctl.start()
+        self.ctl.close()
+        self.assertEqual(self.stops, [[1]])
 
 
 class PopenTransport:
