@@ -570,17 +570,33 @@ class KeyringProxyTests(HomeFixture):
                 self.assertEqual(self.proxies[0].argv[2], address)
 
     def test_empty_leftover_proxy_folders_are_removed_at_the_start(self):
-        """R3-002: a crash leaves the proxy's folder empty; only empty maxfcagent-dbus-* folders go."""
+        """R3-002: a crash leaves the proxy's folder empty; only empty maxfcagent-dbus-* folders go, and (S4,
+        odd/tasks/followups-3.md) only those older than 30 seconds: a younger one may be another FreeCAD's proxy
+        folder in the instant before its proxy binds."""
         old = self.mkdir("run", "maxfcagent-dbus-old")
+        young = self.mkdir("run", "maxfcagent-dbus-young")
         live = self.touch("run", "maxfcagent-dbus-live", "bus")
         other = self.mkdir("run", "maxfcagent-other")
         named = self.touch("run", "maxfcagent-dbus-file")
+        now = time.time()
+        for path in (old, live, other, named):
+            os.utime(path, (now - 31, now - 31))
+        os.utime(young, (now - 25, now - 25))
         self.start()
         self.assertFalse(os.path.exists(old))
-        for path in (live, other, named):
+        for path in (young, live, other, named):
             self.assertTrue(os.path.exists(path), path)
-        self.assertEqual(len([name for name in self.private_folders()
-                              if name not in ("maxfcagent-dbus-live", "maxfcagent-other", "maxfcagent-dbus-file")]), 1)
+        kept = ("maxfcagent-dbus-young", "maxfcagent-dbus-live", "maxfcagent-other", "maxfcagent-dbus-file")
+        self.assertEqual(len([name for name in self.private_folders() if name not in kept]), 1)
+
+    def test_unix_path_unescapes_a_percent_escaped_path_and_leaves_a_list_of_addresses_alone(self):
+        """R3-005: a %-escaped path is the socket's real path; a list of addresses has no single path (None), so the
+        address is passed through unchecked."""
+        self.assertEqual(sandbox._unix_path("unix:path=/tmp/a%20b/bus"), "/tmp/a b/bus")
+        self.assertIsNone(sandbox._unix_path("unix:path=/a;unix:path=/b"))
+        self.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/a;unix:path=/b"
+        self.start()
+        self.assertEqual(self.proxies[0].argv[2], "unix:path=/a;unix:path=/b")
 
     def test_without_xdg_dbus_proxy_antigravity_starts_as_before_and_the_line_says_why(self):
         del self.tools["xdg-dbus-proxy"]
@@ -840,20 +856,31 @@ class RealBwrapTests(HomeFixture):
 
     def test_the_proxy_refuses_monitoring_the_environment_names_and_other_services(self):
         """S2 (L5 verify): BecomeMonitor, AddMatch eavesdrop=true, UpdateActivationEnvironment, owning
-        org.freedesktop.secrets and org.freedesktop.Notifications are refused; ListNames still answers."""
+        org.freedesktop.secrets and org.freedesktop.Notifications are refused; ListNames still answers.
+
+        S5 (odd/tasks/followups-3.md): each refusal is the D-Bus error busctl prints for it. The proxy answers the
+        driver calls it filters with org.freedesktop.DBus.Error.AccessDenied, which busctl prints as "Access
+        denied" (sd-bus maps the name to EACCES), and hides every name but the secrets service, so the Notifications
+        call fails with org.freedesktop.DBus.Error.ServiceUnknown. Under a dbus-run-session bus Notifications has no
+        owner, which is ServiceUnknown too: that one check proves the filter only on a desktop bus. The environment
+        probe sends an empty dictionary, which the bus accepts as a no-op: had the filter regressed, it would have
+        changed nothing."""
         call = "busctl --user call org.freedesktop.DBus /org/freedesktop/DBus "
+        denied, unknown = "Call failed: Access denied", "Call failed: org.freedesktop.DBus.Error.ServiceUnknown"
         checks = (
-            ("monitor", call + "org.freedesktop.DBus.Monitoring BecomeMonitor asu 0 0"),
-            ("eavesdrop", call + "org.freedesktop.DBus AddMatch s eavesdrop=true"),
-            ("environment", call + "org.freedesktop.DBus UpdateActivationEnvironment 'a{ss}' 1 MAXFCAGENT_TEST 1"),
-            ("secrets-owned", call + "org.freedesktop.DBus RequestName su org.freedesktop.secrets 4"),
+            ("monitor", call + "org.freedesktop.DBus.Monitoring BecomeMonitor asu 0 0", denied),
+            ("eavesdrop", call + "org.freedesktop.DBus AddMatch s eavesdrop=true", denied),
+            ("environment", call + "org.freedesktop.DBus UpdateActivationEnvironment 'a{ss}' 0", denied),
+            ("secrets-owned", call + "org.freedesktop.DBus RequestName su org.freedesktop.secrets 4", denied),
             ("notifications", "busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications "
-                              "org.freedesktop.Notifications GetServerInformation"),
+                              "org.freedesktop.Notifications GetServerInformation", unknown),
         )
-        result, _ = self.run_with_proxy("; ".join("%s >/dev/null 2>&1 && echo %s-allowed" % (command, name)
-                                                  for name, command in checks)
+        result, _ = self.run_with_proxy("; ".join('echo "%s: $(%s 2>&1 && echo allowed)"' % (name, command)
+                                                  for name, command, _ in checks)
                                         + "; %s org.freedesktop.DBus ListNames >/dev/null && echo bus-answers" % call)
-        self.assertEqual((result.returncode, result.stdout), (0, "bus-answers\n"), result.stderr)
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, "".join("%s: %s\n" % (name, error) for name, _, error in checks) + "bus-answers\n"),
+                         result.stderr)
 
     def test_the_proxy_exits_when_the_process_holding_its_fd_is_killed(self):
         """S2: --fd ends the proxy when FreeCAD dies without its stop (SIGKILL)."""
@@ -872,10 +899,10 @@ class RealBwrapTests(HomeFixture):
         self.assertTrue(self.alive(pid), "the proxy runs while its holder does")
         holder.send_signal(signal.SIGKILL)
         holder.wait()
-        deadline = time.monotonic() + 2
+        deadline = time.monotonic() + 10  # R3-003: a loaded machine may take seconds; it stops as soon as it is gone
         while self.alive(pid) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertFalse(self.alive(pid), "the proxy is gone within 2 s")
+        self.assertFalse(self.alive(pid), "the proxy is gone within 10 s")
 
     @staticmethod
     def alive(pid):

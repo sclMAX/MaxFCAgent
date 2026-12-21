@@ -121,7 +121,9 @@ class WriteAtomicTest(Swap, DocTestCase):
 
     def test_a_failing_copy_mode_sync_or_temp_folder_is_a_tool_error(self):
         """R4-001: a full disk (or an I/O error) while the file is copied into the opened folder, its mode set or
-        synced, or the private temporary folder made, is the write step's ToolError; nothing is left behind."""
+        synced, or the private temporary folder made, is the write step's ToolError; nothing is left behind. S3
+        (odd/tasks/followups-3.md): only a failure while staging in the system's temporary folder names that
+        folder, so the user knows which file system to free."""
         def private_folders():
             return set(glob.glob(os.path.join(tempfile.gettempdir(), "maxfcagent-write-*")))
 
@@ -129,15 +131,17 @@ class WriteAtomicTest(Swap, DocTestCase):
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
         before = private_folders()
-        for target, name in ((safe_write.shutil, "copyfileobj"), (safe_write.os, "fchmod"),
-                             (safe_write.os, "fsync"), (safe_write.tempfile, "mkdtemp")):  # fmt: skip
+        staging = " (while staging it in the temporary folder %s)" % tempfile.gettempdir()
+        for target, name, where in ((safe_write.shutil, "copyfileobj", ""), (safe_write.os, "fchmod", ""),
+                                    (safe_write.os, "fsync", ""),
+                                    (safe_write.tempfile, "mkdtemp", staging)):  # fmt: skip
             with self.subTest(name=name):
                 with mock.patch.object(target, name, full):
                     with self.assertRaises(ToolError) as cm:
                         safe_write.write_atomic(self.path, write_bytes(b"data"), False, "model.export")
                 self.assertEqual(cm.exception.code, EXECUTION_ERROR)
-                self.assertEqual(cm.exception.message, "model.export: writing %r failed: %s; no file was written"
-                                 % (self.path, os.strerror(errno.ENOSPC)))  # fmt: skip
+                self.assertEqual(cm.exception.message, "model.export: writing %r failed: %s%s; no file was written"
+                                 % (self.path, os.strerror(errno.ENOSPC), where))  # fmt: skip
                 self.assertEqual(os.listdir(self.sub), [])
                 self.assertEqual(private_folders(), before)
 

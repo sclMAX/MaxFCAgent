@@ -153,6 +153,13 @@ def _root(real):
     return max(inside, key=len) if inside else None
 
 
+def _staging_failed(tool, path, exc):
+    """A failure while staging in the system's temporary folder, naming that folder so the user knows which file
+    system to free (S3, odd/tasks/followups-3.md)."""
+    return ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s (while staging it in the temporary folder %s); no "
+                     "file was written" % (tool, path, exc.strerror or exc, tempfile.gettempdir()))  # fmt: skip
+
+
 def _cannot_open(tool, folder, exc):
     return ToolError(EXECUTION_ERROR, "%s: cannot open the folder %s: %s; no file was written"
                      % (tool, folder, exc.strerror or exc))  # fmt: skip
@@ -205,7 +212,7 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
     ``Folder.place_new``, which never replaces a file. Check ``path`` with ``check_target`` first. A new file gets
     the mode the umask allows (0o666 less the umask), a replaced file keeps its mode. On any failure, including a
     write of no data (unless ``allow_empty``), the temp files are removed and ``path`` is left as it was; errors
-    name ``path``, not a temp file."""
+    name ``path``, not a temp file, and a failure while staging names the system's temporary folder."""
     name = os.path.basename(path)
     with open_folder(path, tool, root) as folder:
         try:
@@ -216,10 +223,16 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
         try:
             try:
                 mode = stat.S_IMODE(os.fstat(handle).st_mode)
-                private = tempfile.mkdtemp(prefix="maxfcagent-write-")
+                try:
+                    private = tempfile.mkdtemp(prefix="maxfcagent-write-")
+                except OSError as exc:
+                    raise _staging_failed(tool, path, exc) from exc
                 try:
                     source = os.path.join(private, name)
-                    os.close(os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                    try:
+                        os.close(os.open(source, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+                    except OSError as exc:
+                        raise _staging_failed(tool, path, exc) from exc
                     try:
                         write(source)
                     except ToolError:
@@ -231,7 +244,11 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
                     if not size and not allow_empty:
                         raise ToolError(EXECUTION_ERROR, "%s: the exporter wrote no data; no file was written to %r"
                                         % (tool, path))  # fmt: skip
-                    with open(source, "rb") as data, os.fdopen(os.dup(handle), "wb") as out:
+                    try:
+                        data = open(source, "rb")
+                    except OSError as exc:
+                        raise _staging_failed(tool, path, exc) from exc
+                    with data, os.fdopen(os.dup(handle), "wb") as out:
                         shutil.copyfileobj(data, out)
                 finally:
                     shutil.rmtree(private, True)
