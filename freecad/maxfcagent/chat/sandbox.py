@@ -22,6 +22,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 
 from ..i18n import translate
@@ -34,6 +35,9 @@ PREFLIGHT_TIMEOUT = 10  # seconds for the one bwrap run that checks it can make 
 _PREFLIGHT_PASSED = set()
 PROXY_TIMEOUT = 5  # seconds xdg-dbus-proxy has to say it is ready
 PROXY_STOP_TIMEOUT = 2  # seconds it has to exit once its --fd closes, before it is killed
+# Seconds an empty leftover proxy folder must be old before it is removed: a younger one may be another FreeCAD's
+# folder in the instant before its proxy binds its socket (S4, odd/tasks/followups-3.md).
+LEFTOVER_AGE = 30
 NAMESPACE_FLAGS = ("--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
                    "--unshare-uts")
 # The paths, relative to the home folder, each agent writes its own state to (sessions, logins, caches). npm's cache
@@ -214,16 +218,19 @@ def _bus_address(environ, runtime_dir):
 
 
 def _remove_leftover_folders(runtime_dir):
-    """Remove the empty ``maxfcagent-dbus-*`` folders in ``runtime_dir``, left when FreeCAD ended without the stop
-    (a crash). A running proxy's folder holds its socket, so it stays."""
+    """Remove the empty ``maxfcagent-dbus-*`` folders older than ``LEFTOVER_AGE`` in ``runtime_dir``, left when
+    FreeCAD ended without the stop (a crash). A running proxy's folder holds its socket, so it stays."""
     try:
         names = os.listdir(runtime_dir)
     except OSError:
         return
+    oldest = time.time() - LEFTOVER_AGE
     for name in names:
         if name.startswith("maxfcagent-dbus-"):
+            path = os.path.join(runtime_dir, name)
             try:
-                os.rmdir(os.path.join(runtime_dir, name))
+                if os.lstat(path).st_mtime < oldest:
+                    os.rmdir(path)
             except OSError:  # not empty, or not a folder
                 pass
 

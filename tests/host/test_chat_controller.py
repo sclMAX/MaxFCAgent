@@ -44,6 +44,7 @@ PDF = b"%PDF-1.7\n" + b"pdf body"
 ALL_CAPS = {"image": True, "embeddedContext": True, "audio": False}
 CLAUDE = {"id": "claude", "name": "Claude", "argv": ["/usr/bin/claude-agent-acp"]}
 CODEX = {"id": "codex", "name": "Codex", "argv": ["/usr/bin/codex-acp"]}
+GEMINI = {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/gemini", "--experimental-acp"]}
 CUSTOM = {"id": "custom", "name": "Custom", "argv": ["/opt/my-agent", "--acp"]}
 MODE = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
         "options": [{"value": "default", "name": "Default"}, {"value": "plan", "name": "Plan"}]}
@@ -1389,11 +1390,78 @@ class ProviderTests(Base):
         self.assertTrue(self.ctl.set_config("model", "opus"), "other options are not locked")
         self.assertEqual([p["configId"] for p in self.set_requests(t)], ["mode", "model"])
 
-    def test_other_providers_modes_are_not_locked(self):
+    def test_codex_mode_without_a_category_stays_read_only(self):
+        """S2 (followups-3): the lock also matches an option whose id is mode."""
+        mode = {"id": "mode", "name": "Mode", "type": "select", "currentValue": "read-only",
+                "options": [{"value": v, "name": v} for v in ("read-only", "full-access")]}
+        self.make([CODEX])
+        t = self.config_session([mode, MODEL])
+        self.assertFalse(self.ctl.set_config("mode", "full-access"))
+        self.assertEqual(self.set_requests(t), [])
+
+    def test_claude_modes_that_approve_without_asking_are_refused(self):
+        """S1 (followups-3): only default, plan and dontAsk; auto, acceptEdits and bypassPermissions are refused."""
+        values = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+        mode = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+                "options": [{"value": v, "name": v} for v in values]}
         self.make([CLAUDE])
+        t = self.config_session([mode, MODEL])
+        for value in values:
+            with self.subTest(value):
+                self.assertEqual(self.ctl.set_config("mode", value), value in ("default", "plan", "dontAsk"))
+        self.assertEqual([p["value"] for p in self.set_requests(t)], ["plan", "dontAsk"])
+
+    def test_other_providers_modes_are_not_locked(self):
+        self.make([GEMINI])
         t = self.config_session([MODE, MODEL])
         self.assertTrue(self.ctl.set_config("mode", "plan"))
         self.assertEqual(self.set_requests(t)[0]["value"], "plan")
+
+    def test_model_and_effort_picks_are_saved_per_provider_and_reapplied_after_a_restart(self):
+        """S8 (followups-3): the model and effort picks are saved; other options only for the dock's lifetime."""
+        self.make([CLAUDE, CODEX])
+        t = self.config_session([MODE, MODEL, EFFORT])
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        self.assertTrue(self.ctl.set_config("mode", "plan"))
+        self.assertEqual(self.providers.picks, {"claude": {"model": "opus", "effort": "high"}})
+        saved = self.providers.picks
+        self.make([CLAUDE, CODEX])  # FreeCAD restarted: a new dock with the same saved preferences
+        self.providers.picks = saved
+        t = self.config_session([MODE, MODEL, EFFORT])
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"},
+                                                {"sessionId": "sess_1", "configId": "effort", "value": "high"}])
+        self.ctl.set_provider("codex")
+        t = self.answer_session([MODE, MODEL, EFFORT])
+        self.assertEqual(self.set_requests(t), [], "Claude's saved picks are not Codex's")
+
+    def test_a_saved_pick_never_switches_claude_or_codex_to_a_locked_mode(self):
+        """S8 + S1/S2 (followups-3, verify B1): a mode in ConfigPicks (a hand-edited preference) is never sent."""
+        claude_mode = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+                       "options": [{"value": v, "name": v} for v in ("default", "plan", "auto", "bypassPermissions")]}
+        codex_mode = {"id": "mode", "name": "Mode", "type": "select", "currentValue": "read-only",
+                      "options": [{"value": v, "name": v} for v in ("read-only", "full-access")]}
+        self.make([CLAUDE, CODEX])
+        self.providers.picks = {"claude": {"mode": "bypassPermissions", "model": "opus"},
+                                "codex": {"mode": "full-access"}}
+        t = self.config_session([claude_mode, MODEL])
+        self.assertEqual([(p["configId"], p["value"]) for p in self.set_requests(t)], [("model", "opus")])
+        self.ctl.set_provider("codex")
+        t = self.answer_session([codex_mode, MODEL])
+        self.assertEqual(self.set_requests(t), [])
+
+    def test_the_saved_model_is_sent_before_the_saved_effort(self):
+        """S8 (review R4-001): effort levels depend on the model, so the model goes first whatever the saved order."""
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}  # as the sorted JSON reads back
+        t = self.config_session([EFFORT, MODEL])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
+
+    def test_a_saved_pick_no_longer_offered_is_not_sent(self):
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"model": "retired-model", "effort": "high"}}
+        t = self.config_session([MODEL, EFFORT])
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "effort", "value": "high"}])
 
     def test_a_custom_command_starts_with_a_notice(self):
         """S9c: a custom command's own tools are not limited; the chat says so, and says when the sandbox is off."""
