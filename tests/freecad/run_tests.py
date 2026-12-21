@@ -32,6 +32,10 @@ def _expose_package():
 
 
 def main():
+    # Without LANG (or with LANG=C) Python's stdout and stderr are ASCII, and printing a test's non-ASCII text
+    # (an error message, a docstring) stopped the run before the summary line: escape such characters instead.
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="backslashreplace")
     _expose_package()
     sys.path.insert(0, HERE)
     import _support

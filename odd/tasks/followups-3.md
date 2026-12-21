@@ -19,12 +19,14 @@ L1 lists the items the user kept. Each spec names its source.
 
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1, S2, S8 | inline: `chat/controller.py`, `chat/providers.py`, host tests, docs | |
-| T2 | S3, S4, S5 | worker A: `chat/sandbox.py`, `tools/safe_write.py`, their tests | |
-| T3 | S6, S7 | worker B: `tests/freecad/run_tests.py`, a FreeCAD translations test | |
+| T1 | S1, S2, S8 | inline: `chat/controller.py`, `chat/providers.py`, host tests, docs | 0025f48 |
+| T2 | S3, S4, S5 | worker A: `chat/sandbox.py`, `tools/safe_write.py`, their tests | d998498 |
+| T3 | S6, S7 | worker B: `tests/freecad/run_tests.py`, a FreeCAD translations test | next commit |
 | T4 | all | inline: docs, suites, verify, review, PR | |
 
 ## Log
 
 - L1: User, verbatim: "- probar Elmer, Z88 y Mystran de verdad. dejemoslo fuera. - camos con el resto" (the rest of the follow-ups listed in the previous reply: Claude `auto` mode, the Codex lock by id, the temp-space message, the proxy sweep race and test flake, the FreeCAD translation-loading test, run_tests.py without LANG).
 - L2: User, verbatim: "Tambien me gustaria que guarde la ultima configuraion de Modelo-esfuerzo seleccionado." (S8).
+- L3: T2 (worker A): staging failures name `tempfile.gettempdir()`; sweep keeps empty proxy folders younger than 30 s; refusal test asserts "Call failed: Access denied" / ServiceUnknown; UpdateActivationEnvironment probe sends an empty dict; kill wait 10 s. Host 867 OK.
+- L4: T3 (worker B): run_tests.py reconfigures stdout/stderr with errors="backslashreplace" (without LANG the run used to crash on "…"); with LANG unset: ran=1760, skipped=1 (an existing UTF-8-only CAM case). S6 proves headless: the `*_<locale>.qm` lookup in the folder init_gui registers finds exactly MaxFCAgent_<locale>.qm, FreeCAD.Qt.installTranslator loads it, i18n.translate returns the es/pt texts, removeTranslators restores English. Not proven headless: FreeCAD's language-name-to-locale table and that GUI start-up calls installQMFiles (covered by the i18n GUI check). FreeCAD suite with LANG=C.UTF-8: 1760 OK, skipped=0.
