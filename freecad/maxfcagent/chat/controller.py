@@ -408,15 +408,20 @@ class ChatController(AcpListener):
             self._picks[self.provider] = dict(saved)
         return self._picks[self.provider]
 
+    def _mode_allowed(self, option, value):
+        """False when ``option`` is the session mode and ``value`` a mode the provider may not be switched to: Codex
+        stays read-only, Claude never approves on its own (``ALLOWED_MODES``)."""
+        allowed = ALLOWED_MODES.get(self.provider)
+        return not (allowed and "mode" in (option.get("category"), option.get("id")) and value not in allowed)
+
     def set_config(self, config_id, value):
         """Ask the agent to set config option ``config_id`` to one of its offered ``value``s, and remember the
         pick for this provider. The agent's answer updates ``config_options``. False if not offered or not sent."""
         option = next((o for o in self.config_options if o.get("id") == config_id), None)
         if option is None or not self.can_attach or not _offers(option, value):
             return False
-        allowed = ALLOWED_MODES.get(self.provider)
-        if allowed and "mode" in (option.get("category"), option.get("id")) and value not in allowed:
-            return False  # Codex stays read-only, Claude never approves on its own
+        if not self._mode_allowed(option, value):
+            return False
         if option.get("currentValue") != value:
             self._client.set_config_option(config_id, value)
             if self._client.closed:  # the write failed; the error is in the transcript
@@ -528,12 +533,16 @@ class ChatController(AcpListener):
 
     def on_session_created(self, session_id):
         self._add("info", translate("MaxFCAgent", "Session ready."))
-        for config_id, value in self._provider_picks().items():  # New chat keeps the user's picks
+        picks = []  # New chat keeps the user's picks; the model first, as the effort levels depend on it
+        for config_id, value in self._provider_picks().items():
+            option = next((o for o in self.config_options if o.get("id") == config_id), None)
+            if option is not None and _offers(option, value) and option.get("currentValue") != value \
+                    and self._mode_allowed(option, value):  # also a saved pick from a hand-edited preference
+                picks.append((option.get("category") != "model", config_id, value))
+        for _later, config_id, value in sorted(picks, key=lambda pick: pick[0]):
             if self._client.closed:  # a write failed; it is in the transcript
                 break
-            option = next((o for o in self.config_options if o.get("id") == config_id), None)
-            if option is not None and _offers(option, value) and option.get("currentValue") != value:
-                self._client.set_config_option(config_id, value)
+            self._client.set_config_option(config_id, value)
         self._view.state_changed()
 
     def on_config_options(self, options):

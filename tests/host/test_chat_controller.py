@@ -1435,6 +1435,28 @@ class ProviderTests(Base):
         t = self.answer_session([MODE, MODEL, EFFORT])
         self.assertEqual(self.set_requests(t), [], "Claude's saved picks are not Codex's")
 
+    def test_a_saved_pick_never_switches_claude_or_codex_to_a_locked_mode(self):
+        """S8 + S1/S2 (followups-3, verify B1): a mode in ConfigPicks (a hand-edited preference) is never sent."""
+        claude_mode = {"id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "default",
+                       "options": [{"value": v, "name": v} for v in ("default", "plan", "auto", "bypassPermissions")]}
+        codex_mode = {"id": "mode", "name": "Mode", "type": "select", "currentValue": "read-only",
+                      "options": [{"value": v, "name": v} for v in ("read-only", "full-access")]}
+        self.make([CLAUDE, CODEX])
+        self.providers.picks = {"claude": {"mode": "bypassPermissions", "model": "opus"},
+                                "codex": {"mode": "full-access"}}
+        t = self.config_session([claude_mode, MODEL])
+        self.assertEqual([(p["configId"], p["value"]) for p in self.set_requests(t)], [("model", "opus")])
+        self.ctl.set_provider("codex")
+        t = self.answer_session([codex_mode, MODEL])
+        self.assertEqual(self.set_requests(t), [])
+
+    def test_the_saved_model_is_sent_before_the_saved_effort(self):
+        """S8 (review R4-001): effort levels depend on the model, so the model goes first whatever the saved order."""
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}  # as the sorted JSON reads back
+        t = self.config_session([EFFORT, MODEL])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
+
     def test_a_saved_pick_no_longer_offered_is_not_sent(self):
         self.make([CLAUDE])
         self.providers.picks = {"claude": {"model": "retired-model", "effort": "high"}}

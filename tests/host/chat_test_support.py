@@ -21,13 +21,13 @@ class FakeProviders:
 
     def save(self, provider_id):
         self.saves.append(provider_id)
+        self.saved_id = provider_id
 
     def saved_picks(self, provider_id):
         return dict(self.picks.get(provider_id, {}))
 
     def save_pick(self, provider_id, config_id, value):
         self.picks.setdefault(provider_id, {})[config_id] = value
-        self.saved_id = provider_id
 
 
 class FakeTurns:
