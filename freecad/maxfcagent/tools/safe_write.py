@@ -238,9 +238,9 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
                         write(source)
                     except ToolError:
                         raise
-                    except OSError as exc:  # it writes into the private folder: a full /tmp, say
-                        raise _staging_failed(tool, path, exc, source) from exc
                     except Exception as exc:
+                        if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+                            raise _staging_failed(tool, path, exc, source) from exc  # a full /tmp, say
                         raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
                                         % (tool, path, _reason(exc, source, path))) from exc  # fmt: skip
                     size = os.path.getsize(source) if os.path.isfile(source) else 0
