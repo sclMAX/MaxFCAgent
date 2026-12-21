@@ -575,18 +575,26 @@ class KeyringProxyTests(HomeFixture):
         folder in the instant before its proxy binds."""
         old = self.mkdir("run", "maxfcagent-dbus-old")
         young = self.mkdir("run", "maxfcagent-dbus-young")
+        future = self.mkdir("run", "maxfcagent-dbus-future")
         live = self.touch("run", "maxfcagent-dbus-live", "bus")
         other = self.mkdir("run", "maxfcagent-other")
         named = self.touch("run", "maxfcagent-dbus-file")
+        target = self.mkdir("run", "link-target")
+        link = os.path.join(os.path.dirname(target), "maxfcagent-dbus-link")
+        os.symlink(target, link)
         now = time.time()
-        for path in (old, live, other, named):
+        for path in (old, live, other, named, target):
             os.utime(path, (now - 31, now - 31))
-        os.utime(young, (now - 25, now - 25))
+        os.utime(link, (now - 31, now - 31), follow_symlinks=False)
+        os.utime(young, (now - 1, now - 1))  # R3-005: far from the 30 s line, even on a slow machine
+        os.utime(future, (now + 3600, now + 3600))  # a clock set back: not old
         self.start()
         self.assertFalse(os.path.exists(old))
-        for path in (young, live, other, named):
+        for path in (young, future, live, other, named, target):
             self.assertTrue(os.path.exists(path), path)
-        kept = ("maxfcagent-dbus-young", "maxfcagent-dbus-live", "maxfcagent-other", "maxfcagent-dbus-file")
+        self.assertTrue(os.path.islink(link), "an old link to an old empty folder is kept")
+        kept = ("maxfcagent-dbus-young", "maxfcagent-dbus-future", "maxfcagent-dbus-live", "maxfcagent-other",
+                "maxfcagent-dbus-file", "maxfcagent-dbus-link", "link-target")
         self.assertEqual(len([name for name in self.private_folders() if name not in kept]), 1)
 
     def test_unix_path_unescapes_a_percent_escaped_path_and_leaves_a_list_of_addresses_alone(self):
@@ -875,7 +883,8 @@ class RealBwrapTests(HomeFixture):
             ("notifications", "busctl --user call org.freedesktop.Notifications /org/freedesktop/Notifications "
                               "org.freedesktop.Notifications GetServerInformation", unknown),
         )
-        result, _ = self.run_with_proxy("; ".join('echo "%s: $(%s 2>&1 && echo allowed)"' % (name, command)
+        # R3-002: busctl prints its errors in the user's language; C keeps "Access denied" English.
+        result, _ = self.run_with_proxy("export LC_ALL=C LANG=C; " + "; ".join('echo "%s: $(%s 2>&1 && echo allowed)"' % (name, command)
                                                   for name, command, _ in checks)
                                         + "; %s org.freedesktop.DBus ListNames >/dev/null && echo bus-answers" % call)
         self.assertEqual((result.returncode, result.stdout),

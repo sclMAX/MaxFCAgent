@@ -145,6 +145,61 @@ class WriteAtomicTest(Swap, DocTestCase):
                 self.assertEqual(os.listdir(self.sub), [])
                 self.assertEqual(private_folders(), before)
 
+    def private_folders(self):
+        return set(glob.glob(os.path.join(tempfile.gettempdir(), "maxfcagent-write-*")))
+
+    def assertStagingFailed(self, write, reason, staged=True):
+        """S3 (odd/tasks/followups-3.md): ``write_atomic`` with ``write`` fails with ``reason``, naming the temporary
+        folder only when ``staged``; nothing is left in the target folder or the system's temporary folder."""
+        before = self.private_folders()
+        with self.assertRaises(ToolError) as cm:
+            safe_write.write_atomic(self.path, write, False, "model.export")
+        where = " (while staging it in the temporary folder %s)" % tempfile.gettempdir() if staged else ""
+        self.assertEqual(cm.exception.code, EXECUTION_ERROR)
+        self.assertEqual(cm.exception.message, "model.export: writing %r failed: %s%s; no file was written"
+                         % (self.path, reason, where))  # fmt: skip
+        self.assertEqual(os.listdir(self.sub), [])
+        self.assertEqual(self.private_folders(), before)
+
+    def test_an_exporter_failing_with_an_os_error_names_the_temporary_folder(self):
+        """R3-003: the exporter writes into the private staging folder, so its OSError (a full /tmp) names that
+        folder; another failure of the exporter does not."""
+        def failing(exc):
+            def write(temp):
+                write_bytes(b"data")(temp)
+                raise exc
+
+            return write
+
+        with self.subTest("ENOSPC"):
+            self.assertStagingFailed(failing(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))),
+                                     os.strerror(errno.ENOSPC))
+        with self.subTest("no strerror"):  # the message names the user's path, never the staged file
+            def unnamed(temp):
+                raise OSError("cannot write %s" % temp)
+
+            self.assertStagingFailed(unnamed, "cannot write %s" % self.path)
+        with self.subTest("ValueError"):
+            self.assertStagingFailed(failing(ValueError("bad shape")), "bad shape", staged=False)
+
+    def test_creating_or_reopening_the_staged_file_failing_names_the_temporary_folder(self):
+        """R3-004: the O_CREAT|O_EXCL creation of the staged file and its reopening for reading are staging too."""
+        real_open = os.open
+
+        def no_staged_create(path, flags, *args, **kwargs):
+            if flags & os.O_CREAT and os.path.basename(os.path.dirname(str(path))).startswith("maxfcagent-write-"):
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            return real_open(path, flags, *args, **kwargs)
+
+        with self.subTest("create"), mock.patch.object(safe_write.os, "open", no_staged_create):
+            self.assertStagingFailed(write_bytes(b"data"), os.strerror(errno.ENOSPC))
+
+        def unreadable(path, *args, **kwargs):
+            raise OSError(errno.EIO, os.strerror(errno.EIO))
+
+        with self.subTest("reopen"), mock.patch.object(safe_write, "open", unreadable, create=True):
+            self.assertStagingFailed(write_bytes(b"data"), os.strerror(errno.EIO))
+
     def test_a_folder_that_cannot_be_read_is_a_tool_error(self):
         """R3-003: a folder on the way without read permission (write and search only) is a ToolError naming it,
         whether it is below the allowed folder or the allowed folder itself; nothing is written."""

@@ -153,11 +153,12 @@ def _root(real):
     return max(inside, key=len) if inside else None
 
 
-def _staging_failed(tool, path, exc):
+def _staging_failed(tool, path, exc, source=None):
     """A failure while staging in the system's temporary folder, naming that folder so the user knows which file
-    system to free (S3, odd/tasks/followups-3.md)."""
+    system to free (S3, odd/tasks/followups-3.md), and ``path``, never the staged ``source``."""
+    reason = _reason(exc, source, path) if source else exc.strerror or exc
     return ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s (while staging it in the temporary folder %s); no "
-                     "file was written" % (tool, path, exc.strerror or exc, tempfile.gettempdir()))  # fmt: skip
+                     "file was written" % (tool, path, reason, tempfile.gettempdir()))  # fmt: skip
 
 
 def _cannot_open(tool, folder, exc):
@@ -237,6 +238,8 @@ def write_atomic(path, write, overwrite, tool, allow_empty=False, root=None):
                         write(source)
                     except ToolError:
                         raise
+                    except OSError as exc:  # it writes into the private folder: a full /tmp, say
+                        raise _staging_failed(tool, path, exc, source) from exc
                     except Exception as exc:
                         raise ToolError(EXECUTION_ERROR, "%s: writing %r failed: %s; no file was written"
                                         % (tool, path, _reason(exc, source, path))) from exc  # fmt: skip
