@@ -162,8 +162,9 @@ class WriteAtomicTest(Swap, DocTestCase):
         self.assertEqual(self.private_folders(), before)
 
     def test_an_exporter_failing_with_an_os_error_names_the_temporary_folder(self):
-        """R3-003: the exporter writes into the private staging folder, so its OSError (a full /tmp) names that
-        folder; another failure of the exporter does not."""
+        """R3-003: the exporter writes into the private staging folder, so its OSError for a full file system
+        (ENOSPC, EDQUOT: a full /tmp) names that folder; another OSError or failure of the exporter does not
+        (followups-4 S4)."""
         def failing(exc):
             def write(temp):
                 write_bytes(b"data")(temp)
@@ -174,11 +175,17 @@ class WriteAtomicTest(Swap, DocTestCase):
         with self.subTest("ENOSPC"):
             self.assertStagingFailed(failing(OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))),
                                      os.strerror(errno.ENOSPC))
+        with self.subTest("EDQUOT"):
+            self.assertStagingFailed(failing(OSError(errno.EDQUOT, os.strerror(errno.EDQUOT))),
+                                     os.strerror(errno.EDQUOT))
+        with self.subTest("EACCES"):  # not about the temporary folder's space: no pointer to it
+            self.assertStagingFailed(failing(OSError(errno.EACCES, os.strerror(errno.EACCES))),
+                                     os.strerror(errno.EACCES), staged=False)
         with self.subTest("no strerror"):  # the message names the user's path, never the staged file
             def unnamed(temp):
                 raise OSError("cannot write %s" % temp)
 
-            self.assertStagingFailed(unnamed, "cannot write %s" % self.path)
+            self.assertStagingFailed(unnamed, "cannot write %s" % self.path, staged=False)
         with self.subTest("ValueError"):
             self.assertStagingFailed(failing(ValueError("bad shape")), "bad shape", staged=False)
 
