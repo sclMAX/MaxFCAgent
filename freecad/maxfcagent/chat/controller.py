@@ -44,11 +44,14 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
-from .agent_env import PROVIDER_FIXED, agent_environment
+from .agent_env import agent_environment
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
-    PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command, session_meta)
+    ALLOWED_MODES, PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command,
+    session_meta)
 
 STDERR_TAIL_LINES = 20
+# The option categories whose picks are saved in the preferences (S8 of followups-3): the model and the effort.
+SAVED_CATEGORIES = ("model", "thought_level")
 STDERR_TAIL_CHARS = 2000
 MB = 1024 * 1024
 # Claude's API refuses an image over 5 MB, measured on its base64 data, which is 4/3 of the file.
@@ -191,7 +194,8 @@ class ChatController(AcpListener):
         self.provider = None  # the id of the provider in use
         self.config_options = []  # the session's config options, as the agent last sent them
         self.busy_since = None  # time.monotonic() when the running turn started
-        self._picks = {}  # provider id -> {config id: value the user picked}, for the dock's lifetime
+        self._picks = {}  # provider id -> {config id: value the user picked}, for the dock's lifetime (model and effort
+        # also saved, S8)
         self._capture = capture
         self._make_transport = make_transport
         self._start_bridge = start_bridge
@@ -397,20 +401,29 @@ class ChatController(AcpListener):
         data = self.capture_view()
         return data is not None and self.add_image(translate("MaxFCAgent", "Screenshot"), data)
 
+    def _provider_picks(self):
+        """The current provider's picks: those of this dock's lifetime, starting from the saved ones (S8)."""
+        if self.provider not in self._picks:
+            saved = self._provider_source.saved_picks(self.provider) if self.provider else {}
+            self._picks[self.provider] = dict(saved)
+        return self._picks[self.provider]
+
     def set_config(self, config_id, value):
         """Ask the agent to set config option ``config_id`` to one of its offered ``value``s, and remember the
         pick for this provider. The agent's answer updates ``config_options``. False if not offered or not sent."""
         option = next((o for o in self.config_options if o.get("id") == config_id), None)
         if option is None or not self.can_attach or not _offers(option, value):
             return False
-        locked = PROVIDER_FIXED.get(self.provider, {}).get("INITIAL_AGENT_MODE")
-        if locked and option.get("category") == "mode" and value != locked:  # S9b: Codex stays read-only
-            return False
+        allowed = ALLOWED_MODES.get(self.provider)
+        if allowed and "mode" in (option.get("category"), option.get("id")) and value not in allowed:
+            return False  # Codex stays read-only, Claude never approves on its own
         if option.get("currentValue") != value:
             self._client.set_config_option(config_id, value)
             if self._client.closed:  # the write failed; the error is in the transcript
                 return False
-        self._picks.setdefault(self.provider, {})[config_id] = value
+        self._provider_picks()[config_id] = value
+        if self.provider and option.get("category") in SAVED_CATEGORIES:
+            self._provider_source.save_pick(self.provider, config_id, value)
         return True
 
     def set_provider(self, provider_id):
@@ -515,7 +528,7 @@ class ChatController(AcpListener):
 
     def on_session_created(self, session_id):
         self._add("info", translate("MaxFCAgent", "Session ready."))
-        for config_id, value in self._picks.get(self.provider, {}).items():  # New chat keeps the user's picks
+        for config_id, value in self._provider_picks().items():  # New chat keeps the user's picks
             if self._client.closed:  # a write failed; it is in the transcript
                 break
             option = next((o for o in self.config_options if o.get("id") == config_id), None)

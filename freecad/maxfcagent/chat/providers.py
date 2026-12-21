@@ -8,6 +8,7 @@ others are listed by ``not_installed`` so the panel can offer to install them. T
 ``Provider`` string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -18,6 +19,10 @@ from . import agents
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
 PREF_PROVIDER = "Provider"
+PREF_PICKS = "ConfigPicks"  # JSON: provider id -> {config id: value}, the saved model and effort picks (S8)
+# The session modes the chat may switch an agent to (S9b of security-followups; S1, S2 of followups-3): Codex stays
+# read-only (its INITIAL_AGENT_MODE), Claude keeps the modes that never approve a call beyond its pre-approved tools.
+ALLOWED_MODES = {"codex": ("read-only",), "claude": ("default", "plan", "dontAsk")}
 DEFAULT_ADAPTER = "claude-agent-acp"
 DEFAULT_PACKAGE = "@agentclientprotocol/claude-agent-acp@0.100.0"  # pinned (S4): npx runs this exact version
 CODEX_ADAPTER = "codex-acp"
@@ -52,6 +57,33 @@ def save(provider_id):
     import FreeCAD as App
 
     App.ParamGet(PREF_GROUP).SetString(PREF_PROVIDER, provider_id)
+
+
+def _all_picks():
+    import FreeCAD as App
+
+    try:
+        picks = json.loads(App.ParamGet(PREF_GROUP).GetString(PREF_PICKS, "") or "{}")
+    except ValueError:  # an edited or damaged preference: start over
+        return {}
+    return picks if isinstance(picks, dict) else {}
+
+
+def saved_picks(provider_id):
+    """The model and effort picks saved for ``provider_id``, as ``{config id: value}`` (S8)."""
+    picks = _all_picks().get(provider_id)
+    return dict(picks) if isinstance(picks, dict) else {}
+
+
+def save_pick(provider_id, config_id, value):
+    """Save ``value`` as the pick of config option ``config_id`` for ``provider_id`` (S8)."""
+    import FreeCAD as App
+
+    picks = _all_picks()
+    if not isinstance(picks.get(provider_id), dict):
+        picks[provider_id] = {}
+    picks[provider_id][config_id] = value
+    App.ParamGet(PREF_GROUP).SetString(PREF_PICKS, json.dumps(picks, sort_keys=True))
 
 
 def _split(command):

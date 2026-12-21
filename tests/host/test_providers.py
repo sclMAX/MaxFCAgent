@@ -250,6 +250,25 @@ class PreferenceTests(unittest.TestCase):
         self.assertEqual(freecad.params.sets, [("Provider", "codex")])
         self.assertEqual(freecad.params.values, {"AgentCommand": "x", "Provider": "codex"})
 
+    def test_picks_round_trip_per_provider(self):
+        """S8 (followups-3): the model and effort picks are a JSON string in the addon group, per provider."""
+        with FreeCADStub() as freecad:
+            self.assertEqual(providers.saved_picks("claude"), {})
+            providers.save_pick("claude", "model", "opus")
+            providers.save_pick("claude", "effort", "high")
+            providers.save_pick("codex", "model", "gpt-5")
+            self.assertEqual(providers.saved_picks("claude"), {"model": "opus", "effort": "high"})
+            self.assertEqual(providers.saved_picks("codex"), {"model": "gpt-5"})
+        self.assertEqual(json.loads(freecad.params.values["ConfigPicks"]),
+                         {"claude": {"model": "opus", "effort": "high"}, "codex": {"model": "gpt-5"}})
+
+    def test_a_damaged_picks_preference_reads_as_none_and_is_replaced(self):
+        for damaged in ("{not json", "[1, 2]", '{"claude": "opus"}'):
+            with self.subTest(damaged), FreeCADStub({"ConfigPicks": damaged}) as freecad:
+                self.assertEqual(providers.saved_picks("claude"), {})
+                providers.save_pick("claude", "model", "opus")
+                self.assertEqual(json.loads(freecad.params.values["ConfigPicks"])["claude"], {"model": "opus"})
+
     def test_available_uses_the_agent_command_preference(self):
         with FreeCADStub({"AgentCommand": "my-agent --y"}):
             offered = providers.available(which=which({"my-agent": "/opt/bin/my-agent"}))

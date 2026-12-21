@@ -9,6 +9,7 @@ class FakeProviders:
         self.offered = offered
         self.saved_id = saved_id
         self.saves = []
+        self.picks = {}
 
     def available(self):
         if isinstance(self.offered, Exception):
@@ -20,6 +21,12 @@ class FakeProviders:
 
     def save(self, provider_id):
         self.saves.append(provider_id)
+
+    def saved_picks(self, provider_id):
+        return dict(self.picks.get(provider_id, {}))
+
+    def save_pick(self, provider_id, config_id, value):
+        self.picks.setdefault(provider_id, {})[config_id] = value
         self.saved_id = provider_id
 
 
