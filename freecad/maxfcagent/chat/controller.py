@@ -196,6 +196,8 @@ class ChatController(AcpListener):
         self.busy_since = None  # time.monotonic() when the running turn started
         self._picks = {}  # provider id -> {config id: value the user picked}, for the dock's lifetime (model and effort
         # also saved, S8)
+        self._unsaved = {}  # config id -> model or effort pick to save once the agent answers it as current (S2)
+        self._rest_after_model = False  # the replayed model was sent; the other picks wait for its answer (S1)
         self._capture = capture
         self._make_transport = make_transport
         self._start_bridge = start_bridge
@@ -414,9 +416,27 @@ class ChatController(AcpListener):
         allowed = ALLOWED_MODES.get(self.provider)
         return not (allowed and "mode" in (option.get("category"), option.get("id")) and value not in allowed)
 
+    def _send_picks(self, after_model):
+        """Send the provider's picks the agent offers and does not have yet. When a model pick is among them only
+        it goes now, and the others once the agent answers it (``after_model``), checked against the new options:
+        the effort levels depend on the model (S1)."""
+        models, others = [], []
+        for config_id, value in self._provider_picks().items():
+            option = next((o for o in self.config_options if o.get("id") == config_id), None)
+            if option is not None and _offers(option, value) and option.get("currentValue") != value \
+                    and self._mode_allowed(option, value):  # also a saved pick from a hand-edited preference
+                (models if "model" in (option.get("category"), option.get("id")) else others).append((config_id, value))
+        if models and not after_model:
+            others, self._rest_after_model = models, True
+        for config_id, value in others:
+            if self._client.closed:  # a write failed; it is in the transcript
+                break
+            self._client.set_config_option(config_id, value)
+
     def set_config(self, config_id, value):
         """Ask the agent to set config option ``config_id`` to one of its offered ``value``s, and remember the
-        pick for this provider. The agent's answer updates ``config_options``. False if not offered or not sent."""
+        pick for this provider; a model or effort pick is saved once the agent's answer shows it current. The
+        agent's answer updates ``config_options``. False if not offered or not sent."""
         option = next((o for o in self.config_options if o.get("id") == config_id), None)
         if option is None or not self.can_attach or not _offers(option, value):
             return False
@@ -427,8 +447,9 @@ class ChatController(AcpListener):
             if self._client.closed:  # the write failed; the error is in the transcript
                 return False
         self._provider_picks()[config_id] = value
-        if self.provider and option.get("category") in SAVED_CATEGORIES:
-            self._provider_source.save_pick(self.provider, config_id, value)
+        if self.provider and option.get("category") in SAVED_CATEGORIES:  # saved once the agent has it (S2)
+            self._unsaved[config_id] = value
+            self._save_confirmed()
         return True
 
     def set_provider(self, provider_id):
@@ -533,21 +554,17 @@ class ChatController(AcpListener):
 
     def on_session_created(self, session_id):
         self._add("info", translate("MaxFCAgent", "Session ready."))
-        picks = []  # New chat keeps the user's picks; the model first, as the effort levels depend on it
-        for config_id, value in self._provider_picks().items():
-            option = next((o for o in self.config_options if o.get("id") == config_id), None)
-            if option is not None and _offers(option, value) and option.get("currentValue") != value \
-                    and self._mode_allowed(option, value):  # also a saved pick from a hand-edited preference
-                picks.append((option.get("category") != "model", config_id, value))
-        for _later, config_id, value in sorted(picks, key=lambda pick: pick[0]):
-            if self._client.closed:  # a write failed; it is in the transcript
-                break
-            self._client.set_config_option(config_id, value)
+        self._send_picks(after_model=False)  # New chat keeps the user's picks
         self._view.state_changed()
 
     def on_config_options(self, options):
         self.config_options = options
+        self._save_confirmed()
         self._view.config_changed()
+        if self._rest_after_model:  # the agent answered the model switch
+            self._rest_after_model = False
+            self._send_picks(after_model=True)
+            self._view.state_changed()
 
     def on_session_update(self, session_id, update):
         if session_id != self._client.session_id:
@@ -585,6 +602,9 @@ class ChatController(AcpListener):
             self._add("info", translate("MaxFCAgent", "Turn ended: %s") % stop_reason)
 
     def on_error(self, message, method=None):
+        if method == "session/set_config_option":  # which pick failed is not known: none is saved or sent on
+            self._unsaved.clear()
+            self._rest_after_model = False
         self._add("error", message)
         if method == "session/prompt" and self._turn_running:
             self._end_turn()
@@ -607,6 +627,14 @@ class ChatController(AcpListener):
         server = maxfcagent_mcp_server(self._bridge_file)
         self.mcp_transport = "stdio"
         return server
+
+    def _save_confirmed(self):
+        """Save the model and effort picks the agent's options show as current (S2)."""
+        for config_id, value in list(self._unsaved.items()):
+            option = next((o for o in self.config_options if o.get("id") == config_id), None)
+            if option is not None and option.get("currentValue") == value:
+                del self._unsaved[config_id]
+                self._provider_source.save_pick(self.provider, config_id, value)
 
     def _add(self, kind, text, **extra):
         self.transcript.append({"kind": kind, "text": text, **extra})
@@ -709,6 +737,8 @@ class ChatController(AcpListener):
     def _drop_process(self):
         """Forget the current process (its late callbacks are ignored) and terminate it."""
         self._generation += 1
+        self._unsaved.clear()  # picks the agent did not confirm are not saved (S2)
+        self._rest_after_model = False
         path_policy.set_session_folder(None)  # first: a failing shutdown below must not leave the folder allowed
         self.prompt_capabilities = {}  # the next agent advertises its own
         if self._client is not None:  # before the process goes: the agent must not wait for a click

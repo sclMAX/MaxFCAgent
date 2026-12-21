@@ -219,6 +219,15 @@ class Base(unittest.TestCase):
     def set_requests(self, t):
         return [m["params"] for m in t.messages() if m.get("method") == "session/set_config_option"]
 
+    def update(self, t, options, session_id="sess_1"):
+        """A config_option_update with ``options``."""
+        t.reply({"method": "session/update", "params": {"sessionId": session_id, "update": {
+            "sessionUpdate": "config_option_update", "configOptions": options}}})
+
+    def answer(self, t, options, request_id=None):
+        """Answer the last request (or ``request_id``), a session/set_config_option, with ``options``."""
+        t.reply({"id": t.last()["id"] if request_id is None else request_id, "result": {"configOptions": options}})
+
 
 class StartTests(Base):
     def test_start_launches_agent_with_bridge_cwd_and_mcp_server(self):
@@ -1224,13 +1233,6 @@ class TranscriptTests(Base):
 class ConfigTests(Base):
     """S7 model and effort: the agent's session config options."""
 
-    def update(self, t, options, session_id="sess_1"):
-        t.reply({"method": "session/update", "params": {"sessionId": session_id, "update": {
-            "sessionUpdate": "config_option_update", "configOptions": options}}})
-
-    def answer(self, t, options):
-        t.reply({"id": t.last()["id"], "result": {"configOptions": options}})
-
     def test_session_new_options_are_kept_and_the_view_is_told(self):
         t = self.config_session()
         self.assertEqual(self.ctl.config_options, CONFIG)
@@ -1330,6 +1332,8 @@ class ConfigTests(Base):
         self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT, FAST])
         self.assertTrue(self.ctl.set_config("effort", "high"))
         t = self.config_session()  # New chat: the new agent starts at its defaults
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"}])
+        self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT, FAST])  # the effort after the model (S1)
         self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"},
                                                 {"sessionId": "sess_1", "configId": "effort", "value": "high"}])
         self.assertEqual(self.texts("info")[-1], "Session ready.")
@@ -1360,6 +1364,7 @@ class ConfigTests(Base):
         t = self.config_session(None)
         self.assertEqual(self.set_requests(t), [])
         t = self.config_session()
+        self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT, FAST])  # the effort after the model (S1)
         self.assertEqual(len(self.set_requests(t)), 2, "remembered for the dock's lifetime")
 
 
@@ -1424,11 +1429,14 @@ class ProviderTests(Base):
         self.assertTrue(self.ctl.set_config("model", "opus"))
         self.assertTrue(self.ctl.set_config("effort", "high"))
         self.assertTrue(self.ctl.set_config("mode", "plan"))
+        self.answer(t, [dict(MODE, currentValue="plan"), dict(MODEL, currentValue="opus"),
+                        dict(EFFORT, currentValue="high")])  # saved once the agent has them (S2)
         self.assertEqual(self.providers.picks, {"claude": {"model": "opus", "effort": "high"}})
         saved = self.providers.picks
         self.make([CLAUDE, CODEX])  # FreeCAD restarted: a new dock with the same saved preferences
         self.providers.picks = saved
         t = self.config_session([MODE, MODEL, EFFORT])
+        self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT])  # the effort after the model (S1)
         self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"},
                                                 {"sessionId": "sess_1", "configId": "effort", "value": "high"}])
         self.ctl.set_provider("codex")
@@ -1455,6 +1463,7 @@ class ProviderTests(Base):
         self.make([CLAUDE])
         self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}  # as the sorted JSON reads back
         t = self.config_session([EFFORT, MODEL])
+        self.answer(t, [EFFORT, dict(MODEL, currentValue="opus")])  # the effort waits for the model's answer (S1)
         self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
 
     def test_a_saved_pick_no_longer_offered_is_not_sent(self):
@@ -1462,6 +1471,112 @@ class ProviderTests(Base):
         self.providers.picks = {"claude": {"model": "retired-model", "effort": "high"}}
         t = self.config_session([MODEL, EFFORT])
         self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "effort", "value": "high"}])
+
+    def set_ids(self, t):
+        return [m["id"] for m in t.messages() if m.get("method") == "session/set_config_option"]
+
+    def test_a_pick_is_saved_once_the_agent_answers_it_as_current(self):
+        """S2: saved when the set_config_option result or a config_option_update shows it current."""
+        self.make([CLAUDE])
+        t = self.config_session([MODE, MODEL, EFFORT])
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        self.assertEqual(self.providers.picks, {}, "not before the agent answers")
+        self.answer(t, [MODE, dict(MODEL, currentValue="opus"), EFFORT])
+        self.assertEqual(self.providers.picks, {"claude": {"model": "opus"}})
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        self.assertEqual(self.providers.picks, {"claude": {"model": "opus"}})
+        self.update(t, [MODE, dict(MODEL, currentValue="opus"), dict(EFFORT, currentValue="high")])
+        self.assertEqual(self.providers.picks, {"claude": {"model": "opus", "effort": "high"}})
+        self.assertTrue(self.ctl.set_config("mode", "plan"))
+        self.answer(t, [dict(MODE, currentValue="plan"), dict(MODEL, currentValue="opus"),
+                        dict(EFFORT, currentValue="high")])
+        self.assertEqual(self.providers.picks, {"claude": {"model": "opus", "effort": "high"}}, "modes are not saved")
+
+    def test_a_pick_the_agent_changes_or_refuses_is_not_saved(self):
+        """S2: an answer with another current value, or a failed request, saves nothing."""
+        self.make([CLAUDE])
+        t = self.config_session([MODEL, EFFORT])
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        self.answer(t, [MODEL, EFFORT])  # the agent kept its default
+        self.assertEqual(self.providers.picks, {})
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        t.reply({"id": t.last()["id"], "error": {"code": -32602, "message": "nope"}})
+        self.update(t, [MODEL, dict(EFFORT, currentValue="high")])
+        self.assertEqual(self.providers.picks, {}, "the failed pick is not saved by a later update")
+        self.assertEqual(self.ctl.config_option("thought_level")["currentValue"], "high")
+
+    def test_an_answer_for_a_replaced_pick_does_not_save_it(self):
+        """S2: pick A then B before the agent answers: only B can be saved."""
+        self.make([CLAUDE])
+        t = self.config_session([MODEL, EFFORT])
+        self.assertTrue(self.ctl.set_config("effort", "high"))
+        self.assertTrue(self.ctl.set_config("effort", "low"))
+        first, second = self.set_ids(t)
+        self.answer(t, [MODEL, dict(EFFORT, currentValue="high")], first)
+        self.assertEqual(self.providers.picks, {})
+        self.answer(t, [MODEL, dict(EFFORT, currentValue="low")], second)
+        self.assertEqual(self.providers.picks, {"claude": {"effort": "low"}})
+
+    def test_a_pick_unanswered_when_the_session_ends_is_not_saved(self):
+        """S2: the pending save goes with the session; the pick is still remembered for the dock's lifetime."""
+        self.make([CLAUDE])
+        self.config_session([MODEL, EFFORT])
+        self.assertTrue(self.ctl.set_config("model", "opus"))
+        t = self.config_session([dict(MODEL, currentValue="opus"), EFFORT])
+        self.assertEqual(self.providers.picks, {})
+        t = self.config_session([MODEL, EFFORT])
+        self.assertEqual(self.set_requests(t), [{"sessionId": "sess_1", "configId": "model", "value": "opus"}])
+
+    def test_after_a_restart_the_saved_effort_is_checked_against_the_saved_models_levels(self):
+        """S1: the saved model goes first; the effort is checked and sent once the agent answers the model."""
+        deep = dict(EFFORT, options=EFFORT_VALUES + [{"value": "max", "name": "Max"}])
+        for answered, expected in (([dict(MODEL, currentValue="opus"), deep], [("effort", "max")]),
+                                   ([dict(MODEL, currentValue="opus"), dict(deep, currentValue="max")], []),
+                                   ([dict(MODEL, currentValue="opus"), EFFORT], [])):
+            with self.subTest(answered=answered):
+                self.make([CLAUDE])
+                self.providers.picks = {"claude": {"effort": "max", "model": "opus"}}
+                t = self.config_session([EFFORT, MODEL])  # the default model offers no "max"
+                self.assertEqual([(p["configId"], p["value"]) for p in self.set_requests(t)], [("model", "opus")])
+                self.answer(t, answered)
+                self.assertEqual([(p["configId"], p["value"]) for p in self.set_requests(t)][1:], expected)
+
+    def test_the_rest_waits_for_a_model_update_too_and_is_sent_once(self):
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}
+        t = self.config_session([MODEL, EFFORT])
+        self.update(t, [dict(MODEL, currentValue="opus"), EFFORT])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
+        self.update(t, [dict(MODEL, currentValue="opus"), EFFORT])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
+
+    def test_when_the_model_request_fails_the_rest_is_not_sent(self):
+        """S1: a failed model switch leaves the effort unsent."""
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}
+        t = self.config_session([MODEL, EFFORT])
+        t.reply({"id": t.last()["id"], "error": {"code": -32602, "message": "nope"}})
+        self.update(t, [MODEL, EFFORT])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model"])
+
+    def test_picks_waiting_for_the_model_are_dropped_with_the_session(self):
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}
+        self.config_session([MODEL, EFFORT])
+        t = self.config_session([dict(MODEL, currentValue="opus"), EFFORT])  # no model to send: all at once
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["effort"])
+        self.update(t, [dict(MODEL, currentValue="opus"), EFFORT])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["effort"], "nothing left from the old session")
+
+    def test_an_option_with_id_model_and_no_category_goes_first(self):
+        """S3: model first also by the id model, as the mode lock matches mode."""
+        model = {key: value for key, value in MODEL.items() if key != "category"}
+        self.make([CLAUDE])
+        self.providers.picks = {"claude": {"effort": "high", "model": "opus"}}
+        t = self.config_session([EFFORT, model])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model"])
+        self.answer(t, [EFFORT, dict(model, currentValue="opus")])
+        self.assertEqual([p["configId"] for p in self.set_requests(t)], ["model", "effort"])
 
     def test_a_custom_command_starts_with_a_notice(self):
         """S9c: a custom command's own tools are not limited; the chat says so, and says when the sandbox is off."""

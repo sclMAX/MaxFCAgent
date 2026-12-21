@@ -13,10 +13,12 @@ Close the follow-ups recorded in `odd/tasks/followups-3.md` L7. Branch `fix/foll
 
 | ID | Specs | Route | Commit |
 | --- | --- | --- | --- |
-| T1 | S1-S3 | worker: `chat/controller.py`, its host tests | |
-| T2 | S4 | inline: `tools/safe_write.py`, `tests/freecad/test_inplace_writes.py` | |
+| T1 | S1-S3 | worker: `chat/controller.py`, its host tests | next commit |
+| T2 | S4 | inline: `tools/safe_write.py`, `tests/freecad/test_inplace_writes.py` | 62eba1a |
 | T3 | all | inline: docs, suites, review, PR | |
 
 ## Log
 
 - L1: User, verbatim: "vamos por estosSeguimientos chicos que quedaron, en odd/tasks/followups-3.md:" (the three items of the previous reply: the saved effort checked against the initial model's levels, picks saved before the agent confirms, the staging suffix on any exporter OSError; S3 is the fourth item recorded in followups-3 L7).
+- L2: T2 inline: RED (EACCES and an errno-less OSError got the staging suffix), GREEN test_inplace_writes ran=16 OK.
+- L3: T1 (worker): `_unsaved` waits for an answer showing the pick current before `save_pick` (a newer pick replaces an older one; a failed set_config_option request or a dropped process clears it); `_send_picks` sends the model alone and the rest after the next config options answer, re-checked; model recognized by category or id. 4 existing tests now answer the model before asserting the effort. Host 878 OK. Residual: a failed set_config_option clears all waiting saves (the client does not say which request failed).
