@@ -1947,7 +1947,7 @@ class FolderGrantTests(Base):
     """S5 (odd/tasks/agent-config.md, L19): the user gives a folder to this chat; it ends with the session."""
 
     GIVEN = "For this chat, MaxFCAgent's tools may also read and write in %s. It ends with the chat."
-    OWN_TOOLS = " The agent's own tools cannot write there: the running sandbox stays as it started."
+    OWN_TOOLS = " The agent's own tools get no new access: the running sandbox stays as it started."
 
     def setUp(self):
         super().setUp()
@@ -2081,6 +2081,15 @@ class FolderGrantTests(Base):
                 self.allowed()
                 end()
                 self.assertEnded()
+
+    def test_the_agent_is_told_only_of_folders_it_can_still_write(self):
+        """Verification F4: one folder is gone and the other marked read-only before the next message."""
+        t = self.ready()
+        self.assertTrue(self.ctl.grant_folder(self.folder))
+        self.assertTrue(self.ctl.grant_folder(self.other))
+        os.rmdir(self.other)
+        self.read_only = self.folder
+        self.assertEqual(self.prompt_texts(t, "hola"), ["hola"])
 
     def test_the_next_session_is_not_told_of_an_ended_grant(self):
         self.ready()

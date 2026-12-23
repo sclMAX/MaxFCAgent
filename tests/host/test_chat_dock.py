@@ -1263,6 +1263,23 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(path_policy.session_grants(), [])
         dock.topbar.folder_button.setEnabled.assert_called_with(False)
 
+    def test_a_folder_picked_for_a_replaced_chat_is_not_given(self):  # verification F2
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        self.addCleanup(path_policy.set_session_folder, None)
+        dock, _ = self.ready()
+
+        def replaced(*args):
+            dock.controller.start()
+            proc = QProcess.instances[-1]
+            for result in ({"protocolVersion": 1}, {"sessionId": "sess_2"}):
+                proc.out({"id": proc.messages()[-1]["id"], "result": result})
+            return self.home
+
+        with mock.patch.object(QFileDialog, "getExistingDirectory", replaced):
+            dock.topbar.folder_button.clicked.emit()
+        self.assertTrue(dock.controller.can_attach)
+        self.assertEqual(path_policy.session_grants(), [])
+
     def test_a_closed_settings_dialog_is_released(self):
         dock, proc = self.ready()
         first = self.pick_add(dock)

@@ -245,9 +245,10 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _add_folder(self):
         """The top bar's Add folder…: the user picks a folder for this chat only."""
+        session = self.controller.session
         folder = QtWidgets.QFileDialog.getExistingDirectory(
             self, translate("MaxFCAgent", "Choose a folder for this chat"))
-        if folder:
+        if folder and self.controller.session == session:  # not for a chat that started while the dialog was open
             self.controller.grant_folder(folder)
 
     def _agent_rows(self):

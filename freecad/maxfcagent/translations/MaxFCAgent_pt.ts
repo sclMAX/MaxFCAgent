@@ -120,8 +120,8 @@
         <translation>Para este chat, as ferramentas do MaxFCAgent também podem ler e escrever em %s. Termina com o chat.</translation>
     </message>
     <message>
-        <source>The agent&apos;s own tools cannot write there: the running sandbox stays as it started.</source>
-        <translation>As ferramentas próprias do agente não podem escrever ali: o sandbox em execução fica como começou.</translation>
+        <source>The agent&apos;s own tools get no new access: the running sandbox stays as it started.</source>
+        <translation>As ferramentas próprias do agente não recebem nenhum acesso novo: o sandbox em execução fica como começou.</translation>
     </message>
     <message>
         <source>only PDF, PNG and JPEG files can be attached</source>
@@ -696,6 +696,10 @@
     <message>
         <source>%s was not given to this chat: it is not the absolute path of an existing folder.</source>
         <translation>%s não foi dada a este chat: não é o caminho absoluto de uma pasta existente.</translation>
+    </message>
+    <message>
+        <source>%s was not given to this chat: the name of the folder it leads to is not valid UTF-8 text.</source>
+        <translation>%s não foi dada a este chat: o nome da pasta a que leva não é texto UTF-8 válido.</translation>
     </message>
     <message>
         <source>%s was not given to this chat: it is in the folder %s, which is marked read-only. To change it: Edit &gt; Preferences &gt; MaxFCAgent, or the Folders tab of the chat&apos;s settings.</source>

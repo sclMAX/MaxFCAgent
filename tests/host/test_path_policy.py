@@ -421,6 +421,14 @@ class SessionGrantTest(PolicyTestCase):
             with self.subTest(folder=folder):
                 self.assertNotGranted(folder, "it is not the absolute path of an existing folder.")
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs a file system that takes any bytes in a name")
+    def test_a_folder_whose_real_name_is_not_utf8_is_not_granted(self):
+        """Verification F1: the message that tells the agent of it could not be sent."""
+        real, alias = os.fsencode(self.root) + b"/Dise\xf1o", os.path.join(self.root, "alias")
+        os.mkdir(real)
+        os.symlink(real, alias)
+        self.assertNotGranted(alias, "the name of the folder it leads to is not valid UTF-8 text.")
+
     def test_a_link_is_stored_as_its_target(self):
         alias = os.path.join(self.root, "alias")
         os.symlink(self.outside, alias)

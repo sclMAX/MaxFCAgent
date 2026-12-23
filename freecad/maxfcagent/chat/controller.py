@@ -258,6 +258,11 @@ class ChatController(AcpListener):
         return client is not None and not client.closed and client.session_id is not None
 
     @property
+    def session(self):
+        """What tells this chat's session from another: New chat replaces it."""
+        return self._generation
+
+    @property
     def granted_folders(self):
         """The folders the user gave to this session."""
         return path_policy.session_grants()
@@ -353,9 +358,12 @@ class ChatController(AcpListener):
         self._view.state_changed()
         leading = [{"type": "text", "text": AGENT_CONTEXT}] if self._context_pending else []
         self._context_pending = False
-        if self._untold_grants:
+        # one given may be gone or marked read-only by now
+        writable = path_policy.writable_folders() if self._untold_grants else ()
+        given = [folder for folder in self._untold_grants if folder in writable]
+        if given:
             leading.append({"type": "text", "text": GRANT_CONTEXT + "\n".join(
-                "- " + json.dumps(folder, ensure_ascii=False) for folder in self._untold_grants)})
+                "- " + json.dumps(folder, ensure_ascii=False) for folder in given)})
         try:
             self._client.prompt(text, blocks, leading)
         except AcpError as exc:
@@ -381,7 +389,7 @@ class ChatController(AcpListener):
         line = translate("MaxFCAgent", "For this chat, MaxFCAgent's tools may also read and write in %s. It ends with "
                                        "the chat.") % granted
         if self._sandboxed and self.provider not in READING_PROVIDERS:
-            line += " " + translate("MaxFCAgent", "The agent's own tools cannot write there: the running sandbox stays "
+            line += " " + translate("MaxFCAgent", "The agent's own tools get no new access: the running sandbox stays "
                                                   "as it started.")
         self._add("info", line)
         self._view.state_changed()

@@ -56,6 +56,11 @@ def grant_session_folder(folder):
         return None, translate("MaxFCAgent", "%s was not given to this chat: it is not the absolute path of an "
                                              "existing folder.") % folder
     real = os.path.realpath(folder)
+    try:
+        real.encode("utf-8")
+    except UnicodeEncodeError:  # no message to the agent could name it
+        return None, translate("MaxFCAgent", "%s was not given to this chat: the name of the folder it leads to is not "
+                                             "valid UTF-8 text.") % folder
     mark = read_only_mark(real)
     if mark:
         return None, translate("MaxFCAgent", "%s was not given to this chat: it is in the folder %s, which is marked "
