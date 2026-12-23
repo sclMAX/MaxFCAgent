@@ -5,7 +5,8 @@ The Agents tab lists each curated agent with its state, an Install… button for
 Uninstall for one MaxFCAgent installed. The API tab lists the providers reached through an API key, with Edit… and
 Remove, and adds one (``api_dialog``). The Folders tab is the page of Edit > Preferences > MaxFCAgent
 (``preferences.AllowedFoldersPage``): the same list and sandbox switch, saved by OK. The rows are decided by the
-Qt-free ``agent_rows`` and ``api_rows``, tested on the host. The dialog sets no colors: it keeps FreeCAD's theme.
+Qt-free ``agent_rows`` and ``api_rows``, tested on the host. OK also saves the Agents tab's "Web"
+boxes (S9). The dialog sets no colors: it keeps FreeCAD's theme.
 """
 
 import shutil
@@ -69,6 +70,7 @@ class ConfigDialog(QtWidgets.QDialog):
         self._on_install, self._on_update, self._on_uninstall = on_install, on_update, on_uninstall
         self._on_edit_api, self._on_remove_api = on_edit_api, on_remove_api
         self._rows = self._api_rows = None  # the rows shown
+        self.web_boxes = {}  # provider id -> its Web check box
         self._agents = self._apis = None  # the widgets holding them, replaced by set_agents and set_apis
         self.setWindowTitle(translate("MaxFCAgent", "MaxFCAgent settings"))
         layout = QtWidgets.QVBoxLayout(self)
@@ -76,7 +78,15 @@ class ConfigDialog(QtWidgets.QDialog):
         layout.addWidget(self.tabs)
         agents_tab = QtWidgets.QWidget()
         self._agents_layout = QtWidgets.QVBoxLayout(agents_tab)
-        self._agents_layout.addStretch(1)  # below the rows
+        web_note = QtWidgets.QLabel(translate(
+            "MaxFCAgent",
+            "Web: the agent's own search and page tools. A change applies from the next New chat. It does not cut the "
+            "network: the agent's service, the programs it runs and its MCP servers still have it. The web of a "
+            "custom command cannot be turned off here.",
+        ))  # fmt: skip
+        web_note.setWordWrap(True)
+        self._agents_layout.addWidget(web_note)
+        self._agents_layout.addStretch(1)  # below the rows and the note
         self.tabs.addTab(agents_tab, translate("MaxFCAgent", "Agents"))
         api_tab = QtWidgets.QWidget()
         self._api_layout = QtWidgets.QVBoxLayout(api_tab)
@@ -114,10 +124,12 @@ class ConfigDialog(QtWidgets.QDialog):
 
     def set_agents(self, rows):
         """Show ``rows`` in the Agents tab instead of the ones there. The same rows keep their widgets: new ones would
-        lose the keyboard focus and could drop a click."""
+        lose the keyboard focus and could drop a click. The Web boxes keep their ticks, saved or not."""
         if rows == self._rows:
             return
         self._rows = rows
+        ticks = {provider_id: box.isChecked() for provider_id, box in self.web_boxes.items()}
+        self.web_boxes = {}
         if self._agents is not None:
             self._agents.hide()
             self._agents.deleteLater()
@@ -128,17 +140,23 @@ class ConfigDialog(QtWidgets.QDialog):
         grid.setColumnStretch(1, 1)
         for line, row in enumerate(rows):
             grid.addWidget(QtWidgets.QLabel(row["name"]), line, 0)
-            state = QtWidgets.QLabel(row["state"])
+            switched = row["id"] in providers.PREF_WEB
+            state = QtWidgets.QLabel(row["state"] if switched else "%s\n%s" % (
+                row["state"], translate("MaxFCAgent", "The web cannot be turned off here")))
             state.setWordWrap(True)
             grid.addWidget(state, line, 1)
+            if switched:
+                box = self.web_boxes[row["id"]] = QtWidgets.QCheckBox(translate("MaxFCAgent", "Web"))
+                box.setChecked(ticks.get(row["id"], providers.web_enabled(row["id"])))
+                grid.addWidget(box, line, 2)
             if row["installable"]:
                 self.install_buttons[row["id"]] = self._button(
-                    grid, line, 2, translate("MaxFCAgent", "Install…"), self._on_install, row["id"])
+                    grid, line, 3, translate("MaxFCAgent", "Install…"), self._on_install, row["id"])
             if row["installed"]:
                 self.update_buttons[row["id"]] = self._button(
-                    grid, line, 2, translate("MaxFCAgent", "Update…"), self._on_update, row["id"])
+                    grid, line, 3, translate("MaxFCAgent", "Update…"), self._on_update, row["id"])
                 self.uninstall_buttons[row["id"]] = self._button(
-                    grid, line, 3, translate("MaxFCAgent", "Uninstall"), self._on_uninstall, row["id"])
+                    grid, line, 4, translate("MaxFCAgent", "Uninstall"), self._on_uninstall, row["id"])
         self._agents_layout.insertWidget(0, self._agents)
 
     def set_apis(self, rows):
@@ -180,4 +198,7 @@ class ConfigDialog(QtWidgets.QDialog):
 
     def _save(self):
         self.folders_page.saveSettings()
+        for provider_id, box in self.web_boxes.items():
+            if box.isChecked() != providers.web_enabled(provider_id):
+                providers.save_web(provider_id, box.isChecked())
         self.accept()

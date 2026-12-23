@@ -24,8 +24,9 @@ The view is told what changed: ``transcript_changed()``, ``permissions_changed()
 The session works in ``session_cwd()``, the saved active document's folder; when that is None, in a new folder
 from ``new_session_folder()`` (S4a), kept in ``session_folder``.
 
-With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()`` and
-``save(provider_id)``) the agent command is the chosen provider's; without one it is ``agent_command()``.
+With a ``providers`` source (``chat/providers.py`` or a stand-in with ``available()``, ``saved()``,
+``save(provider_id)`` and ``web_enabled(provider_id)``) the agent command is the chosen provider's; without one it is
+``agent_command()``. An agent whose web is not enabled starts as ``web_switch.turn_off`` says.
 
 With a ``sandbox(argv, cwd, bridge_file, provider_id)`` decision (``chat/sandbox.py`` ``for_chat``) the agent runs
 the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts. Its
@@ -50,6 +51,7 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
                           maxfcagent_mcp_http_server, maxfcagent_mcp_server)
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
+from . import web_switch
 from .agent_env import agent_environment
 from .api_client import ApiError
 from .keyring_store import KeyStoreError
@@ -235,6 +237,8 @@ class ChatController(AcpListener):
         self._finished_turn = False
         self._context_pending = False  # AGENT_CONTEXT still has to lead this session's first prompt
         self._sandboxed = False  # this session's agent runs in the sandbox
+        self._web_off = False  # this session's agent was started with its web switch off
+        self._await_policy_warning = False  # Gemini got the policy that turns its web off and may still refuse it
         self._untold_grants = []  # folders the user gave to this session that no prompt has told the agent of yet
 
     # State the view reads
@@ -291,7 +295,8 @@ class ChatController(AcpListener):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()
         self.session_folder = None
-        folder = api_agent = problem = None
+        folder = api_agent = problem = web_line = None
+        self._web_off = False
         try:
             try:
                 argv = self._resolve_agent()
@@ -305,6 +310,11 @@ class ChatController(AcpListener):
             if self._api_provider:
                 api_agent = self._make_api_agent(self._api_provider, self)
             else:
+                env = agent_environment(os.environ, self.provider)
+                self._web_off = (self._provider_source is not None
+                                 and not self._provider_source.web_enabled(self.provider))
+                if self._web_off:
+                    argv, env, web_kind, web_line = web_switch.turn_off(self.provider, argv, env)
                 launch, sandbox_line, self._sandbox_stop = (
                     (argv, None, None) if self._sandbox is None else
                     self._sandbox(argv, cwd or folder, bridge.bridge_file, self.provider))
@@ -337,6 +347,10 @@ class ChatController(AcpListener):
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
         if sandbox_line:
             self._add("info", sandbox_line)
+        self._await_policy_warning = False
+        if web_line:
+            self._add(web_kind, web_line)
+            self._await_policy_warning = self.provider == "gemini" and web_kind == "info"
         if self.provider == "custom":  # S9c: no session restrictions reach a custom command
             if self._sandboxed:
                 notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, only the sandbox "
@@ -344,7 +358,7 @@ class ChatController(AcpListener):
             else:
                 notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, and the sandbox is off.")
             self._add("info", notice)
-        self._transport.start(launch[0], launch[1:], cwd, agent_environment(os.environ, self.provider))
+        self._transport.start(launch[0], launch[1:], cwd, env)
         if generation == self._generation and not self._client.closed:
             self._client.initialize()
         self._view.state_changed()
@@ -587,7 +601,11 @@ class ChatController(AcpListener):
 
     def _on_stderr(self, generation, data):
         if generation == self._generation:
-            self._stderr = (self._stderr + data.decode("utf-8", "replace"))[-STDERR_TAIL_CHARS:]
+            stderr = self._stderr + data.decode("utf-8", "replace")
+            if self._await_policy_warning and web_switch.GEMINI_IGNORES in stderr:
+                self._await_policy_warning = False
+                self._add("error", web_switch.gemini_ignored())
+            self._stderr = stderr[-STDERR_TAIL_CHARS:]
 
     def _on_exit(self, generation, reason):
         if generation != self._generation:
@@ -619,7 +637,7 @@ class ChatController(AcpListener):
             self._view.state_changed()
             return
         self._client.new_session(self._cwd, servers, AGENT_CONTEXT if system_prompt else None,
-                                 session_meta(self.provider))
+                                 session_meta(self.provider, web=not self._web_off))
 
     def on_version_mismatch(self, version):
         self._add("error", translate("MaxFCAgent", "The agent speaks ACP protocol version %r; MaxFCAgent needs "

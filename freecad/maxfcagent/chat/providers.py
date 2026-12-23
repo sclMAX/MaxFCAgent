@@ -20,6 +20,8 @@ from .api_client import ApiClient
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
 PREF_PROVIDER = "Provider"
+# S9 (odd/tasks/agent-config.md): provider id -> the bool that keeps its web tools on, True when unset
+PREF_WEB = {"claude": "WebClaude", "codex": "WebCodex", "gemini": "WebGemini"}
 PREF_PICKS = "ConfigPicks"  # JSON: provider id -> {config id: value}, the saved model and effort picks (S8)
 # The session modes the chat may switch an agent to (S9b of security-followups; S1, S2 of followups-3): Codex stays
 # read-only (its INITIAL_AGENT_MODE), Claude keeps the modes that never approve a call beyond its pre-approved tools.
@@ -30,6 +32,7 @@ CODEX_ADAPTER = "codex-acp"
 # Claude's own tools in a chat session (S2a): read and search files, and the web; no shell, no writes, no subagents.
 # The MCP tools come on top: claude-agent-acp merges the session's mcpServers apart from this list.
 CLAUDE_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
+CLAUDE_WEB_TOOLS = ("WebSearch", "WebFetch")  # left out when Claude's web switch is off
 # S10: approved without asking in the chat: the MaxFCAgent MCP server's tools and the tools above. Anything else asks.
 CLAUDE_PREAPPROVED = ("mcp__maxfcagent",) + CLAUDE_TOOLS
 ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
@@ -58,6 +61,20 @@ def save(provider_id):
     import FreeCAD as App
 
     App.ParamGet(PREF_GROUP).SetString(PREF_PROVIDER, provider_id)
+
+
+def web_enabled(provider_id):
+    """The web switch of ``provider_id`` (S9): True also for a provider without one."""
+    import FreeCAD as App
+
+    return provider_id not in PREF_WEB or App.ParamGet(PREF_GROUP).GetBool(PREF_WEB[provider_id], True)
+
+
+def save_web(provider_id, enabled):
+    """Set the web switch of ``provider_id``, one of ``PREF_WEB``. It stays when the agent is uninstalled."""
+    import FreeCAD as App
+
+    App.ParamGet(PREF_GROUP).SetBool(PREF_WEB[provider_id], bool(enabled))
 
 
 def _all_picks():
@@ -224,20 +241,23 @@ def available(which=shutil.which):
                                api_providers.entries())
 
 
-def session_meta(provider_id):
+def session_meta(provider_id, web=True):
     """The ``session/new`` ``_meta`` of ``provider_id``, or None. Claude (S2, S2a): claude-agent-acp spreads
     ``_meta.claudeCode.options`` into its SDK options; ``tools`` lists the built-in tools it keeps, and empty
     ``settingSources`` keep the user's and the project's settings (hooks, permission rules, MCP servers) from adding
     any back. S10: claude-agent-acp reads the user's ``permissions.defaultMode`` itself, so
     ``allowDangerouslySkipPermissions`` false keeps a ``bypassPermissions`` there from approving every call;
     ``strictMcpConfig`` and ``disableClaudeAiConnectors`` load only the session's MCP servers (no claude.ai
-    connectors); ``allowedTools`` pre-approves ``CLAUDE_PREAPPROVED``. No other provider has a client-side switch:
-    Codex starts read-only through its environment (agent_env), the rest rely on the sandbox."""
+    connectors); ``allowedTools`` pre-approves ``CLAUDE_PREAPPROVED``. S9: without ``web`` the web tools are in neither
+    list. No other provider takes anything here: Codex starts read-only through its environment (agent_env), the web
+    of Codex and Gemini is switched off in web_switch, and the rest rely on the sandbox."""
     if provider_id == "claude":
+        left_out = () if web else CLAUDE_WEB_TOOLS
         return {"claudeCode": {"options": {
-            "tools": list(CLAUDE_TOOLS), "settingSources": [], "allowDangerouslySkipPermissions": False,
-            "strictMcpConfig": True, "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": list(CLAUDE_PREAPPROVED)}}}
+            "tools": [tool for tool in CLAUDE_TOOLS if tool not in left_out], "settingSources": [],
+            "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
+            "settings": {"disableClaudeAiConnectors": True},
+            "allowedTools": [tool for tool in CLAUDE_PREAPPROVED if tool not in left_out]}}}
     return None
 
 

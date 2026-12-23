@@ -1427,7 +1427,8 @@ class ChatDockTest(unittest.TestCase):
         self.assertNotIn("terminate", proc.calls)
         labels = self.row_labels(since)
         self.assertIn("On PATH: /opt/bin/claude-agent-acp", labels)
-        self.assertEqual(labels.count("Not installed"), 2)
+        self.assertEqual([text for text in labels if text.startswith("Not installed")],
+                         ["Not installed", "Not installed\nThe web cannot be turned off here"], "Gemini, Antigravity")
         self.assertEqual(list(dialog.install_buttons), ["gemini", "antigravity"])
 
     def test_the_gear_button_opens_the_settings(self):
@@ -1826,6 +1827,17 @@ class ChatDockTest(unittest.TestCase):
         self.assertNotIn("gemini", [data for _, data in dock.topbar.provider_combo.items])
         self.assertEqual(list(dock.config_dialog.uninstall_buttons), [])
         self.assertEqual(QMessageBox.warnings, [])
+
+    def test_uninstalling_an_agent_keeps_its_web_switch(self):
+        """S9: it is still off when the agent is installed again."""
+        self.saved_bools["WebGemini"] = False
+        dock, proc, calls = self.pick_uninstall("gemini", QMessageBox.StandardButton.Yes)
+        self.assertIn("--admin-policy", proc.arguments)
+        self.assertEqual(self.saved_bools, {"AgentSandbox": False, "WebGemini": False})
+        self.assertIs(dock.config_dialog.web_boxes["gemini"].isChecked(), False)
+        self.installed["gemini"] = self.GEMINI
+        dock._agent_installed("gemini")
+        self.assertIn("--admin-policy", QProcess.instances[-1].arguments)
 
     def test_uninstalling_another_agent_keeps_the_running_chat(self):
         dock, proc, calls = self.pick_uninstall("codex", QMessageBox.StandardButton.Yes)

@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# Policy for Gemini CLI (https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/policy-engine.md), given
+# with --admin-policy when the user switches Gemini's web off in the chat's settings (web_switch.py): a tool denied
+# without an argsPattern is not even offered to the model.
+[[rule]]
+toolName = ["google_web_search", "web_fetch"]
+decision = "deny"
+priority = 999

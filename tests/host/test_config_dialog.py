@@ -181,6 +181,52 @@ class ConfigDialogTest(ConfigDialogCase):
         self.assertIs(self.dialog.install_buttons["gemini"], button)
         self.assertEqual(self.labels, [])
 
+    WEB_ROWS = [{"id": entry["provider"], "name": entry["name"], "state": "Not installed", "installable": True,
+                 "installed": False} for entry in agents.CURATED]
+
+    def test_claude_codex_and_gemini_have_a_web_box_with_the_saved_state_also_when_not_installed(self):
+        """S9."""
+        self.params.bools["WebCodex"] = False
+        self.labels.clear()
+        self.dialog.set_agents(self.WEB_ROWS)
+        self.assertEqual({name: box.isChecked() for name, box in self.dialog.web_boxes.items()},
+                         {"claude": True, "codex": False, "gemini": True})
+        self.assertEqual({box.args for box in self.dialog.web_boxes.values()}, {("Web",)})
+        self.assertEqual(self.labels, ["Claude", "Not installed", "Codex", "Not installed", "Gemini", "Not installed",
+                                       "Antigravity", "Not installed\nThe web cannot be turned off here"])
+
+    def test_the_agents_tab_says_what_the_web_switch_covers(self):
+        [note] = [text for text in self.labels if text.startswith("Web: ")]
+        for part in ("search and page tools", "next New chat", "agent's service", "programs it runs",
+                     "custom command", "cannot be turned off"):
+            self.assertIn(part, note)
+
+    def test_ok_saves_the_web_boxes_that_changed(self):
+        self.params.bools["WebGemini"] = False
+        self.dialog.set_agents(self.WEB_ROWS)
+        self.dialog.web_boxes["claude"].setChecked(False)
+        self.dialog.web_boxes["gemini"].setChecked(True)
+        self.assertEqual(self.params.bools, {"WebGemini": False}, "nothing is saved before OK")
+        self.dialog.ok_button.clicked.emit()
+        self.assertEqual((self.params.bools["WebClaude"], self.params.bools["WebGemini"]), (False, True))
+        self.assertNotIn("WebCodex", self.params.bools)
+
+    def test_cancel_saves_no_web_box(self):
+        self.dialog.web_boxes["claude"].setChecked(False)
+        self.dialog.cancel_button.clicked.emit()
+        self.assertEqual(self.params.bools, {})
+
+    def test_a_rebuilt_row_keeps_a_tick_not_saved_yet(self):
+        """An agent installed or removed while the dialog is open replaces the rows."""
+        box = self.dialog.web_boxes["claude"]
+        box.setChecked(False)
+        self.dialog.set_agents([dict(row, state="Installed by MaxFCAgent, version 1.0.0") for row in self.ROWS])
+        self.assertIsNot(self.dialog.web_boxes["claude"], box)
+        self.assertEqual({name: b.isChecked() for name, b in self.dialog.web_boxes.items()},
+                         {"claude": False, "gemini": True})
+        self.dialog.ok_button.clicked.emit()
+        self.assertIs(self.params.bools["WebClaude"], False)
+
     def test_the_api_tab_lists_the_providers_by_name_with_their_server(self):
         self.assertEqual(self.module.api_rows(self.APIS), [
             {"id": "api:1", "name": "DeepSeek", "server": "api.deepseek.com"},

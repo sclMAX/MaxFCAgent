@@ -342,6 +342,10 @@
         <translation>Configuración de MaxFCAgent</translation>
     </message>
     <message>
+        <source>Web: the agent&apos;s own search and page tools. A change applies from the next New chat. It does not cut the network: the agent&apos;s service, the programs it runs and its MCP servers still have it. The web of a custom command cannot be turned off here.</source>
+        <translation>Web: las herramientas propias del agente para buscar y leer páginas. Un cambio se aplica desde el próximo Nuevo chat. No corta la red: el servicio del agente, los programas que ejecuta y sus servidores MCP la siguen teniendo. La web de un comando personalizado no se puede desactivar aquí.</translation>
+    </message>
+    <message>
         <source>Agents</source>
         <translation>Agentes</translation>
     </message>
@@ -360,6 +364,14 @@
     <message>
         <source>Folders</source>
         <translation>Carpetas</translation>
+    </message>
+    <message>
+        <source>Web</source>
+        <translation>Web</translation>
+    </message>
+    <message>
+        <source>The web cannot be turned off here</source>
+        <translation>La web no se puede desactivar aquí</translation>
     </message>
     <message>
         <source>Edit…</source>
@@ -1028,6 +1040,34 @@
     <message>
         <source>There is no API key for %s. Enter it in the chat&apos;s settings (⚙), on the API tab.</source>
         <translation>No hay clave de API para %s. Ingresarla en la configuración del chat (⚙), en la pestaña API.</translation>
+    </message>
+    <message>
+        <source>Web search is off for this agent.</source>
+        <translation>La búsqueda web está desactivada para este agente.</translation>
+    </message>
+    <message>
+        <source>The apps of your ChatGPT account are off too, since one of them can search the web.</source>
+        <translation>Las aplicaciones de la cuenta de ChatGPT también quedan desactivadas, porque una de ellas puede buscar en la web.</translation>
+    </message>
+    <message>
+        <source>The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds.</source>
+        <translation>La variable de entorno CODEX_CONFIG no es un objeto JSON, por lo que este agente se inicia sin su contenido.</translation>
+    </message>
+    <message>
+        <source>The web could not be switched off for this agent, so it may still search and read pages: %s</source>
+        <translation>No se pudo desactivar la web para este agente, por lo que todavía puede buscar y leer páginas: %s</translation>
+    </message>
+    <message>
+        <source>Gemini ignores MaxFCAgent&apos;s policy.</source>
+        <translation>Gemini ignora la política de MaxFCAgent.</translation>
+    </message>
+    <message>
+        <source>Gemini ignores MaxFCAgent&apos;s policy because this computer has its own in %s.</source>
+        <translation>Gemini ignora la política de MaxFCAgent porque este equipo tiene las suyas en %s.</translation>
+    </message>
+    <message>
+        <source>Gemini cannot use the file %s.</source>
+        <translation>Gemini no puede usar el archivo %s.</translation>
     </message>
 </context>
 <context>
