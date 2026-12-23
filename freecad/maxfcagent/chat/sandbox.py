@@ -28,6 +28,7 @@ import urllib.parse
 
 from .. import path_policy
 from ..i18n import translate
+from . import web_switch
 from .providers import PREF_GROUP, ChatError
 
 PREF_SANDBOX = "AgentSandbox"
@@ -378,6 +379,8 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), read_on
                       os.path.exists)
     settings = _existing([os.path.join(home, rel)
                           for rel in STATE_READONLY_PATHS.get(provider_id, ALL_STATE_READONLY_PATHS)], os.path.exists)
+    if web_switch.GEMINI_POLICY in argv:  # not found, Gemini would say nothing and keep its web: also from /tmp
+        settings.append(web_switch.GEMINI_POLICY)
     runtime = _existing([environ.get("XDG_RUNTIME_DIR")], os.path.isdir)
     bridge = _existing([os.path.dirname(bridge_file)], os.path.isdir)
     if writable:

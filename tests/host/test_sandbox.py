@@ -20,7 +20,7 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-from freecad.maxfcagent.chat import sandbox  # noqa: E402
+from freecad.maxfcagent.chat import sandbox, web_switch  # noqa: E402
 from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
 
 AGENT = ["/usr/bin/claude-agent-acp"]
@@ -827,14 +827,14 @@ class RealBwrapTests(HomeFixture):
     TEMP = "/var/tmp"
 
     def run_inside(self, script, allowed=(), cwd=None, provider_id="claude", popen=None, **kwargs):
-        """``script`` run in the sandbox with the chat's environment (no DBUS_SESSION_BUS_ADDRESS); the decision's
-        argv and stop are kept in ``self.argv`` and ``self.stop``."""
+        """``script`` (or an argv) run in the sandbox with the chat's environment (no DBUS_SESSION_BUS_ADDRESS);
+        the decision's argv and stop are kept in ``self.argv`` and ``self.stop``."""
         self.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
         cwd = cwd or self.project
         try:
-            self.argv, _, self.stop = sandbox.prepare(["/bin/sh", "-c", script], cwd, self.bridge_file, provider_id,
-                                                      enabled=True, allowed=allowed, platform=sys.platform,
-                                                      environ=self.environ, popen=popen, **kwargs)
+            self.argv, _, self.stop = sandbox.prepare(
+                ["/bin/sh", "-c", script] if isinstance(script, str) else script, cwd, self.bridge_file, provider_id,
+                enabled=True, allowed=allowed, platform=sys.platform, environ=self.environ, popen=popen, **kwargs)
         except ChatError as exc:  # the preflight ran the real bwrap
             if "uid map" in str(exc) or "No permissions" in str(exc):
                 self.skipTest("bwrap cannot create a user namespace here: %s" % exc)
@@ -1092,6 +1092,18 @@ class RealBwrapTests(HomeFixture):
     def kill_if_alive(self, pid):
         if self.alive(pid):
             os.kill(pid, signal.SIGKILL)
+
+    def test_the_web_policy_of_gemini_can_be_read_also_when_the_addon_is_in_a_folder_the_sandbox_hides(self):
+        """S9: Gemini says nothing of a policy file it does not find, so its web tools would stay on."""
+        with open(web_switch.GEMINI_POLICY, encoding="utf-8") as policy:
+            text = policy.read()
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-addon-", dir="/tmp"))  # private inside
+        self.addCleanup(shutil.rmtree, folder, True)
+        for path in (web_switch.GEMINI_POLICY, shutil.copy(web_switch.GEMINI_POLICY, folder)):
+            with self.subTest(path), mock.patch.object(web_switch, "GEMINI_POLICY", path):
+                agent = ["/bin/sh", "-c", 'cat "$2"; touch "$2" 2>/dev/null && echo written', "sh", "--admin-policy", path]
+                result = self.run_inside(agent, provider_id="gemini")
+                self.assertEqual((result.returncode, result.stdout), (1, text), result.stderr)
 
     def test_a_symlinked_project_folder_starts(self):
         link = os.path.join(self.root, "projlink")

@@ -44,15 +44,26 @@ The last entry is always **Add…**. It opens the chat's settings, as the **⚙*
 
 The settings have three tabs:
 
-- **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button. An agent MaxFCAgent installed has **Update…** and **Uninstall** buttons, also when the chat uses the one on `PATH` instead; if it runs through npx and npx is missing, it says "Installed by MaxFCAgent, version …; needs npx (Node.js) on PATH". See [Update or uninstall an agent](#update-or-uninstall-an-agent).
+- **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button. An agent MaxFCAgent installed has **Update…** and **Uninstall** buttons, also when the chat uses the one on `PATH` instead; if it runs through npx and npx is missing, it says "Installed by MaxFCAgent, version …; needs npx (Node.js) on PATH". See [Update or uninstall an agent](#update-or-uninstall-an-agent). The **Web** boxes switch an agent's web off (see [Switch the web of an agent off](#switch-the-web-of-an-agent-off)).
 - **API** lists the providers with an API key, each with its name, its server and the **Edit…** and **Remove** buttons, and adds one with **Add provider…**. See [Use a model through an API key](#use-a-model-through-an-api-key).
-- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use, with a check box that makes a folder read-only (its files can be read but not written, also when it holds the open document), and the sandbox switch (see [Security](security.md#folders-the-tools-may-use)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab, and what you change in the API tab, is done either way.
+- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use, with a check box that makes a folder read-only (its files can be read but not written, also when it holds the open document), and the sandbox switch (see [Security](security.md#folders-the-tools-may-use)). **OK** saves it, and the **Web** boxes of the Agents tab; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab, and what you change in the API tab, is done either way.
 
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
 The **model** and **effort** selectors show what the running agent offers (ACP session config options: the option with category `model`, and the one with category `thought_level`). A selector is hidden when the agent offers no such option. A pick is sent to the agent at once (`session/set_config_option`) and is applied again after **New chat** while the agent still offers it. The model and effort picks are also saved per provider (the JSON string `ConfigPicks` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`) once the agent's answer shows them applied, so the next session, also after restarting FreeCAD, starts with them when the agent offers them: the model first, then, once the agent has answered it, the effort, checked against the levels that model offers. The header above the agent's replies shows the provider and the model, for example "Claude · Opus".
 
 Claude, Codex and Antigravity are tested end to end over HTTP MCP; for Gemini only the install dialog is tested. The chat speaks ACP protocol version 1 only: if the agent answers with another version, the chat stops it and says so.
+
+### Switch the web of an agent off
+
+Claude, Codex and Gemini have web tools of their own, on by default. To switch them off, clear the agent's **Web** box in the **Agents** tab of the settings (**⚙**) and click **OK**. It applies from the next **New chat**, which then says "Web search is off for this agent." The choice is kept for each agent, also when you uninstall it: the bools `WebClaude`, `WebCodex` and `WebGemini` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`.
+
+The switch covers the agent's own search and page tools, and nothing else: it does not cut the network. See [Security](security.md#the-web-of-an-agent) for what stays possible.
+
+- **Codex**: the apps connected to your ChatGPT account are off too, since one of them can search the web; the line adds "The apps of your ChatGPT account are off too, since one of them can search the web." If your environment has a `CODEX_CONFIG`, its other settings are kept. If it is not a JSON object, the agent starts without it and the line adds "The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds."
+- **Gemini**: if this computer has Gemini policies of its own (for example `.toml` files in `/etc/gemini-cli/policies`), Gemini ignores MaxFCAgent's. The chat starts anyway and says "The web could not be switched off for this agent, so it may still search and read pages: ..." with the reason.
+- **Antigravity and a custom command** have no such switch, also when the custom command runs Claude, Codex or Gemini.
+- **MaxFCAgent's own agent** has no web search at all.
 
 ## Install an agent
 

@@ -29,7 +29,7 @@ def which(found):
 
 
 class FakeParams:
-    """A FreeCAD parameter group: GetString/SetString on a dict."""
+    """A FreeCAD parameter group: GetString/SetString and GetBool/SetBool on a dict."""
 
     def __init__(self, values=None):
         self.values = dict(values or {})
@@ -41,6 +41,8 @@ class FakeParams:
     def SetString(self, key, value):
         self.sets.append((key, value))
         self.values[key] = value
+
+    GetBool, SetBool = GetString, SetString
 
 
 class FreeCADStub:
@@ -275,6 +277,25 @@ class PreferenceTests(unittest.TestCase):
             "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
             "settings": {"disableClaudeAiConnectors": True},
             "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
+
+    def test_the_web_switch_is_a_bool_for_each_of_three_agents_on_by_default(self):
+        """S9 (odd/tasks/agent-config.md)."""
+        for provider_id, key in (("claude", "WebClaude"), ("codex", "WebCodex"), ("gemini", "WebGemini")):
+            with self.subTest(provider_id), FreeCADStub() as freecad:
+                self.assertIs(providers.web_enabled(provider_id), True)
+                providers.save_web(provider_id, False)
+                self.assertEqual((freecad.params.sets, set(freecad.groups)), ([(key, False)], {GROUP}))
+                self.assertEqual([p for p in ("claude", "codex", "gemini") if not providers.web_enabled(p)],
+                                 [provider_id])
+                providers.save_web(provider_id, True)
+                self.assertIs(providers.web_enabled(provider_id), True)
+
+    def test_a_provider_without_a_web_switch_is_never_off(self):
+        """S9: no preference is read for it, not even one left there by hand."""
+        with FreeCADStub({"WebCustom": False, "WebAntigravity": False}) as freecad:
+            for provider_id in ("antigravity", "custom", "api:1", None):
+                self.assertIs(providers.web_enabled(provider_id), True)
+        self.assertEqual(freecad.groups, [])
 
     def test_other_providers_get_no_session_meta(self):
         for provider_id in ("codex", "gemini", "antigravity", "custom", None):
