@@ -9,6 +9,7 @@ import secrets
 import shutil
 import tempfile
 import zipfile
+from unittest import mock
 
 import FreeCAD as App
 import Part
@@ -68,6 +69,64 @@ class AllowedFoldersTest(PolicyCase):
         self.assertEqual(path_policy.preference_folders(), [self.outside])
         self.assertIn(self.outside, path_policy.allowed_folders())
         self.call("model.export", {"objects": ["Box"], "path": os.path.join(self.outside, "box.step")})
+
+
+class ReadOnlyFoldersTest(PolicyCase):
+    """S6 (odd/tasks/agent-config.md): a folder marked read-only is read but not written, also when it holds the open
+    document; the preferences are stubbed."""
+
+    MARKED = "marked read-only"
+
+    def setUp(self):
+        super().setUp()
+        self.allowed, self.marked = [], []
+        for name, value in (("preference_folders", lambda: self.allowed), ("read_only_folders", lambda: self.marked)):
+            patcher = mock.patch.object(path_policy, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self, folder):
+        found = {}
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as handle:
+                    found[name] = handle.read()
+        return found
+
+    def test_saving_and_exporting_beside_a_marked_document_are_refused(self):
+        library = outside_folder(self)
+        below = os.path.join(library, "sub")
+        os.mkdir(below)
+        for folder in (library, below):  # the document in the marked folder, and in a subfolder of it
+            with self.subTest(folder=folder):
+                self.marked = []
+                self.doc.saveAs(os.path.join(folder, "plate.FCStd"))  # as the user saves it from the GUI
+                App.setActiveDocument(self.doc.Name)
+                step = os.path.join(folder, "box.step")
+                self.call("model.export", {"objects": ["Box"], "path": step})
+                self.doc.addObject("Part::Cylinder", "Cylinder")
+                self.doc.recompute()
+                self.marked = [library]
+                before = self.files(folder)
+                words = (library, self.MARKED, "Edit > Preferences > MaxFCAgent", "Folders tab")
+                self.assertRefused("document.save", {}, words=words)
+                self.assertRefused("document.save", {"path": self.doc.FileName, "overwrite": True}, words=words)
+                self.assertRefused("model.export", {"objects": ["Box"], "path": step, "overwrite": True}, words=words)
+                self.assertRefused("model.export", {"objects": ["Box"], "path": os.path.join(folder, "new.step")},
+                                   words=words)
+                self.assertEqual(self.files(folder), before)
+                self.call("model.import", {"path": step})  # reading stays allowed
+        self.allowed = [below]  # listing the subfolder lets the tools write there
+        self.call("document.save", {})
+        self.call("model.export", {"objects": ["Box"], "path": step, "overwrite": True})
+
+    def test_a_marked_folder_outside_the_others_is_readable(self):
+        path = os.path.join(self.outside, "box.brep")
+        self.box.Shape.exportBrep(path)
+        self.assertRefused("model.import", {"path": path})
+        self.marked = [self.outside]
+        self.call("model.import", {"path": path})
 
 
 class WriteToolsTest(PolicyCase):

@@ -112,6 +112,29 @@ class SandboxArgvTests(unittest.TestCase):
             "--tmpfs", "/h/.ssh", "--tmpfs", "/h/.aws", "--ro-bind", "/dev/null", "/h/.netrc",
             "--chdir", "/p", "--", *AGENT, "--x"])
 
+    def test_folder_binds_go_parent_first_and_a_marked_folder_is_read_only(self):
+        """S6 (odd/tasks/agent-config.md): a bind covers the ones before it, so a folder comes before those in it."""
+        argv = sandbox.sandbox_argv(AGENT, cwd="/a/m/w", writable=["/a", "/h/.claude"], marked=["/a/m", "/a/m/w/r"],
+                                    readonly=["/h/.claude/hooks"], bwrap=BWRAP)
+        self.assertEqual(argv, HEAD + [
+            "--bind", "/a", "/a", "--ro-bind", "/a/m", "/a/m", "--bind", "/a/m/w", "/a/m/w",
+            "--bind", "/h/.claude", "/h/.claude", "--ro-bind", "/a/m/w/r", "/a/m/w/r",
+            "--ro-bind", "/h/.claude/hooks", "/h/.claude/hooks", "--chdir", "/a/m/w", "--", *AGENT])
+
+    def test_a_marked_folder_is_never_writable_nor_uncovers_a_private_mount(self):
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p", "/x"], marked=["/p", "/x"], bwrap=BWRAP)
+        self.assertEqual(argv, HEAD + ["--ro-bind", "/p", "/p", "--ro-bind", "/x", "/x", "--chdir", "/p", "--", *AGENT])
+        for marked in ("/", "/tmp", "/run", "/run/user/1"):  # they hold /tmp or the runtime folder: left as they are
+            with self.subTest(marked):
+                argv = sandbox.sandbox_argv(AGENT, cwd="/p", marked=[marked], runtime_dir="/run/user/1", bwrap=BWRAP)
+                self.assertEqual(argv, HEAD + ["--tmpfs", "/run/user/1", "--bind", "/p", "/p", "--chdir", "/p", "--",
+                                               *AGENT])
+        argv = sandbox.sandbox_argv(AGENT, cwd="/tmp", marked=["/tmp"], bwrap=BWRAP)
+        self.assertEqual(argv, HEAD + ["--chdir", "/tmp", "--", *AGENT])
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/run"], marked=["/run/user"],
+                                    runtime_dir="/run/user/1", bwrap=BWRAP)
+        self.assertIn(["--ro-bind", "/run/user", "/run/user"], [argv[i:i + 3] for i in range(len(argv))])
+
     def test_the_system_socket_list_leaves_dns_and_the_runtime_dir_alone(self):
         """/run/systemd/resolve (resolv.conf points there) and /run/user stay as they are; LXD and Incus are hidden."""
         self.assertEqual(sandbox.SYSTEM_SOCKET_DIRS,
@@ -167,12 +190,12 @@ class HomeFixture(unittest.TestCase):
         return path
 
     def launch(self, provider_id="claude", enabled=True, allowed=(), platform="linux", which=None, run=None,
-               cwd=None, popen=None):
+               cwd=None, popen=None, **kwargs):
         """``sandbox.prepare``'s whole answer: ``(argv, line, stop)``; a ``stop`` left is called at cleanup."""
         which = which or (lambda name: BWRAP if name == "bwrap" else None)
         result = sandbox.prepare(AGENT, cwd or self.project, self.bridge_file, provider_id, enabled=enabled,
                                  allowed=allowed, platform=platform, which=which, environ=self.environ,
-                                 run=run or self.passing_preflight, popen=popen or self.unexpected_popen)
+                                 run=run or self.passing_preflight, popen=popen or self.unexpected_popen, **kwargs)
         self.assertEqual(len(result), 3)
         if result[2] is not None:
             self.addCleanup(result[2])
@@ -402,6 +425,51 @@ class PrepareTests(HomeFixture):
         argv, note = self.prepare("custom", allowed=[self.home, self.root, allowed])
         self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--bind"], [self.project, allowed])
         self.assertIn("only in %s, %s, in its own" % (self.project, allowed), note)
+
+    def folder_binds(self, argv):
+        """``(option, folder)`` of the folder binds, in order, without the bridge's."""
+        return [(arg, argv[i + 1]) for i, arg in enumerate(argv)
+                if arg in ("--bind", "--ro-bind") and i >= len(HEAD) and argv[i + 1] != self.bridge_dir]
+
+    def test_marked_folders_are_bound_read_only_and_not_named(self):
+        """S6: inside a writable folder, around one, and in both lists (read-only wins)."""
+        inner, library, mine = self.mkdir("project", "inner"), self.mkdir("library"), self.mkdir("library", "mine")
+        both = self.mkdir("both")
+        argv, note = self.prepare("custom", allowed=[mine, both],
+                                  read_only=[inner, library, both, os.path.join(self.root, "gone"), "relative/x"])
+        self.assertEqual(self.folder_binds(argv), [
+            ("--bind", self.project), ("--ro-bind", library), ("--bind", mine), ("--ro-bind", inner),
+            ("--ro-bind", both)])
+        self.assertEqual(note, "The agent runs in a sandbox (bwrap): it can write only in %s, %s, in its own settings "
+                               "folders and in a private /tmp." % (self.project, mine))
+
+    def test_a_marked_session_folder_is_read_only_and_the_line_names_no_folder(self):
+        """S6 (L12): marked itself, or below a marked folder; an allowed folder in between lifts the mark."""
+        below = self.mkdir("project", "sub")
+        for cwd in (self.project, below):
+            with self.subTest(cwd):
+                argv, note = self.prepare("custom", cwd=cwd, read_only=[self.project])
+                self.assertEqual(dict(map(reversed, self.folder_binds(argv))),
+                                 {self.project: "--ro-bind", cwd: "--ro-bind"})
+                self.assertEqual(argv[argv.index("--chdir") + 1], cwd)
+                self.assertEqual(note, "The agent runs in a sandbox (bwrap): it can write only in its own settings "
+                                       "folders and in a private /tmp.")
+        argv, _ = self.prepare("custom", cwd=self.mkdir("project", "sub", "deep"), allowed=[below],
+                               read_only=[self.project])
+        self.assertEqual(self.folder_binds(argv), [("--ro-bind", self.project), ("--bind", below),
+                                                   ("--bind", os.path.join(below, "deep"))])
+
+    def test_the_settings_and_the_hidden_paths_come_after_a_marked_folder(self):
+        settings, ssh = self.touch("home", ".claude", "settings.json"), self.mkdir("home", ".ssh")
+        state = os.path.join(self.home, ".claude")
+        projects = self.mkdir("home", ".claude", "projects")
+        argv, _ = self.prepare("custom", read_only=[self.home, projects])
+        self.assertEqual(self.folder_binds(argv), [("--bind", self.project), ("--ro-bind", self.home),
+                                                   ("--bind", state), ("--ro-bind", projects), ("--ro-bind", settings)])
+        self.assertGreater(argv.index(ssh), argv.index(settings))
+        argv, _ = self.prepare("custom", read_only=[state])
+        self.assertIn(("--ro-bind", state), self.folder_binds(argv))
+        self.assertNotIn(("--bind", state), self.folder_binds(argv))
 
     def test_bwrap_is_checked_once_with_a_user_namespace_before_starting(self):
         self.prepare()
@@ -707,6 +775,17 @@ class PreferenceTests(unittest.TestCase):
             sandbox.set_enabled(False)
         self.assertEqual((groups, sets), ([GROUP], [("AgentSandbox", False)]))
 
+    def test_the_chat_passes_both_folder_lists(self):
+        """S6: the sandbox gets the folders the preferences allow and the ones they mark read-only."""
+        strings = {"AllowedFolders": "/data/a", "ReadOnlyFolders": "/data/b"}
+        params = types.SimpleNamespace(GetBool=lambda key, default: default,
+                                       GetString=lambda key, default: strings.get(key, default))
+        with mock.patch.dict(sys.modules, {"FreeCAD": types.SimpleNamespace(ParamGet=lambda path: params)}), \
+                mock.patch.object(sandbox, "prepare") as prepare:
+            sandbox.for_chat(AGENT, "/p", "/run/b.json", "claude")
+        prepare.assert_called_once_with(AGENT, "/p", "/run/b.json", "claude", enabled=True, allowed=["/data/a"],
+                                        read_only=["/data/b"])
+
 
 @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bwrap"), "needs Linux and bwrap")
 class RealBwrapTests(HomeFixture):
@@ -715,7 +794,7 @@ class RealBwrapTests(HomeFixture):
 
     TEMP = "/var/tmp"
 
-    def run_inside(self, script, allowed=(), cwd=None, provider_id="claude", popen=None):
+    def run_inside(self, script, allowed=(), cwd=None, provider_id="claude", popen=None, **kwargs):
         """``script`` run in the sandbox with the chat's environment (no DBUS_SESSION_BUS_ADDRESS); the decision's
         argv and stop are kept in ``self.argv`` and ``self.stop``."""
         self.environ["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
@@ -723,7 +802,7 @@ class RealBwrapTests(HomeFixture):
         try:
             self.argv, _, self.stop = sandbox.prepare(["/bin/sh", "-c", script], cwd, self.bridge_file, provider_id,
                                                       enabled=True, allowed=allowed, platform=sys.platform,
-                                                      environ=self.environ, popen=popen)
+                                                      environ=self.environ, popen=popen, **kwargs)
         except ChatError as exc:  # the preflight ran the real bwrap
             if "uid map" in str(exc) or "No permissions" in str(exc):
                 self.skipTest("bwrap cannot create a user namespace here: %s" % exc)
@@ -750,6 +829,42 @@ class RealBwrapTests(HomeFixture):
             self.assertTrue(os.path.isfile(path), path)
         self.assertFalse(os.path.exists(os.path.join(self.home, "outside")))
         self.assertFalse(os.path.exists(os.path.join(self.root, "outside")))
+
+    TRY = 'try() { touch "$1/new" 2>/dev/null && echo "$2 written" || echo "$2 refused"; }; '
+
+    def test_a_marked_project_folder_cannot_be_written(self):
+        """S6: the session's folder marked, or below a marked folder; the agent still starts in it and reads it."""
+        self.touch("project", "sub", "plate.txt")
+        for cwd in (self.project, os.path.join(self.project, "sub")):
+            with self.subTest(cwd):
+                result = self.run_inside(self.TRY + 'pwd; try "$PWD" cwd; ls -A', cwd=cwd, read_only=[self.project])
+                seen = "sub" if cwd == self.project else "plate.txt"
+                self.assertEqual((result.returncode, result.stdout), (0, "%s\ncwd refused\n%s\n" % (cwd, seen)),
+                                 result.stderr)
+
+    def test_marked_inside_writable_and_allowed_inside_marked(self):
+        """S6: each folder's own mark decides, whichever holds the other."""
+        inner, library, mine = self.mkdir("project", "inner"), self.mkdir("library"), self.mkdir("library", "mine")
+        result = self.run_inside(self.TRY + 'try "$PWD" project; try "%s" inner; try "%s" library; try "%s" mine; '
+                                 'mv "%s" "$PWD/moved" 2>/dev/null && echo inner-moved; echo done'
+                                 % (inner, library, mine, inner), allowed=[mine], read_only=[library, inner])
+        self.assertEqual((result.returncode, result.stdout),
+                         (0, "project written\ninner refused\nlibrary refused\nmine written\ndone\n"), result.stderr)
+        self.assertEqual((os.listdir(inner), os.listdir(library), os.listdir(mine)), ([], ["mine"], ["new"]))
+
+    def test_a_marked_folder_under_tmp_is_seen_read_only(self):
+        """S6: the sandbox's /tmp is private; a folder listed under the real one is still there, read-only."""
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-sandbox-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        with open(os.path.join(folder, "bolt.txt"), "w") as fh:
+            fh.write("bolt")
+        for cwd in (None, folder):
+            with self.subTest(cwd):
+                result = self.run_inside(self.TRY + 'cat "%s/bolt.txt"; echo; try "%s" library; try /tmp private'
+                                         % (folder, folder), cwd=cwd, read_only=[folder])
+                self.assertEqual((result.returncode, result.stdout),
+                                 (0, "bolt\nlibrary refused\nprivate written\n"), result.stderr)
+        self.assertEqual(os.listdir(folder), ["bolt.txt"])
 
     def test_settings_inside_a_writable_state_folder_stay_read_only(self):
         settings = self.touch("home", ".claude", "settings.json")

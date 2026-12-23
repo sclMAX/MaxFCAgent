@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """S3, S3a (odd/tasks/security-hardening.md): the one path checker every MCP file read and write goes through
 (freecad/maxfcagent/path_policy.py). Only the active document's folder, the chat session folder and the folders
-listed in MaxFCAgent's preferences may be used; FreeCAD is not needed (its two sources are patched)."""
+listed in MaxFCAgent's preferences may be used; FreeCAD is not needed (its two sources are patched). S6
+(odd/tasks/agent-config.md): a folder marked read-only in the preferences may be read but not written."""
 
 import os
 import shutil
 import sys
 import tempfile
+import types
 import unittest
 from unittest import mock
 
@@ -40,10 +42,19 @@ class PolicyTestCase(unittest.TestCase):
         self.allowed = self.folder("allowed")
         self.outside = self.folder("outside")
         self.document = None
-        self.preferences = []
-        for name, value in (("_document_folder", lambda: self.document),
-                            ("preference_folders", lambda: list(self.preferences))):  # fmt: skip
-            patcher = mock.patch.object(path_policy, name, value)
+        self.preferences, self.read_only = [], []
+        self.saved = []  # what the policy wrote to the preferences, in order
+
+        def get_string(key, default=""):
+            lists = {"AllowedFolders": self.preferences, "ReadOnlyFolders": self.read_only}
+            return os.pathsep.join(lists[key]) or default
+
+        def set_string(key, value):
+            self.saved.append((key, value))
+
+        group = types.SimpleNamespace(GetString=get_string, SetString=set_string)
+        for patcher in (mock.patch.object(path_policy, "_document_folder", lambda: self.document),
+                        mock.patch.dict(sys.modules, {"FreeCAD": types.SimpleNamespace(ParamGet=lambda path: group)})):
             patcher.start()
             self.addCleanup(patcher.stop)
         path_policy.set_session_folder(self.allowed)
@@ -162,6 +173,123 @@ class CheckTest(PolicyTestCase):
             path_policy.check("x.FCStd", write=True, field="params.file")
         self.assertEqual(cm.exception.details["path"], "params.file")
         self.assertTrue(cm.exception.message.startswith("params.file: "))
+
+
+class ReadOnlyFoldersTest(PolicyTestCase):
+    """S6 (odd/tasks/agent-config.md, L12): the deepest folder of the two preference lists that holds the path
+    decides, and read-only wins a tie. The document's and the session's folder never lift a mark."""
+
+    CHANGE = ("To change it: Edit > Preferences > MaxFCAgent, or the Folders tab of the chat's settings.")
+
+    def assertMarked(self, path, folder):
+        """Writing ``path`` is refused by the mark on ``folder``; reading it is allowed."""
+        self.assertEqual(path_policy.check(path, write=False), path)
+        error = self.assertRefused(path, True, [path, "the folder %s, which is marked read-only" % folder, self.CHANGE])
+        self.assertNotIn("outside the folders", error.message)
+
+    def assertWritable(self, path):
+        for write in (False, True):
+            self.assertEqual(path_policy.check(path, write=write), path)
+
+    def test_a_marked_folder_is_read_and_not_written(self):
+        library = self.folder("library")
+        self.read_only = [library]
+        self.assertMarked(self.file(library, "bolt.step"), library)
+        self.assertMarked(os.path.join(library, "new.step"), library)
+
+    def test_a_marked_folder_inside_an_allowed_one(self):
+        self.preferences = [self.outside]
+        marked = self.folder("outside/marked")
+        self.read_only = [marked]
+        self.assertMarked(os.path.join(marked, "a.step"), marked)
+        self.assertWritable(os.path.join(self.outside, "a.step"))
+        self.assertWritable(os.path.join(self.folder("outside/marked-twin"), "a.step"))
+
+    def test_an_allowed_folder_inside_a_marked_one(self):
+        library = self.folder("library")
+        mine = self.folder("library/mine")
+        self.read_only, self.preferences = [library], [mine]
+        self.assertWritable(os.path.join(mine, "a.step"))
+        self.assertMarked(os.path.join(library, "a.step"), library)
+        deeper = self.folder("library/mine/deeper")
+        self.read_only.append(deeper)
+        self.assertMarked(os.path.join(deeper, "a.step"), deeper)
+
+    def test_the_document_and_the_session_folder_do_not_lift_a_mark(self):
+        library = self.folder("library")
+        below = self.folder("library/sub/project")
+        self.read_only = [library]
+        for document, session in ((library, None), (below, None), (None, library), (None, below)):
+            with self.subTest(document=document, session=session):
+                self.document = document
+                path_policy.set_session_folder(session)
+                self.assertMarked(os.path.join(document or session, "a.step"), library)
+        self.preferences = [below]  # listing the subfolder does
+        self.assertWritable(os.path.join(below, "a.step"))
+
+    def test_the_same_folder_in_both_lists_is_read_only(self):
+        alias = os.path.join(self.root, "alias")
+        os.symlink(self.outside, alias)
+        self.read_only = [self.outside]
+        for listed in (self.outside, self.outside + os.sep, alias):
+            with self.subTest(listed=listed):
+                self.preferences = [listed]
+                self.assertMarked(os.path.join(self.outside, "a.step"), self.outside)
+                self.assertEqual(path_policy.preference_folders(), [])
+
+    def test_a_link_in_a_writable_folder_into_a_marked_one(self):
+        library = self.folder("library")
+        self.read_only = [library]
+        os.symlink(library, os.path.join(self.allowed, "door"))
+        self.assertMarked(os.path.join(self.allowed, "door", "a.step"), library)
+        link = os.path.join(self.allowed, "plate.FCStd")  # FreeCAD saves in place through such a link
+        os.symlink(self.file(library, "plate.FCStd"), link)
+        self.assertMarked(link, library)
+
+    def test_a_mark_through_a_link_follows_its_target(self):
+        alias = os.path.join(self.root, "alias")
+        os.symlink(self.folder("allowed/library"), alias)
+        self.read_only = [alias]
+        self.assertMarked(os.path.join(self.allowed, "library", "a.step"), alias)
+
+    def test_a_mark_holds_for_another_spelling_of_the_folder(self):
+        """A file system that ignores case (macOS): os.path.realpath keeps the spelling it was given."""
+        library = self.folder("allowed/library")
+        self.read_only = [library]
+        real_lstat = os.lstat
+        spelled = os.path.join(self.allowed, "LIBRARY")
+
+        def lstat(path, **kwargs):
+            return real_lstat(path.replace(spelled, library), **kwargs)
+
+        with mock.patch.object(path_policy.os, "lstat", lstat):
+            self.assertRefused(os.path.join(spelled, "a.step"), True, ["marked read-only"])
+
+    def test_missing_and_relative_marks_are_skipped(self):
+        self.read_only = [os.path.join(self.allowed, "gone"), "relative/folder"]
+        self.assertWritable(os.path.join(self.allowed, "a.step"))
+
+    def test_an_outside_path_is_refused_without_presenting_a_marked_folder_as_writable(self):
+        library = self.folder("library")
+        self.document = self.folder("library/project")
+        self.read_only = [library]
+        path = os.path.join(self.outside, "a.step")
+        error = self.assertRefused(path, True, ["may use: %s. %s" % (self.allowed, HINT)])
+        self.assertEqual(error.details["allowed"], [self.allowed])
+        error = self.assertRefused(path, False, ["%s (read-only)" % library, self.allowed + ", "])
+        self.assertEqual(set(error.details["allowed"]), {self.document, self.allowed, library})
+
+    def test_writable_folders_leaves_out_the_marked_ones(self):
+        self.document = self.folder("library/project")
+        self.read_only, self.preferences = [os.path.join(self.root, "library")], [self.outside]
+        self.assertEqual(path_policy.writable_folders(), [self.allowed, self.outside])
+
+    def test_saving_keeps_the_two_lists_disjoint(self):
+        alias = os.path.join(self.root, "alias")
+        os.symlink(self.outside, alias)
+        path_policy.set_preference_folders([self.allowed, self.outside, alias], [self.outside])
+        self.assertEqual(dict(self.saved), {"AllowedFolders": self.allowed, "ReadOnlyFolders": self.outside})
+        self.assertEqual(self.saved[0][0], "ReadOnlyFolders", "a mark is saved before the folder leaves the other list")
 
 
 if __name__ == "__main__":

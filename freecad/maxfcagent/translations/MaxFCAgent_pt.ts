@@ -594,6 +594,10 @@
         <translation>Adicionar…</translation>
     </message>
     <message>
+        <source>A checked folder is read-only: files in it can be read but not written, also when it holds the active document. A folder listed inside another one follows its own check box.</source>
+        <translation>Uma pasta marcada é somente leitura: seus arquivos podem ser lidos, mas não gravados, também quando contém o documento ativo. Uma pasta da lista que está dentro de outra segue a sua própria caixa de seleção.</translation>
+    </message>
+    <message>
         <source>Remove</source>
         <translation>Remover</translation>
     </message>
@@ -640,6 +644,10 @@
     <message>
         <source>The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings folders and in a private /tmp.</source>
         <translation>O agente é executado em um sandbox (bwrap): só pode gravar em %s, nas suas próprias pastas de configuração e em um /tmp privado.</translation>
+    </message>
+    <message>
+        <source>The agent runs in a sandbox (bwrap): it can write only in its own settings folders and in a private /tmp.</source>
+        <translation>O agente é executado em um sandbox (bwrap): só pode gravar nas suas próprias pastas de configuração e em um /tmp privado.</translation>
     </message>
     <message>
         <source>Antigravity cannot reach your keyring in the sandbox (no session D-Bus was found), so it may not sign in. Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent if it does not.</source>
