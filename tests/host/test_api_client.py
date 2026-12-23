@@ -138,6 +138,8 @@ def hold(data):
 class PlainContext:
     """In place of the TLS context: no encryption, so that the loopback server can answer an https:// address."""
 
+    verify_mode, check_hostname = ssl.CERT_REQUIRED, True  # Python 3.11's HTTPSConnection reads them
+
     def __init__(self, error=None):
         self.names, self.error = [], error
 
