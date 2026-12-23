@@ -278,8 +278,44 @@
         <translation>Instalar %s</translation>
     </message>
     <message>
+        <source>Not installed</source>
+        <translation>No instalado</translation>
+    </message>
+    <message>
+        <source>Installed by MaxFCAgent, version %s</source>
+        <translation>Instalado por MaxFCAgent, versión %s</translation>
+    </message>
+    <message>
+        <source>Runs through npx: %s</source>
+        <translation>Se ejecuta con npx: %s</translation>
+    </message>
+    <message>
+        <source>On PATH: %s</source>
+        <translation>En el PATH: %s</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent settings</source>
+        <translation>Configuración de MaxFCAgent</translation>
+    </message>
+    <message>
+        <source>Agents</source>
+        <translation>Agentes</translation>
+    </message>
+    <message>
+        <source>Folders</source>
+        <translation>Carpetas</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>Aceptar</translation>
+    </message>
+    <message>
+        <source>Install…</source>
+        <translation>Instalar…</translation>
     </message>
     <message>
         <source>Install</source>
@@ -442,8 +478,8 @@
         <translation>Detener este agente e iniciar un agente y una sesión nuevos</translation>
     </message>
     <message>
-        <source>%s — install…</source>
-        <translation>%s — instalar…</translation>
+        <source>Settings: agents and folders</source>
+        <translation>Configuración: agentes y carpetas</translation>
     </message>
     <message>
         <source>tool call</source>

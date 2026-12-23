@@ -189,14 +189,6 @@ class CuratedAgentTests(unittest.TestCase):
         self.assertEqual(self.argv("gemini", ALL, {"gemini": binary("gemini", "bin/gemini", "--acp")}),
                          ["/data/MaxFCAgent/agents/gemini/1.0.0/bin/gemini", "--acp"])
 
-    def test_not_installed_lists_the_curated_agents_not_offered(self):
-        offered = [{"id": "claude"}, {"id": "custom"}]
-        self.assertEqual(providers.not_installed(offered), [
-            {"id": "codex", "name": "Codex"}, {"id": "gemini", "name": "Gemini"},
-            {"id": "antigravity", "name": "Antigravity"}])
-        self.assertEqual([p["id"] for p in providers.not_installed([])],
-                         ["claude", "codex", "gemini", "antigravity"])
-
     def test_install_root_is_in_the_freecad_user_data_dir(self):
         with FreeCADStub(user_data="/home/u/.local/share/FreeCAD/"):
             self.assertEqual(providers.install_root(), "/home/u/.local/share/FreeCAD/MaxFCAgent")

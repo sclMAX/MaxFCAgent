@@ -38,7 +38,12 @@ App.ParamGet("User parameter:BaseApp/Preferences/Mod/MaxFCAgent").SetString("Age
 
   A custom command keeps its agent's own tools, so it starts with the notice "Custom command: its own tools are not limited, only the sandbox limits it." (with the sandbox off: "Custom command: its own tools are not limited, and the sandbox is off.").
 
-Each of Claude, Codex, Gemini and Antigravity that is not found is listed after them as "<Agent> — install…", for example "Gemini — install…"; choosing it opens the Install dialog.
+The last entry is always **Add…**. It opens the chat's settings, as the **⚙** button at the right of the selectors does, and leaves the provider in use as it was. With no provider found, **Add…** is the only entry.
+
+The settings have two tabs:
+
+- **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button.
+- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use and the sandbox switch (see [Security](security.md)). **OK** saves it; **Cancel** saves nothing. An agent installed from the Agents tab stays installed either way.
 
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
@@ -48,7 +53,7 @@ Claude, Codex and Antigravity are tested end to end over HTTP MCP; for Gemini on
 
 ## Install an agent
 
-Choosing "<Agent> — install…" in the provider selector opens the **Install <Agent>** dialog. It reads the official ACP registry (https://agentclientprotocol.com, `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) and shows what Install will do. Nothing is downloaded until you click **Install**; **Cancel**, before or during the install, leaves nothing installed.
+Open the settings with **Add…** in the provider selector or with **⚙**, and click **Install…** next to the agent in the **Agents** tab. This opens the **Install <Agent>** dialog. It reads the official ACP registry (https://agentclientprotocol.com, `https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json`) and shows what Install will do. Nothing is downloaded until you click **Install**; **Cancel**, before or during the install, leaves nothing installed.
 
 - **A binary build** (Claude on macOS and Linux, Antigravity), preferred when the registry has one with a sha256 for your platform. The dialog shows the agent and version, the download URL, its size, the SHA-256, and where it goes: `<FreeCAD user data dir>/MaxFCAgent/agents/<id>/<version>`. The download is checked against the sha256 before anything is unpacked, and MaxFCAgent never runs what it downloads during the install.
 - **An npx package** (Codex, Gemini, and Claude where no binary fits). The dialog shows the npm package and its pinned version, the package's size when npm gives it (the package only, not its dependencies) and the Node.js version found. Install saves only the pinned command; npx downloads the package when the agent first starts. These agents need Node.js with `npx` and `node` on `PATH`, at least the version the package's npm `engines` field asks for. MaxFCAgent never installs Node.js: without it, or with one too old, the dialog says so and how to get it (nodejs.org, or your system's packages), then restart FreeCAD.
@@ -59,7 +64,7 @@ After a successful install the dialog selects the agent. An agent already on `PA
 
 The panel has three parts:
 
-- **Top bar**: the provider, model and effort selectors; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas") and **New chat**.
+- **Top bar**: the provider, model and effort selectors and the **⚙** settings button; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas") and **New chat**.
 - **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓", or "⚙ 44 steps 38 ✓ 6 ✗" when some failed; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
 - **Composer**: the command bar (Screenshot, Mark up, Attach file, Add note) with the selection chip, then the message box with the pending attachments and one round button that sends, or stops while a turn runs, then a hint line.
 

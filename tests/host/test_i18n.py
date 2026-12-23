@@ -92,8 +92,8 @@ class ModuleTextTests(unittest.TestCase):
         topbar = load_translated("topbar")
         self.assertEqual(topbar.NEW_CHAT, "‹New chat›")
         self.assertEqual(topbar.NEW_CHAT_TOOLTIP, "‹Stop this agent and start a fresh agent and session›")
-        items, _ = topbar.provider_items([], None, [{"id": "gemini", "name": "Gemini"}])
-        self.assertEqual(items, [("‹Gemini — install…›", "install:gemini")])  # the data stays a protocol key
+        items, _ = topbar.provider_items([], None)
+        self.assertEqual(items, [("‹Add…›", "settings:add")])  # the data stays a protocol key
         self.assertEqual(topbar.agent_label([], "x", None), "‹Agent›")
 
     def test_composer(self):
