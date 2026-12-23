@@ -82,6 +82,43 @@ class StorageTests(unittest.TestCase):
         with stub(*broken, DEEPSEEK, *without, dict(OLLAMA, id="api:1"), OLLAMA, 5):
             self.assertEqual(api_providers.entries(), [DEEPSEEK, OLLAMA])
 
+    def test_what_cannot_be_read_stays_when_others_are_written(self):
+        """R1-invalid-entries-dropped-on-write"""
+        broken = [dict(DEEPSEEK, id="api:3", url="htps://typo"), 5, {"id": "api:4", "later": {"x": [None, "\ud800"]}}]
+        changed = dict(DEEPSEEK, name="Mine")
+        with stub(broken[0], DEEPSEEK, broken[1], broken[2]) as freecad:
+            for write, expected in (
+                    (lambda: api_providers.put(OLLAMA, new=True), [broken[0], DEEPSEEK, *broken[1:], OLLAMA]),
+                    (lambda: api_providers.put(changed, new=False), [broken[0], changed, *broken[1:], OLLAMA]),
+                    (lambda: api_providers.remove("api:1"), [*broken, OLLAMA])):
+                write()
+                self.assertEqual(json.loads(freecad.params.values["ApiProviders"]), expected)
+            self.assertNotIn("ApiProvidersDamaged", freecad.params.values)
+
+    def test_a_removed_entry_leaves_no_other_with_its_id(self):
+        with stub(DEEPSEEK, dict(OLLAMA, id="api:1")):
+            api_providers.remove("api:1")
+            self.assertEqual(api_providers.entries(), [])
+
+    def test_text_that_is_no_list_is_copied_once_before_it_is_replaced(self):
+        for text in ('[{"id": "api:1", ]', '{"id": "api:1"}', "[" * 100000):
+            with self.subTest(text[:20]), FreeCADStub({"ApiProviders": text}) as freecad:
+                values = freecad.params.values
+                self.assertEqual(api_providers.entries(), [])
+                self.assertFalse(api_providers.put(DEEPSEEK, new=False))
+                self.assertEqual(values, {"ApiProviders": text}, "reading changes nothing")
+                api_providers.put(DEEPSEEK, new=True)
+                self.assertEqual((json.loads(values["ApiProviders"]), values["ApiProvidersDamaged"]),
+                                 ([DEEPSEEK], text))
+                self.assertEqual([name for name, _ in freecad.params.sets], ["ApiProvidersDamaged", "ApiProviders"])
+                api_providers.put(OLLAMA, new=True)
+                values["ApiProviders"] = "damaged again"
+                api_providers.remove("api:1")
+                self.assertEqual(values["ApiProvidersDamaged"], text)
+        with FreeCADStub() as freecad:
+            api_providers.put(DEEPSEEK, new=True)
+            self.assertEqual(list(freecad.params.values), ["ApiProviders"])
+
     def test_what_can_be_corrected_is(self):
         with stub(dict(DEEPSEEK, name=" Deep ", url=" https://api.deepseek.com ", models=[" a ", 1, "a", "", "b"],
                        images="yes")):
@@ -240,14 +277,98 @@ class ClientTests(KeyCase):
         self.assertIsInstance(error, ApiError)
         self.assertEqual(str(error), ASK_FOR_THE_KEY % "DeepSeek")
         self.store.fail = "The system keyring could not be read (it is locked)."
-        self.assertEqual(str(self.chat(remote)), self.store.fail)
+        locked = api_providers.KeyedClient(DEEPSEEK, self.keys)
+        for _ in range(2):
+            self.assertEqual(str(self.chat(locked)), self.store.fail + "\nA new chat asks the keyring again.")
         self.assertEqual(self.dialled, [])
         server = self.serve(loopback.OK)  # no keyring at all is no obstacle to a server that needs no key
         self.assertEqual(self.chat(api_providers.KeyedClient(self.entry(server), self.keys)), "ok")
 
     def test_an_unexpected_error_of_the_keyring_is_not_lost(self):
         with mock.patch.object(self.store, "read", side_effect=OSError("broken")):
-            self.assertEqual(repr(self.chat(api_providers.KeyedClient(DEEPSEEK, self.keys))), "OSError('broken')")
+            self.assertEqual(str(self.chat(api_providers.KeyedClient(DEEPSEEK, self.keys))),
+                             "OSError: broken\nA new chat asks the keyring again.")
+
+    def reads(self):
+        return [name for name, *_ in self.store.calls].count("read")
+
+    def test_a_missing_key_is_looked_for_once_in_a_chat(self):
+        """R3-missing-key-is-read-again-for-every-request: each tool round is a request."""
+        server = self.serve(*[loopback.OK] * 12)
+        entry = self.entry(server)
+        for fail in (None, "locked"):
+            self.store.fail, before = fail, self.reads()
+            client = api_providers.KeyedClient(entry, self.keys)
+            for _ in range(3):
+                self.assertEqual(self.chat(client), "ok")
+            self.assertEqual(self.reads(), before + 1)
+            self.assertEqual(self.chat(api_providers.KeyedClient(entry, self.keys)), "ok")
+            self.assertEqual(self.reads(), before + 2, "a new chat asks again")
+        self.store.fail = None
+        self.in_thread(self.keys.save, "api:1", entry["url"], KEY)
+        self.assertEqual(self.chat(client), "ok")
+        self.assertEqual([self.sent_key(r) for r in server.requests][-2:], [None, KEY], "a save counts at once")
+        remote, before = api_providers.KeyedClient(dict(DEEPSEEK, id="api:5"), self.keys), self.reads()
+        for _ in range(2):
+            self.assertEqual(str(self.chat(remote)), ASK_FOR_THE_KEY % "DeepSeek")
+        self.assertEqual(self.reads(), before + 1)
+
+    def test_a_401_without_a_key_does_not_ask_the_keyring_again(self):
+        server = self.serve(*[loopback.full(b"", "401 No")] * 2)
+        client = api_providers.KeyedClient(self.entry(server), self.keys)
+        for _ in range(2):
+            self.assertEqual(self.chat(client).status, 401)
+        self.assertEqual(self.reads(), 1)
+
+    def test_after_a_cancel_at_the_prompt_a_local_server_does_not_wait_again(self):
+        server = self.serve(loopback.OK, loopback.OK)
+        self.store.saved["api:1"] = ("http://127.0.0.1:%d" % server.port, KEY)
+        self.store.open.clear()
+        cancel, client = Cancel(), api_providers.KeyedClient(self.entry(server), self.keys)
+        thread = threading.Thread(target=client.chat, args=(loopback.BODY, print, cancel))
+        thread.start()
+        self.assertTrue(self.store.waiting.wait(loopback.PATIENCE))
+        cancel.cancel()
+        thread.join(loopback.PROMPT)
+        self.assertEqual(self.chat(client), "ok")  # the prompt is still open
+        self.store.open.set()
+        for other in threading.enumerate():
+            if other.name == "MaxFCAgent API key":
+                other.join(loopback.PATIENCE)
+        self.assertEqual(self.chat(client), "ok")
+        self.assertEqual(([self.sent_key(r) for r in server.requests], self.reads()), ([None, KEY], 1))
+
+    def test_a_key_in_memory_does_not_wait_for_another_providers_prompt(self):
+        """Nor does ``forget``, which also the GUI thread calls (R2-keys-forget-unlocked-contract)."""
+        url = DEEPSEEK["url"]
+        self.store.saved["api:1"] = ("https://api.deepseek.com:443", KEY)
+        self.assertEqual(self.in_thread(self.keys.read, "api:1", url), KEY)
+        self.store.open.clear()
+        self.store.waiting.clear()
+        prompt = threading.Thread(target=self.keys.read, args=("api:2", url))
+        prompt.start()
+        self.assertTrue(self.store.waiting.wait(loopback.PATIENCE))
+        done = []
+        thread = threading.Thread(target=lambda: done.append((self.keys.read("api:1", url),
+                                                              self.keys.forget("api:1", url))), daemon=True)
+        thread.start()
+        thread.join(loopback.PROMPT)
+        self.assertEqual(done, [(KEY, None)])
+        self.store.open.set()
+        prompt.join(loopback.PATIENCE)
+
+    def test_a_read_under_way_does_not_bring_back_a_key_that_was_forgotten(self):
+        url = DEEPSEEK["url"]
+        self.store.saved["api:1"] = ("https://api.deepseek.com:443", KEY)
+        self.store.open.clear()
+        thread = threading.Thread(target=self.keys.read, args=("api:1", url))
+        thread.start()
+        self.assertTrue(self.store.waiting.wait(loopback.PATIENCE))
+        self.keys.forget("api:1", url)
+        self.store.open.set()
+        thread.join(loopback.PATIENCE)
+        self.store.saved["api:1"] = ("https://api.deepseek.com:443", NEW_KEY)
+        self.assertEqual(self.in_thread(self.keys.read, "api:1", url), NEW_KEY)
 
     def test_a_cancel_at_the_unlock_prompt_ends_the_request_at_once(self):
         self.store.open.clear()

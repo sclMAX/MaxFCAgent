@@ -49,6 +49,7 @@ _HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
 _HEADER_VALUE = re.compile(r"[ -~]+")  # no line break, and no character that is not ASCII
 _FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _HALF_ESCAPE = re.compile(r"(?:\\{1,8}(?:u[0-9a-f]{0,3})?|%[0-9a-f]?)?", re.IGNORECASE)  # of ``_spellings``, cut short
+_WIDEST = 27  # characters of the longest spelling of one character: \\\\\\\\ud83d\\\\\\\\ude00 and a space before it
 _MESSAGE_FIELDS = ("role", "content", "tool_calls", "function_call")  # the delta's fields that are no other text
 # The client's own headers, which a caller cannot replace
 _OWN_HEADERS = ("authorization", "proxy-authorization", "host", "user-agent", "accept", "accept-encoding",
@@ -162,11 +163,13 @@ def _spellings(secret):
     """For each character of ``secret`` that is no space a pattern of the ways JSON, even inside JSON, or a URL writes
     it, or of its bytes read as Latin-1, as ``http.client`` does. A line break in the middle of it is a space by
     then."""
-    patterns, space = [], ""
+    patterns, spaces = [], 0
     for char in secret:
         if char == " ":
-            space = r"(?: |\+|%20|\\{1,8}u0020)*" if patterns else ""
+            spaces += 1
             continue
+        space = "" if not patterns else r"(?: |\+|%%20|\\{1,8}u0020){0,%d}" % spaces if spaces else " ?"
+        spaces = 0
         data, units = char.encode("utf-8", "surrogatepass"), char.encode("utf-16-be", "surrogatepass")
         plain = r"\\{1,8}" if char == "\\" else r"\\{0,8}" + re.escape(char)
         if not char.isascii():
@@ -174,7 +177,6 @@ def _spellings(secret):
         patterns.append("%s(?:%s|%s|%s)" % (
             space, plain, "".join("%%%02x" % byte for byte in data),
             "".join(r"\\{1,8}u%s" % units[at:at + 2].hex() for at in range(0, len(units), 2))))
-        space = " ?"
     return patterns
 
 
@@ -628,17 +630,19 @@ class ApiClient:
         """``text`` fit for the user: without the key in any spelling, in one line and cut short. ``cut``: more
         followed it, so that it may end with the first part of the key."""
         text = " ".join("".join(char for char in text if char.isprintable() or char.isspace()).split())
-        for patterns in self._secrets.values():  # after that, which could join its parts, and before the text is cut
+        # After that, which could join a secret's parts, and before the text is cut
+        for secret, patterns in self._secrets.items():
             if patterns:
                 text = re.sub("".join(patterns), "***", text, flags=re.IGNORECASE)
-                text = self._without_start(patterns, text) if cut else text
+                text = self._without_start(patterns, text, _WIDEST * len(secret)) if cut else text
         return text if len(text) <= DETAIL_LENGTH else text[:DETAIL_LENGTH] + "…"
 
     @staticmethod
-    def _without_start(patterns, text):
-        """``text`` without a last part that is the start of the secret of ``patterns``."""
+    def _without_start(patterns, text, longest):
+        """``text`` without a last part, of up to ``longest`` characters, that is the start of the secret of
+        ``patterns``."""
         patterns = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
-        for start in range(max(0, len(text) - 32 * len(patterns)), len(text)):  # more than any spelling takes
+        for start in range(max(0, len(text) - longest), len(text)):
             end = start
             for pattern in patterns:
                 found = pattern.match(text, end)

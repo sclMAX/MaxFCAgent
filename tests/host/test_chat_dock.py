@@ -336,7 +336,18 @@ def run_event_loop():
 
 
 class QDialog(Widget):
-    """``open``, ``accept`` and ``reject`` are recording mocks."""
+    """``open``, ``accept`` and ``reject`` are recording mocks; the last two tell the slots of ``finished``, and those of
+    ``rejected``, as Qt does."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.accept = mock.MagicMock(side_effect=lambda: self._tell(self.finished, 1))
+        self.reject = mock.MagicMock(side_effect=lambda: (self._tell(self.finished, 0), self._tell(self.rejected))[2:])
+
+    @staticmethod
+    def _tell(signal, *args):
+        for connected in signal.connect.call_args_list:
+            connected[0][0](*args)
 
 
 class QPointF:

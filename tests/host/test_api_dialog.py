@@ -271,6 +271,23 @@ class AddTests(DialogCase):
         self.assertEqual([name for name, *_ in self.key_store.calls], ["save", "delete"])
         self.assertEqual((self.entries(), self.key_store.saved), ([], {}))
 
+    def test_a_cancel_after_the_key_was_saved_still_adds_nothing(self):
+        """R3-late-cancel-still-adds-provider: the worker is done, and the dialog has not heard of it yet."""
+        for fail in (None, "The key could not be removed from the system keyring (no)."):
+            with self.subTest(fail):
+                self.setUp()
+                dock, _ = self.ready()
+                dialog = self.add(dock)
+                self.fill(dialog, key=KEY, models="m")
+                dialog.save_button.clicked.emit()
+                dialog._jobs["save"][0]._thread.join(loopback.PATIENCE)
+                self.key_store.fail = fail
+                dialog.cancel_button.clicked.emit()
+                self.pump(lambda: not stubs.QTimer.pending)
+                self.assertEqual([name for name, *_ in self.key_store.calls], ["save", "delete"])
+                self.assertEqual((self.entries(), len(self.key_store.saved)), ([], 1 if fail else 0))
+                self.assertEqual([call[2] for call in stubs.QMessageBox.warnings], [fail] if fail else [])
+
     def test_a_closed_dialog_is_released(self):
         dock, _ = self.ready()
         dialog = self.add(dock)
@@ -345,6 +362,19 @@ class ModelListTests(DialogCase):
         dialog.accept.assert_called_once_with()
         self.assertEqual((dialog._jobs, len(self.entries())), ({}, 1))
 
+    def test_the_list_can_be_fetched_again_after_a_save_that_failed(self):
+        """R2/R3-fetch-button-stays-disabled-after-failed-save"""
+        dialog = self.fetch(loopback.hold(loopback.head()), self.LIST, key=KEY, models="m")
+        self.assertTrue(self.server.reached.wait(loopback.PATIENCE))
+        self.key_store.fail = "no"
+        dialog.save_button.clicked.emit()
+        self.settle(dialog)
+        dialog.error.setText.assert_called_with("no")
+        dialog.fetch_button.setEnabled.assert_called_with(True)
+        dialog.fetch_button.clicked.emit()
+        self.settle(dialog)
+        self.assertEqual(len(dialog.list.items), 3)
+
     def test_an_edit_uses_the_saved_key_only_on_its_server(self):
         first, second = (loopback.Server(self.LIST) for _ in range(2))
         self.addCleanup(first.close)
@@ -378,6 +408,44 @@ class EditTests(DialogCase):
         dialog.save_button.clicked.emit()
         dialog.error.setText.assert_called_with("Enter the API key.")
         self.assertEqual(self.entries(), [DEEPSEEK])
+
+    def test_every_way_to_close_ends_every_job(self):
+        """R3-key-lookup-outlives-accepted-dialog: a later poll would use deleted widgets."""
+        for close in (lambda dialog: dialog.save_button.clicked.emit(), lambda dialog: dialog.reject(),  # Esc
+                      lambda dialog: dialog.cancel_button.clicked.emit()):
+            self.setUp()
+            self.store(DEEPSEEK, key=KEY)
+            dock, _ = self.ready()
+            self.key_store.open.clear()  # the keyring waits for the user
+            dialog = self.edit(dock)
+            self.assertEqual(list(dialog._jobs), ["look"])
+            job = dialog._jobs["look"][0]
+            close(dialog)
+            self.assertEqual(dialog._jobs, {})
+            said = len(dialog.key_note.setText.mock_calls)
+            self.key_store.open.set()
+            job._thread.join(loopback.PATIENCE)
+            self.pump(lambda: not stubs.QTimer.pending)
+            self.assertEqual(len(dialog.key_note.setText.mock_calls), said)
+
+    def test_an_edit_lets_the_chat_ask_the_keyring_again(self):
+        """With or without a key typed; that of another provider does not count."""
+        self.store(DEEPSEEK, dict(DEEPSEEK, id="api:2", name="Two"))
+        dock, _ = self.ready()
+        keys, asked = self.dock_module.api_providers.KEYS, []
+        for provider_id in ("api:2", "api:1"):
+            before = keys.version("api:1")
+            dialog = self.edit(dock, provider_id)
+            self.settle(dialog)
+            self.fill(dialog, key=KEY, models="x")
+            dialog.save_button.clicked.emit()
+            self.settle(dialog)
+            asked.append(keys.version("api:1") != before)
+        before = keys.version("api:1")
+        dialog = self.edit(dock)
+        self.settle(dialog)
+        dialog.save_button.clicked.emit()
+        self.assertEqual((asked, keys.version("api:1") != before), ([False, True], True))
 
     def test_without_a_new_key_the_saved_one_stays(self):
         self.store(DEEPSEEK, key=KEY)

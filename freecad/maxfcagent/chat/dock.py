@@ -416,7 +416,8 @@ class ChatDock(QtWidgets.QDockWidget):
     def _open_api_dialog(self, entry):
         """Add a provider, or edit ``entry``."""
         in_use = entry is not None and self.controller.running and entry["id"] == self.controller.provider
-        dialog = self.api_dialog = api_dialog.ApiDialog(entry, self._api_saved, self._settings_parent(), in_use)
+        dialog = self.api_dialog = api_dialog.ApiDialog(
+            entry, self._api_saved, self._delete_key, self._settings_parent(), in_use)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.finished.connect(lambda *_: self._api_dialog_closed(dialog))
         dialog.open()  # window-modal
@@ -430,7 +431,9 @@ class ChatDock(QtWidgets.QDockWidget):
         only when none does."""
         if not api_providers.put(entry, new):  # removed while its key was being saved
             self._delete_key(entry["id"])
-        elif new and not self.controller.running:
+            return
+        api_providers.KEYS.forget(entry["id"], entry["url"])  # the chat may ask the keyring again
+        if new and not self.controller.running:
             providers.save(entry["id"])
             self._restart()
         else:

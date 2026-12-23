@@ -14,7 +14,7 @@ import re
 from PySide import QtCore, QtWidgets
 
 from ..i18n import translate
-from . import agents, api_providers, install_dialog, theme
+from . import api_providers, install_dialog, theme
 from .api_client import ApiError, Cancel
 from .keyring_store import KEYRING, SESSION, KeyStoreError
 
@@ -22,6 +22,7 @@ OTHER = translate("MaxFCAgent", "Other")
 LOOKING = "looking"  # besides KEYRING, SESSION and None (KeyStore.where): the saved key is still looked for
 NAME_LENGTH = 60  # characters
 WIDTH = 420  # pixels, at least
+_PICKER_ROW, _LAST_ROW = 7, 9  # of the form's grid: the provider's list, and what takes the room there is without it
 
 
 # Qt-free decisions
@@ -96,22 +97,8 @@ QLineEdit:disabled, QPlainTextEdit:disabled, QListWidget:disabled {{ color: {mut
 """.format(**t)
 
 
-# Work done off the GUI thread
-
-
-def save_key(keys, entry, key, new, cancelled):
-    """Keep the key; returns the text that says it is only in memory, or None. A ``new`` provider that is cancelled
-    meanwhile leaves none behind. An edit has replaced the earlier key by then: it is finished."""
-    note = keys.save(entry["id"], entry["url"], key)
-    if new and cancelled():
-        keys.delete(entry["id"])
-        raise agents.InstallCancelled
-    return note
-
-
 def _finish_after_cancel(job, on_done):
-    """Poll a cancelled save to its end, without its dialog: ``on_done()`` when the key was replaced anyway, so that
-    the provider goes with its key."""
+    """Poll a cancelled save to its end, without its dialog: ``on_done()`` when the key was saved anyway."""
     if any(event[0] == "done" for event in job.poll()):
         on_done()
     if job.running:
@@ -123,12 +110,13 @@ def _finish_after_cancel(job, on_done):
 
 class ApiDialog(QtWidgets.QDialog):
     """Add a provider, or edit ``entry``; ``on_saved(entry, new)`` once its key, if one was typed, is kept.
-    ``in_use``: the chat runs with it now."""
+    ``on_dropped(provider_id)`` when a new one was cancelled and its key saved all the same: it has to be deleted. An
+    edit cancelled so late is finished, since the key it replaced is gone. ``in_use``: the chat runs with it now."""
 
-    def __init__(self, entry, on_saved, parent=None, in_use=False):
+    def __init__(self, entry, on_saved, on_dropped, parent=None, in_use=False):
         super().__init__(parent)
         self.setMinimumWidth(WIDTH)
-        self._new, self._on_saved = entry is None, on_saved
+        self._new, self._on_saved, self._on_dropped = entry is None, on_saved, on_dropped
         self._entry = entry or {"id": api_providers.new_id(), "name": "", "url": "", "models": [], "images": False}
         self._saved_url = None if self._new else entry["url"]
         self._where = None if self._new else LOOKING
@@ -158,7 +146,7 @@ class ApiDialog(QtWidgets.QDialog):
                 "MaxFCAgent", "The chat is using this provider: the changes apply from the next New chat."))
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
-        self.cancel_button = self._button(translate("MaxFCAgent", "Cancel"), self._cancel)
+        self.cancel_button = self._button(translate("MaxFCAgent", "Cancel"), self.reject)
         self.save_button = self._button(translate("MaxFCAgent", "Add") if self._new else
                                         translate("MaxFCAgent", "Save"), self._save)
         self.save_button.setObjectName("install")
@@ -170,7 +158,7 @@ class ApiDialog(QtWidgets.QDialog):
                  self.images, self.cancel_button, self.save_button)
         for before, after in zip(order, order[1:]):
             self.setTabOrder(before, after)
-        self.rejected.connect(self._stop_jobs)  # Esc and the window's close button cancel too
+        self.finished.connect(lambda *_: self._stop_jobs())  # however it closes: a later poll would find it deleted
         self._apply_theme()
         if self._new:
             self._pick_preset(0)
@@ -232,9 +220,9 @@ class ApiDialog(QtWidgets.QDialog):
                 grid.addWidget(label, line, 0)
             grid.addWidget(field, line, 1)
         grid.addWidget(self.fetch_button, 6, 1, QtCore.Qt.AlignmentFlag.AlignLeft)
-        grid.addWidget(self.picker, 7, 1)
+        grid.addWidget(self.picker, _PICKER_ROW, 1)
         grid.addWidget(self.images, 8, 1)
-        grid.setRowStretch(9, 1)
+        grid.setRowStretch(_LAST_ROW, 1)
         self._grid = grid
 
     def _label(self, name):
@@ -330,12 +318,9 @@ class ApiDialog(QtWidgets.QDialog):
         self._stop("fetch")
         job = self._stop("save")
         if job is not None:
-            entry, new, on_saved = self._saving, self._new, self._on_saved
-            _finish_after_cancel(job, lambda: on_saved(entry, new))
-
-    def _cancel(self):
-        self._stop_jobs()
-        self.reject()
+            entry, on_saved, on_dropped = self._saving, self._on_saved, self._on_dropped
+            _finish_after_cancel(job, (lambda: on_dropped(entry["id"])) if self._new else
+                                 lambda: on_saved(entry, False))
 
     def _looked(self, kind, result=None):
         self._where = result  # where the key is, or the keyring's error
@@ -368,8 +353,8 @@ class ApiDialog(QtWidgets.QDialog):
         self.list.addItems(result)
         self._show_checks()
         self._apply_filter()
-        self._grid.setRowStretch(7, 1)  # the list takes the room there is
-        self._grid.setRowStretch(9, 0)
+        self._grid.setRowStretch(_PICKER_ROW, 1)
+        self._grid.setRowStretch(_LAST_ROW, 0)
         self.picker.show()
         self.filter.setFocus()
 
@@ -387,7 +372,8 @@ class ApiDialog(QtWidgets.QDialog):
         except ApiError as exc:
             self._show(self.error, str(exc))
             return
-        self._stop("fetch")
+        if self._stop("fetch"):
+            self.fetch_button.setEnabled(True)
         self._saving = entry
         if not key:
             self._key_saved("done")
@@ -395,8 +381,8 @@ class ApiDialog(QtWidgets.QDialog):
         self.form.setEnabled(False)
         self.save_button.setEnabled(False)
         self._show(self.status, translate("MaxFCAgent", "Saving the key… The system keyring may ask you to unlock it."))
-        keys, new = api_providers.KEYS, self._new
-        self._run("save", lambda progress, cancelled: save_key(keys, entry, key, new, cancelled))
+        keys = api_providers.KEYS
+        self._run("save", lambda progress, cancelled: keys.save(entry["id"], entry["url"], key))
 
     def _key_saved(self, kind, result=None):
         self.status.hide()

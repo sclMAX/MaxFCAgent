@@ -98,7 +98,7 @@ MaxFCAgent's own agent works with any model behind an OpenAI-compatible API (Cha
 
 **Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and a new one starts with the next provider found. If the keyring fails to remove the key, the provider is removed anyway and a message says so.
 
-The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, without their keys.
+The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, without their keys. If you edit it by hand, an entry that is not valid is not offered and stays there as you wrote it. If the whole text is not a JSON list, a copy of it is kept in the string `ApiProvidersDamaged` before the next change replaces it; an earlier copy is not replaced.
 
 ### What this agent can do
 
@@ -112,7 +112,7 @@ The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Pref
 - **Rounds**: after 50 rounds of tool calls in one turn it stops and says so; send a message to let it go on.
 - **Long conversations**: the whole conversation goes with each request. When it no longer fits the model, the server refuses it and the chat suggests a new one. A tool result over 50,000 characters is cut, and the model is told.
 - **A busy server** (errors 429, 500, 502 and 503) is asked again twice, after 1 and 3 seconds or the time it asks for. If it asks for more than 30 seconds, its error is shown at once. A server that sends nothing for 300 seconds is given up.
-- **Key**: it is read from the keyring at the first message. Without one, the chat says "There is no API key for <name>. Enter it in the chat's settings (⚙), on the API tab." After an error 401 it is read again with the next message.
+- **Key**: it is read from the keyring at the first message. Without one, the chat says "There is no API key for <name>. Enter it in the chat's settings (⚙), on the API tab." A chat asks the keyring once: when it has no key or fails (for example, you closed its unlock prompt), the chat remembers that until you save the provider again in the settings or start a **New chat**. A server on this computer then simply gets no key. After the server refuses a key (error 401) it is read again with the next message.
 - **Images** that the server refuses, or that the model picked next may not take, are left out of the conversation.
 - **Proxy**: the system's `http://` proxy is used. A SOCKS proxy, or an `https://` one with a password, is refused.
 

@@ -491,6 +491,16 @@ class ErrorTests(ApiTestCase):
         self.assertEqual(self.fails(broken)[0], "The server answered with error 401: bad")
         self.assertEqual(self.fails(full(b"no task", "401 X"))[0], "The server answered with error 401: no task")
 
+    def test_the_first_part_of_a_key_with_many_spaces_is_not_shown_either(self):
+        """R2-redaction-bound-comment-inaccurate: its longest spelling, also when only the last character is missing."""
+        key = "a" + " " * 10 + "b" + " " * 10 + "cd"
+        client = ApiClient("https://api.example.com", key)
+        for spaces in ("%20", "\\" * 8 + "u0020"):
+            spelled = key[:-1].replace(" ", spaces)
+            self.assertEqual(client.shown("no: " + spelled, True), "no:")
+            self.assertEqual(client.shown("no: " + spelled + "d!"), "no: ***!")
+        self.assertEqual(client.shown("a" + "%20" * 11 + "b"), "a" + "%20" * 11 + "b", "another text")
+
     def test_an_answer_that_ends_early(self):
         partial = delta(content="a")
         for reply in (head() + partial, head() + partial + b'data: {"choi', chunked(partial), head(), b"",

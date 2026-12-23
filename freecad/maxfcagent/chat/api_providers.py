@@ -21,6 +21,7 @@ from .api_tools import agent_tools
 from .keyring_store import KeyStore, KeyStoreError, _SessionKey, url_origin
 
 PREF_APIS = "ApiProviders"
+PREF_DAMAGED = "ApiProvidersDamaged"  # a copy of the first text of PREF_APIS that was no list, for the user
 _ID = re.compile(r"api:[A-Za-z0-9._-]{1,64}")
 
 
@@ -77,28 +78,52 @@ def checked(entry):
             "images": entry.get("images") is True}
 
 
-def entries():
-    """The valid entries of the preference, which may have been edited by hand or damaged."""
+def _stored():
+    """The preference, which may have been edited by hand or damaged: ``(its text, [(entry or None, item)])``, None
+    for an item that is not valid. The list is None when the text is no list."""
     import FreeCAD as App
 
+    text = App.ParamGet(providers.PREF_GROUP).GetString(PREF_APIS, "")
     try:
-        items = json.loads(App.ParamGet(providers.PREF_GROUP).GetString(PREF_APIS, "") or "[]")
+        items = json.loads(text or "[]")
+        json.dumps(items)  # it has to be written again
     except (ValueError, RecursionError):
-        return []
-    found = {}
-    for item in items if isinstance(items, list) else ():
+        items = None
+    if not isinstance(items, list):
+        return text, None
+    stored = []
+    for item in items:
         try:
-            entry = checked(item)
+            stored.append((checked(item), item))
         except ApiError:
-            continue
-        found.setdefault(entry["id"], entry)
+            stored.append((None, item))
+    return text, stored
+
+
+def entries():
+    """The valid entries of the preference."""
+    found = {}
+    for entry, _ in _stored()[1] or ():
+        if entry:
+            found.setdefault(entry["id"], entry)
     return list(found.values())
 
 
-def _write(items):
+def _write(provider_id, entry):
+    """Put ``entry``, or nothing for None, in the place of the one with ``provider_id``, or at the end. What cannot be
+    read stays as it is."""
     import FreeCAD as App
 
-    App.ParamGet(providers.PREF_GROUP).SetString(PREF_APIS, json.dumps(items))
+    group, (text, stored) = App.ParamGet(providers.PREF_GROUP), _stored()
+    if stored is None and not group.GetString(PREF_DAMAGED, ""):
+        group.SetString(PREF_DAMAGED, text)
+    kept, pending = [], [entry] if entry else []
+    for found, item in stored or ():
+        if found and found["id"] == provider_id:
+            kept, pending = kept + pending, []
+        else:
+            kept.append(found or item)
+    group.SetString(PREF_APIS, json.dumps(kept + pending))
 
 
 def new_id():
@@ -107,16 +132,16 @@ def new_id():
 
 def put(entry, new):
     """Keep ``entry``: a ``new`` one, or in the place of the one with its id. False when that one was removed."""
-    entry, items = checked(entry), entries()
-    if not new and entry["id"] not in [item["id"] for item in items]:
+    entry = checked(entry)
+    if not new and entry["id"] not in [item["id"] for item in entries()]:
         return False
-    _write([*items, entry] if new else [entry if item["id"] == entry["id"] else item for item in items])
+    _write(entry["id"], entry)
     return True
 
 
 def remove(provider_id):
     """Forget the entry, its saved picks and the saved choice of it. Its key is for ``KEYS.delete``."""
-    _write([item for item in entries() if item["id"] != provider_id])
+    _write(provider_id, None)
     providers.forget(provider_id)
 
 
@@ -125,45 +150,74 @@ def remove(provider_id):
 
 class Keys:
     """The key of each provider, read from the keyring once and then kept in memory until a save, a delete or
-    ``forget``. The calls block, also while another one waits for the user to unlock the keyring."""
+    ``forget``. The calls block, also while another one waits for the user to unlock the keyring, except ``version``,
+    ``forget`` and the ``read`` of a key in memory."""
 
     def __init__(self, make_store=KeyStore):
+        self._make_store = make_store
+        self._keyring = threading.Lock()  # one call at a time; held for as long as an unlock prompt is open
+        self._state = threading.Lock()  # for the two below, only for a moment
         # By server too: a chat goes on with the old one after its provider was moved to another server
-        self._make_store, self._held = make_store, {}  # {(provider id, origin): _SessionKey}
-        self._lock = threading.Lock()  # else a read under way could keep the key that a save has just replaced
+        self._held = {}  # {(provider id, origin): _SessionKey}
+        self._versions = {}  # {provider id: how many times its key was saved, deleted or forgotten}
+
+    def version(self, provider_id):
+        """Changes when what ``read`` gave before, a key or none, may no longer be true."""
+        with self._state:
+            return self._versions.get(provider_id, 0)
+
+    def _held_key(self, provider_id, origin):
+        with self._state:
+            held = self._held.get((provider_id, origin))
+            return None if held is None else held.key
 
     def read(self, provider_id, url):
         """The key saved for the server of ``url``, or None. Raises KeyStoreError."""
         origin = url_origin(url)
-        with self._lock:
-            held = self._held.get((provider_id, origin))
-            if held is not None:
-                return held.key
-            key = self._make_store().read(provider_id, url)
+        key = self._held_key(provider_id, origin)
+        if key is not None:
+            return key
+        with self._keyring:
+            key = self._held_key(provider_id, origin)  # another call may have read it meanwhile
             if key is not None:
-                self._held[provider_id, origin] = _SessionKey(origin, key)
+                return key
+            version = self.version(provider_id)
+            key = self._make_store().read(provider_id, url)
+            with self._state:
+                if key is not None and self._versions.get(provider_id, 0) == version:
+                    self._held[provider_id, origin] = _SessionKey(origin, key)
             return key
 
     def where(self, provider_id, url):
         """``KeyStore.where``."""
-        with self._lock:
+        with self._keyring:
             return self._make_store().where(provider_id, url)
 
     def save(self, provider_id, url, key):
         """``KeyStore.save``."""
-        with self._lock:
+        with self._keyring:
+            note = self._make_store().save(provider_id, url, key)  # when it raises nothing has changed
             self.forget(provider_id, url)
-            return self._make_store().save(provider_id, url, key)
+            return note
 
     def delete(self, provider_id):
         """``KeyStore.delete``."""
-        with self._lock:
-            self._held = {held: key for held, key in self._held.items() if held[0] != provider_id}
-            self._make_store().delete(provider_id)
+        with self._keyring:
+            try:
+                self._make_store().delete(provider_id)
+            finally:
+                self._drop(lambda held: held[0] == provider_id, provider_id)
 
     def forget(self, provider_id, url):
-        """Read the key for the server of ``url`` again next time, when that server refused it for example."""
-        self._held.pop((provider_id, url_origin(url)), None)
+        """Read the key for the server of ``url`` again next time: that server refused it, or the provider was
+        edited."""
+        origin = url_origin(url)
+        self._drop(lambda held: held == (provider_id, origin), provider_id)
+
+    def _drop(self, chosen, provider_id):
+        with self._state:
+            self._held = {held: key for held, key in self._held.items() if not chosen(held)}
+            self._versions[provider_id] = self._versions.get(provider_id, 0) + 1
 
 
 KEYS = Keys()
@@ -172,9 +226,42 @@ KEYS = Keys()
 # The agent of a chat
 
 
+class _Lookup:
+    """What the keyring gave a chat, on a thread of its own: ``key`` (a _SessionKey) or None, and why not, if the
+    keyring said."""
+
+    def __init__(self, keys, provider_id, url):
+        self.version = keys.version(provider_id)
+        self.key = self.problem = None
+        self.done, self.wake = False, threading.Event()  # wake: it is done, or the one who waits was cancelled
+        threading.Thread(target=self._run, args=(keys, provider_id, url), name="MaxFCAgent API key",
+                         daemon=True).start()
+
+    def _run(self, keys, provider_id, url):
+        try:
+            key = keys.read(provider_id, url)
+            self.key = key and _SessionKey(url_origin(url), key)
+        except KeyStoreError as exc:
+            self.problem = str(exc)
+        except Exception as exc:  # whatever it is, the caller is waiting
+            self.problem = "%s: %s" % (type(exc).__name__, exc)
+        self.done = True
+        self.wake.set()
+
+    def wait(self, cancel):
+        """Until it is done or ``cancel``."""
+        self.wake.clear()
+        if not self.done:  # looked at after the clear, so that its end is not missed
+            cancel._interrupts(self.wake.set)
+            self.wake.wait()
+            cancel._interrupts(None)
+
+
 class KeyedClient:
     """The ``ApiClient`` of one chat with ``entry``, whose key it takes at each request, on that request's thread: the
-    ``typed`` one or that of ``keys``. ApiError for a bad address."""
+    ``typed`` one or that of ``keys``. The keyring is asked once in a chat, also when it has no key or fails, and again
+    only when the key was saved or the provider edited since, or the server refused the key. ApiError for a bad
+    address."""
 
     def __init__(self, entry, keys, typed=None):
         self._id, self._name, self._url, self._keys = entry["id"], entry["name"], entry["url"], keys
@@ -182,6 +269,7 @@ class KeyedClient:
         # OpenCode Go asks for an id for each conversation
         self._headers = {"x-opencode-session": uuid.uuid4().hex} if same_server(self._url, OPENCODE_GO.url) else None
         self._typed = typed and _SessionKey(url_origin(self._url), typed)
+        self._lookup = None  # the last _Lookup
 
     @property
     def server(self):
@@ -196,14 +284,15 @@ class KeyedClient:
         if cancel.cancelled:
             return Answer({"role": "assistant", "content": ""}, None, None, True)
         if key is None and not self._client.local:
-            raise ApiError(problem or translate(
-                "MaxFCAgent", "There is no API key for %s. Enter it in the chat's settings (⚙), on the API tab.")
-                % self._name)
+            if problem:
+                raise ApiError(problem + "\n" + translate("MaxFCAgent", "A new chat asks the keyring again."))
+            raise ApiError(translate("MaxFCAgent", "There is no API key for %s. Enter it in the chat's settings (⚙), on "
+                                                   "the API tab.") % self._name)
         self._client = ApiClient(self._url, key, self._headers)
         try:
             return self._client.chat(body, on_text, cancel)
         except ApiError as exc:
-            if exc.status == 401:
+            if exc.status == 401 and key is not None:
                 self._keys.forget(self._id, self._url)
             raise
 
@@ -216,30 +305,17 @@ class KeyedClient:
         return models and sorted({_line(model) for model in models} - {""}, key=lambda model: (model.casefold(), model))
 
     def _key(self, cancel):
-        """``(key or None, why the keyring did not give it or None)``. A cancel leaves the read behind at the unlock
-        prompt; a key it still gets is kept for the next request."""
+        """``(key or None, why the keyring did not give it or None)``. A cancel leaves the look-up behind at the unlock
+        prompt, and the next request takes its result; a server on this computer does not wait for it again."""
         if self._typed:
             return self._typed.key, None
-        done, outcome = threading.Event(), []
-
-        def read():
-            try:
-                outcome.append((self._keys.read(self._id, self._url), None))
-            except KeyStoreError as exc:
-                outcome.append((None, str(exc)))
-            except Exception as exc:  # whatever it is, the caller is waiting
-                outcome.append(exc)
-            done.set()
-
-        cancel._interrupts(done.set)
-        threading.Thread(target=read, name="MaxFCAgent API key", daemon=True).start()
-        done.wait()
-        cancel._interrupts(None)
-        if cancel.cancelled:
+        lookup = self._lookup
+        if lookup is None or lookup.version != self._keys.version(self._id):
+            lookup = self._lookup = _Lookup(self._keys, self._id, self._url)
+        elif self._client.local and not lookup.done:
             return None, None
-        if isinstance(outcome[0], Exception):
-            raise outcome[0]
-        return outcome[0]
+        lookup.wait(cancel)
+        return lookup.key and lookup.key.key, lookup.problem
 
 
 def make_agent(provider, listener):

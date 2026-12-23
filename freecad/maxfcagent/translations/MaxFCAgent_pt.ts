@@ -1006,6 +1006,10 @@
         <translation>Introduzir pelo menos um modelo.</translation>
     </message>
     <message>
+        <source>A new chat asks the keyring again.</source>
+        <translation>Um novo chat volta a consultar o keyring.</translation>
+    </message>
+    <message>
         <source>There is no API key for %s. Enter it in the chat&apos;s settings (⚙), on the API tab.</source>
         <translation>Não há chave de API para %s. Introduzi-la nas configurações do chat (⚙), no separador API.</translation>
     </message>
