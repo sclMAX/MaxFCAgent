@@ -188,7 +188,7 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
-                             on_settings=self._open_settings)
+                             on_settings=self._open_settings, on_add_folder=self._add_folder)
         self.config_dialog = None
         self.install_dialog = None
         self.transcript = Transcript(lambda: self.controller.undo_turn(),
@@ -242,6 +242,13 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _pick_provider(self, provider_id):
         self.controller.set_provider(provider_id)
+
+    def _add_folder(self):
+        """The top bar's Add folder…: the user picks a folder for this chat only."""
+        folder = QtWidgets.QFileDialog.getExistingDirectory(
+            self, translate("MaxFCAgent", "Choose a folder for this chat"))
+        if folder:
+            self.controller.grant_folder(folder)
 
     def _agent_rows(self):
         return config_dialog.agent_rows(self.controller.providers, agents.installed(providers.install_root()))
@@ -421,6 +428,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self.composer.set_can_attach(controller.can_attach)
         self.transcript.set_busy_since(controller.busy_since)
         self.topbar.set_providers(controller.providers, controller.provider)
+        self.topbar.set_grants(controller.can_attach, controller.granted_folders)
         if self.config_dialog is not None:  # an agent installed or removed from it shows so
             self.config_dialog.set_agents(self._agent_rows())
         self._show_agent()

@@ -68,8 +68,8 @@ def _node(obj):
 
 def _check_ifc_files(doc, target):
     """Refuse to save ``doc`` when a NativeIFC project in it (an object, or the document itself) has its IFC file in a
-    folder marked read-only (S6): FreeCAD's IFC observer writes that file a moment after any save of the document. It takes a path that starts with
-    "." from the folder of ``target``, the file the document is saved as."""
+    folder marked read-only (S6): FreeCAD's IFC observer writes that file a moment after any save of the document. It
+    takes a path that starts with "." from the folder of ``target``, the file the document is saved as."""
     for owner in [doc, *doc.Objects]:
         path = getattr(owner, "IfcFilePath", None)
         if path and path.startswith("."):

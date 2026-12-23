@@ -19,7 +19,7 @@ The transport interface (``make_transport(on_stdout, on_stderr, on_exit)`` retur
 The view is told what changed: ``transcript_changed()``, ``permissions_changed()``, ``attachments_changed()``
 (re-read ``attachments``), ``config_changed()`` (re-read ``config_options`` or ``config_option(category)``) and
 ``state_changed()`` (re-read ``can_send``, ``can_stop``, ``can_undo``, ``can_attach``, ``busy_since``,
-``providers`` and ``provider``).
+``providers``, ``provider`` and ``granted_folders``).
 
 The session works in ``session_cwd()``, the saved active document's folder; when that is None, in a new folder
 from ``new_session_folder()`` (S4a), kept in ``session_folder``.
@@ -80,6 +80,11 @@ AGENT_CONTEXT = (
     "document.create only after the user agrees. Any other CAD tools or MCP servers you may have work outside "
     "this FreeCAD session and are not for the user's model. The user's FreeCAD selection and attachments come "
     "with each message.\n\n" + skill_index.index_text())
+# Leads the first prompt after the user gave folders to the chat (S5, odd/tasks/agent-config.md); then their list.
+GRANT_CONTEXT = ("The user gave this chat access to these folders; the maxfcagent tools may now read and write in them "
+                 "until the chat ends:\n")
+# The providers whose own tools write no files, sandbox or not (docs/security.md, "The agent's own tools")
+READING_PROVIDERS = ("claude", "codex")
 # claude-agent-acp titles an MCP tool call with its tool name; this one runs a FreeCAD command named in its
 # "command" argument.
 CALL_COMMAND_TOOL = "mcp__maxfcagent__call_command"
@@ -223,6 +228,8 @@ class ChatController(AcpListener):
         self._turn_running = False
         self._finished_turn = False
         self._context_pending = False  # AGENT_CONTEXT still has to lead this session's first prompt
+        self._sandboxed = False  # this session's agent runs in the sandbox
+        self._untold_grants = []  # folders the user gave to this session that no prompt has told the agent of yet
 
     # State the view reads
 
@@ -249,6 +256,11 @@ class ChatController(AcpListener):
         """A session is up, so the agent's prompt capabilities are known."""
         client = self._client
         return client is not None and not client.closed and client.session_id is not None
+
+    @property
+    def granted_folders(self):
+        """The folders the user gave to this session."""
+        return path_policy.session_grants()
 
     def config_option(self, category):
         """The first config option of ``category`` ("model", "thought_level", ...), with a select's grouped
@@ -287,6 +299,7 @@ class ChatController(AcpListener):
             self._view.state_changed()
             return
         generation = self._generation
+        self._sandboxed = launch != argv
         self._stderr = ""
         self.session_folder = folder
         cwd = cwd or folder
@@ -301,7 +314,7 @@ class ChatController(AcpListener):
         if sandbox_line:
             self._add("info", sandbox_line)
         if self.provider == "custom":  # S9c: no session restrictions reach a custom command
-            if launch != argv:
+            if self._sandboxed:
                 notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, only the sandbox "
                                                 "limits it.")
             else:
@@ -340,15 +353,39 @@ class ChatController(AcpListener):
         self._view.state_changed()
         leading = [{"type": "text", "text": AGENT_CONTEXT}] if self._context_pending else []
         self._context_pending = False
+        if self._untold_grants:
+            leading.append({"type": "text", "text": GRANT_CONTEXT + "\n".join(
+                "- " + json.dumps(folder, ensure_ascii=False) for folder in self._untold_grants)})
         try:
             self._client.prompt(text, blocks, leading)
         except AcpError as exc:
             self._add("error", str(exc))
             self._end_turn()
+        if self._turn_running:  # sent
+            self._untold_grants.clear()
         if self._turn_running and self.attachments:  # sent; a failed write keeps them for the next try
             self.attachments.clear()
             self._view.attachments_changed()
         return self._turn_running
+
+    def grant_folder(self, folder):
+        """The user picked ``folder`` for this chat only: MaxFCAgent's tools may read and write in it until the
+        session ends. False without a live session or, with the reason in the transcript, if refused."""
+        if not self.can_attach:
+            return False
+        granted, refusal = path_policy.grant_session_folder(folder)
+        if granted is None:
+            self._add("info", refusal)
+            return False
+        self._untold_grants.append(granted)
+        line = translate("MaxFCAgent", "For this chat, MaxFCAgent's tools may also read and write in %s. It ends with "
+                                       "the chat.") % granted
+        if self._sandboxed and self.provider not in READING_PROVIDERS:
+            line += " " + translate("MaxFCAgent", "The agent's own tools cannot write there: the running sandbox stays "
+                                                  "as it started.")
+        self._add("info", line)
+        self._view.state_changed()
+        return True
 
     def add_image(self, name, data):
         """Attach PNG or JPEG bytes as ``name``. False, with the reason in the transcript, if refused."""
@@ -739,7 +776,9 @@ class ChatController(AcpListener):
         self._generation += 1
         self._unsaved.clear()  # picks the agent did not confirm are not saved (S2)
         self._rest_after_model = False
-        path_policy.set_session_folder(None)  # first: a failing shutdown below must not leave the folder allowed
+        # first: a failing shutdown below must not leave the folder, or those given to the session, allowed
+        path_policy.set_session_folder(None)
+        self._untold_grants.clear()
         self.prompt_capabilities = {}  # the next agent advertises its own
         if self._client is not None:  # before the process goes: the agent must not wait for a click
             self._client.cancel_permissions()

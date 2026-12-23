@@ -19,7 +19,8 @@ if REPO not in sys.path:
 from freecad.maxfcagent import path_policy  # noqa: E402
 from freecad.maxfcagent.errors import ToolError  # noqa: E402
 
-HINT = "Save the document in the project folder, or add the folder in Edit > Preferences > MaxFCAgent."
+HINT = ("Save the document in the project folder, add the folder in Edit > Preferences > MaxFCAgent or, for one chat "
+        "only, with the chat's \"Add folder…\" button.")
 
 
 class PreferenceTextTest(unittest.TestCase):
@@ -343,6 +344,107 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         path_policy.set_preference_folders([self.allowed, self.outside, alias], [self.outside])
         self.assertEqual(dict(self.saved), {"AllowedFolders": self.allowed, "ReadOnlyFolders": self.outside})
         self.assertEqual(self.saved[0][0], "ReadOnlyFolders", "a mark is saved before the folder leaves the other list")
+
+
+class SessionGrantTest(PolicyTestCase):
+    """S5 (odd/tasks/agent-config.md, L19): a folder the user gives to the current chat only."""
+
+    def assertOutside(self, path):
+        for write in (False, True):
+            self.assertRefused(path, write, ["is outside"])
+
+    def assertWritable(self, path):
+        for write in (False, True):
+            self.assertEqual(path_policy.check(path, write=write), path)
+
+    def assertNotGranted(self, folder, words):
+        granted, problem = path_policy.grant_session_folder(folder)
+        self.assertIsNone(granted)
+        self.assertEqual(problem, "%s was not given to this chat: %s" % (folder, words))
+        self.assertEqual(path_policy.session_grants(), [])
+
+    def test_a_granted_folder_is_read_and_written_until_the_session_ends(self):
+        path = os.path.join(self.outside, "a.step")
+        for end in (self.allowed, None):  # another session starts in its place, or it just ends
+            with self.subTest(end=end):
+                self.assertOutside(path)
+                self.assertEqual(path_policy.grant_session_folder(self.outside), (self.outside, None))
+                self.assertWritable(path)
+                self.assertEqual(path_policy.session_grants(), [self.outside])
+                self.assertEqual(path_policy.allowed_folders(), [self.allowed, self.outside])
+                path_policy.set_session_folder(end)
+                self.assertEqual(path_policy.session_grants(), [])
+                self.assertOutside(path)
+        self.assertEqual(self.saved, [], "nothing goes to the preferences")
+
+    def test_a_folder_a_mark_covers_is_not_granted(self):
+        library, below = self.folder("library"), self.folder("library/bolts")
+        self.read_only = [library]
+        why = ("it is in the folder %s, which is marked read-only. To change it: Edit > Preferences > MaxFCAgent, or "
+               "the Folders tab of the chat's settings." % library)
+        for folder in (library, below):
+            with self.subTest(folder=folder):
+                self.assertNotGranted(folder, why)
+                self.assertRefused(os.path.join(folder, "a.step"), True, ["marked read-only"])
+
+    def test_a_granted_parent_of_a_marked_folder_does_not_lift_the_mark(self):
+        marked = self.folder("outside/marked")
+        self.read_only = [marked]
+        self.assertEqual(path_policy.grant_session_folder(self.outside), (self.outside, None))
+        self.assertWritable(os.path.join(self.outside, "a.step"))
+        self.assertRefused(os.path.join(marked, "a.step"), True, ["marked read-only"])
+
+    def test_a_mark_set_after_the_grant_wins_also_above_it(self):
+        below = self.folder("library/bolts")
+        path_policy.grant_session_folder(below)
+        self.assertWritable(os.path.join(below, "a.step"))
+        self.read_only = [os.path.join(self.root, "library")]
+        self.assertRefused(os.path.join(below, "a.step"), True, ["marked read-only"])
+
+    def test_a_folder_the_tools_may_already_write_is_not_granted_again(self):
+        why = "MaxFCAgent's tools may already write there."
+        self.assertNotGranted(self.allowed, why)
+        self.assertNotGranted(self.folder("allowed/sub"), why)
+        path_policy.grant_session_folder(self.outside)
+        self.assertEqual(path_policy.grant_session_folder(self.outside)[0], None)
+        self.assertEqual(path_policy.session_grants(), [self.outside])
+
+    def test_the_active_documents_folder_is_granted_to_outlast_the_document(self):
+        self.document = self.outside
+        self.assertEqual(path_policy.grant_session_folder(self.outside), (self.outside, None))
+        self.document = None  # another document becomes active
+        self.assertWritable(os.path.join(self.outside, "a.step"))
+
+    def test_a_missing_folder_a_file_and_a_relative_path_are_not_granted(self):
+        for folder in (os.path.join(self.root, "gone"), self.file(self.outside, "a.txt"),
+                       os.path.relpath(self.outside), "", self.outside + "\x00"):
+            with self.subTest(folder=folder):
+                self.assertNotGranted(folder, "it is not the absolute path of an existing folder.")
+
+    def test_a_link_is_stored_as_its_target(self):
+        alias = os.path.join(self.root, "alias")
+        os.symlink(self.outside, alias)
+        self.assertEqual(path_policy.grant_session_folder(alias), (self.outside, None))
+        os.unlink(alias)
+        os.symlink(self.folder("other"), alias)  # repointing the link does not move the grant
+        self.assertWritable(os.path.join(self.outside, "a.step"))
+        self.assertOutside(os.path.join(alias, "a.step"))
+
+    def test_a_granted_folder_replaced_by_a_link_or_gone_is_ignored(self):
+        granted, other = self.folder("parent/granted"), self.folder("other/granted")
+        for replaced, target in ((granted, other), (os.path.dirname(granted), os.path.dirname(other))):
+            with self.subTest(replaced=replaced):
+                path_policy.set_session_folder(self.allowed)
+                path_policy.grant_session_folder(granted)
+                os.rename(replaced, replaced + "-moved")
+                self.assertEqual(path_policy.session_grants(), [])
+                self.assertOutside(os.path.join(granted, "a.step"))
+                os.symlink(target, replaced)
+                self.assertEqual(path_policy.allowed_folders(), [self.allowed])
+                self.assertOutside(os.path.join(granted, "a.step"))
+                self.assertOutside(os.path.join(other, "a.step"))
+                os.unlink(replaced)
+                os.rename(replaced + "-moved", replaced)
 
 
 if __name__ == "__main__":

@@ -109,6 +109,12 @@ class ContextLineTest(unittest.TestCase):
         self.assertEqual(topbar.context_line("", ""), "")
 
 
+    def test_the_tooltip_lists_the_folders_given_to_the_chat(self):
+        self.assertEqual(topbar.context_tooltip("a.FCStd · /p", []), "a.FCStd · /p")
+        self.assertEqual(topbar.context_tooltip("a.FCStd · /p", ["/x", "/y"]),
+                         "a.FCStd · /p\nFolders given to this chat:\n/x\n/y")
+
+
 class TextsTest(unittest.TestCase):
     def test_buttons_and_the_provider_tooltip(self):
         self.assertEqual(topbar.NEW_CHAT, "New chat")
