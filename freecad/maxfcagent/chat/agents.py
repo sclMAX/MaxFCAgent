@@ -10,7 +10,8 @@ the install root with a size cap, its sha256 is checked before anything is unpac
 refusing absolute paths, ``..``, links leaving the folder and device files. The folder then moves in one rename to
 ``<root>/agents/<id>/<version>/`` with a manifest (``MANIFEST``). An npx agent gets only the manifest, which pins
 the package version; npx downloads it on first start. Nothing downloaded is ever run here. A failed or cancelled
-install leaves nothing behind. ``installed`` reads the manifests back.
+install leaves nothing behind. ``installed`` reads the manifests back; ``remove_older`` and ``uninstall`` remove
+what was installed here, and nothing else.
 """
 
 import hashlib
@@ -67,7 +68,7 @@ _NODE_MIN = re.compile(r"^\s*>=\s*v?(\d+(?:\.\d+){0,2})\s*$")
 
 
 class AgentError(Exception):
-    """An agent cannot be planned or installed; the message says why."""
+    """An agent cannot be planned, installed or uninstalled; the message says why."""
 
 
 class InstallCancelled(AgentError):
@@ -188,6 +189,11 @@ def node_version(node):
 
 def _version_tuple(text):
     return tuple(int(n) for n in re.findall(r"\d+", text.split("-")[0])[:3])
+
+
+def is_newer(version, than):
+    """``version`` is higher than ``than``, by their first three numbers: a pre-release equals its release."""
+    return _version_tuple(version) > _version_tuple(than)
 
 
 def _strings(value):
@@ -674,6 +680,63 @@ def installed(root):
                 found[entry["id"]] = manifest
                 break
     return found
+
+
+# Removal
+
+
+def _discard(folder, agents_dir):
+    """Remove ``folder``: moved in one rename into a new ``.partial-*`` folder of ``agents_dir``, so it is gone at once
+    and ``_remove_leftovers`` sweeps what a crash leaves, then deleted. OSError when it cannot be moved (it is then
+    untouched) or deleted whole."""
+    staging = tempfile.mkdtemp(prefix=".partial-", dir=agents_dir)
+    try:
+        os.rename(folder, os.path.join(staging, "removed"))
+    except OSError:
+        _remove_empty(staging)
+        raise
+    shutil.rmtree(staging)
+
+
+def uninstall(root, agent_id):
+    """Remove every version of curated agent ``agent_id`` installed under ``root``; none is no error. Raises AgentError
+    when it is not curated, when its folder or the agents folder is a symbolic link (nothing is deleted through one),
+    or when it cannot be removed."""
+    if agent_id not in [entry["id"] for entry in CURATED]:
+        raise AgentError("MaxFCAgent does not install %r; nothing was removed." % (agent_id,))
+    agents_dir = os.path.join(root, "agents")
+    folder = os.path.join(agents_dir, agent_id)
+    for path in (agents_dir, folder):
+        if os.path.islink(path):
+            raise AgentError("Refusing to remove %s: %s is a symbolic link; nothing was removed." % (folder, path))
+    if not os.path.lexists(folder):
+        return
+    try:
+        _discard(folder, agents_dir)
+    except OSError as exc:
+        if os.path.lexists(folder):
+            raise AgentError("Cannot remove %s: %s; nothing was removed." % (folder, exc)) from None
+        raise AgentError("%s was removed, but some of its files could not be deleted: %s" % (folder, exc)) from None
+
+
+def remove_older(root, agent_id, version):
+    """After an update to ``version``: remove the older versions of ``agent_id`` installed under ``root``. Links and
+    folders without a valid manifest stay, and so does a version that cannot be removed."""
+    agents_dir = os.path.join(root, "agents")
+    folder = os.path.join(agents_dir, agent_id)
+    if os.path.islink(agents_dir) or os.path.islink(folder):
+        return
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return
+    for name in names:
+        path = os.path.join(folder, name)
+        if is_newer(version, name) and not os.path.islink(path) and _read_manifest(path, agent_id, name) is not None:
+            try:
+                _discard(path, agents_dir)
+            except OSError:
+                pass  # in use, for example: the higher version is the one used
 
 
 def launch_argv(manifest, which=shutil.which):

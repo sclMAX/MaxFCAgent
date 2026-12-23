@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""S1, S2, S4 of odd/tasks/agent-config.md: the chat's settings dialog (freecad/maxfcagent/chat/config_dialog.py) on
+"""S1-S4 of odd/tasks/agent-config.md: the chat's settings dialog (freecad/maxfcagent/chat/config_dialog.py) on
 stub QtWidgets, with the real Allowed folders page on a stub FreeCAD parameter group: no FreeCAD, no Qt."""
 
 import importlib
@@ -112,19 +112,36 @@ class AgentRowsTest(ConfigDialogCase):
 
     def test_an_agent_that_is_not_offered_can_be_installed(self):
         self.assertEqual(set(self.rows({}, {}).values()), {("Not installed", True)})
-        # its npx install cannot run without npx: it is not offered
-        self.assertEqual(self.rows({}, {"gemini": GEMINI})["gemini"], ("Not installed", True))
+
+    def test_an_installed_agent_without_npx_says_what_it_needs(self):
+        self.assertEqual(self.rows({}, {"gemini": GEMINI})["gemini"],
+                         ("Installed by MaxFCAgent, version 0.73.0; needs npx (Node.js) on PATH", False))
+
+    def test_an_installed_agent_the_chat_has_not_resolved_yet_does_not_blame_npx(self):
+        [claude, *_] = self.module.agent_rows([], {"claude-acp": CLAUDE}, which({}))  # e.g. the bridge did not start
+        self.assertEqual((claude["state"], claude["installable"]), ("Installed by MaxFCAgent, version 0.118.0", False))
+
+    def test_rows_say_what_maxfcagent_installed_also_when_path_wins(self):
+        found = {"claude-agent-acp": "/opt/bin/claude-agent-acp"}
+        installed = {"claude-acp": CLAUDE, "gemini": GEMINI}
+        rows = self.module.agent_rows(providers.available_providers("", which(found), installed), installed,
+                                      which(found))
+        self.assertEqual({r["id"]: r["installed"] for r in rows},
+                         {"claude": True, "codex": False, "gemini": True, "antigravity": False})
+        self.assertEqual(rows[0]["state"], "On PATH: /opt/bin/claude-agent-acp")
 
 
 class ConfigDialogTest(ConfigDialogCase):
-    ROWS = [{"id": "claude", "name": "Claude", "state": "On PATH: /opt/bin/claude-agent-acp", "installable": False},
-            {"id": "gemini", "name": "Gemini", "state": "Not installed", "installable": True}]
+    ROWS = [{"id": "claude", "name": "Claude", "state": "On PATH: /opt/bin/claude-agent-acp", "installable": False,
+             "installed": True},
+            {"id": "gemini", "name": "Gemini", "state": "Not installed", "installable": True, "installed": False}]
 
     def setUp(self):
         super().setUp()
         self.params.strings["AllowedFolders"] = "/data/a"
-        self.installs = []
-        self.dialog = self.module.ConfigDialog(self.ROWS, self.installs.append)
+        self.installs, self.updates, self.uninstalls = [], [], []
+        self.dialog = self.module.ConfigDialog(self.ROWS, self.installs.append, self.updates.append,
+                                               self.uninstalls.append)
 
     def test_the_agents_tab_comes_first_and_installs_a_missing_agent(self):
         self.assertEqual([title for title, _ in self.dialog.tabs.tabs], ["Agents", "Folders"])
@@ -140,6 +157,23 @@ class ConfigDialogTest(ConfigDialogCase):
                                      installable=False)])
         self.assertEqual(self.labels, ["Gemini", "Installed by MaxFCAgent, version 0.73.0"])
         self.assertEqual(self.dialog.install_buttons, {})
+
+    def test_an_agent_maxfcagent_installed_offers_update_and_uninstall(self):
+        self.assertEqual((list(self.dialog.update_buttons), list(self.dialog.uninstall_buttons)),
+                         (["claude"], ["claude"]))
+        self.dialog.update_buttons["claude"].clicked.emit()
+        self.assertEqual((self.installs, self.updates, self.uninstalls), ([], ["claude"], []))
+        self.dialog.uninstall_buttons["claude"].clicked.emit()
+        self.assertEqual((self.installs, self.updates, self.uninstalls), ([], ["claude"], ["claude"]))
+        self.dialog.set_agents(self.ROWS[1:])
+        self.assertEqual((self.dialog.update_buttons, self.dialog.uninstall_buttons), ({}, {}))
+
+    def test_set_agents_with_the_rows_shown_keeps_the_buttons(self):
+        button = self.dialog.install_buttons["gemini"]
+        self.labels.clear()
+        self.dialog.set_agents([dict(row) for row in self.ROWS])
+        self.assertIs(self.dialog.install_buttons["gemini"], button)
+        self.assertEqual(self.labels, [])
 
     def edit_folders(self):
         page = self.dialog.folders_page

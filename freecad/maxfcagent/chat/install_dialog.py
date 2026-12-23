@@ -4,10 +4,11 @@ checked and where it goes; Install and Cancel; a progress bar; errors in plain w
 
 Opening the dialog reads the ACP registry and builds the plan; nothing is downloaded until Install is clicked. An
 npx-only agent without Node.js gets an explanation (the minimum version, nodejs.org, a hint for this OS) and no
-Install button. The network work runs in a ``Job``: a worker thread with no Qt objects that reports through a
-queue, which the dialog polls with ``QTimer.singleShot``. Cancel sets the job's flag; the install checks it between
-chunks and leaves nothing behind. Every color comes from theme.tokens(theme.palette_roles(self.palette())), rebuilt
-on QEvent.PaletteChange and QEvent.StyleChange.
+Install button. For an agent MaxFCAgent installed the same dialog updates it: it offers the registry's version only
+when it is newer than the installed one, else it says the agent is up to date. The network work runs in a ``Job``: a
+worker thread with no Qt objects that reports through a queue, which the dialog polls with ``QTimer.singleShot``.
+Cancel sets the job's flag; the install checks it between chunks and leaves nothing behind. Every color comes from
+theme.tokens(theme.palette_roles(self.palette())), rebuilt on QEvent.PaletteChange and QEvent.StyleChange.
 """
 
 import html
@@ -46,9 +47,12 @@ def size_text(size):
     return "%.1f MB" % (size / (1000 * 1000))
 
 
-def rows(plan, root):
-    """[(label, value)] describing what Install does for a plan that has a kind."""
+def rows(plan, root, installed_version=None):
+    """[(label, value)] describing what Install does for a plan that has a kind; an update also shows
+    ``installed_version``."""
     shown = [(translate("MaxFCAgent", "Agent"), "%s %s" % (plan["title"], plan["version"]))]
+    if installed_version is not None:
+        shown.append((translate("MaxFCAgent", "Installed version"), installed_version))
     if plan["kind"] == "binary":
         shown += [(translate("MaxFCAgent", "From"), plan["url"]),
                   (translate("MaxFCAgent", "Size"), size_text(plan["size"])),
@@ -164,15 +168,20 @@ class Job:
 
 
 class InstallDialog(QtWidgets.QDialog):
-    """Install curated provider ``provider_id`` under ``root``; ``on_installed(provider_id)`` after success."""
+    """Install curated provider ``provider_id`` under ``root``, or update it from ``installed_version``;
+    ``on_installed(provider_id)`` after success."""
 
-    def __init__(self, provider_id, root, on_installed, parent=None):
+    def __init__(self, provider_id, root, on_installed, parent=None, installed_version=None):
         super().__init__(parent)
+        self._installed_version = installed_version
         self._provider_id, self._root, self._on_installed = provider_id, root, on_installed
         self._entry = agents.curated(provider_id)
         self._plan = None
         self._job = None
-        self.setWindowTitle(translate("MaxFCAgent", "Install %s") % self._entry["name"])
+        title, action = ((translate("MaxFCAgent", "Install %s"), translate("MaxFCAgent", "Install"))
+                         if installed_version is None else
+                         (translate("MaxFCAgent", "Update %s"), translate("MaxFCAgent", "Update")))
+        self.setWindowTitle(title % self._entry["name"])
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self._body = QtWidgets.QWidget()
@@ -197,7 +206,7 @@ class InstallDialog(QtWidgets.QDialog):
         buttons = QtWidgets.QHBoxLayout()
         buttons.addStretch(1)
         self.cancel_button = self._button(translate("MaxFCAgent", "Cancel"), self._cancel)
-        self.install_button = self._button(translate("MaxFCAgent", "Install"), self._install)
+        self.install_button = self._button(action, self._install)
         self.install_button.setObjectName("install")
         self.install_button.setEnabled(False)
         buttons.addWidget(self.cancel_button)
@@ -265,20 +274,29 @@ class InstallDialog(QtWidgets.QDialog):
             self._on_installed(self._provider_id)
             self.accept()
 
+    def _close_only(self):
+        self.install_button.setEnabled(False)
+        self.install_button.hide()
+        self.cancel_button.setText(translate("MaxFCAgent", "Close"))
+
     def _show_plan(self, plan):
+        if self._installed_version is not None and plan["version"] is not None \
+                and not agents.is_newer(plan["version"], self._installed_version):
+            self.status.setText(translate("MaxFCAgent", "%s %s is up to date.")
+                                % (self._entry["name"], self._installed_version))
+            self._close_only()
+            return
         self._plan = plan
         self.status.hide()
         if plan["kind"] is not None:
-            self.details.setText("\n".join("%s: %s" % row for row in rows(plan, self._root)))
+            self.details.setText("\n".join("%s: %s" % row for row in rows(plan, self._root, self._installed_version)))
             self.details.show()
         if plan["ready"]:
             self.note.setText(SIGN_IN_NOTE)
             self.note.show()
             self.install_button.setEnabled(True)
             return
-        self.install_button.setEnabled(False)
-        self.install_button.hide()
-        self.cancel_button.setText(translate("MaxFCAgent", "Close"))
+        self._close_only()
         if plan["kind"] == "npx":
             text = html.escape(node_help(plan))
             self.help.setText(text.replace(NODE_URL, '<a href="%s">%s</a>' % (NODE_URL, NODE_URL)))

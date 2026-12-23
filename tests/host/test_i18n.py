@@ -128,6 +128,7 @@ class ModuleTextTests(unittest.TestCase):
             ("‹Agent›", "Gemini CLI 1.0"),
             ("‹From›", "‹npm package @google/gemini-cli, run with npx (it downloads the package on first start)›"),
             ("Node.js", "‹not found›")])
+        self.assertIn(("‹Installed version›", "0.9"), dialog.rows(plan, "/tmp", "0.9"))
 
 
 if __name__ == "__main__":

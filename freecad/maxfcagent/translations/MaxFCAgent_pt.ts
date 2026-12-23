@@ -202,6 +202,14 @@
         <translation>Chat do MaxFCAgent</translation>
     </message>
     <message>
+        <source>Uninstall %s? MaxFCAgent removes the files it installed. The agent&apos;s sign-in is kept.</source>
+        <translation>Desinstalar %s? O MaxFCAgent apaga os ficheiros que instalou. O início de sessão do agente é mantido.</translation>
+    </message>
+    <message>
+        <source>It is the agent in use: the current chat ends.</source>
+        <translation>É o agente em uso: o chat atual termina.</translation>
+    </message>
+    <message>
         <source>Attach files</source>
         <translation>Anexar arquivos</translation>
     </message>
@@ -236,6 +244,10 @@
     <message>
         <source>Agent</source>
         <translation>Agente</translation>
+    </message>
+    <message>
+        <source>Installed version</source>
+        <translation>Versão instalada</translation>
     </message>
     <message>
         <source>From</source>
@@ -286,6 +298,10 @@
         <translation>Instalado pelo MaxFCAgent, versão %s</translation>
     </message>
     <message>
+        <source>Installed by MaxFCAgent, version %s; needs npx (Node.js) on PATH</source>
+        <translation>Instalado pelo MaxFCAgent, versão %s; precisa do npx (Node.js) no PATH</translation>
+    </message>
+    <message>
         <source>Runs through npx: %s</source>
         <translation>Executado com npx: %s</translation>
     </message>
@@ -318,12 +334,32 @@
         <translation>Instalar…</translation>
     </message>
     <message>
+        <source>Update…</source>
+        <translation>Atualizar…</translation>
+    </message>
+    <message>
+        <source>Uninstall</source>
+        <translation>Desinstalar</translation>
+    </message>
+    <message>
         <source>Install</source>
         <translation>Instalar</translation>
     </message>
     <message>
+        <source>Update %s</source>
+        <translation>Atualizar %s</translation>
+    </message>
+    <message>
+        <source>Update</source>
+        <translation>Atualizar</translation>
+    </message>
+    <message>
         <source>Close</source>
         <translation>Fechar</translation>
+    </message>
+    <message>
+        <source>%s %s is up to date.</source>
+        <translation>%s %s está atualizado.</translation>
     </message>
     <message>
         <source>Try again</source>

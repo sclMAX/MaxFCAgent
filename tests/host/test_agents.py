@@ -910,6 +910,122 @@ class InstalledTests(unittest.TestCase):
             f.write("{not json")
         self.assertEqual(agents.installed(self.root), {})
 
+    # Update and uninstall (S3 of odd/tasks/agent-config.md)
+
+    def path(self, *parts):
+        return os.path.join(self.root, "agents", *parts)
+
+    def target(self):
+        """A folder outside the agents folder, holding one file, that a link points at."""
+        target = os.path.join(self.root, "elsewhere")
+        os.makedirs(target)
+        with open(os.path.join(target, "keep"), "w"):
+            pass
+        return target
+
+    def test_only_a_higher_version_is_newer(self):
+        for version, than, newer in (("0.74.0", "0.73.0", True), ("0.10.0", "0.9.0", True), ("1.0.0", "0.99.9", True),
+                                     ("0.73.0", "0.73.0", False), ("0.72.9", "0.73.0", False),
+                                     ("0.73.0-preview.1", "0.73.0", False), ("0.72.0", "0.73.0-preview.1", False)):
+            with self.subTest(version=version, than=than):
+                self.assertIs(agents.is_newer(version, than), newer)
+
+    def test_uninstall_removes_every_version_of_that_agent_only(self):
+        for version in ("0.9.0", "0.10.0"):
+            self.put("claude-acp", version, self.binary("claude-acp", version))
+        os.symlink(self.target(), self.path("claude-acp", "linked"))
+        gemini = self.put("gemini", "1.0.0", self.binary("gemini", "1.0.0"))
+        agents.uninstall(self.root, "claude-acp")
+        self.assertEqual(os.listdir(self.path()), ["gemini"], "no staging folder is left either")
+        self.assertEqual(sorted(os.listdir(gemini)), ["agent", agents.MANIFEST])
+        self.assertEqual(os.listdir(os.path.join(self.root, "elsewhere")), ["keep"])
+
+    def test_uninstall_of_a_missing_folder_is_no_error(self):
+        agents.uninstall(self.root, "gemini")
+        self.assertEqual(os.listdir(self.root), [])
+
+    def test_uninstall_refuses_an_agent_that_is_not_curated(self):
+        self.put("gemini", "1.0.0", self.binary("gemini", "1.0.0"))
+        os.makedirs(self.path("dimcode"))
+        for agent_id in ("dimcode", "..", "", "gemini/1.0.0"):
+            with self.subTest(agent_id=agent_id), self.assertRaises(AgentError):
+                agents.uninstall(self.root, agent_id)
+        self.assertEqual(sorted(os.listdir(self.path())), ["dimcode", "gemini"])
+        self.assertIn("gemini", agents.installed(self.root))
+
+    def test_uninstall_never_deletes_through_a_link(self):
+        target = self.target()
+        os.makedirs(self.path())
+        os.symlink(target, self.path("gemini"))
+        with self.assertRaises(AgentError) as cm:
+            agents.uninstall(self.root, "gemini")
+        self.assertIn(self.path("gemini"), str(cm.exception))
+        self.assertTrue(os.path.islink(self.path("gemini")))
+        self.assertEqual(os.listdir(target), ["keep"])
+
+        other = os.path.join(self.root, "other")
+        os.makedirs(os.path.join(target, "gemini"))
+        os.makedirs(other)
+        os.symlink(target, os.path.join(other, "agents"))
+        with self.assertRaises(AgentError) as cm:
+            agents.uninstall(other, "gemini")
+        self.assertIn(os.path.join(other, "agents"), str(cm.exception))
+        self.assertEqual(sorted(os.listdir(target)), ["gemini", "keep"])
+
+    def test_an_uninstall_that_cannot_move_the_folder_changes_nothing(self):
+        folder = self.put("gemini", "1.0.0", self.binary("gemini", "1.0.0"))
+        with mock.patch.object(agents.os, "rename", side_effect=PermissionError(13, "in use")), \
+                self.assertRaises(AgentError) as cm:
+            agents.uninstall(self.root, "gemini")
+        self.assertIn(self.path("gemini"), str(cm.exception))
+        self.assertIn("in use", str(cm.exception))
+        self.assertEqual(os.listdir(self.path()), ["gemini"])
+        self.assertEqual(sorted(os.listdir(folder)), ["agent", agents.MANIFEST])
+
+    def test_files_left_by_an_uninstall_look_removed_and_the_next_install_sweeps_them(self):
+        self.put("gemini", "1.0.0", self.binary("gemini", "1.0.0"))
+        with mock.patch.object(agents.shutil, "rmtree", side_effect=PermissionError(13, "in use")), \
+                self.assertRaises(AgentError) as cm:
+            agents.uninstall(self.root, "gemini")
+        self.assertIn(self.path("gemini"), str(cm.exception))
+        self.assertIn("in use", str(cm.exception))
+        self.assertEqual(agents.installed(self.root), {})
+        [left] = os.listdir(self.path())
+        self.assertTrue(left.startswith(".partial-"), left)
+        agents._remove_leftovers(self.path(), time.time() + 60)
+        self.assertEqual(os.listdir(self.path()), [])
+
+    def test_remove_older_keeps_everything_but_older_installs(self):
+        for version in ("0.9.0", "0.10.0", "0.11.0", "0.12.0"):
+            self.put("claude-acp", version, self.binary("claude-acp", version))
+        self.put("claude-acp", "0.1.0", self.binary("claude-acp", "0.2.0"))  # no valid manifest
+        os.makedirs(self.path("claude-acp", "0.3.0"))  # no manifest
+        linked = self.put("claude-acp", "0.4.0", self.binary("claude-acp", "0.4.0"))
+        os.rename(linked, os.path.join(self.root, "0.4.0"))
+        os.symlink(os.path.join(self.root, "0.4.0"), linked)
+        self.put("gemini", "0.1.0", self.binary("gemini", "0.1.0"))
+        agents.remove_older(self.root, "claude-acp", "0.11.0")
+        self.assertEqual(sorted(os.listdir(self.path("claude-acp"))), ["0.1.0", "0.11.0", "0.12.0", "0.3.0", "0.4.0"])
+        self.assertEqual(sorted(os.listdir(linked)), ["agent", agents.MANIFEST])
+        self.assertEqual(os.listdir(self.path("gemini")), ["0.1.0"])
+        self.assertEqual(sorted(os.listdir(self.path())), ["claude-acp", "gemini"])
+
+    def test_remove_older_does_not_go_through_a_linked_agent_folder(self):
+        folder = self.put("gemini", "0.1.0", self.binary("gemini", "0.1.0"))
+        moved = os.path.join(self.root, "moved")
+        os.rename(os.path.dirname(folder), moved)
+        os.symlink(moved, self.path("gemini"))
+        agents.remove_older(self.root, "gemini", "0.2.0")
+        self.assertEqual(os.listdir(moved), ["0.1.0"])
+
+    def test_remove_older_leaves_what_it_cannot_remove(self):
+        for version in ("0.1.0", "0.2.0"):
+            self.put("gemini", version, self.binary("gemini", version))
+        with mock.patch.object(agents.os, "rename", side_effect=PermissionError(13, "in use")):
+            agents.remove_older(self.root, "gemini", "0.2.0")
+        self.assertEqual(sorted(os.listdir(self.path("gemini"))), ["0.1.0", "0.2.0"])
+        agents.remove_older(self.root, "codex-acp", "0.2.0")  # nothing installed: no error
+
 
 class InstallDialogLogicTests(unittest.TestCase):
     """install_dialog's Qt-free parts: the rows it shows, the Node.js help and the worker job."""
