@@ -27,10 +27,8 @@ from freecad.maxfcagent.chat.controller import ChatController  # noqa: E402
 POLICY = os.path.join(REPO, "freecad", "maxfcagent", "chat", "gemini-no-web.toml")
 GEMINI = {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.74.1", "--acp"]}
 OFF = "Web search is off for this agent."
-CODEX_SAYS = OFF + " The apps of your ChatGPT account are off too, since one of them can search the web."
-CODEX_OFF = {"web_search": "disabled", "features": {"apps": False}}
-CONFIG_LOST = (CODEX_SAYS + " The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what "
-                     "it holds.")
+NO_APPS = {"features": {"apps": False}}
+CONFIG_LOST = "The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds."
 STILL_ON = "The web could not be switched off for this agent, so it may still search and read pages: "
 WARNING = ("Security Warning: Ignoring --admin-policy because system policies are already defined in "
            "/etc/gemini-cli/policies\n")
@@ -116,41 +114,41 @@ class ClaudeTests(SwitchCase):
 
 
 class CodexTests(SwitchCase):
-    FIXED = dict(ENVIRON, INITIAL_AGENT_MODE="read-only")
+    """The apps of the user's ChatGPT account are never there (L46): one of them searched the web in a real session."""
 
-    def test_off_sets_web_search_disabled_in_codex_config(self):
+    def config(self, transport):
+        self.assertEqual(transport.env, dict(ENVIRON, INITIAL_AGENT_MODE="read-only",
+                                             CODEX_CONFIG=transport.env["CODEX_CONFIG"]))
+        self.assertEqual(self.argv(transport), acp.CODEX["argv"])
+        self.assertIsNone(self.meta(transport))
+        return json.loads(transport.env["CODEX_CONFIG"])
+
+    def test_the_apps_are_off_with_the_web_on_and_off(self):
         for inherited in ({}, {"CODEX_CONFIG": ""}):  # codex-acp takes an empty one as none
-            with self.subTest(inherited):
-                t = self.start(acp.CODEX, environ=inherited)
-                self.assertEqual(t.env, dict(self.FIXED, CODEX_CONFIG=json.dumps(CODEX_OFF)))
-                self.assertEqual((self.argv(t), self.said()), (acp.CODEX["argv"], [("info", CODEX_SAYS)]))
-                self.assertIsNone(self.meta(t))
+            for off, config, said in ((False, NO_APPS, []), (True, dict(NO_APPS, web_search="disabled"),
+                                                              [("info", OFF)])):
+                with self.subTest(inherited=inherited, off=off):
+                    self.assertEqual(self.config(self.start(acp.CODEX, off, inherited)), config)
+                    self.assertEqual(self.said(), said)
 
-    def test_off_keeps_the_other_keys_of_an_inherited_config(self):
-        config = {"model": "gpt-5", "web_search": "live", "features": {"x": True}}
-        t = self.start(acp.CODEX, environ={"CODEX_CONFIG": json.dumps(config)})
-        self.assertEqual(json.loads(t.env["CODEX_CONFIG"]), dict(
-            config, web_search="disabled", features={"x": True, "apps": False}))
-        self.assertEqual(self.said(), [("info", CODEX_SAYS)])
+    def test_the_other_keys_of_an_inherited_config_stay(self):
+        config = {"model": "gpt-5", "web_search": "live", "features": {"x": True, "apps": True}}
+        for off, web in ((False, "live"), (True, "disabled")):
+            with self.subTest(off=off):
+                t = self.start(acp.CODEX, off, {"CODEX_CONFIG": json.dumps(config)})
+                self.assertEqual(self.config(t), dict(config, web_search=web, features={"x": True, "apps": False}))
 
-    def test_off_replaces_features_that_are_no_object(self):
-        t = self.start(acp.CODEX, environ={"CODEX_CONFIG": '{"features": "x"}'})
-        self.assertEqual(json.loads(t.env["CODEX_CONFIG"]), CODEX_OFF)
+    def test_features_that_are_no_object_are_replaced(self):
+        self.assertEqual(self.config(self.start(acp.CODEX, False, {"CODEX_CONFIG": '{"features": "x"}'})), NO_APPS)
 
-    def test_off_replaces_an_unusable_config_and_says_so_in_one_line(self):
-        for inherited in ("[1, 2]", '"text"', "null", "{not json", "web_search = 'live'"):
-            with self.subTest(inherited):
-                t = self.start(acp.CODEX, environ={"CODEX_CONFIG": inherited})
-                self.assertEqual(t.env, dict(self.FIXED, CODEX_CONFIG=json.dumps(CODEX_OFF)))
-                self.assertEqual(self.said(), [("info", CONFIG_LOST)])
-
-    def test_on_passes_the_variable_as_it_is(self):
-        self.assertEqual(self.start(acp.CODEX, off=False).env, self.FIXED)
-        for inherited in ('{"model":  "gpt-5"}', "[1, 2]", "{not json"):
-            with self.subTest(inherited):
-                t = self.start(acp.CODEX, off=False, environ={"CODEX_CONFIG": inherited})
-                self.assertEqual(t.env, dict(self.FIXED, CODEX_CONFIG=inherited))
-                self.assertEqual((self.argv(t), self.said()), (acp.CODEX["argv"], []))
+    def test_an_unusable_config_is_replaced_and_the_chat_says_so(self):
+        for inherited in ("[1, 2]", '"text"', "null", "{not json", "web_search = 'live'", "[" * 100000):
+            for off, config, said in ((False, NO_APPS, [("info", CONFIG_LOST)]),
+                                      (True, dict(NO_APPS, web_search="disabled"),
+                                       [("info", CONFIG_LOST), ("info", OFF)])):
+                with self.subTest(inherited=inherited[:20], off=off):
+                    self.assertEqual(self.config(self.start(acp.CODEX, off, {"CODEX_CONFIG": inherited})), config)
+                    self.assertEqual(self.said(), said)
 
 
 class GeminiTests(SwitchCase):

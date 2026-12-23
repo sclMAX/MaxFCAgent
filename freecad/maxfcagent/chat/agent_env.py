@@ -7,6 +7,7 @@ Then the provider's fixed variables are set (S2b): codex-acp starts in its ``rea
 On Windows the system's own variables also pass, and names match case-insensitively (S8a).
 """
 
+import json
 import os
 
 COMMON_NAMES = frozenset(("PATH", "HOME", "LANG", "LANGUAGE", "TERM") + tuple(
@@ -27,11 +28,26 @@ WINDOWS_PREFIXES = ("PROGRAMFILES",)
 ALL_PROVIDER_PREFIXES = tuple(sorted({prefix for prefixes in PROVIDER_PREFIXES.values() for prefix in prefixes}))
 
 
+def codex_config(inherited, **settings):
+    """``(text, lost)``: the CODEX_CONFIG for codex-acp, which merges it into the session's configuration: ``inherited``
+    with ``settings`` and without the apps of the user's ChatGPT account, which reach beyond FreeCAD and the web switch.
+    ``lost``: what it held is not a JSON object, with which codex-acp would not start or would keep the apps."""
+    try:
+        config = json.loads(inherited) if inherited else {}  # codex-acp takes an empty one as none
+    except (ValueError, RecursionError):
+        config = None
+    lost = not isinstance(config, dict)
+    config = {} if lost else config
+    features = config.get("features")
+    config["features"] = dict(features if isinstance(features, dict) else {}, apps=False)
+    return json.dumps(dict(config, **settings)), lost
+
+
 def agent_environment(environ, provider_id, *, windows=None):
     """The variables of ``environ`` the agent of ``provider_id`` gets, as a new dict. Names match case-sensitively,
     except on Windows (``windows``, by default whether this is Windows), where its own variables pass too; a provider
     id without its own prefixes ("custom", None) gets every provider's. The provider's fixed variables
-    (``PROVIDER_FIXED``) are then set."""
+    (``PROVIDER_FIXED``) are then set, and Codex's ``codex_config``."""
     if windows is None:
         windows = os.name == "nt"
     names, prefixes = COMMON_NAMES, COMMON_PREFIXES + PROVIDER_PREFIXES.get(provider_id, ALL_PROVIDER_PREFIXES)
@@ -44,4 +60,6 @@ def agent_environment(environ, provider_id, *, windows=None):
 
     env = {name: value for name, value in environ.items() if passes(name)}
     env.update(PROVIDER_FIXED.get(provider_id, {}))
+    if provider_id == "codex":
+        env["CODEX_CONFIG"], _ = codex_config(env.get("CODEX_CONFIG"))
     return env

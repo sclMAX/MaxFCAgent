@@ -60,7 +60,7 @@ Claude, Codex and Gemini have web tools of their own, on by default. To switch t
 
 The switch covers the agent's own search and page tools, and nothing else: it does not cut the network. See [Security](security.md#the-web-of-an-agent) for what stays possible.
 
-- **Codex**: the apps connected to your ChatGPT account are off too, since one of them can search the web; the line adds "The apps of your ChatGPT account are off too, since one of them can search the web." If your environment has a `CODEX_CONFIG`, its other settings are kept. If it is not a JSON object, the agent starts without it and the line adds "The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds."
+- **Codex**: the apps connected to your ChatGPT account are off in the chat, also with the web on. If your environment has a `CODEX_CONFIG`, its other settings are kept. If it is not a JSON object, the agent starts without it and the chat says "The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds."
 - **Gemini**: if this computer has Gemini policies of its own (for example `.toml` files in `/etc/gemini-cli/policies`), Gemini ignores MaxFCAgent's. The chat starts anyway and says "The web could not be switched off for this agent, so it may still search and read pages: ..." with the reason.
 - **Antigravity and a custom command** have no such switch, also when the custom command runs Claude, Codex or Gemini.
 - **MaxFCAgent's own agent** has no web search at all.
