@@ -69,11 +69,13 @@ def _checked_key(key):
     return key
 
 
-def _origin(url):
+def url_origin(url):
     """``scheme://host:port`` of ``url``, in lower case and always with the port."""
     try:
         parts = urllib.parse.urlsplit(url)
         scheme, host, port = parts.scheme, parts.hostname or "", parts.port
+        if "\\" in parts.netloc:  # a browser takes it for a slash, and so another server than urlsplit
+            host = ""
     except ValueError:
         scheme = host = ""
     if scheme not in ("http", "https") or not _HOST.fullmatch(host):
@@ -286,8 +288,8 @@ class KeyStore:
     def save(self, provider_id, url, key):
         """Keep ``key`` in place of the provider's earlier one. Returns None when the keyring has it, or the text for
         the user that says it is only in memory and why; then an earlier key may still be in the keyring, unused
-        until FreeCAD restarts. Raises KeyStoreError, changing nothing, for a key or an address it refuses."""
-        provider_id, origin, key = _checked_id(provider_id), _origin(url), _checked_key(key)
+        while this one is in memory: until FreeCAD restarts or a delete that raises. Raises KeyStoreError, changing nothing, for a key or an address it refuses."""
+        provider_id, origin, key = _checked_id(provider_id), url_origin(url), _checked_key(key)
         try:
             self._keyring.write(provider_id, origin, key)
             # The program's exit code is no proof: `security -i` may not give its command's, and secret-tool may not
@@ -305,7 +307,7 @@ class KeyStore:
     def read(self, provider_id, url):
         """The provider's key, or None when there is none for the origin of ``url``. Raises KeyStoreError when the
         keyring fails or stays locked."""
-        provider_id, origin = _checked_id(provider_id), _origin(url)
+        provider_id, origin = _checked_id(provider_id), url_origin(url)
         held = self._memory.get(provider_id)
         if held is not None:  # newer than what the keyring has
             return held.key if held.origin == origin else None
@@ -315,7 +317,7 @@ class KeyStore:
             reason = str(exc)
         else:
             saved_for, _, key = (entry or "").partition(" ")
-            return key if key and saved_for == origin else None
+            return key if saved_for == origin and _KEY.fullmatch(key) else None  # the entry may be changed outside
         raise KeyStoreError(translate("MaxFCAgent", "The system keyring could not be read (%s).") % reason)
 
     def where(self, provider_id, url):

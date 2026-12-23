@@ -647,11 +647,11 @@
     </message>
     <message>
         <source>The API key was not saved: it has a line break, a control character or a character that is not ASCII. Copy it again from your provider.</source>
-        <translation>A chave de API não foi guardada: tem uma quebra de linha, um carácter de controlo ou um carácter que não é ASCII. Copie-a de novo do seu fornecedor.</translation>
+        <translation>A chave de API não foi guardada: tem uma quebra de linha, um carácter de controlo ou um carácter que não é ASCII. Copie-a de novo do seu provedor.</translation>
     </message>
     <message>
         <source>The provider&apos;s address must be http:// or https:// followed by a server name.</source>
-        <translation>O endereço do fornecedor deve ser http:// ou https:// seguido do nome de um servidor.</translation>
+        <translation>O endereço do provedor deve ser http:// ou https:// seguido do nome de um servidor.</translation>
     </message>
     <message>
         <source>the key is too long for it</source>
@@ -760,6 +760,70 @@
     <message>
         <source>%s was not given to this chat: MaxFCAgent&apos;s tools may already write there.</source>
         <translation>%s não foi dada a este chat: as ferramentas do MaxFCAgent já podem escrever ali.</translation>
+    </message>
+    <message>
+        <source>The server&apos;s answer is too large.</source>
+        <translation>A resposta do servidor é grande demais.</translation>
+    </message>
+    <message>
+        <source>The server&apos;s answer is not one MaxFCAgent understands. Check the provider&apos;s address.</source>
+        <translation>O MaxFCAgent não entende a resposta do servidor. Verificar o endereço do provedor.</translation>
+    </message>
+    <message>
+        <source>The connection ended before the answer was complete.</source>
+        <translation>A conexão terminou antes de completar a resposta.</translation>
+    </message>
+    <message>
+        <source>The server sent nothing for %d seconds.</source>
+        <translation>O servidor não enviou nada durante %d segundos.</translation>
+    </message>
+    <message>
+        <source>The server reported an error: %s</source>
+        <translation>O servidor informou um erro: %s</translation>
+    </message>
+    <message>
+        <source>The API key has a character that cannot be sent. Save it again.</source>
+        <translation>A chave de API tem um caractere que não pode ser enviado. Salvar novamente.</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s address must start with https://; http:// is only for a server on this computer (localhost).</source>
+        <translation>O endereço do provedor deve começar com https://; http:// é só para um servidor neste computador (localhost).</translation>
+    </message>
+    <message>
+        <source>The address of the model list must be on the provider&apos;s own server.</source>
+        <translation>O endereço da lista de modelos deve estar no próprio servidor do provedor.</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s address can have only a server name, a port and a path, without spaces or accents.</source>
+        <translation>O endereço do provedor só pode ter um nome de servidor, uma porta e um caminho, sem espaços nem acentos.</translation>
+    </message>
+    <message>
+        <source>%s did not answer in %d seconds.</source>
+        <translation>%s não respondeu em %d segundos.</translation>
+    </message>
+    <message>
+        <source>No secure connection to %s (%s).</source>
+        <translation>Sem conexão segura com %s (%s).</translation>
+    </message>
+    <message>
+        <source>Could not connect to %s (%s).</source>
+        <translation>Não foi possível conectar a %s (%s).</translation>
+    </message>
+    <message>
+        <source>The server redirects to %s, which MaxFCAgent does not follow. Correct the provider&apos;s address.</source>
+        <translation>O servidor redireciona para %s e o MaxFCAgent não segue redirecionamentos. Corrigir o endereço do provedor.</translation>
+    </message>
+    <message>
+        <source>The server answered with error %d.</source>
+        <translation>O servidor respondeu com o erro %d.</translation>
+    </message>
+    <message>
+        <source>The server answered with error %d: %s</source>
+        <translation>O servidor respondeu com o erro %d: %s</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent cannot use the system&apos;s proxy: it must be an http:// one.</source>
+        <translation>O MaxFCAgent não pode usar o proxy do sistema: deve ser um http://.</translation>
     </message>
 </context>
 <context>

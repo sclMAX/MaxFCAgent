@@ -404,6 +404,15 @@ class LinuxTests(ProgramRules, StoreTest):
         self.store.delete(ID)
         self.assertEqual(self.program.entries, {})
 
+    def test_an_entry_changed_outside_gives_no_key_a_header_cannot_carry(self):
+        self.store.save(ID, URL, KEY)
+        [attributes] = self.program.entries
+        origin = self.program.entries[attributes].split(" ")[0]
+        for key in ("k\r\nX: y", "k\u00f1", ""):
+            with self.subTest(key=key):
+                self.program.entries[attributes] = "%s %s" % (origin, key)
+                self.assertIsNone(self.store.read(ID, URL))
+
     def test_a_delete_that_leaves_the_key_is_an_error(self):
         self.store.save(ID, URL, KEY)
         self.program.fail = lambda argv: (0, "") if argv[1] == "clear" else None
@@ -520,7 +529,8 @@ class RefusedInputTests(StoreTest):
 
     def test_an_address_without_an_origin_is_refused(self):
         for url in ("", "api.deepseek.com", "ftp://api.deepseek.com", "https://", "https://a:99999", "https://a:b",
-                    "https://[::1", "https://a b/", "https://ñ.org"):
+                    "https://[::1", "https://a b/", "https://ñ.org",
+                    "https://evil.com\\@good.com", "https://good.com\\.evil.com"):
             for call in ((self.store.save, ID, url, KEY), (self.store.read, ID, url)):
                 self.assertEqual(self.refused(*call), "The provider's address must be http:// or https:// followed by "
                                                       "a server name.", url)

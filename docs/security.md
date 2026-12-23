@@ -74,7 +74,7 @@ Each provider's key is kept in your system's keyring, never in FreeCAD's prefere
 
 The key is given to those programs through their standard input, not in their arguments, which other programs can see. It is kept with the scheme, host and port of the provider's address and used only for them: after a change of server the key has to be entered again.
 
-**Without a keyring** (the program is missing, no keyring service runs, it stays locked or refuses, or it does not answer within 120 seconds) the key stays in FreeCAD's memory only, until FreeCAD closes: "The key could not be saved in the system keyring (<reason>). It is kept in memory only, until FreeCAD closes." An earlier key of that provider may then still be in the keyring, and it is used again after FreeCAD restarts. Once a later save reaches the keyring, the copy in memory goes.
+**Without a keyring** (the program is missing, no keyring service runs, it stays locked or refuses, the key is too long for it, or it does not answer within 120 seconds) the key stays in FreeCAD's memory only, until FreeCAD closes: "The key could not be saved in the system keyring (<reason>). It is kept in memory only, until FreeCAD closes." An earlier key of that provider may then still be in the keyring, and it is used again after FreeCAD restarts, or after the new key is removed from memory but the keyring fails to remove the old one, which MaxFCAgent reports. Once a later save reaches the keyring, the copy in memory goes.
 
 The keyring protects a key from other users and from who reads your disk, not from the programs you run: see the limits below.
 
