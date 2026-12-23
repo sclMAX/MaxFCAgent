@@ -15,10 +15,12 @@ for path in (REPO, HERE):  # HERE: test_preferences' widget stubs, however the s
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from test_preferences import CheckBox, ListWidget, Params, Widget  # noqa: E402
+from test_preferences import CHECK, CheckBox, ListWidget, Params, Widget  # noqa: E402
 
 from freecad.maxfcagent.chat import agents, providers  # noqa: E402
 
+QTCORE_STUB = mock.MagicMock()
+QTCORE_STUB.Qt.CheckState = CHECK
 MODULES = ("freecad.maxfcagent.chat.config_dialog", "freecad.maxfcagent.preferences")
 
 
@@ -70,7 +72,7 @@ class ConfigDialogCase(unittest.TestCase):
             QAbstractItemView=mock.MagicMock())
         freecad = types.SimpleNamespace(ParamGet=lambda path: self.params)
         patch = mock.patch.dict(sys.modules, {
-            "FreeCAD": freecad, "PySide": types.SimpleNamespace(QtWidgets=widgets, QtCore=mock.MagicMock()),
+            "FreeCAD": freecad, "PySide": types.SimpleNamespace(QtWidgets=widgets, QtCore=QTCORE_STUB),
             "PySide.QtWidgets": widgets})
         patch.start()
         self.addCleanup(patch.stop)
@@ -185,9 +187,16 @@ class ConfigDialogTest(ConfigDialogCase):
     def test_ok_saves_the_folders_page(self):
         self.edit_folders()
         self.dialog.ok_button.clicked.emit()
-        self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join(["/data/a", "/data/b"])})
+        self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join(["/data/a", "/data/b"]),
+                                               "ReadOnlyFolders": ""})
         self.assertEqual(self.params.bools, {"AgentSandbox": False})
         self.assertEqual(self.dialog.closed_with, ["accept"])
+
+    def test_ok_saves_a_folder_checked_as_read_only(self):
+        """S6: the Folders tab marks a folder read-only, as the preference page does."""
+        self.dialog.folders_page.folders.items[0].setCheckState(CHECK.Checked)
+        self.dialog.ok_button.clicked.emit()
+        self.assertEqual(self.params.strings, {"AllowedFolders": "", "ReadOnlyFolders": "/data/a"})
 
     def test_cancel_saves_nothing(self):
         self.edit_folders()

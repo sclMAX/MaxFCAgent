@@ -8,9 +8,11 @@ odd/tasks/security-hardening.md), and it only lets a file be written inside the 
 ``open_folder`` is the one way a file is put in place (S7a, odd/tasks/security-followups.md): it opens the target's
 folder from its allowed folder one component at a time without following a symbolic link (``O_NOFOLLOW``), and the
 file is created and placed relative to that open folder. A subfolder swapped for a symbolic link after the check
-then makes the write fail instead of leading it outside. ``write_atomic`` lets the exporter write into a private
-temporary folder and copies the result into the open folder, so FreeCAD's own (C++) exporters never write at a path
-below the allowed folder either. ``cam_post`` places its several files in one go through ``open_folder``.
+then makes the write fail instead of leading it outside. The folder opened is checked again for a read-only mark (S6,
+odd/tasks/agent-config.md), so one swapped for a link into a marked folder gets no file. ``write_atomic`` lets the
+exporter write into a private temporary folder and copies the result into the open folder, so FreeCAD's own (C++)
+exporters never write at a path below the allowed folder either. ``cam_post`` places its several files in one go
+through ``open_folder``.
 document.save still lets FreeCAD write the .FCStd file at its path (see docs/security.md "Known limits").
 """
 
@@ -148,8 +150,8 @@ class Folder:
 
 
 def _root(real):
-    """The deepest allowed folder holding ``real``, or None."""
-    inside = [folder for folder in path_policy.allowed_folders() if path_policy._inside(real, folder)]
+    """The deepest writable folder holding ``real``, or None."""
+    inside = [folder for folder in path_policy.writable_folders() if path_policy._inside(real, folder)]
     return max(inside, key=len) if inside else None
 
 
@@ -168,11 +170,15 @@ def _cannot_open(tool, folder, exc):
 
 @contextlib.contextmanager
 def open_folder(path, tool, root=None):
-    """The ``Folder`` of ``path``'s directory, opened from ``root`` (default: the allowed folder that holds it) one
+    """The ``Folder`` of ``path``'s directory, opened from ``root`` (default: the writable folder that holds it) one
     component at a time with ``O_NOFOLLOW``, so a component that is (or became) a symbolic link is refused. A
-    directory outside every allowed folder is refused as ``path_policy.check`` refuses it."""
+    directory outside every writable folder is refused as ``path_policy.check`` refuses it, and so is one that turns
+    out to be marked read-only once open, whatever the ``root``."""
     directory = os.path.dirname(path)
     if not _AT:
+        mark = path_policy.read_only_mark(os.path.realpath(directory))
+        if mark:
+            raise path_policy.read_only_error(path, mark)
         yield Folder(None, directory)
         return
     real = os.path.realpath(directory)
@@ -201,6 +207,12 @@ def open_folder(path, tool, root=None):
                                 "file was written" % (tool, current, root)) from None  # fmt: skip
             os.close(fd)
             fd = child
+        try:
+            mark = path_policy.read_only_mark_open(fd)
+        except OSError as exc:
+            raise _cannot_open(tool, directory, exc) from None
+        if mark:
+            raise path_policy.read_only_error(path, mark)
         yield Folder(fd, directory)
     finally:
         os.close(fd)

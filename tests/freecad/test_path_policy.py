@@ -9,6 +9,7 @@ import secrets
 import shutil
 import tempfile
 import zipfile
+from unittest import mock
 
 import FreeCAD as App
 import Part
@@ -68,6 +69,219 @@ class AllowedFoldersTest(PolicyCase):
         self.assertEqual(path_policy.preference_folders(), [self.outside])
         self.assertIn(self.outside, path_policy.allowed_folders())
         self.call("model.export", {"objects": ["Box"], "path": os.path.join(self.outside, "box.step")})
+
+
+class ReadOnlyCase(PolicyCase):
+    """S6 (odd/tasks/agent-config.md): ``self.allowed`` and ``self.marked`` stand in for the two preference lists."""
+
+    MARKED = "marked read-only"
+
+    def setUp(self):
+        super().setUp()
+        self.allowed, self.marked = [], []
+        for name, value in (("preference_folders", lambda: self.allowed), ("read_only_folders", lambda: self.marked)):
+            patcher = mock.patch.object(path_policy, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self, folder):
+        found = {}
+        for name in os.listdir(folder):
+            path = os.path.join(folder, name)
+            if os.path.isfile(path):
+                with open(path, "rb") as handle:
+                    found[name] = handle.read()
+        return found
+
+
+class ReadOnlyFoldersTest(ReadOnlyCase):
+    """S6: a folder marked read-only is read but not written, also when it holds the open document."""
+
+    def test_saving_and_exporting_beside_a_marked_document_are_refused(self):
+        library = outside_folder(self)
+        below = os.path.join(library, "sub")
+        os.mkdir(below)
+        for folder in (library, below):  # the document in the marked folder, and in a subfolder of it
+            with self.subTest(folder=folder):
+                self.marked = []
+                self.doc.saveAs(os.path.join(folder, "plate.FCStd"))  # as the user saves it from the GUI
+                App.setActiveDocument(self.doc.Name)
+                step = os.path.join(folder, "box.step")
+                self.call("model.export", {"objects": ["Box"], "path": step})
+                self.doc.addObject("Part::Cylinder", "Cylinder")
+                self.doc.recompute()
+                self.marked = [library]
+                before = self.files(folder)
+                words = (library, self.MARKED, "Edit > Preferences > MaxFCAgent", "Folders tab")
+                self.assertRefused("document.save", {}, words=words)
+                self.assertRefused("document.save", {"path": self.doc.FileName, "overwrite": True}, words=words)
+                self.assertRefused("model.export", {"objects": ["Box"], "path": step, "overwrite": True}, words=words)
+                self.assertRefused("model.export", {"objects": ["Box"], "path": os.path.join(folder, "new.step")},
+                                   words=words)
+                self.assertEqual(self.files(folder), before)
+                self.call("model.import", {"path": step})  # reading stays allowed
+        self.allowed = [below]  # listing the subfolder lets the tools write there
+        self.call("document.save", {})
+        self.call("model.export", {"objects": ["Box"], "path": step, "overwrite": True})
+
+    def test_a_document_whose_ifc_file_is_marked_is_not_saved(self):
+        """N1: NativeIFC writes a project's IfcFilePath by itself, a moment after the document is saved."""
+        ifc = self.write(self.outside, "lib.ifc")
+        target = os.path.join(self.inside, "plate.FCStd")
+        for index, owner in enumerate((self.box, self.doc)):  # a project object, or a document locked to one file
+            with self.subTest(owner=owner.Name):
+                self.marked = []
+                owner.addProperty("App::PropertyFile", "IfcFilePath")  # as nativeifc.ifc_tools adds it
+                owner.IfcFilePath = ifc
+                path = os.path.join(self.inside, "new%d.FCStd" % index)
+                self.marked = [self.outside]
+                field = owner.Name + ".IfcFilePath"
+                self.assertRefused("document.save", {"path": path}, field, (ifc, self.MARKED))
+                self.assertFalse(os.path.exists(path))
+                self.marked = []
+                self.call("document.save", {"path": target, "overwrite": True})
+                self.marked = [self.outside]
+                before = self.files(self.inside)
+                self.assertRefused("document.save", {}, field, (ifc, self.MARKED))
+                self.assertEqual(self.files(self.inside), before)
+                owner.IfcFilePath = os.path.relpath(ifc, self.inside)  # FreeCAD: from the document's folder
+                self.assertRefused("document.save", {}, field, (self.outside, self.MARKED))
+                self.assertRefused("document.save", {"path": path}, field, (self.outside, self.MARKED))
+                owner.IfcFilePath = ""
+                self.call("document.save", {})
+
+    def test_a_marked_folder_outside_the_others_is_readable(self):
+        path = os.path.join(self.outside, "box.brep")
+        self.box.Shape.exportBrep(path)
+        self.assertRefused("model.import", {"path": path})
+        self.marked = [self.outside]
+        self.call("model.import", {"path": path})
+
+
+class FilePropertyTest(ReadOnlyCase):
+    """F2 (odd/tasks/agent-config.md, L14): a file property may name a file in a marked folder only when FreeCAD just
+    reads it; any other one could be written there later."""
+
+    def setUp(self):
+        super().setUp()
+        self.library = outside_folder(self)
+        self.marked = [self.library]
+
+    def refused(self, obj, prop, value):
+        """object.set and expression.set refuse ``value`` with the mark's message and leave the property alone."""
+        old = getattr(obj, prop)
+        words = (value, self.library, self.MARKED, "Folders tab")
+        self.assertRefused("object.set", {"object": obj.Name, "property": prop, "value": value}, "params.value", words)
+        self.assertRefused("expression.set", {"bindings": [
+            {"object": obj.Name, "property": prop, "expression": "<<%s>>" % value}]},
+            "params.bindings[0].expression", words)  # fmt: skip
+        self.assertEqual((getattr(obj, prop), obj.ExpressionEngine), (old, []))
+
+    def test_a_property_freecad_may_write_is_refused_in_a_marked_folder(self):
+        project = self.doc.addObject("App::FeaturePython", "Project")
+        project.addProperty("App::PropertyFile", "IfcFilePath")  # as nativeifc.ifc_tools adds it
+        export = self.doc.addObject("Mesh::Export", "Export")  # writes FileName on recompute
+        solver = self.doc.addObject("Fem::FemSolverObject", "Solver")
+        link = os.path.join(self.inside, "link.stl")
+        os.symlink(os.path.join(self.library, "new.stl"), link)
+        self.refused(project, "IfcFilePath", os.path.join(self.library, "evil.ifc"))
+        self.refused(export, "FileName", os.path.join(self.library, "mesh.stl"))
+        self.refused(solver, "WorkingDirectory", self.library)
+        self.assertRefused("object.set", {"object": export.Name, "property": "FileName", "value": link}, "params.value",
+                           (self.library, self.MARKED))
+        self.assertEqual(os.listdir(self.library), [])
+
+    def test_the_other_folders_take_them_as_before(self):
+        export = self.doc.addObject("Mesh::Export", "Export")
+        solver = self.doc.addObject("Fem::FemSolverObject", "Solver")
+        alias = os.path.join(outside_folder(self), "alias")
+        os.symlink(self.inside, alias)
+        for obj, prop, value in ((export, "FileName", os.path.join(self.inside, "mesh.stl")),
+                                 (solver, "WorkingDirectory", self.inside), (solver, "WorkingDirectory", alias)):
+            with self.subTest(prop=prop, value=value):
+                self.call("object.set", {"object": obj.Name, "property": prop, "value": value})
+                self.assertEqual(getattr(obj, prop).rstrip("/"), value)
+        self.assertRefused("object.set", {"object": export.Name, "property": "FileName",
+                                          "value": os.path.join(self.outside, "a.stl")}, "params.value")
+
+    def inputs(self):
+        """``(object, property, file in the marked folder)`` of the inputs FreeCAD only reads."""
+        import Mesh
+
+        def copy(*parts):
+            source = os.path.join(App.getResourceDir(), "Mod", "TechDraw", *parts)
+            return shutil.copy(source, self.library)
+
+        def add(kind):
+            return self.doc.addObject(kind, "Input")
+
+        shape = self.box.Shape
+        files = {ext: os.path.join(self.library, "box." + ext) for ext in ("brep", "step", "iges", "stl", "png", "txt")}
+        shape.exportBrep(files["brep"])
+        shape.exportStep(files["step"])
+        shape.exportIges(files["iges"])
+        Mesh.Mesh(shape.tessellate(1)).write(files["stl"])
+        self.write(self.library, "box.png", bytes.fromhex(
+            "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c49444154789c63f8cfc0000003010100"
+            "c9fe92ef0000000049454e44ae426082"))
+        svg, pat = copy("Patterns", "cross.svg"), copy("PAT", "FCPAT.pat")
+        template = copy("Templates", "ISO", "A4_Landscape_TD.svg")
+        font = shutil.copy(self.call("draft.fonts", {})["fonts"][0]["path"], self.library)
+        hatch = self.doc.getObject(self.call("draft.hatch", {"objects": ["Box"], "pattern": "Diamond"})["name"])
+        text = self.call("draft.shape_string", {"string": "A", "font": font})
+        return [
+            (add("Part::CurveNet"), "FileName", files["brep"]),
+            (add("Part::ImportBrep"), "FileName", files["brep"]),
+            (add("Part::ImportStep"), "FileName", files["step"]),
+            (add("Part::ImportIges"), "FileName", files["iges"]),
+            (add("Mesh::Import"), "FileName", files["stl"]),
+            (add("Image::ImagePlane"), "ImageFile", files["png"]),  # App::PropertyFileIncluded
+            (add("App::DocumentObjectFileIncluded"), "File", files["png"]),
+            (add("TechDraw::DrawSVGTemplate"), "Template", template),
+            (add("TechDraw::DrawHatch"), "HatchPattern", svg),
+            (add("TechDraw::DrawGeomHatch"), "FilePattern", pat),
+            (add("TechDraw::DrawViewSection"), "FileHatchPattern", svg),
+            (add("TechDraw::DrawViewSection"), "FileGeomPattern", pat),
+            (add("TechDraw::DrawViewImage"), "ImageFile", files["png"]),
+            (add("TechDraw::DrawTileWeld"), "SymbolFile", svg),
+            (hatch, "File", pat),
+            (self.doc.getObject(text["name"]), "FontFile", font),
+        ]
+
+    def test_an_input_freecad_only_reads_is_taken_and_never_written(self):
+        inputs = self.inputs()
+
+        def state():
+            return {name: (data, os.stat(os.path.join(self.library, name)).st_mtime_ns)
+                    for name, data in self.files(self.library).items()}
+
+        before = state()
+        for obj, prop, path in inputs:
+            with self.subTest(type=obj.TypeId, prop=prop):
+                self.call("object.set", {"object": obj.Name, "property": prop, "value": path})
+                obj.touch()
+                self.doc.recompute()
+                self.assertEqual(state(), before)
+        self.doc.saveAs(os.path.join(self.inside, "inputs.FCStd"))
+        self.assertEqual(state(), before)
+        curve, prop, path = inputs[0]
+        self.call("expression.set", {"bindings": [{"object": curve.Name, "property": prop,
+                                                   "expression": "<<%s>>" % path}]})
+
+    def test_the_python_inputs_that_need_their_workbench_are_taken_too(self):
+        """A BIM reference and a CAM custom operation, by the class of their proxy; the same name elsewhere is not."""
+        import ArchReference
+        from Path.Op import Custom
+
+        path = self.write(self.library, "part.FCStd")
+        for proxy, prop in ((ArchReference.ArchReference, "File"), (Custom.ObjectCustom, "GcodeFile")):
+            with self.subTest(prop=prop):
+                obj = self.doc.addObject("App::FeaturePython", "Input")
+                obj.addProperty("App::PropertyFile", prop)
+                self.refused(obj, prop, path)
+                obj.Proxy = proxy.__new__(proxy)
+                self.call("object.set", {"object": obj.Name, "property": prop, "value": path})
+                self.assertEqual(getattr(obj, prop), path)
 
 
 class WriteToolsTest(PolicyCase):

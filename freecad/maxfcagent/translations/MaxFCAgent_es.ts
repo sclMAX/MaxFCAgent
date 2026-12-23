@@ -594,6 +594,10 @@
         <translation>Agregar…</translation>
     </message>
     <message>
+        <source>A checked folder is read-only: files in it can be read but not written, also when it holds the active document. A folder listed inside another one follows its own check box.</source>
+        <translation>Una carpeta marcada es de solo lectura: sus archivos se pueden leer pero no escribir, también cuando contiene el documento activo. Una carpeta de la lista que está dentro de otra sigue su propia casilla.</translation>
+    </message>
+    <message>
         <source>Remove</source>
         <translation>Quitar</translation>
     </message>
@@ -608,6 +612,10 @@
     <message>
         <source>%s cannot be added: its name holds %r, which separates the folders in the list.</source>
         <translation>No se puede agregar %s: su nombre contiene %r, que separa las carpetas en la lista.</translation>
+    </message>
+    <message>
+        <source>%r cannot be added: its name starts or ends with white space, which the list does not keep.</source>
+        <translation>No se puede agregar %r: su nombre empieza o termina con un espacio en blanco, que la lista no conserva.</translation>
     </message>
     <message>
         <source>timed out after %d seconds</source>
@@ -640,6 +648,14 @@
     <message>
         <source>The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings folders and in a private /tmp.</source>
         <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en %s, en sus propias carpetas de configuración y en un /tmp privado.</translation>
+    </message>
+    <message>
+        <source>The agent runs in a sandbox (bwrap): it can write only in its own settings folders and in a private /tmp.</source>
+        <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en sus propias carpetas de configuración y en un /tmp privado.</translation>
+    </message>
+    <message>
+        <source>These read-only folders were not found or cannot be examined, so the agent may write there until the next New chat: %s.</source>
+        <translation>Estas carpetas de solo lectura no se encontraron o no se pueden examinar, así que el agente puede escribir allí hasta el próximo Nuevo chat: %s.</translation>
     </message>
     <message>
         <source>Antigravity cannot reach your keyring in the sandbox (no session D-Bus was found), so it may not sign in. Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent if it does not.</source>

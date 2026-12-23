@@ -43,7 +43,7 @@ The last entry is always **Add…**. It opens the chat's settings, as the **⚙*
 The settings have two tabs:
 
 - **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button. An agent MaxFCAgent installed has **Update…** and **Uninstall** buttons, also when the chat uses the one on `PATH` instead; if it runs through npx and npx is missing, it says "Installed by MaxFCAgent, version …; needs npx (Node.js) on PATH". See [Update or uninstall an agent](#update-or-uninstall-an-agent).
-- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use and the sandbox switch (see [Security](security.md)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab is done either way.
+- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use, with a check box that makes a folder read-only (its files can be read but not written, also when it holds the open document), and the sandbox switch (see [Security](security.md#folders-the-tools-may-use)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab is done either way.
 
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 

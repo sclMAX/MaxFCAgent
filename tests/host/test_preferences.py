@@ -4,7 +4,9 @@ parameter group: host python, no FreeCAD, no Qt."""
 
 import importlib
 import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -17,6 +19,9 @@ if REPO not in sys.path:
 import freecad.maxfcagent  # noqa: E402,F401
 
 GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
+
+CHECK = types.SimpleNamespace(Unchecked="unchecked", Checked="checked")
+QTCORE = types.SimpleNamespace(Qt=types.SimpleNamespace(CheckState=CHECK))
 
 
 class Signal:
@@ -45,9 +50,16 @@ class Widget:
 class Item:
     def __init__(self, text):
         self._text = text
+        self._state = CHECK.Unchecked
 
     def text(self):
         return self._text
+
+    def checkState(self):  # noqa: N802
+        return self._state
+
+    def setCheckState(self, state):  # noqa: N802
+        self._state = state
 
 
 class ListWidget(Widget):
@@ -119,6 +131,12 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.warnings = []
         message_box = types.SimpleNamespace(warning=lambda parent, title, text: self.warnings.append((title, text)))
         buttons = {}
+        self.labels = []
+
+        class Label(Widget):
+            def __init__(label, *args):  # noqa: N805
+                super().__init__(*args)
+                self.labels.append(args[0])
 
         class Button(Widget):
             def __init__(self, *args):
@@ -126,14 +144,14 @@ class AllowedFoldersPageTests(unittest.TestCase):
                 buttons[args[0]] = self
 
         widgets = types.SimpleNamespace(
-            QWidget=Widget, QVBoxLayout=Widget, QHBoxLayout=Widget, QLabel=Widget, QPushButton=Button,
+            QWidget=Widget, QVBoxLayout=Widget, QHBoxLayout=Widget, QLabel=Label, QPushButton=Button,
             QListWidget=ListWidget, QCheckBox=CheckBox, QFileDialog=dialog, QMessageBox=message_box,
             QAbstractItemView=types.SimpleNamespace(SelectionMode=types.SimpleNamespace(ExtendedSelection=3)))
         groups = []
         self.groups = groups
         freecad = types.SimpleNamespace(ParamGet=lambda path: groups.append(path) or self.params)
-        patch = mock.patch.dict(sys.modules, {"FreeCAD": freecad, "PySide": types.SimpleNamespace(QtWidgets=widgets),
-                                              "PySide.QtWidgets": widgets})
+        patch = mock.patch.dict(sys.modules, {"FreeCAD": freecad, "PySide": types.SimpleNamespace(
+            QtWidgets=widgets, QtCore=QTCORE), "PySide.QtWidgets": widgets, "PySide.QtCore": QTCORE})
         patch.start()
         self.addCleanup(patch.stop)
         package = vars(sys.modules["freecad.maxfcagent"])
@@ -149,6 +167,58 @@ class AllowedFoldersPageTests(unittest.TestCase):
 
     def listed(self):
         return [item.text() for item in self.page.folders.items]
+
+    def marked(self):
+        return [item.text() for item in self.page.folders.items if item.checkState() == CHECK.Checked]
+
+    def test_a_folder_starting_or_ending_with_white_space_is_not_added(self):
+        """F3: the list strips it on reading, so its mark would fall on another path."""
+        self.page.loadSettings()
+        for picked in ("/data/a ", "/data/a\t", "/data/a\n"):
+            with self.subTest(picked):
+                self.warnings.clear()
+                self.picked = picked
+                self.add.clicked.emit()
+                self.assertEqual(self.listed(), [])
+                self.assertEqual(self.warnings, [("MaxFCAgent", "%r cannot be added: its name starts or ends with white "
+                                                               "space, which the list does not keep." % picked)])
+
+    def test_a_picked_link_is_added_as_the_folder_it_leads_to(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-page-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        real, self.picked = os.path.join(root, "real"), os.path.join(root, "alias")
+        os.mkdir(real)
+        os.symlink(real, self.picked)
+        self.page.loadSettings()
+        self.add.clicked.emit()
+        self.add.clicked.emit()  # again: it is in the list already
+        self.assertEqual(self.listed(), [real])
+
+    def test_every_folder_is_in_one_list_and_the_read_only_ones_are_checked(self):
+        """S6 (odd/tasks/agent-config.md): one list, a check box per folder; a folder in both preferences shows once,
+        read-only."""
+        self.params.strings.update(AllowedFolders=os.pathsep.join(["/data/a", "/data/b"]),
+                                   ReadOnlyFolders=os.pathsep.join(["/data/b", "/data/c"]))
+        self.page.loadSettings()
+        self.assertEqual((self.listed(), self.marked()), (["/data/a", "/data/b", "/data/c"], ["/data/b", "/data/c"]))
+        self.assertTrue(any("read-only" in text for text in self.labels), self.labels)
+
+    def test_checking_a_folder_saves_it_as_read_only_and_a_new_one_is_writable(self):
+        self.params.strings["AllowedFolders"] = "/data/a"  # as today's version saved it
+        self.page.loadSettings()
+        self.assertEqual(self.marked(), [])
+        self.picked = "/data/b"
+        self.add.clicked.emit()
+        self.assertEqual(self.marked(), [])
+        self.page.folders.items[0].setCheckState(CHECK.Checked)
+        self.page.saveSettings()
+        self.assertEqual(self.params.strings, {"AllowedFolders": "/data/b", "ReadOnlyFolders": "/data/a"})
+        self.page.loadSettings()
+        self.assertEqual((self.listed(), self.marked()), (["/data/b", "/data/a"], ["/data/a"]))
+        self.page.folders.items[1].setCheckState(CHECK.Unchecked)
+        self.page.saveSettings()
+        self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join(["/data/b", "/data/a"]),
+                                               "ReadOnlyFolders": ""})
 
     def test_load_shows_the_saved_folders_and_the_sandbox_switch(self):
         self.params.strings["AllowedFolders"] = os.pathsep.join(["/data/a", "/data/b"])

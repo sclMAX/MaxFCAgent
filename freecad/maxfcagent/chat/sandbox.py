@@ -4,9 +4,10 @@
 ``prepare`` decides how the chat starts the agent: inside ``bwrap`` (Linux, the ``AgentSandbox`` preference on, the
 default), refused when bwrap is missing, or as it is (the preference off, or not Linux). Inside the sandbox the agent
 sees the whole file system read-only and writes only to the session's folder, the folders listed in MaxFCAgent's
-preferences, its own state paths (their settings, hooks and plugins read-only again) and a private /tmp. The user's
-credentials (SSH, GnuPG, cloud, GitHub, npm and PyPI logins, keyrings, browser profiles, the X cookie) are hidden, and
-so is ``$XDG_RUNTIME_DIR`` (session D-Bus, keyring and display sockets) except the bridge's folder, which the
+preferences except those marked read-only (S6, odd/tasks/agent-config.md), its own state paths (their settings,
+hooks and plugins read-only again) and a private /tmp. The user's credentials (SSH, GnuPG, cloud, GitHub, npm and
+PyPI logins, keyrings, browser profiles, the X cookie) are hidden, and so is ``$XDG_RUNTIME_DIR``
+(session D-Bus, keyring and display sockets) except the bridge's folder, which the
 MaxFCAgent MCP server reads, and so are the system daemons' sockets (system D-Bus, libvirt, podman, containerd,
 docker, LXD, Incus). The network is shared: the agent needs its API and the bridge on 127.0.0.1.
 The sandbox refuses a project folder that is the home folder or above it, which would make the whole home writable.
@@ -25,6 +26,7 @@ import tempfile
 import time
 import urllib.parse
 
+from .. import path_policy
 from ..i18n import translate
 from .providers import PREF_GROUP, ChatError
 
@@ -101,13 +103,51 @@ def set_enabled(value):
     App.ParamGet(PREF_GROUP).SetBool(PREF_SANDBOX, bool(value))
 
 
-def sandbox_argv(argv, *, cwd, writable=(), readonly=(), hidden_dirs=(), hidden_files=(), runtime_dir=None,
+def _parent_first(paths):
+    """``paths`` in their order, except that a folder comes before those inside it: a later bind covers it."""
+    ordered = []
+    for path in paths:
+        first = next((i for i, other in enumerate(ordered) if _inside(other, path)), len(ordered))
+        ordered.insert(first, path)
+    return ordered
+
+
+def _folder_binds(writable, marked):
+    """``{folder: bwrap option}``: the ``writable`` folders and the ``marked`` ones, read-only also when in both."""
+    return {**dict.fromkeys(writable, "--bind"), **dict.fromkeys(marked, "--ro-bind")}
+
+
+def _bound_writable(path, binds):
+    """The innermost folder of ``binds`` that holds ``path`` is a writable one."""
+    holders = [folder for folder in binds if _inside(path, folder)]
+    return bool(holders) and binds[max(holders, key=len)] == "--bind"
+
+
+def _pins(binds):
+    """The folders above those of ``binds`` that the agent could rename (F1, odd/tasks/agent-config.md), when a folder
+    is marked: above a marked one, that would leave its mark on an empty path; above a writable one, a link to a folder
+    below the mark could take its place and lift it. Bound on themselves, writable as they are, they are mount points
+    and cannot be renamed."""
+    pins = {}
+    for path in binds if "--ro-bind" in binds.values() else ():
+        folder = os.path.dirname(path)
+        while folder != os.path.dirname(folder):
+            if folder not in binds and _bound_writable(folder, binds):
+                pins[folder] = "--bind"
+            folder = os.path.dirname(folder)
+    return pins
+
+
+def sandbox_argv(argv, *, cwd, writable=(), marked=(), readonly=(), hidden_dirs=(), hidden_files=(), runtime_dir=None,
                  bridge_dir=None, bus_socket=None, bwrap="bwrap"):
     """``argv`` run by ``bwrap`` in ``cwd``. Later mounts cover earlier ones: the root read-only, a fresh /dev, /proc
     and /tmp, ``runtime_dir`` emptied, ``bridge_dir`` read-only, ``bus_socket`` (with a ``runtime_dir``) at
-    ``runtime_dir/bus``, then ``cwd`` and ``writable`` writable, ``readonly`` read-only again over them, and last the
-    ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing writable uncovers them. A socket bound read-only
-    still connects."""
+    ``runtime_dir/bus``, then ``cwd`` and ``writable`` writable and the ``marked`` folders read-only (also when they
+    are ``cwd`` or in ``writable``), each folder after the ones it is in, with the ones between them pinned (``_pins``),
+    ``readonly`` read-only again, and last the ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing
+    writable uncovers them. A socket bound read-only still connects. A ``marked`` folder that holds /tmp or
+    ``runtime_dir`` is not bound, unless it is inside a writable one: it would uncover the real one, and the root is
+    read-only already."""
     args = [bwrap, *NAMESPACE_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     if runtime_dir:
         args += ["--tmpfs", runtime_dir]
@@ -115,8 +155,14 @@ def sandbox_argv(argv, *, cwd, writable=(), readonly=(), hidden_dirs=(), hidden_
         args += ["--ro-bind", bridge_dir, bridge_dir]
     if runtime_dir and bus_socket:
         args += ["--ro-bind", bus_socket, os.path.join(runtime_dir, "bus")]
-    for path in dict.fromkeys([cwd, *writable]):
-        args += ["--bind", path, path]
+    binds = _folder_binds([cwd, *writable], marked)
+    binds.update(_pins(binds))
+    covered = [path for path in ("/dev", "/proc", "/tmp", runtime_dir) if path]
+    for path in _parent_first(binds):
+        if binds[path] == "--ro-bind" and any(_inside(mount, path) for mount in covered) and not any(
+                option == "--bind" and _inside(path, folder) for folder, option in binds.items()):
+            continue
+        args += [binds[path], path, path]
     for path in readonly:
         args += ["--ro-bind", path, path]
     for path in hidden_dirs:
@@ -280,14 +326,16 @@ def _start_keyring_proxy(proxy, address, runtime_dir, popen):
                                             "Edit > Preferences > MaxFCAgent.") % detail)
 
 
-def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platform=None, which=None, environ=None,
-            run=None, popen=None):
+def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), read_only=(), platform=None, which=None,
+            environ=None, run=None, popen=None):
     """How the chat starts the agent ``argv`` of ``provider_id`` in ``cwd``: ``(argv, line, stop)``, the argv to run,
     the info line the chat shows (None for none) and a callable that ends what was started for this agent (the
     keyring proxy), or None. Raises ChatError when the sandbox is on and ``cwd`` is the home folder or above it,
     bwrap is missing, bwrap cannot make its sandbox here (one quick ``run`` of it), or Antigravity's keyring proxy does
     not start. ``cwd`` is bound and entered by its real path: bwrap cannot mount on a symbolic link. ``allowed`` are
-    the preference folders; those that exist, other than the home folder or above it, are writable too. ``platform``,
+    the preference folders; those that exist, other than the home folder or above it, are writable too. ``read_only``
+    are the folders marked read-only: none is writable, nor is ``cwd`` or an allowed folder when one of them decides
+    for it (``path_policy.deciding_mark``); the agent's own state folders stay writable inside one. ``platform``,
     ``which``, ``environ``, ``run`` and ``popen`` default to ``sys.platform``, ``shutil.which``, ``os.environ``,
     ``subprocess.run`` and ``subprocess.Popen``."""
     platform = sys.platform if platform is None else platform
@@ -314,8 +362,13 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
                                                 "bubblewrap, or turn the sandbox off in Edit > Preferences > "
                                                 "MaxFCAgent."))
     _preflight(bwrap, run)
-    folders = [folder for folder in _existing(allowed, os.path.isdir)
-               if folder != cwd and not _inside(real_home, folder)]
+    marked = _existing(read_only, os.path.isdir)
+    writable = [folder for folder in [cwd, *_existing(allowed, os.path.isdir)]
+                if (folder == cwd or not _inside(real_home, folder))
+                and path_policy.deciding_mark(folder, allowed, read_only) is None]
+    writable = list(dict.fromkeys(writable))
+    if cwd not in writable:
+        marked.append(cwd)
     for rel in STATE_PATHS.get(provider_id, ()):  # the home is read-only inside: a first run could not make them
         try:
             os.makedirs(os.path.join(home, rel), mode=0o700, exist_ok=True)
@@ -327,8 +380,18 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
                           for rel in STATE_READONLY_PATHS.get(provider_id, ALL_STATE_READONLY_PATHS)], os.path.exists)
     runtime = _existing([environ.get("XDG_RUNTIME_DIR")], os.path.isdir)
     bridge = _existing([os.path.dirname(bridge_file)], os.path.isdir)
-    line = translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in %s, in its own settings "
-                                   "folders and in a private /tmp.") % ", ".join([cwd, *folders])
+    if writable:
+        line = translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in %s, in its own "
+                                       "settings folders and in a private /tmp.") % ", ".join(writable)
+    else:  # the session's folder is marked read-only
+        line = translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in its own settings "
+                                       "folders and in a private /tmp.")
+    binds = _folder_binds(writable + state, marked)
+    unbound = [path for path in read_only if os.path.isabs(path) and not os.path.isdir(path)
+               and _bound_writable(os.path.realpath(path), binds)]
+    if unbound:
+        line += " " + translate("MaxFCAgent", "These read-only folders were not found or cannot be examined, so the "
+                                              "agent may write there until the next New chat: %s.") % ", ".join(unbound)
     bus_socket = stop = None
     if provider_id == "antigravity":  # it reads its sign-in from the keyring (org.freedesktop.secrets)
         address = _bus_address(environ, runtime[0]) if runtime else None
@@ -347,7 +410,7 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
                                            "(org.freedesktop.secrets only).")
         line += " " + note
     full = sandbox_argv(
-        argv, cwd=cwd, writable=folders + state, readonly=settings, bwrap=bwrap,
+        argv, cwd=cwd, writable=writable + state, marked=marked, readonly=settings, bwrap=bwrap,
         hidden_dirs=_existing([os.path.join(home, rel) for rel in HIDDEN_DIRS] + list(SYSTEM_SOCKET_DIRS),
                               os.path.isdir),
         hidden_files=_existing([os.path.join(home, rel) for rel in HIDDEN_FILES] + [environ.get("XAUTHORITY")],
@@ -358,7 +421,6 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), platfor
 
 
 def for_chat(argv, cwd, bridge_file, provider_id):
-    """``prepare`` with MaxFCAgent's preferences: ``AgentSandbox`` and the allowed folders."""
-    from .. import path_policy
-
-    return prepare(argv, cwd, bridge_file, provider_id, enabled=enabled(), allowed=path_policy.preference_folders())
+    """``prepare`` with MaxFCAgent's preferences: ``AgentSandbox``, the allowed folders and the read-only ones."""
+    return prepare(argv, cwd, bridge_file, provider_id, enabled=enabled(), allowed=path_policy.preference_folders(),
+                   read_only=path_policy.read_only_folders())

@@ -9,11 +9,41 @@ from .document import DOCUMENT_PARAM
 # FileName, which it reads on recompute, is a plain string property, hence the names.
 _FILE_PROPERTIES = ("App::PropertyFile", "App::PropertyFileIncluded", "App::PropertyPath")
 _FILE_NAMES = ("File", "FileName")
+# The inputs FreeCAD 26.3 only reads, so they may name a file in a folder marked read-only (S6,
+# odd/tasks/agent-config.md): (the object's type, or the module of its Python proxy, and the property). Any other file
+# property may be written later (NativeIFC's IfcFilePath, Mesh::Export's FileName, a working directory...), and so is
+# refused there. An App::PropertyFileIncluded copies the file into the document.
+_INPUTS = (
+    ("Part::CurveNet", "FileName"), ("Part::ImportBrep", "FileName"), ("Part::ImportStep", "FileName"),
+    ("Part::ImportIges", "FileName"), ("Mesh::Import", "FileName"),
+    ("TechDraw::DrawSVGTemplate", "Template"), ("TechDraw::DrawHatch", "HatchPattern"),
+    ("TechDraw::DrawGeomHatch", "FilePattern"), ("TechDraw::DrawViewSection", "FileHatchPattern"),
+    ("TechDraw::DrawViewSection", "FileGeomPattern"), ("TechDraw::DrawViewImage", "ImageFile"),
+    ("TechDraw::DrawTileWeld", "SymbolFile"),
+    ("draftobjects.hatch", "File"), ("draftobjects.shapestring", "FontFile"), ("ArchReference", "File"),
+    ("Path.Op.Custom", "GcodeFile"),
+)  # fmt: skip
 
 
 def _is_file_property(obj, name):
     kind = obj.getTypeIdOfProperty(name)
     return kind in _FILE_PROPERTIES or (kind == "App::PropertyString" and name.endswith(_FILE_NAMES))
+
+
+def _only_read(obj, name):
+    if obj.getTypeIdOfProperty(name) == "App::PropertyFileIncluded":
+        return True
+    proxy = type(getattr(obj, "Proxy", None)).__module__
+    return any(name == prop and (owner == proxy or obj.isDerivedFrom(owner)) for owner, prop in _INPUTS)
+
+
+def check_file_value(obj, name, value, field):
+    """Check the path ``value`` for the file property ``name`` of ``obj``: in a folder the tools may read, and not in
+    one marked read-only unless FreeCAD only reads the property's file."""
+    path_policy.check(value, write=False, field=field)
+    mark = None if _only_read(obj, name) else path_policy.write_mark(value)
+    if mark:
+        raise path_policy.read_only_error(value, mark, field)
 
 
 def set_property(params):
@@ -28,7 +58,7 @@ def set_property(params):
             {"path": "params.property", "closest": near, "options": sorted(obj.PropertiesList)},
         )
     if _is_file_property(obj, name) and params["value"] != "":
-        path_policy.check(params["value"], write=False, field="params.value")
+        check_file_value(obj, name, params["value"], "params.value")
     try:
         setattr(obj, name, params["value"])
     except Exception as exc:

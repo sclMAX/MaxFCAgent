@@ -12,6 +12,7 @@ import stat
 import tempfile
 from unittest import mock
 
+from freecad.maxfcagent import path_policy
 from freecad.maxfcagent.errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from freecad.maxfcagent.tools import cam_check, cam_post, material as material_tool, model_io, safe_write
 from freecad.maxfcagent.tools import spreadsheet_io, techdraw_export
@@ -239,6 +240,73 @@ class WriteAtomicTest(Swap, DocTestCase):
             self.assertEqual(handle.read(), b"data")
 
 
+class ReadOnlyTest(Swap, DocTestCase):
+    """S6 (odd/tasks/agent-config.md): ``self.outside`` is a folder marked read-only inside the same allowed folder;
+    a folder swapped for a link into it after the check gets no file there."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_folders()
+        self.outside = os.path.join(self.allowed, "library")
+        os.mkdir(self.outside)
+        self.path = os.path.join(self.sub, "part.step")
+        self.listed = []
+        for name, value in (("preference_folders", lambda: self.listed),
+                            ("read_only_folders", lambda: [self.outside])):
+            patcher = mock.patch.object(path_policy, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def assertMarked(self, root=None):
+        with self.assertRaises(ToolError) as cm:
+            safe_write.write_atomic(self.path, write_bytes(b"data"), False, "model.export", root=root)
+        self.assertEqual(cm.exception.code, INVALID_PARAMS)
+        for word in (self.path, self.outside, "marked read-only"):
+            self.assertIn(word, cm.exception.message)
+        self.assertNothingOutside()
+
+    def test_a_folder_swapped_for_a_link_into_a_marked_folder_is_refused(self):
+        safe_write.check_target(self.path, (".step",), False)
+        self.swap()
+        self.assertMarked()
+        self.assertEqual(os.listdir(self.moved), [])
+
+    def test_the_allowed_folder_itself_swapped_while_it_is_opened_is_refused(self):
+        """The folder opened is checked, not its path: here the path was still the allowed folder's when resolved."""
+        self.listed = [self.sub]  # the deepest writable folder, so the one open_folder starts from
+        real_open, armed = os.open, [True]
+
+        def swapping_open(path, *args, **kwargs):
+            if armed and path == self.sub:
+                armed.clear()
+                self.swap()
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch.object(safe_write.os, "open", swapping_open):
+            self.assertMarked()
+        self.assertEqual((armed, os.listdir(self.moved)), ([], []))
+
+    def test_a_root_the_caller_gives_does_not_lift_the_mark(self):
+        self.path = os.path.join(self.outside, "part.step")
+        self.assertMarked(root=self.allowed)
+        self.assertMarked(root=self.outside)
+
+    def test_where_files_are_placed_by_path_the_mark_holds_too(self):
+        safe_write.check_target(self.path, (".step",), False)
+        self.swap()
+        with mock.patch.object(safe_write, "_AT", False):
+            self.assertMarked()
+
+    def test_a_writable_folder_beside_or_inside_the_marked_one_still_works(self):
+        inside = os.path.join(self.outside, "mine")
+        os.mkdir(inside)
+        self.listed = [inside]
+        for folder in (self.sub, inside):
+            path = os.path.join(folder, "part.step")
+            safe_write.check_target(path, (".step",), False)
+            self.assertEqual(safe_write.write_atomic(path, write_bytes(b"data"), False, "model.export"), 4)
+
+
 class ToolsTest(Swap, DocTestCase):
     def setUp(self):
         super().setUp()
@@ -321,6 +389,25 @@ class MaterialTest(Swap, UserLibraryTestCase):
         self.assertIn("symbolic link", error.message)
         self.assertNothingOutside()
         self.assertEqual(tree(self.moved), ["Card.FCMat"])
+
+    def test_a_card_in_a_user_library_marked_read_only_is_refused(self):
+        """S6 (odd/tasks/agent-config.md): the library is no allowed folder, but its mark holds too."""
+        uuid = self.create("Card.FCMat", models=["Density"], physical={"Density": 3})["uuid"]
+
+        def state():
+            with open(self.card_file("Card.FCMat"), "rb") as handle:
+                return os.listdir(self.user_dir), os.stat(self.user_dir).st_mtime_ns, handle.read()
+
+        before = state()
+        with mock.patch.object(path_policy, "read_only_folders", lambda: [self.user_dir]):
+            for tool, params in (("material.create", {"path": "Dir/Card.FCMat", "models": ["Density"]}),
+                                 ("material.create", {"path": "Card.FCMat", "models": ["Density"], "overwrite": True}),
+                                 ("material.edit", {"uuid": uuid})):
+                with self.subTest(tool=tool, path=params.get("path")):
+                    error = self.call_error(tool, dict(params, physical={"Density": 4}))
+                    self.assertEqual(error.code, INVALID_PARAMS)
+                    self.assertIn("marked read-only", error.message)
+                    self.assertEqual(state(), before, "not even a temporary file (F4)")
 
     def test_a_card_path_on_another_drive_is_not_inside_the_user_library(self):
         def commonpath(paths):

@@ -9,17 +9,24 @@ Every tool that opens a file at a path the agent gives checks it with ``check`` 
    in ``User parameter:BaseApp/Preferences/Mod/MaxFCAgent``, absolute folders separated by ``os.pathsep``
    (":" on Linux and macOS, ";" on Windows), so a folder whose path holds that character cannot be listed.
 
-A folder that does not exist is skipped. Paths are compared after ``os.path.realpath``, so neither ".." nor a
-symbolic link leads out of an allowed folder. Only the reading of FreeCAD's document and preferences needs
-FreeCAD; it is imported when they are read.
+The string ``ReadOnlyFolders`` of the same group, in the same format, marks folders read-only (S6,
+odd/tasks/agent-config.md): the tools read there but do not write. For a write, the deepest folder of the two lists
+that holds the path decides, and read-only wins a tie; the document's and the session's folder never lift a mark.
+
+A folder that does not exist is skipped, its mark too. Paths are compared after ``os.path.realpath``, so neither
+".." nor a symbolic link leads out of an allowed folder; marks are compared by the folders' identity on disk, so
+another spelling of a marked folder (a file system that ignores case) does not lift its mark. Only the reading of
+FreeCAD's document and preferences needs FreeCAD; it is imported when they are read.
 """
 
 import os
+import stat
 
 from .errors import INVALID_PARAMS, ToolError
 
 PREFERENCES = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 ALLOWED_FOLDERS = "AllowedFolders"
+READ_ONLY_FOLDERS = "ReadOnlyFolders"
 HINT = "Save the document in the project folder, or add the folder in Edit > Preferences > MaxFCAgent."
 
 _session = {"folder": None}
@@ -31,7 +38,7 @@ def set_session_folder(path):
 
 
 def parse_folders(text):
-    """The folders of the ``AllowedFolders`` preference text, stripped, without empty entries or repeats."""
+    """The folders of a folder list preference's text, stripped, without empty entries or repeats."""
     folders = []
     for entry in text.split(os.pathsep):
         entry = entry.strip()
@@ -41,21 +48,48 @@ def parse_folders(text):
 
 
 def serialize_folders(folders):
-    """The ``AllowedFolders`` preference text of ``folders`` (``parse_folders`` reads it back)."""
+    """The preference text of ``folders`` (``parse_folders`` reads it back)."""
     return os.pathsep.join(folders)
 
 
+def read_only_folders():
+    """The folders MaxFCAgent's preferences mark read-only, as written there."""
+    import FreeCAD as App
+
+    return parse_folders(App.ParamGet(PREFERENCES).GetString(READ_ONLY_FOLDERS, ""))
+
+
+def _without(folders, marked):
+    """``folders`` less those that are, by their real path, one of ``marked``."""
+    real = {os.path.realpath(folder) for folder in marked}
+    return [folder for folder in folders if os.path.realpath(folder) not in real]
+
+
 def preference_folders():
-    """The folders listed in MaxFCAgent's preferences, as written there."""
+    """The folders MaxFCAgent's preferences let the tools write, as written there; one that is also marked read-only
+    (the preferences edited by hand) is left out."""
     import FreeCAD as App
 
-    return parse_folders(App.ParamGet(PREFERENCES).GetString(ALLOWED_FOLDERS, ""))
+    folders = parse_folders(App.ParamGet(PREFERENCES).GetString(ALLOWED_FOLDERS, ""))
+    return _without(folders, read_only_folders())
 
 
-def set_preference_folders(folders):
+def real_folder(folder):
+    """The name to list ``folder`` by: its real path, so replacing a symbolic link does not move it; as given when it is not absolute or ``parse_folders`` would not read its real path back."""
+    real = os.path.realpath(folder)
+    return real if os.path.isabs(folder) and parse_folders(real) == [real] else folder
+
+
+def set_preference_folders(folders, read_only=()):
+    """Save both lists whole: the ``folders`` the tools may write and the ``read_only`` ones, these by their real
+    paths. The writable ones are saved as listed: resolving a link here, which the agent may have made meanwhile, would
+    list its target as a folder the user chose, and that could lift a mark. A folder in both is saved as read-only
+    only. The marks go first, so no moment between the two writes lifts a new one."""
     import FreeCAD as App
 
-    App.ParamGet(PREFERENCES).SetString(ALLOWED_FOLDERS, serialize_folders(folders))
+    group = App.ParamGet(PREFERENCES)
+    group.SetString(READ_ONLY_FOLDERS, serialize_folders(dict.fromkeys(map(real_folder, read_only))))
+    group.SetString(ALLOWED_FOLDERS, serialize_folders(_without(folders, read_only)))
 
 
 def _document_folder():
@@ -76,8 +110,91 @@ def _real_folders(candidates):
 
 
 def allowed_folders():
-    """The real paths of the allowed folders that exist: the active document's, the session's, the preferences'."""
+    """The real paths of the allowed folders that exist: the active document's, the session's, the preferences'. The
+    first two may be marked read-only: ``writable_folders`` leaves those out."""
     return _real_folders([_document_folder(), _session["folder"]] + preference_folders())
+
+
+def writable_folders():
+    """The ``allowed_folders`` no read-only mark covers. A marked folder may still be inside one of them: whether a
+    path may be written is for ``check``."""
+    return [folder for folder in allowed_folders() if read_only_mark(folder) is None]
+
+
+def _deciding_mark(ancestors, allowed, read_only):
+    """The folder of ``read_only`` that decides for the folder chain ``ancestors`` (their ``os.stat`` results, the
+    deepest first), or None when one of ``allowed`` decides or none is in the chain. Read-only wins a tie. One of
+    ``allowed`` reached through a symbolic link never decides: the link could have been made to lift the mark."""
+    listed = []
+    for folders, marked in ((read_only, True), (allowed, False)):
+        for folder in folders:
+            if not marked and os.path.realpath(folder) != os.path.normpath(folder):
+                continue
+            look = os.stat if marked else os.lstat  # an allowed one swapped for a link meanwhile is still a link
+            try:
+                status = look(folder if marked else os.path.normpath(folder)) if os.path.isabs(folder) else None
+            except (OSError, ValueError):  # missing, or a NUL character
+                continue
+            if status is not None and stat.S_ISDIR(status.st_mode):
+                listed.append((status, folder if marked else None))
+    for current in ancestors:
+        for status, mark in listed:
+            if os.path.samestat(current, status):
+                return mark
+    return None
+
+
+def _ancestors(real):
+    """The ``os.lstat`` results of ``real`` and the folders above it that exist."""
+    while True:
+        try:
+            yield os.lstat(real)
+        except (OSError, ValueError):
+            pass
+        parent = os.path.dirname(real)
+        if parent == real:
+            return
+        real = parent
+
+
+def _open_ancestors(fd):
+    """The ``os.stat`` results of the open folder ``fd`` and the folders above it."""
+    path, last = ".", None
+    while True:
+        current = os.stat(path, dir_fd=fd)
+        if last is not None and os.path.samestat(current, last):
+            return
+        yield current
+        path, last = os.path.join(path, ".."), current
+
+
+def deciding_mark(real, allowed, read_only):
+    """The folder of ``read_only`` that makes the real path ``real`` read-only given the two lists, or None."""
+    return _deciding_mark(_ancestors(real), allowed, read_only)
+
+
+def read_only_mark(real):
+    """The folder marked read-only in the preferences that forbids writing at the real path ``real``, or None."""
+    return deciding_mark(real, preference_folders(), read_only_folders())
+
+
+def write_mark(path):
+    """The folder marked read-only that forbids writing at the absolute ``path``, or None: the mark on its place (the
+    real path of its folder plus its name) or, when it is a link, on the file it leads to."""
+    place = os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)))
+    return read_only_mark(place) or read_only_mark(os.path.realpath(path))
+
+
+def read_only_mark_open(fd):
+    """``read_only_mark`` of the open folder ``fd``, whatever its path leads to by now (POSIX: needs ``dir_fd``)."""
+    return _deciding_mark(_open_ancestors(fd), preference_folders(), read_only_folders())
+
+
+def read_only_error(path, mark, field="params.path"):
+    """The refusal of a write at ``path`` by the mark on the folder ``mark``."""
+    return ToolError(INVALID_PARAMS, "%s: %s cannot be written: it is in the folder %s, which is marked read-only. To "
+                     "change it: Edit > Preferences > MaxFCAgent, or the Folders tab of the chat's settings."
+                     % (field, path, mark), {"path": field, "read_only": mark})  # fmt: skip
 
 
 def _inside(real, folder):
@@ -89,19 +206,26 @@ def _inside(real, folder):
 
 def check(path, *, write, field="params.path", also=()):
     """``path`` when the agent may read it (``write`` false) or write it (``write`` true): an absolute path (no
-    "~") whose real path is inside an allowed folder. For a write the real path is the real path of its folder plus
-    its name, so a file that does not exist yet can be checked. ``also`` adds folders for this one call (FreeCAD's
-    own read-only resources a tool offers, such as its bundled fonts). Raises ``invalid_params`` otherwise."""
+    "~") whose real path is inside an allowed folder or, to read it, a read-only one. A write a read-only mark forbids
+    (module docstring) is refused naming the marked folder, also when ``path`` is a link to a file there. For a write
+    the real path is the real path of its folder plus its name, so a file that does not exist yet can be checked.
+    ``also`` adds folders for this one call (FreeCAD's own read-only resources a tool offers, such as its bundled
+    fonts). Raises ``invalid_params`` otherwise."""
     if not isinstance(path, str) or not os.path.isabs(path):
         raise ToolError(INVALID_PARAMS, "%s: give an absolute file path, got %r" % (field, path), {"path": field})
     if "\x00" in path:
         raise ToolError(INVALID_PARAMS, "%s: %r has a NUL character" % (field, path), {"path": field})
     if write:
         real = os.path.normpath(os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)))
+        mark = write_mark(path)
+        if mark:
+            raise read_only_error(path, mark, field)
+        folders = writable_folders()
     else:
         real = os.path.realpath(path)
-    folders = allowed_folders()
+        folders = _real_folders(allowed_folders() + read_only_folders())
     if any(_inside(real, folder) for folder in folders + _real_folders(also)):
         return path
+    shown = ["%s (read-only)" % folder if not write and read_only_mark(folder) else folder for folder in folders]
     raise ToolError(INVALID_PARAMS, "%s: %s is outside the folders MaxFCAgent may use: %s. %s"
-                    % (field, path, ", ".join(folders) or "none", HINT), {"path": field, "allowed": folders})  # fmt: skip
+                    % (field, path, ", ".join(shown) or "none", HINT), {"path": field, "allowed": folders})  # fmt: skip

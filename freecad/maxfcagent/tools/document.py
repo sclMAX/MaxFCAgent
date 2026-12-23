@@ -5,7 +5,7 @@ import os
 
 import FreeCAD as App
 
-from .. import context, executor, fmt, refs
+from .. import context, executor, fmt, path_policy, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from ..path_policy import check
 from .safe_write import check_target
@@ -66,6 +66,19 @@ def _node(obj):
     return node
 
 
+def _check_ifc_files(doc, target):
+    """Refuse to save ``doc`` when a NativeIFC project in it (an object, or the document itself) has its IFC file in a
+    folder marked read-only (S6): FreeCAD's IFC observer writes that file a moment after any save of the document. It takes a path that starts with
+    "." from the folder of ``target``, the file the document is saved as."""
+    for owner in [doc, *doc.Objects]:
+        path = getattr(owner, "IfcFilePath", None)
+        if path and path.startswith("."):
+            path = os.path.abspath(os.path.join(os.path.dirname(target), path))
+        mark = path_policy.write_mark(path) if path else None
+        if mark:
+            raise path_policy.read_only_error(path, mark, "%s.IfcFilePath" % owner.Name)
+
+
 def save(params):
     doc = refs.find_document(params.get("document"))
     path = params.get("path")
@@ -79,9 +92,11 @@ def save(params):
                 {"path": "params.path"},
             )
         check_target(path, (".fcstd",), params.get("overwrite", False))  # allowed folder, no link, overwrite
+        _check_ifc_files(doc, path)
         doc.saveAs(path)
     elif doc.FileName:
         check(doc.FileName, write=True)  # its folder is allowed when it is the active document's (S3a)
+        _check_ifc_files(doc, doc.FileName)
         doc.save()
     else:
         raise ToolError(INVALID_PARAMS, "params.path: is required, the document has never been saved", {"path": "params.path"})
