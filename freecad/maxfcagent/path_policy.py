@@ -74,23 +74,22 @@ def preference_folders():
     return _without(folders, read_only_folders())
 
 
-def _saved_folder(folder):
-    """How the preferences name ``folder``: by its real path, so replacing a symbolic link neither lifts a mark nor
-    moves a writable folder; as given when it is not absolute or ``parse_folders`` would not read its real path back."""
+def real_folder(folder):
+    """The name to list ``folder`` by: its real path, so replacing a symbolic link does not move it; as given when it is not absolute or ``parse_folders`` would not read its real path back."""
     real = os.path.realpath(folder)
     return real if os.path.isabs(folder) and parse_folders(real) == [real] else folder
 
 
 def set_preference_folders(folders, read_only=()):
-    """Save both lists whole: the ``folders`` the tools may write and the ``read_only`` ones, by their real
-    paths. A folder in both is saved as read-only only. The marks go first, so no moment between the two writes lifts a
-    new one."""
+    """Save both lists whole: the ``folders`` the tools may write and the ``read_only`` ones, these by their real
+    paths. The writable ones are saved as listed: resolving a link here, which the agent may have made meanwhile, would
+    list its target as a folder the user chose, and that could lift a mark. A folder in both is saved as read-only
+    only. The marks go first, so no moment between the two writes lifts a new one."""
     import FreeCAD as App
 
     group = App.ParamGet(PREFERENCES)
-    group.SetString(READ_ONLY_FOLDERS, serialize_folders(dict.fromkeys(map(_saved_folder, read_only))))
-    group.SetString(ALLOWED_FOLDERS, serialize_folders(dict.fromkeys(
-        map(_saved_folder, _without(folders, read_only)))))
+    group.SetString(READ_ONLY_FOLDERS, serialize_folders(dict.fromkeys(map(real_folder, read_only))))
+    group.SetString(ALLOWED_FOLDERS, serialize_folders(_without(folders, read_only)))
 
 
 def _document_folder():

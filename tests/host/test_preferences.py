@@ -4,7 +4,9 @@ parameter group: host python, no FreeCAD, no Qt."""
 
 import importlib
 import os
+import shutil
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -180,6 +182,17 @@ class AllowedFoldersPageTests(unittest.TestCase):
                 self.assertEqual(self.listed(), [])
                 self.assertEqual(self.warnings, [("MaxFCAgent", "%r cannot be added: its name starts or ends with white "
                                                                "space, which the list does not keep." % picked)])
+
+    def test_a_picked_link_is_added_as_the_folder_it_leads_to(self):
+        root = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-page-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        real, self.picked = os.path.join(root, "real"), os.path.join(root, "alias")
+        os.mkdir(real)
+        os.symlink(real, self.picked)
+        self.page.loadSettings()
+        self.add.clicked.emit()
+        self.add.clicked.emit()  # again: it is in the list already
+        self.assertEqual(self.listed(), [real])
 
     def test_every_folder_is_in_one_list_and_the_read_only_ones_are_checked(self):
         """S6 (odd/tasks/agent-config.md): one list, a check box per folder; a folder in both preferences shows once,

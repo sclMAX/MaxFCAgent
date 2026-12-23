@@ -260,18 +260,17 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         path_policy.set_preference_folders([self.allowed], [alias, library])
         self.assertEqual(dict(self.saved), {"AllowedFolders": self.allowed, "ReadOnlyFolders": library})
 
-    def test_a_writable_folder_is_saved_by_its_real_path(self):
-        """F1: a listed link in a writable folder could be pointed at a folder below a mark, lifting it there."""
-        library, drawings = self.folder("library"), self.folder("drawings")
-        alias = os.path.join(self.allowed, "alias")
-        os.symlink(drawings, alias)
-        path_policy.set_preference_folders([self.allowed, alias, drawings], [library])
-        saved = dict(self.saved)
-        self.assertEqual(saved["AllowedFolders"], os.pathsep.join([self.allowed, drawings]))
-        os.unlink(alias)
-        os.symlink(self.folder("library/bolts"), alias)
-        self.preferences, self.read_only = saved["AllowedFolders"].split(os.pathsep), [library]
+    def test_saving_does_not_turn_a_planted_link_into_an_allowed_folder(self):
+        """A listed folder that was missing, now a link the agent made to a folder below the mark: pressing OK keeps
+        the entry as written, so the mark holds."""
+        library, below = self.folder("library"), self.folder("library/bolts")
+        alias = os.path.join(self.allowed, "old")
+        os.symlink(below, alias)
+        path_policy.set_preference_folders([alias], [library])
+        self.assertEqual(dict(self.saved), {"AllowedFolders": alias, "ReadOnlyFolders": library})
+        self.preferences, self.read_only = [alias], [library]
         self.assertMarked(os.path.join(alias, "a.step"), library)
+        self.assertMarked(os.path.join(below, "a.step"), library)
 
     def test_an_allowed_folder_replaced_by_a_link_does_not_lift_a_mark(self):
         """N2: a listed folder that was missing, now a link the agent made to a folder below the mark."""

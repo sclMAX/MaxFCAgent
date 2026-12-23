@@ -72,8 +72,8 @@ class AllowedFoldersPage:
             QtWidgets.QMessageBox.warning(self.form, "MaxFCAgent", translate(
                 "MaxFCAgent", "%r cannot be added: its name starts or ends with white space, which the list does not "
                               "keep.") % folder)
-        elif folder and folder not in self._listed():
-            self._append(folder, False)
+        elif folder and path_policy.real_folder(folder) not in self._listed():
+            self._append(path_policy.real_folder(folder), False)
 
     def _remove(self):
         for item in self.folders.selectedItems():
