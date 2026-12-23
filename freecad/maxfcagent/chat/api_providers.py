@@ -39,6 +39,12 @@ PRESETS = (Preset("DeepSeek", "https://api.deepseek.com"), Preset("NaN", "https:
            Preset("OpenRouter", "https://openrouter.ai/api/v1"), Preset("Ollama", "http://localhost:11434/v1"))
 
 
+# The servers that document PDF files in Chat Completions (a ``file`` part with ``file_data``), as ``url_origin`` gives
+# them: https://openrouter.ai/docs/guides/overview/multimodal/pdfs, for any of its models, and
+# https://developers.openai.com/api/docs/guides/file-inputs
+PDF_SERVERS = ("https://openrouter.ai:443", "https://api.openai.com:443")
+
+
 def preset_of(url):
     """The preset with the address ``url``, or None."""
     return next((preset for preset in PRESETS if preset.url == url.strip().rstrip("/")), None)
@@ -368,4 +374,5 @@ def make_agent(provider, listener):
     """The controller's ``make_api_agent``: the agent of a new chat with ``provider``, an entry."""
     tools, run_tool = agent_tools(provider["images"])
     return ApiAgent(KeyedClient(provider, KEYS), provider["models"][0], tools, run_tool, listener,
-                    models=provider["models"], images=provider["images"])
+                    models=provider["models"], images=provider["images"],
+                    pdfs=url_origin(provider["url"]) in PDF_SERVERS)

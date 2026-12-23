@@ -92,6 +92,10 @@
         <translation>archivos incrustados</translation>
     </message>
     <message>
+        <source>this provider&apos;s server takes no PDF files. Attach images of its pages instead</source>
+        <translation>el servidor de este proveedor no acepta archivos PDF. Adjuntar imágenes de sus páginas en su lugar</translation>
+    </message>
+    <message>
         <source>the agent does not accept %s (it did not advertise promptCapabilities.%s)</source>
         <translation>el agente no acepta %s (no anunció promptCapabilities.%s)</translation>
     </message>
@@ -182,8 +186,8 @@
         <translation>El servidor MCP por HTTP no pudo iniciarse (%s); se usa el servidor MCP por stdio, que necesita python3.</translation>
     </message>
     <message>
-        <source>MaxFCAgent&apos;s own agent does not accept %s</source>
-        <translation>el agente propio de MaxFCAgent no acepta %s</translation>
+        <source>&quot;%s&quot; is off for this provider. If the model takes images, check that box in the chat&apos;s settings (⚙), on the API tab, with Edit…, and start a New chat</source>
+        <translation>&quot;%s&quot; está desactivado para este proveedor. Si el modelo admite imágenes, marcar esa casilla en la configuración del chat (⚙), en la pestaña API, con Editar…, e iniciar un Nuevo chat</translation>
     </message>
     <message>
         <source>Cannot attach %s: %s.</source>
@@ -1004,6 +1008,10 @@
     <message>
         <source>The model was stopped after %d rounds of tool calls in one turn. Send a message to let it go on.</source>
         <translation>Se detuvo el modelo tras %d rondas de llamadas a herramientas en un turno. Enviar un mensaje para que continúe.</translation>
+    </message>
+    <message>
+        <source>The images and files were left out of the conversation, since the model may not take them. Send a message to go on.</source>
+        <translation>Las imágenes y los archivos se quitaron de la conversación, porque es posible que el modelo no los acepte. Enviar un mensaje para continuar.</translation>
     </message>
     <message>
         <source>The images were left out of the conversation, since the model may not take them. Send a message to go on.</source>

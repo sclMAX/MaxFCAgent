@@ -484,6 +484,20 @@ class ModelListTests(KeyCase):
 
 
 class AgentTests(KeyCase):
+    def test_only_the_servers_that_document_it_get_pdfs(self):
+        for url, takes in (("https://openrouter.ai/api/v1", True), ("https://OpenRouter.ai:443/api/v1/", True),
+                           ("https://api.openai.com/v1", True), ("https://api.openai.com:8443/v1", False),
+                           ("https://api.openai.com.example.com/v1", False), ("https://api.deepseek.com", False),
+                           ("http://localhost:11434/v1", False)):
+            with self.subTest(url), mock.patch.object(api_providers, "KEYS", self.keys), mock.patch.object(
+                    api_providers, "agent_tools", lambda images: (native.TOOLS, None)):
+                listener = native.Listener()
+                agent = api_providers.make_agent(dict(DEEPSEEK, url=url), listener)
+                agent.initialize()
+                agent.poll()
+                self.assertEqual(listener.events[0][1]["agentCapabilities"]["promptCapabilities"],
+                                 {"embeddedContext": True} if takes else {})
+
     def test_the_agent_of_a_chat(self):
         """No keyring, request or thread before the first prompt; the entry decides the models and the images."""
         made = []

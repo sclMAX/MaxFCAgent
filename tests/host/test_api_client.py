@@ -113,9 +113,13 @@ class Server:
         top, _, body = data.partition(b"\r\n\r\n")
         length = next((int(line.split(b":")[1]) for line in top.split(b"\r\n")
                        if line.lower().startswith(b"content-length:")), 0)
+        body = bytearray(body)  # which grows in place: some requests have 32 MB
         while len(body) < length:
-            body += connection.recv(65536)
-        return top + b"\r\n\r\n" + body
+            piece = connection.recv(65536)
+            if not piece:
+                break
+            body += piece
+        return top + b"\r\n\r\n" + bytes(body)
 
     def close(self):
         try:
@@ -411,6 +415,18 @@ class StreamTests(ApiTestCase):
         self.assertEqual(len(extra), api_client.MAX_EXTRA_FIELDS)
         self.assertFalse({"audio", "bad name", "n" * 100} & extra)
 
+    def test_the_annotations_of_a_file_are_kept(self):
+        """OpenRouter reads a PDF for the model and charges for it, but not again when it gets these back."""
+        file = {"type": "file", "file": {"hash": "h", "name": "a.pdf", "content": [{"type": "text", "text": "x"}]}}
+        other = {"type": "url_citation", "url_citation": {"url": "https://a"}}
+        many = [dict(file, number=n) for n in range(100)]
+        for deltas, kept in (([[file]], [file]), ([[file, other], [file]], [file]), ([[other]], None), (["x"], None),
+                             ([[None, 1, "x"]], None), ([many], many[:api_client.MAX_ANNOTATIONS])):
+            with self.subTest(deltas=str(deltas)[:60]):
+                answer, _ = self.ask(chunked(delta(content="a"), *(delta(annotations=d) for d in deltas),
+                                             delta("stop"), DONE))
+                self.assertEqual(answer.message.get("annotations"), kept)
+
     def test_a_plain_json_answer_to_a_streamed_request(self):
         message = {"role": "assistant", "content": "ñ", "reasoning_content": "r", "tool_calls": [
             {"id": "a", "type": "function", "function": {"name": "f", "arguments": "{}"}}]}
@@ -442,6 +458,19 @@ class ErrorTests(ApiTestCase):
     def test_a_long_error_is_cut(self):
         text, status = self.fails(full(b"x" * 5000, "400 Bad Request"))
         self.assertEqual(text, "The server answered with error 400: " + "x" * api_client.DETAIL_LENGTH + "…")
+
+    def test_the_data_of_an_attachment_is_not_shown(self):
+        data = "iVBORw0KGgo+/" * 20 + "=="
+        for body, text in (
+                ({"error": "Bad URL data:image/png;base64,%s." % data}, "Bad URL data:image/png;base64,…"),
+                ({"error": "Bad URL 'data:application/pdf;base64,iVBOR...Ggo=', sorry"},
+                 "Bad URL 'data:application/pdf;base64,…', sorry"),
+                ({"error": "Not base64: %s" % data}, "Not base64: …"),
+                ({"error": "No such model: %s" % ("a/b-" * 40)}, "No such model: " + "a/b-" * 40),
+                (("{'input': 'data:image\\/png;base64,%s" % data.replace("/", "\\/")).encode(),
+                 "{'input': 'data:image\\/png;base64,…")):
+            self.assertEqual(self.fails(full(body, "400 Bad Request"))[0],
+                             "The server answered with error 400: " + text)
 
     def test_an_error_body_is_read_only_up_to_its_limit(self):
         # The server stays silent after the limit: reading on would wait for it
@@ -718,6 +747,20 @@ class CancelTests(ApiTestCase):
 
         server = self.serve(reply)
         self.cancelled(ApiClient("https://127.0.0.1:%d" % server.port, KEY), server.reached)
+
+    def test_while_the_request_is_sent(self):
+        left = threading.Event()
+
+        def reply(server, connection):
+            connection.recv(65536)
+            server.reached.set()
+            left.wait(PATIENCE)  # it reads no more, so that the rest of the request waits in the client
+
+        server = self.serve(reply)
+        self.addCleanup(left.set)
+        body = dict(BODY, messages=[{"role": "user", "content": "x" * 30_000_000}])
+        with mock.patch.dict(BODY, body):
+            self.cancelled(self.client(server), server.reached)
 
     def test_while_waiting_for_the_headers(self):
         server = self.serve(hold(b""))

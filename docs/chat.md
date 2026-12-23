@@ -102,7 +102,7 @@ MaxFCAgent's own agent works with any model behind an OpenAI-compatible API (Cha
    The address must start with `https://`; `http://` is only for a server on this computer (`localhost`, `127.0.0.1` or `::1`).
 3. Paste the **API key**. The field hides it, and a saved key is never shown again. It is kept in the system keyring, which may ask you to unlock it (see [Security](security.md#api-keys)).
 4. Enter the **Models**, one name per line. The first is the default and the others are offered in the chat's model selector. Or click **Fetch list**, which asks the provider, and check the ones to use; the field above the list filters it. It uses the key you typed or, without one, the saved key, so it reads the keyring too, which may ask you to unlock it.
-5. Check **This model accepts images** only if it does. Then the agent can look at the 3D view with the `screenshot` tool. It is off by default, and applies to every model of this provider.
+5. Check **This model accepts images** only if it does. Then you can attach images to your messages, and the agent can look at the 3D view with the `screenshot` tool. It is off by default, and applies to every model of this provider.
 6. Click **Add**. The provider appears in the chat's first selector. The current chat goes on; a chat with the new provider starts by itself only when no agent is running.
 
 **Edit…** changes any of this. Leave the key empty to keep the saved one. If the address changes to another server, the key has to be entered again, since the saved one is never sent there. When the chat is using the provider, the changes apply from the next **New chat**.
@@ -115,7 +115,7 @@ The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Pref
 
 - It uses MaxFCAgent's tools, all of them except `screenshot` when images are off. It has no shell, no files of its own and no web search.
 - It works without permission prompts. **↶ undo** undoes a turn as with the other agents, and the tools write only in the [allowed folders](security.md#folders-the-tools-may-use).
-- It takes no attachments yet: images and PDFs are refused with a message.
+- It takes the chat's [attachments](#attachments): PNG and JPEG images when **This model accepts images** is checked for the provider, and PDFs only with OpenRouter (`openrouter.ai`) and OpenAI (`api.openai.com`), whose documentation says how to send them. Anything else is refused before it is attached, with a message that says what to do. MaxFCAgent sends the PDF whole and does not read or convert it.
 - It has no effort selector.
 
 ### Its limits
@@ -124,7 +124,8 @@ The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Pref
 - **Long conversations**: the whole conversation goes with each request. When it no longer fits the model, the server refuses it and the chat suggests a new one. A tool result over 50,000 characters is cut, and the model is told.
 - **A busy server** (errors 429, 500, 502 and 503) is asked again twice, after 1 and 3 seconds or the time it asks for. If it asks for more than 30 seconds, its error is shown at once. A server that sends nothing for 300 seconds is given up.
 - **Key**: it is read from the keyring at the first message. Without one, the chat says "There is no API key for <name>. Enter it in the chat's settings (⚙), on the API tab." A chat asks the keyring once, and remembers that it has no key until you save the provider again in the settings or start a **New chat**. If the keyring fails or stays locked (for example, you closed its unlock prompt), your next message asks it again. A server on this computer simply gets no key in both cases, and the keyring is not asked again. If you moved the provider to another server before the chat's first message, the chat says "<name> was edited and now uses another server. Start a New chat to use it." After the server refuses a key (error 401) it is read again with the next message.
-- **Images** that the server refuses, or that the model picked next may not take, are left out of the conversation.
+- **Images and PDFs** that the server refuses, or that the model picked next may not take, are left out of the conversation: all of them, since servers rarely say which one it was. After a refusal the chat says so; send a message to go on, and attach again what you still need.
+- **The cost of attachments**: they stay in the conversation, so they go again with each request, each round of tool calls included. For a model that does not read PDFs by itself, OpenRouter reads the PDF first and by default charges for each page ([its prices](https://openrouter.ai/docs/guides/overview/multimodal/pdfs)); MaxFCAgent sends its reading back, so that it is not read again in the same chat. Start a **New chat** when you no longer need a large one.
 - **Proxy**: the system's `http://` proxy is used. A SOCKS proxy, or an `https://` one with a password, is refused.
 
 ## Use the chat
@@ -171,7 +172,7 @@ The command bar attaches images and files to your next message. Its attach comma
 
 (1 MB is 1024 × 1024 bytes. The image limit keeps the base64 data under Claude's 5 MB per image.)
 
-An attachment is refused, with the reason in the chat ("Cannot attach ..."), when the agent did not advertise the capability it needs, when it is over its size limit, when an image file is not really a PNG or JPEG, or when the file cannot be read. Claude through `claude-agent-acp` advertises both capabilities.
+An attachment is refused, with the reason in the chat ("Cannot attach ..."), when the agent did not advertise the capability it needs, when it is over its size limit, when an image file is not really a PNG or JPEG, or when the file cannot be read. Claude through `claude-agent-acp` advertises both capabilities. MaxFCAgent's own agent sends an image as an `image_url` part and a PDF as a `file` part of the Chat Completions message; see [what it takes](#what-this-agent-can-do).
 
 Pending attachments show in the message box: images as thumbnails, PDFs as named chips with their size. Each has an ✕ that removes it. Click a thumbnail to open that image in **Mark up**: **Attach** there puts the marked image in its place. They go with your next message, which shows them as small thumbnails and chips, and the box is then cleared; if the message could not be written to the agent, they stay for the next try. If an agent that does not accept a pending attachment is running when you send (for example after **New chat** with another provider), nothing is sent and the chat names the attachments to remove.
 

@@ -19,6 +19,7 @@ import re
 import secrets
 import sys
 import threading
+import urllib.parse
 
 from ..acp.client import MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError
 from ..i18n import translate
@@ -34,12 +35,16 @@ _WHOLE = ("tool_calls", "function_call", "stop", "end_turn", "eos", "eos_token",
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # the names OpenAI's API accepts
 _TOO_LONG = re.compile(r"context.{0,20}(length|window|size)|(prompt|input|request) is too (long|large)", re.IGNORECASE)
 
-# How a server says that the model takes no pictures; the statuses are also those of other refusals of the content
-_IMAGE_STATUSES = (400, 404, 413, 415, 422)
-_IMAGE_WORDS = re.compile(r"image|\bvision|multi-?modal", re.IGNORECASE)
+# How a server says that the model takes no pictures or files; the statuses are also those of other refusals of the
+# content
+_REFUSED_STATUSES = (400, 404, 413, 415, 422)
+_REFUSED_WORDS = re.compile(r"image|\bvision|multi-?modal|\bpdf|\bfile[ _-]?(?:data|input|part|pars|content|type)",
+                            re.IGNORECASE)
 
 _IMAGES_ABOVE = {"type": "text", "text": "The images of the tool results above, in order:"}
 _LEFT_OUT = {"type": "text", "text": "[They were left out of the conversation: the model may not take images.]"}
+_ATTACHMENTS_LEFT_OUT = {"type": "text", "text": "[The attachments of this message were left out of the conversation: "
+                                                 "the model may not take them.]"}
 
 _Call = collections.namedtuple("_Call", "id shown name arguments problem")  # problem: why it cannot run, or None
 
@@ -55,6 +60,20 @@ class _Turn:
 
 def _quote(text):
     return text if len(text) <= MAX_QUOTE else text[:MAX_QUOTE] + "…"
+
+
+def _data_url(mime, data):
+    return "data:%s;base64,%s" % (mime, data)
+
+
+def _part(block):
+    """The content part of an ACP ``image`` block or, for a PDF, of a ``resource`` one, whose path stays here: only the
+    name goes."""
+    if block["type"] == "image":
+        return {"type": "image_url", "image_url": {"url": _data_url(block["mimeType"], block["data"])}}
+    resource = block["resource"]
+    name = urllib.parse.unquote(urllib.parse.urlsplit(resource["uri"]).path.rpartition("/")[2])
+    return {"type": "file", "file": {"filename": name, "file_data": _data_url(resource["mimeType"], resource["blob"])}}
 
 
 def _not_json(constant):
@@ -91,17 +110,18 @@ class ApiAgent:
     ``tools`` are MCP tool definitions (``name``, ``description``, ``inputSchema``), and ``run_tool(name, arguments)``
     returns an MCP CallToolResult; what it raises becomes an error the model reads. ``models`` are the ids offered by
     the model selector. ``images``: the provider accepts pictures; without it leave out the tools that only give one.
+    ``pdfs``: its server takes PDF files.
 
     ``model`` is the one the next request goes to, ``server`` the address it goes to, as text for the user."""
 
-    def __init__(self, client, model, tools, run_tool, listener, models=(), images=False):
+    def __init__(self, client, model, tools, run_tool, listener, models=(), images=False, pdfs=False):
         self._client, self.model, self._run_tool, self._listener = client, model, run_tool, listener
         self.models = list(models) if model in models else [model, *models]
         self._names = [tool["name"] for tool in tools]
         self._tools = [{"type": "function", "function": {
             "name": tool["name"], "description": tool["description"], "parameters": tool["inputSchema"]}}
             for tool in tools]
-        self._images = images
+        self._images, self._pdfs = images, pdfs
         self._messages = []
         self._events = collections.deque()  # (listener method, arguments...) for the next poll
         self._turn = None
@@ -122,8 +142,9 @@ class ApiAgent:
     # What ChatController calls
 
     def initialize(self):
+        prompt = {name: True for name, holds in (("image", self._images), ("embeddedContext", self._pdfs)) if holds}
         self._events.append(("on_initialized", {"protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {
-            "promptCapabilities": {}, "sessionCapabilities": {"systemPrompt": {}}}}))
+            "promptCapabilities": prompt, "sessionCapabilities": {"systemPrompt": {}}}}))
 
     def new_session(self, cwd, mcp_servers, system_prompt=None, meta=None):
         """Only ``system_prompt`` counts: the tools are those given to the agent, and they need no folder."""
@@ -134,17 +155,23 @@ class ApiAgent:
         self._events.append(("on_session_created", self.session_id))
 
     def prompt(self, text, extra_blocks=(), leading_blocks=()):
-        """Start a turn; the blocks are ACP text blocks. AcpError when the agent cannot take a prompt."""
+        """Start a turn. The blocks are ACP text blocks and, in ``extra_blocks``, also those of the attachments that
+        were advertised, which go after the text. AcpError when the agent cannot take a prompt."""
         if self.closed or self.session_id is None or self._turn is not None:
             raise AcpError("the agent has no open session or is still answering")
-        self._messages.append({"role": "user", "content": "\n\n".join(
-            [*(block["text"] for block in leading_blocks), text, *(block["text"] for block in extra_blocks)])})
+        content = "\n\n".join([*(block["text"] for block in leading_blocks), text,
+                               *(block["text"] for block in extra_blocks if block["type"] == "text")])
+        attached = [_part(block) for block in extra_blocks if block["type"] != "text"]
+        if attached:
+            content = [{"type": "text", "text": content}, *attached]
+        self._messages.append({"role": "user", "content": content})
         self._turn = _Turn()
 
     def set_config_option(self, config_id, value):
-        """The only option is the model, for the next request. Another one may not take the pictures so far."""
+        """The only option is the model, for the next request. Another one may not take the pictures and files so
+        far."""
         if value != self.model:
-            self._drop_images()
+            self._drop_attachments()
         self.model = value
         self._tell_config()
 
@@ -228,8 +255,13 @@ class ApiAgent:
                 self._end("cancelled")
             elif isinstance(outcome, ApiError):
                 text = _error_text(outcome)
-                refused = outcome.status in _IMAGE_STATUSES or _IMAGE_WORDS.search(str(outcome))
-                if refused and self._drop_images():  # else every later request would be refused too
+                refused = outcome.status in _REFUSED_STATUSES or _REFUSED_WORDS.search(str(outcome))
+                dropped = self._drop_attachments() if refused else ()  # else every later request would be refused too
+                if "file" in dropped:
+                    text += "\n" + translate("MaxFCAgent", "The images and files were left out of the conversation, "
+                                                           "since the model may not take them. Send a message to go "
+                                                           "on.")
+                elif dropped:
                     text += "\n" + translate("MaxFCAgent", "The images were left out of the conversation, since the "
                                                            "model may not take them. Send a message to go on.")
                 self._fail(text)
@@ -306,7 +338,7 @@ class ApiAgent:
                 pictures += 1
                 if self._images:
                     turn.images.append({"type": "image_url", "image_url": {
-                        "url": "data:%s;base64,%s" % (part["mimeType"], part["data"])}})
+                        "url": _data_url(part["mimeType"], part["data"])}})
         if pictures:
             lines.append("[The image is in the next user message.]" if self._images else
                          "[The image is left out: this model gets no images.]")
@@ -326,17 +358,23 @@ class ApiAgent:
                                    [_IMAGES_ABOVE, *turn.images]})
             turn.images = []
 
-    def _drop_images(self):
-        """Put a note in the place of the conversation's pictures, those waiting for the end of the round included;
-        whether there were any."""
-        found = False
+    def _drop_attachments(self):
+        """Put a note in the place of the conversation's pictures and files, those waiting for the end of the round
+        included; the types of the parts that went."""
+        found = set()
         if self._turn is not None and self._turn.images:
-            self._turn.images, found = [_LEFT_OUT], True
+            self._turn.images = [_LEFT_OUT]
+            found.add("image_url")
         for index, message in enumerate(self._messages):
-            if isinstance(message["content"], list):  # a new message: a request under way may be reading the old one
-                texts = [part["text"] for part in [*message["content"], _LEFT_OUT] if part["type"] == "text"]
+            if "annotations" in message:  # the text of a file, as the server read it
+                message = self._messages[index] = {
+                    name: value for name, value in message.items() if name != "annotations"}
+            content = message["content"]
+            if isinstance(content, list):  # a new message: a request under way may be reading the old one
+                note = _LEFT_OUT if content[0] is _IMAGES_ABOVE else _ATTACHMENTS_LEFT_OUT
+                texts = [part["text"] for part in [*content, note] if part["type"] == "text"]
                 self._messages[index] = dict(message, content="\n".join(dict.fromkeys(texts)))
-                found = True
+                found.update(part["type"] for part in content if part["type"] != "text")
         return found
 
     def _settle(self, text):

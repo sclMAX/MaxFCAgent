@@ -2,6 +2,7 @@
 """S7 the native agent in the chat: the real ChatController and ApiAgent, with a scripted client and fake tools. Host
 python, no FreeCAD, no Qt. The tests poll in the place of the dock's timer."""
 
+import base64
 import os
 import shutil
 import sys
@@ -28,6 +29,9 @@ from freecad.maxfcagent.chat.keyring_store import KeyStoreError  # noqa: E402
 
 answer, call, FakeClient, PATIENCE = native.answer, native.call, native.FakeClient, native.PATIENCE
 API = {"id": "api:deepseek", "name": "DeepSeek", "kind": "api"}
+IMAGES_OFF = ("\"This model accepts images\" is off for this provider. If the model takes images, check that box in "
+              "the chat's settings (⚙), on the API tab, with Edit…, and start a New chat")
+NO_PDFS = "this provider's server takes no PDF files. Attach images of its pages instead"
 STARTING = "Starting MaxFCAgent's own agent: %s at api.example.com"
 
 
@@ -69,6 +73,7 @@ class Base(unittest.TestCase):
         self.providers.saved_id = API["id"]
         self.bridge_starts, self.selection, self.pollers, self.asked, self.ran = 0, [], [], [], []
         self.clients, self.failure = [], None  # the clients of the next agents, and why the factory fails
+        self.takes = {}  # what the next agents take: images, pdfs
         self.tool = native.ok
         self.ctl = chat.ChatController(
             self.view, acp.FakeTransport, start_bridge=self.start_bridge, agent_command=None,
@@ -92,7 +97,8 @@ class Base(unittest.TestCase):
         self.asked.append(provider)
         if self.failure:
             raise self.failure
-        return ApiAgent(self.clients.pop(0), "m1", native.TOOLS, self.run_tool, listener, models=["m1", "m2"])
+        return ApiAgent(self.clients.pop(0), "m1", native.TOOLS, self.run_tool, listener, models=["m1", "m2"],
+                        **self.takes)
 
     def make_poller(self, agent):
         self.pollers.append(FakePoller(agent))
@@ -342,14 +348,58 @@ class SessionTests(Base):
         self.ctl.close()
         self.assertEqual(self.ctl.granted_folders, [])
 
-    def test_attachments_are_refused(self):
+    def test_a_refused_attachment_says_what_to_do(self):
         self.start()
         self.assertFalse(self.ctl.add_image("Screenshot", acp.PNG))
         self.assertFalse(self.ctl.add_file("/tmp/plan.pdf"))
-        self.assertEqual(self.texts("error"), [
-            "Cannot attach Screenshot: MaxFCAgent's own agent does not accept images.",
-            "Cannot attach plan.pdf: MaxFCAgent's own agent does not accept embedded files."])
+        self.assertEqual(self.texts("error"), ["Cannot attach Screenshot: %s." % IMAGES_OFF,
+                                               "Cannot attach plan.pdf: %s." % NO_PDFS])
         self.assertEqual(self.ctl.attachments, [])
+
+    def attach(self):
+        """An image and a PDF, pending."""
+        path = os.path.join(self.cwd, "plan.pdf")
+        with open(path, "wb") as pdf:
+            pdf.write(b"%PDF-1.7")
+        self.assertTrue(self.ctl.add_image("Screenshot", acp.PNG))
+        self.assertTrue(self.ctl.add_file(path))
+
+    def pending(self):
+        return [attachment["name"] for attachment in self.ctl.attachments]
+
+    def test_attachments_go_with_the_message_and_show_in_the_transcript(self):
+        self.takes = {"images": True, "pdfs": True}
+        client = self.start(answer("I see"))
+        self.attach()
+        self.assertTrue(self.ctl.send("hi"))
+        self.assertEqual(self.pending(), [])
+        self.finish()
+        png = base64.b64encode(acp.PNG).decode()
+        self.assertEqual(client.bodies[0]["messages"][1]["content"], [
+            {"type": "text", "text": "hi"},
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + png}},
+            {"type": "file", "file": {"filename": "plan.pdf",
+                                      "file_data": "data:application/pdf;base64,JVBERi0xLjc="}}])
+        [message] = [entry for entry in self.ctl.transcript if entry["kind"] == "user"]
+        self.assertEqual(message["attachments"], [
+            {"name": "Screenshot", "mimeType": "image/png", "data": png},
+            {"name": "plan.pdf", "mimeType": "application/pdf", "data": None}])
+
+    def test_what_keeps_the_pending_attachments(self):
+        """New chat, a message that is not sent, and Stop for those added in the turn; as with the other agents."""
+        self.takes = {"images": True, "pdfs": True}
+        self.start()
+        self.attach()
+        self.start(until_cancelled)
+        self.assertEqual(self.pending(), ["Screenshot", "plan.pdf"])
+        with mock.patch.object(self.agent, "prompt", side_effect=chat.AcpError("not sent")):
+            self.assertFalse(self.ctl.send("hi"))
+        self.assertEqual((self.texts("error"), self.pending()), (["not sent"], ["Screenshot", "plan.pdf"]))
+        self.assertTrue(self.ctl.send("hi"))
+        self.assertTrue(self.ctl.add_image("Later", acp.PNG))
+        self.ctl.stop()
+        self.finish()
+        self.assertEqual(self.pending(), ["Later"])
 
     def test_an_attachment_left_by_another_agent_stops_the_prompt(self):
         self.providers.saved_id = "claude"
@@ -363,8 +413,7 @@ class SessionTests(Base):
         self.ctl.set_provider(API["id"])
         self.agent.poll()
         self.assertFalse(self.ctl.send("hi"))
-        self.assertEqual(self.texts("error"), ["Cannot send: MaxFCAgent's own agent does not accept images: "
-                                               "Screenshot. Remove them to send."])
+        self.assertEqual(self.texts("error"), ["Cannot send: %s: Screenshot. Remove them to send." % IMAGES_OFF])
         self.assertEqual((client.bodies, self.turns.calls), ([], []))
 
 

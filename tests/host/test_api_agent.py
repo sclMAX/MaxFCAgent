@@ -25,12 +25,17 @@ from freecad.maxfcagent.acp.client import AcpError, AcpListener  # noqa: E402
 from freecad.maxfcagent.chat import api_agent  # noqa: E402
 from freecad.maxfcagent.chat.api_agent import ApiAgent  # noqa: E402
 from freecad.maxfcagent.chat.api_client import Answer, ApiClient, ApiError  # noqa: E402
+from freecad.maxfcagent.chat.controller import IMAGE_MAX_BYTES, PDF_MAX_BYTES  # noqa: E402
 
 PATIENCE = 20  # seconds before a stuck test gives up
 TOOLS = [{"name": name, "description": "About " + name, "inputSchema": {"type": "object", "properties": {}}}
          for name in ("find_commands", "call_command", "screenshot")]
 CANCELLED = "Cancelled by the user: this call did not run."
 PNG = {"type": "image", "data": "aVZC", "mimeType": "image/png"}
+PDF = {"type": "resource", "resource": {"uri": "file:///home/ana/Plano%20%C3%B1.pdf", "mimeType": "application/pdf",
+                                        "blob": "JVBERi0="}}
+PNG_PART = {"type": "image_url", "image_url": {"url": "data:image/png;base64,aVZC"}}
+PDF_PART = {"type": "file", "file": {"filename": "Plano ñ.pdf", "file_data": "data:application/pdf;base64,JVBERi0="}}
 
 
 def ok(text="done", *more):
@@ -231,6 +236,15 @@ class SessionTests(AgentTestCase):
                   "options": [{"value": "m2", "name": "m2"}, {"value": "m1", "name": "m1"}]}
         self.assertEqual(self.listener.events[1:], [("config", [option]), ("session", agent.session_id)])
         self.assertIsInstance(agent.session_id, str)
+
+    def test_only_what_holds_is_advertised(self):
+        for options, flags in (({"images": True}, {"image": True}), ({"pdfs": True}, {"embeddedContext": True}),
+                               ({"images": True, "pdfs": True}, {"image": True, "embeddedContext": True})):
+            listener = Listener()
+            agent = ApiAgent(FakeClient(), "m1", TOOLS, self.run_tool, listener, **options)
+            agent.initialize()
+            agent.poll()
+            self.assertEqual(listener.events[0][1]["agentCapabilities"]["promptCapabilities"], flags)
 
     def test_a_prompt_needs_an_open_session_without_a_turn(self):
         agent = ApiAgent(FakeClient(), "m1", TOOLS, self.run_tool, self.listener)
@@ -492,6 +506,54 @@ class TurnTests(AgentTestCase):
                                  ("m2", last))
                 self.agent.set_config_option("model", "m1")
                 self.assertEqual(self.history()[-2]["content"], self.LEFT_OUT, "the note is there once")
+
+
+class AttachmentTests(AgentTestCase):
+    TEXT = "folders\n\nhi\n\nselection"
+    LEFT_OUT = (TEXT + "\n[The attachments of this message were left out of the conversation: the model may not take "
+                       "them.]")
+
+    def attach(self, blocks, *script):
+        """A turn with ``blocks`` attached."""
+        self.start(*script, images=True, pdfs=True, models=["m1", "m2"])
+        self.agent.prompt("hi", [{"type": "text", "text": "selection"}, *blocks], [{"type": "text", "text": "folders"}])
+        return self.finish()
+
+    def test_the_text_goes_first_and_then_the_attachments(self):
+        self.assertEqual(self.attach([PNG, PDF], answer("I see")), "end_turn")
+        content = [{"type": "text", "text": self.TEXT}, PNG_PART, PDF_PART]
+        self.assertEqual(self.client.bodies[0]["messages"][1:], [{"role": "user", "content": content}])
+        self.assertNotIn("/home/ana", json.dumps(self.client.bodies))
+        self.assertEqual(self.history()[0]["content"], content)  # they stay in the conversation
+
+    def test_attachments_the_server_refuses_leave_the_conversation(self):
+        images = ("\nThe images were left out of the conversation, since the model may not take them. Send a message "
+                  "to go on.")
+        files = images.replace("images", "images and files")
+        for blocks, status, text, told in (
+                ([PNG], 400, "bad", images), ([PDF], 400, "bad", files), ([PNG, PDF], 422, "bad", files),
+                ([PDF], 500, "Failed to parse Plano.pdf", files), ([PDF], 200, "file parts are not supported", files),
+                ([PDF], 500, "down", ""), ([PDF], 429, "slow", ""), ([PDF], 401, "key", ""), ([PDF], None, "cut", "")):
+            with self.subTest(status=status, text=text, blocks=len(blocks)):
+                end = self.attach(blocks, ApiError(text, status))
+                self.assertEqual(end.replace("\nCheck the provider's API key.", ""), text + told)
+                kept = self.history()[0]["content"]
+                if told:
+                    self.assertEqual(kept, self.LEFT_OUT)
+                else:
+                    self.assertEqual(kept[1:], [PDF_PART])
+
+    def test_the_servers_reading_of_a_file_goes_back_until_the_file_leaves(self):
+        read = [{"type": "file", "file": {"hash": "h", "content": [{"type": "text", "text": "drawing"}]}}]
+        self.assertEqual(self.attach([PDF], answer("One", annotations=read)), "end_turn")
+        self.assertEqual(self.history()[1]["annotations"], read)
+        self.agent.set_config_option("model", "m2")
+        self.assertEqual(self.history()[1], {"role": "assistant", "content": "One"})
+
+    def test_another_model_gets_no_attachments_of_the_one_before(self):
+        self.assertEqual(self.attach([PNG, PDF], answer("I see")), "end_turn")
+        self.agent.set_config_option("model", "m2")
+        self.assertEqual(self.history()[0]["content"], self.LEFT_OUT)
 
 
 class ErrorTests(AgentTestCase):
@@ -808,6 +870,27 @@ class LoopbackTests(loopback.ApiTestCase):
 
     join = staticmethod(AgentTestCase.join)
     check = AgentTestCase.check
+
+    def test_the_largest_attachments(self):
+        """An image and a PDF at the controller's limits: some 32 MB of JSON."""
+        server = self.serve(loopback.OK)
+        listener = Listener()
+        agent = ApiAgent(self.client(server), "m1", TOOLS, None, listener, images=True, pdfs=True)
+        self.addCleanup(agent.close)
+        agent.initialize()
+        agent.new_session("/tmp", [], "You are in FreeCAD.")
+        image, pdf = ("A" * (-(-size // 3) * 4) for size in (IMAGE_MAX_BYTES, PDF_MAX_BYTES))
+        agent.prompt("hi", [dict(PNG, data=image), {"type": "resource", "resource": dict(PDF["resource"], blob=pdf)}])
+        for _ in range(1000):
+            agent.poll()
+            if listener.ends():
+                break
+            self.join()
+        self.assertEqual((listener.ends(), listener.text()), (["end_turn"], "ok"))
+        content = json.loads(server.requests[0].partition(b"\r\n\r\n")[2])["messages"][1]["content"]
+        # assertTrue: a failure must not print them
+        self.assertTrue(content[1]["image_url"]["url"] == "data:image/png;base64," + image)
+        self.assertTrue(content[2]["file"]["file_data"] == "data:application/pdf;base64," + pdf)
 
     def test_two_rounds_of_tools(self):
         def round_of(call_id, query):
