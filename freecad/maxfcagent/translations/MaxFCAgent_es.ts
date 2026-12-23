@@ -825,6 +825,30 @@
         <source>MaxFCAgent cannot use the system&apos;s proxy: it must be an http:// one.</source>
         <translation>MaxFCAgent no puede usar el proxy del sistema: debe ser uno http://.</translation>
     </message>
+    <message>
+        <source>MaxFCAgent cannot use the system&apos;s https:// proxy: its user and password would be sent without encryption.</source>
+        <translation>MaxFCAgent no puede usar el proxy https:// del sistema: su usuario y contraseña se enviarían sin cifrar.</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent had an internal error: %s</source>
+        <translation>MaxFCAgent tuvo un error interno: %s</translation>
+    </message>
+    <message>
+        <source>Check the provider&apos;s API key.</source>
+        <translation>Revisar la clave de API del proveedor.</translation>
+    </message>
+    <message>
+        <source>The conversation may be too long for this model: start a new chat.</source>
+        <translation>La conversación puede ser demasiado larga para este modelo: iniciar un nuevo chat.</translation>
+    </message>
+    <message>
+        <source>Model</source>
+        <translation>Modelo</translation>
+    </message>
+    <message>
+        <source>The model was stopped after %d rounds of tool calls in one turn. Send a message to let it go on.</source>
+        <translation>Se detuvo el modelo tras %d rondas de llamadas a herramientas en un turno. Enviar un mensaje para que continúe.</translation>
+    </message>
 </context>
 <context>
     <name>MaxFCAgent_AddNote</name>
