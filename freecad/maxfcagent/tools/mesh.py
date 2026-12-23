@@ -24,6 +24,7 @@ import FreeCAD as App
 
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from . import limits
 from . import partdesign_primitives as pd
 from .document import DOCUMENT_PARAM
 from .part_create import _PLANE_NORMALS
@@ -268,7 +269,25 @@ def _from_shape_settings(params):
     if not 0 < settings["angular_deflection"] <= 180:
         raise _invalid("params.angular_deflection", "must be > 0 and <= 180 degrees, got %s"
                        % settings["angular_deflection"])  # fmt: skip
+    if settings["angular_deflection"] < limits.MIN_ANGLE:
+        raise _invalid("params.angular_deflection", "the limit is %s degree or more, got %s: FreeCAD would freeze on a "
+                       "round face; give a smaller linear_deflection instead"
+                       % (limits.MIN_ANGLE, settings["angular_deflection"]))  # fmt: skip
     return method, settings
+
+
+def _check_facets(shape, method, settings):
+    """Refuse settings that make too many triangles of ``shape``, before it is meshed."""
+    if method == "standard":
+        deflection = settings["linear_deflection"]
+        if settings["relative"]:
+            deflection *= shape.BoundBox.DiagonalLength
+        limits.within("params.linear_deflection", limits.curved_facets(shape, deflection), limits.CURVED_FACETS,
+                      "triangles", "give a larger linear_deflection")  # fmt: skip
+    elif "max_length" in settings:
+        limits.within("params.max_length", limits.ratio(shape.Area, settings["max_length"] ** 2),
+                      limits.MEFISTO_CELLS if method == "mefisto" else limits.NETGEN_CELLS, "squares of max_length",
+                      "give a larger max_length" + (", or method standard" if method == "mefisto" else ""))  # fmt: skip
 
 
 def from_shape(params):
@@ -285,6 +304,7 @@ def from_shape(params):
     if not shape.Faces:
         raise ToolError(BAD_REFERENCE, "params.object: %r has no faces to mesh (only wires, edges or points)"
                         % obj.Name, {"path": "params.object"})  # fmt: skip
+    _check_facets(shape, method, settings)
     if method == "mefisto":
         mesh = MeshPart.meshFromShape(Shape=shape, MaxLength=settings["max_length"])
     elif method == "netgen":
@@ -347,6 +367,10 @@ def _solid_fields(params):
         raise pd._invalid("radius2", "radius1 and radius2 cannot both be 0")
     if shape == "torus" and values["radius2"] >= values["radius1"]:
         raise pd._invalid("radius2", "the tube radius must be less than radius1")
+    if shape in ("cylinder", "cone"):  # the defaults are FreeCAD's
+        facets = 2 * values.get("sampling", 50) * limits.ratio(values["length"], values.get("edge_length", 1))
+        limits.within("params.edge_length", facets, limits.FACETS, "triangles", "give a larger edge_length or a "
+                      "smaller sampling")  # fmt: skip
     return values
 
 
@@ -493,6 +517,8 @@ def smooth(params):
         kwargs[keyword] = params[field]
     doc = refs.find_document(params.get("document"))
     obj = _mesh(doc, params)
+    limits.within("params.iterations", iterations * obj.Mesh.CountFacets, limits.SMOOTHING, "triangle smoothings "
+                  "(iterations x facets)", "give fewer iterations, or decimate the mesh first")  # fmt: skip
     mesh = obj.Mesh.copy()
     mesh.smooth(**kwargs)
     moved = max((a - b).Length for a, b in zip(obj.Mesh.Topology[0], mesh.Topology[0]))
@@ -1257,7 +1283,7 @@ FROM_SHAPE_INPUT = {
         "linear_deflection": _number("standard: largest distance from the surface to a triangle, mm > 0; default "
                                      "0.1. Smaller gives more triangles."),
         "angular_deflection": _number("standard: largest angle between neighbour triangles on a curve, degrees, "
-                                      "> 0 and <= 180; default 28.65 (0.5 rad)."),
+                                      ">= 1 and <= 180; default 28.65 (0.5 rad)."),
         "relative": {"type": "boolean", "description": "standard: linear_deflection is relative to each edge "
                      "length; default false."},
         "segments": {"type": "boolean", "description": "standard: one mesh segment per face of the shape; "
@@ -1269,8 +1295,10 @@ FROM_SHAPE_INPUT = {
         "min_length": _number("netgen with fineness: shortest element edge, mm >= 0 and <= max_length."),
         "growth_rate": _number("netgen, instead of fineness: how fast elements grow, > 0 and <= 1; needs "
                                "segments_per_edge and segments_per_radius."),
-        "segments_per_edge": _number("netgen, with growth_rate: elements per edge, > 0."),
-        "segments_per_radius": _number("netgen, with growth_rate: elements per radius of curvature, > 0."),
+        "segments_per_edge": dict(_number("netgen, with growth_rate: elements per edge, > 0."),
+                                  maximum=limits.SEGMENTS),
+        "segments_per_radius": dict(_number("netgen, with growth_rate: elements per radius of curvature, > 0."),
+                                    maximum=limits.SEGMENTS),
         "second_order": {"type": "boolean", "description": "netgen: second-order elements; default false."},
         "optimize": {"type": "boolean", "description": "netgen: optimise the surface mesh; default true."},
         "allow_quad": {"type": "boolean", "description": "netgen: quad-dominated mesh (quads split into "
@@ -1295,8 +1323,8 @@ PRIMITIVE_INPUT = {
                            "tube radius, mm > 0 and less than radius1."),
         "edge_length": _number("cylinder, cone: longest edge along the axis, mm > 0; default 1."),
         "closed": {"type": "boolean", "description": "cylinder, cone: close the ends; default true."},
-        "sampling": {"type": "integer", "description": "cylinder, cone, sphere, ellipsoid, torus: points around a "
-                     "circle, >= 3; default 50."},
+        "sampling": {"type": "integer", "maximum": limits.SAMPLING, "description": "cylinder, cone, sphere, "
+                     "ellipsoid, torus: points around a circle, >= 3; default 50."},
         "position": {"type": "array", "items": {"type": "number"}, "description": "[x, y, z] placement, mm."},
         "rotation": pd.INPUT["properties"]["rotation"],
     },

@@ -73,9 +73,9 @@ def check(params):
     doc = refs.find_document(params.get("document"))
     obj = _shaped(doc, params["object"])
     shape = _global(obj)
-    if params.get("bop") and shape.isInfinite():  # 26.3 crashes on an infinite line
-        raise _invalid("params.bop", "the boolean check does not take %r: its shape, or a part of it, is infinite (an "
-                       "origin or datum axis or plane, for example); leave bop out" % obj.Name)  # fmt: skip
+    if params.get("bop") and any(edge.isInfinite() for edge in shape.Edges):  # 26.3 crashes on an infinite line
+        raise _invalid("params.bop", "the boolean check does not take %r: its shape is or has an infinite line (an "
+                       "origin or datum axis, for example); leave bop out" % obj.Name)  # fmt: skip
     problems = [{"sub": "%s%d" % (kind, i + 1), "type": kind, "problem": _problem(sub)}
                 for kind, attr in _LISTS for i, sub in enumerate(getattr(shape, attr)) if not sub.isValid()]  # fmt: skip
     if not shape.isValid() and not problems:

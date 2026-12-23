@@ -31,9 +31,11 @@ NAME_LENGTH = 40  # characters of a provider's name shown in the combo
 # Qt-free decisions
 
 
-def elided(text, length):
-    """``text`` in at most ``length`` characters."""
-    return text if len(text) <= length else text[:length - 1] + "…"
+def elided(text, length, start=False):
+    """``text`` in at most ``length`` characters, cut at its end, or at its ``start``."""
+    if len(text) <= length:
+        return text
+    return "…" + text[1 - length:] if start else text[:length - 1] + "…"
 
 
 def provider_items(providers, current):

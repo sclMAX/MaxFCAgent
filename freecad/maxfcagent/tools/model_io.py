@@ -53,7 +53,7 @@ from .. import fmt, refs
 from ..errors import BAD_REFERENCE, GUI_REQUIRED, INVALID_PARAMS, ToolError
 from .cam_common import input_file
 from .document import DOCUMENT_PARAM
-from .mesh import _from_shape_settings
+from .mesh import _check_facets, _from_shape_settings
 from .mesh import _info as _mesh_info
 from .part_shape import _global, _shaped
 from .safe_write import check_target, write_atomic
@@ -187,7 +187,9 @@ def _mesh_item(doc, ref, field, settings):
         mesh.Placement = obj.getGlobalPlacement()  # the Mesh::Feature's own placement and its containers'
         return obj, mesh
     obj = _shaped(doc, ref, field)
-    mesh = MeshPart.meshFromShape(Shape=_global(obj), LinearDeflection=settings["linear_deflection"],
+    shape = _global(obj)
+    _check_facets(shape, "standard", settings)
+    mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=settings["linear_deflection"],
                                   AngularDeflection=math.radians(settings["angular_deflection"]),
                                   Relative=settings["relative"])  # fmt: skip
     if not mesh.CountFacets:

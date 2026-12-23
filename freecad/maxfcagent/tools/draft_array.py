@@ -10,6 +10,7 @@ from draftutils import utils
 
 from .. import refs
 from . import draft_common as dc
+from . import limits
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 
@@ -27,6 +28,7 @@ _FIELDS = {
 _MINIMUM = {"ortho": {"number_x": 1, "number_y": 1, "number_z": 1}, "polar": {"number": 2},
             "circular": {"number": 1, "symmetry": 1}, "path": {"count": 2}, "twisted": {"count": 2}}  # fmt: skip
 _AXES = ("x", "y", "z")
+_FEWER = "give fewer copies, or make another array"
 
 
 def _checked(kind, params):
@@ -49,6 +51,14 @@ def _ortho(numbers, intervals):
             raise dc.invalid("params.interval_" + axis, "must be non-zero with number_%s > 1" % axis)
     if numbers["x"] * numbers["y"] * numbers["z"] < 2:
         raise dc.invalid("params.number_x", "the array needs at least 2 copies: raise number_x, y or z")
+
+
+    limits.within("params.number_x", numbers["x"] * numbers["y"] * numbers["z"], limits.COPIES, "copies", _FEWER)
+
+
+def _rings(number, radial, tangential):
+    """``number`` counts the centre copy as a ring."""
+    limits.within("params.number", limits.ring_copies(number - 1, radial, tangential), limits.COPIES, "copies", _FEWER)
 
 
 def _path(doc, params, base):
@@ -86,6 +96,7 @@ def _make_polar(doc, params, base):
 
 def _make_circular(doc, params, base):
     _checked("circular", params)
+    _rings(params["number"], params["radial_distance"], params["tangential_distance"])
     center = dc.vector(params.get("center", [0, 0, 0]), "params.center")
     axis = dc.vector(params.get("axis", [0, 0, 1]), "params.axis", nonzero=True)
     return Draft.make_circular_array(base, params["radial_distance"], params["tangential_distance"],
@@ -164,6 +175,9 @@ def edit_array(params):
     if kind == "ortho":
         current = {k: values.get(k, getattr(obj, p)) for k, p in _FIELDS["ortho"].items()}
         _ortho({a: current["number_" + a] for a in _AXES}, {a: current["interval_" + a] for a in _AXES})
+    if kind == "circular":
+        _rings(*(values.get(k, getattr(getattr(obj, _FIELDS[kind][k]), "Value", getattr(obj, _FIELDS[kind][k])))
+                 for k in ("number", "radial_distance", "tangential_distance")))  # fmt: skip
     for key, value in values.items():
         setattr(obj, _FIELDS[kind][key], value)
     return _result(obj, "draft.edit_array")
@@ -179,7 +193,7 @@ def _vec(description):
 
 
 def _int(description):
-    return {"type": "integer", "description": description}
+    return {"type": "integer", "maximum": limits.COPIES, "description": description}
 
 
 def _num(description):

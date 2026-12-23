@@ -10,6 +10,7 @@ import Sketcher
 from .. import executor, fmt, refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
 from .document import DOCUMENT_PARAM
+from .limits import SKETCH_SIDES
 
 PLANES = {"XY": "XY_Plane", "XZ": "XZ_Plane", "YZ": "YZ_Plane"}
 # Rotations of the body origin planes on FreeCAD 26.3, so a standalone sketch has the same axes (XZ normal: -Y).
@@ -1000,7 +1001,7 @@ INPUT = {
                         "type": "number",
                         "description": "Rectangle frame thickness, mm: > 0 a second rectangle outside, < 0 inside.",
                     },
-                    "sides": {"type": "integer", "minimum": 3, "description": "regular_polygon sides."},
+                    "sides": {"type": "integer", "minimum": 3, "maximum": SKETCH_SIDES, "description": "regular_polygon sides."},
                     "flat": {"type": "boolean", "description": "arc_slot with flat (radial) ends; default round."},
                     "start_angle": {
                         "type": "number",

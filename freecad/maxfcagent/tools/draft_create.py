@@ -9,6 +9,7 @@ import Draft
 from .. import refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import draft_common as dc
+from . import limits
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 
@@ -189,8 +190,8 @@ _TOOLS = (
     ("draft.polygon", _polygon, ("Draft regular polygon by centre, number of sides and radius; inscribed puts the "
                                  "corners on the circle, false makes the sides tangent to it." + _PLANE,
                                  {"sides": 6, "radius": 10, "inscribed": True}),
-     _schema(["sides", "radius"], {"center": _CENTER, "sides": {"type": "integer", "minimum": 3, "description":
-             ">= 3."}, "radius": _RADIUS, "inscribed": {"type": "boolean", "description": "Default true."}})),
+     _schema(["sides", "radius"], {"center": _CENTER, "sides": {"type": "integer", "minimum": 3, "maximum":
+             limits.SIDES, "description": ">= 3."}, "radius": _RADIUS, "inscribed": {"type": "boolean", "description": "Default true."}})),
     ("draft.bspline", _bspline, ("Draft B-spline interpolating the points (>= 2); equal first and last points "
                                  "close it." + _PLANE, {"points": [[0, 0, 0], [10, 10, 0], [20, 0, 0]]}),
      _schema(["points"], {"points": _POINTS, "closed": _CLOSED})),

@@ -21,6 +21,6 @@ def quantity(text):
     if problem is None:
         try:
             return App.Units.Quantity(text)
-        except TypeError as exc:  # a NUL or a lone surrogate
+        except (TypeError, ValueError) as exc:  # TypeError: a NUL or a lone surrogate
             problem = str(exc)
     raise ValueError("%r is not a quantity: %s" % (text, problem))

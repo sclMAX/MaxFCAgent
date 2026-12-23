@@ -59,12 +59,13 @@ CLAUDE = {"id": "claude-acp", "version": "0.118.0", "kind": "binary", "cmd": "cl
 class ConfigDialogCase(unittest.TestCase):
     def setUp(self):
         self.params = Params()
-        self.labels = []
+        self.labels, self.tooltips = [], []
 
         class Label(Widget):
             def __init__(label, *args):  # noqa: N805
                 super().__init__(*args)
                 self.labels.append(args[0] if args else "")
+                label.setToolTip = self.tooltips.append
 
         widgets = types.SimpleNamespace(
             QWidget=Widget, QVBoxLayout=Widget, QHBoxLayout=Widget, QGridLayout=Widget, QLabel=Label,
@@ -238,9 +239,16 @@ class ConfigDialogTest(ConfigDialogCase):
             self.assertIn(part, note)
 
     def test_a_long_name_or_server_is_elided_in_its_row(self):
+        """A server at its start: its end is the domain, whose owner gets the key."""
         self.labels.clear()
-        self.dialog.set_apis([{"id": "api:1", "name": "n" * 60, "server": "s" * 200}])
-        self.assertEqual(self.labels, ["n" * 39 + "…", "s" * 39 + "…"])
+        self.tooltips.clear()
+        server = "api.deepseek.com." + "s" * 200 + ".evil.example:8443"
+        self.dialog.set_apis([{"id": "api:1", "name": "a<b>&" + "n" * 55, "server": server}])
+        self.assertEqual(self.labels, ["a<b>&" + "n" * 34 + "…", "…" + "s" * 21 + ".evil.example:8443"])
+        self.assertEqual(self.tooltips, ["<p>a&lt;b&gt;&amp;" + "n" * 55 + "</p>", "<p>%s</p>" % server])
+        self.labels.clear()
+        self.dialog.set_apis([{"id": "api:1", "name": "n" * 40, "server": "s" * 40}])
+        self.assertEqual(self.labels, ["n" * 40, "s" * 40])
 
     def test_the_buttons_of_the_api_tab(self):
         self.dialog.edit_buttons["api:2"].clicked.emit()

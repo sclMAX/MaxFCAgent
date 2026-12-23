@@ -7,6 +7,7 @@ closing one loop (one closed edge always fails), a G1 or G2 edge needs a support
 
 from .. import refs
 from . import draft_common as dc
+from . import limits
 from . import surface_common as sc
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -147,7 +148,7 @@ _TOOLS = (
                    "description": "Free points, e.g. part.primitive point or draft.point objects."},
         "initial": dict(dc.SUB_REF, description="{object, sub: FaceN}: initial surface to start from."),
         "degree": _int("Starting degree, default 3."),
-        "points_on_curve": _int("Points per edge for the constraints, default 15."),
+        "points_on_curve": dict(_int("Points per edge for the constraints, default 15."), maximum=limits.CURVE_POINTS),
         "iterations": _int("Default 2."),
         "anisotropy": {"type": "boolean", "description": "Default false."},
         "tolerance_2d": _num("Default 1e-5."),

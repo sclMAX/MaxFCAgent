@@ -6,6 +6,7 @@ import FreeCAD as App
 
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from . import limits
 from .document import DOCUMENT_PARAM
 from .partdesign import _checked_solid, _with_example
 from .partdesign_primitives import INPUT as _PRIMITIVE_INPUT
@@ -338,6 +339,9 @@ def gear(params):
         raise _invalid("params.rim_diameter", "is required with internal: the teeth are cut into a ring of this diameter")
     if not internal and "rim_diameter" in params:
         raise _invalid("params.rim_diameter", "is only for an internal gear; leave it out or set internal")
+    if internal:
+        limits.within("params.teeth", params["teeth"], limits.RING_TEETH, "teeth of an internal gear", "give fewer "
+                      "teeth, or model a sector and repeat it with partdesign.polar_pattern")  # fmt: skip
 
     def setup(obj):
         InvoluteGearFeature._InvoluteGear(obj)
@@ -468,7 +472,8 @@ DUPLICATE_INPUT = _schema(["features"], {
 })  # fmt: skip
 
 GEAR_INPUT = _schema(["teeth", "module", "height"], dict(_PLACE, **{
-    "teeth": {"type": "integer", "description": "Number of teeth, >= 3."},
+    "teeth": {"type": "integer", "maximum": limits.TEETH, "description": "Number of teeth, >= 3; at most %d with "
+              "internal." % limits.RING_TEETH},
     "module": _number("Module in mm: pitch diameter / teeth."),
     "height": _number("Face width (pad length) in mm."),
     "pressure_angle": _number("Degrees; default 20."),
@@ -482,7 +487,7 @@ GEAR_INPUT = _schema(["teeth", "module", "height"], dict(_PLACE, **{
 }))  # fmt: skip
 
 SPROCKET_INPUT = _schema(["teeth"], dict(_PLACE, **{
-    "teeth": {"type": "integer", "description": "Number of teeth, >= 3."},
+    "teeth": {"type": "integer", "maximum": limits.TEETH, "description": "Number of teeth, >= 3."},
     "chain": {"type": "string", "description": "Chain size, which sets pitch, roller_diameter and thickness: "
               + ", ".join(CHAINS) + "."},
     "pitch": _number("Chain pitch in mm; required without chain, else overrides it."),

@@ -8,6 +8,7 @@ import FreeCAD as App
 
 from .. import refs
 from . import bim_common as bc
+from . import limits
 from .partdesign import _with_example
 
 _HINT = "Check the parameters in the tool doc."
@@ -86,15 +87,18 @@ def _axis(doc, params):
     return axis
 
 
-def _axes(doc, refs_, path):
-    found = []
+def _axes(doc, refs_, path, limit=None):
+    """The axes; their crossings are at most ``limit``, AXIS_POINTS unless given."""
+    found, crossings = [], 1
     for i, ref in enumerate(refs_):
         obj = bc.source(doc, ref, "%s[%d]" % (path, i))
         if bc.bim_type(obj) != "Axis":
             raise bc.invalid("%s[%d]" % (path, i), "%r is a %s, not an axis (bim.axis)" % (obj.Name, bc.bim_type(obj)))
         found.append(obj)
+        crossings *= max(1, len(obj.Distances))
     if not found:
         raise bc.invalid(path, "give at least one axis")
+    limits.within(path, crossings, limit or limits.AXIS_POINTS, "crossings", "give axes with fewer lines")
     return found
 
 
@@ -110,6 +114,8 @@ def _grid(doc, params):
     for key in ("rows", "columns"):
         if params[key] < 1:
             raise bc.invalid("params." + key, "must be >= 1, got %s" % params[key])
+    limits.within("params.rows", params["rows"] * params["columns"], limits.GRID_CELLS, "cells", "give fewer rows or "
+                  "columns")  # fmt: skip
     width, height = bc.positive(params, "width"), bc.positive(params, "height")
     grid = Arch.makeGrid(name=params.get("name"))
     grid.Rows, grid.Columns, grid.Width, grid.Height = params["rows"], params["columns"], width, height
@@ -267,7 +273,7 @@ _PARENT = dict(bc.LEVEL_PARAM, description="Name or label of the container to pu
 _PLACED = {"name": bc.NAME_PARAM, "placement": bc.PLACEMENT_PARAM}
 _OBJECTS = {"type": "array", "items": {"type": "string"}, "description": "Names or labels, >= 1."}
 _POSITIVE = {"type": "number", "description": "mm > 0."}
-_COUNT = {"type": "integer", "description": ">= 1."}
+_COUNT = {"type": "integer", "maximum": limits.BIM_PARTS, "description": ">= 1."}
 
 _TOOLS = (
     ("bim.project", _spatial("bim.project", _project),
@@ -297,7 +303,7 @@ _TOOLS = (
       {"levels": 3, "level_height": 3000, "axes": {"count_x": 4, "spacing_x": 5000, "count_y": 3,
                                                    "spacing_y": 4000}}),
      bc.schema([], {"project": bc.NAME_PARAM, "site": bc.NAME_PARAM, "building": bc.NAME_PARAM,
-                    "levels": {"type": "integer", "description": "Number of levels, >= 0; default 0."},
+                    "levels": {"type": "integer", "maximum": limits.BIM_PARTS, "description": "Number of levels, >= 0; default 0."},
                     "level_height": _POSITIVE, "axes": {"type": "object", "additionalProperties": False,
                     "properties": {k: _COUNT if k.startswith("count") else _POSITIVE for k in
                                    ("count_x", "spacing_x", "count_y", "spacing_y")}}})),

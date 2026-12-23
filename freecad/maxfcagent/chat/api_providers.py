@@ -84,10 +84,18 @@ def checked(entry):
     models = [model for model in map(_line, models if isinstance(models, list) else ()) if model]
     if not models:
         raise ApiError(translate("MaxFCAgent", "Enter at least one model."))
-    if max(map(len, models)) > MODEL_LENGTH:
+    if any(len(model) > MODEL_LENGTH for model in models):
         raise ApiError(translate("MaxFCAgent", "A model name can have at most %d characters.") % MODEL_LENGTH)
     return {"id": provider_id, "name": name, "url": url, "models": list(dict.fromkeys(models)),
             "images": entry.get("images") is True}
+
+
+def _short_models(item):
+    """``item`` without the model names that are too long: one of them does not take the provider away."""
+    models = item.get("models") if isinstance(item, dict) else None
+    if not isinstance(models, list):
+        return item
+    return dict(item, models=[model for model in models if len(_line(model)) <= MODEL_LENGTH])
 
 
 def _stored():
@@ -106,7 +114,7 @@ def _stored():
     stored = []
     for item in items:
         try:
-            stored.append((checked(item), item))
+            stored.append((checked(_short_models(item)), item))
         except ApiError:
             stored.append((None, item))
     return text, stored

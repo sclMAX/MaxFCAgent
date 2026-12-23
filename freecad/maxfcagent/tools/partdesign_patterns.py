@@ -3,8 +3,10 @@
 
 from .. import refs
 from ..errors import BAD_REFERENCE, INVALID_PARAMS, ToolError
+from . import limits
 from .document import DOCUMENT_PARAM
 from .partdesign import (
+    _FEWER,
     _SUPPRESSED,
     _TRANSFORMS,
     _axis_link,
@@ -31,6 +33,10 @@ def _positive(params, name, path=None):
     path = path or "params." + name
     if name in params and params[name] <= 0:
         raise _invalid(path, "must be > 0, got %s" % params[name])
+
+
+def _bounded(path, count, features):
+    limits.within(path, count * len(features), limits.FEATURE_COPIES, "copies of features", _FEWER)
 
 
 def _add(kind, params, owner, features, values, count=None):
@@ -84,8 +90,14 @@ def path_pattern(params):
         for name in _ALIGN_ONLY:
             if name in params:
                 raise _invalid("params." + name, "has no effect without align: true")
+    path = _path_link(doc, params["path"])
+    if "count" in params:
+        _bounded("params.count", params["count"], features)
+    else:
+        edges = [path[0].Shape.getElement(sub) for sub in path[1]] or path[0].Shape.Edges
+        _bounded("params.spacing", limits.ratio(sum(e.Length for e in edges), params["spacing"]), features)
     values = {
-        "Path": _path_link(doc, params["path"]),
+        "Path": path,
         "SpacingMode": value,
         "StartOffset": params.get("start_offset", 0),
         "EndOffset": params.get("end_offset", 0),
@@ -127,6 +139,7 @@ def point_pattern(params):
             "with sketch.create geometry type point" % sketch.Name,
             {"path": "params.sketch"},
         )
+    _bounded("params.sketch", count, features)
     index = params.get("origin_point_index", 0)
     if "origin_point_index" in params and params.get("relative_to_first", False):
         raise _invalid("params.origin_point_index", "has no effect with relative_to_first: true; give one of them")
@@ -150,6 +163,8 @@ def circular_pattern(params):
     owner, features = _originals(doc, params["features"])
     for name in ("radial_distance", "tangential_distance"):
         _positive(params, name)
+    _bounded("params.number_circles", limits.ring_copies(params["number_circles"], params["radial_distance"],
+                                                         params["tangential_distance"]), features)  # fmt: skip
     values = {
         "Axis": _axis_link(doc, owner, params["axis"], "params.axis"),
         "NumberCircles": params["number_circles"],
@@ -179,7 +194,8 @@ _STEPS = {
 
 
 def _step_values(doc, owner, step, path):
-    """The FreeCAD type, property values and configure(feature) (or None) of one transformation, checked before
+    """The FreeCAD type, property values, configure(feature) (or None) and the copies it makes of each one before it
+    (a scaled step only sizes those) of one transformation, checked before
     anything is created; linear and polar steps take the rules of linear_pattern and polar_pattern."""
     kind, required, optional = _STEPS[step["type"]]
     for name in step:
@@ -191,9 +207,9 @@ def _step_values(doc, owner, step, path):
     for name in required:
         if name not in step:
             raise _invalid("%s.%s" % (path, name), "is required for a %s step" % step["type"])
-    configure = None
+    configure, copies = None, step.get("occurrences", 2)
     if step["type"] == "linear":
-        _, configure = _linear_setup(step, path)
+        copies, configure = _linear_setup(step, path)
         values = {"Direction": _axis_link(doc, owner, step["direction"], path + ".direction")}
         if "direction2" in step:
             values["Direction2"] = _axis_link(doc, owner, step["direction2"], path + ".direction2")
@@ -204,12 +220,12 @@ def _step_values(doc, owner, step, path):
         values = {"MirrorPlane": _plane_link(doc, owner, step["plane"], path + ".plane")}
     else:
         _positive(step, "factor", path + ".factor")
-        values = {"Factor": step["factor"]}
+        values, copies = {"Factor": step["factor"]}, 1
     if "occurrences" in step:
         values["Occurrences"] = step["occurrences"]
     if "reversed" in step:
         values["Reversed"] = step["reversed"]
-    return kind, values, configure
+    return kind, values, configure, copies
 
 
 def multi_transform(params):
@@ -221,10 +237,14 @@ def multi_transform(params):
         _step_values(doc, owner, step, "params.transformations[%d]" % i)
         for i, step in enumerate(params["transformations"])
     ]
+    total = 1
+    for *_, copies in steps:
+        total *= copies
+    _bounded("params.transformations", total, features)
     feature = _add("MultiTransform", params, owner, features, {})
     # As the GUI does: each step is a body feature without Originals, so it stays out of the solid chain.
     transformations = []
-    for kind, values, configure in steps:
+    for kind, values, configure, _ in steps:
         step = owner.newObject("PartDesign::" + kind, kind)
         for prop, value in values.items():
             setattr(step, prop, value)
@@ -299,7 +319,7 @@ PATH_INPUT = _schema(
         "spacing mm as far as the path goes; count_and_spacing: count copies spacing mm apart, fewer if the path "
         "is too short.",
     },
-    count={"type": "integer", "minimum": 2, "description": "Copies, the first included; in modes count and "
+    count={"type": "integer", "minimum": 2, "maximum": limits.FEATURE_COPIES, "description": "Copies, the first included; in modes count and "
            "count_and_spacing."},  # fmt: skip
     spacing=_length("mm between copies along the path, > 0; in modes spacing and count_and_spacing."),
     start_offset=_length("mm of the path left unused at its start; default 0."),
@@ -342,6 +362,7 @@ CIRCULAR_INPUT = _schema(
     number_circles={
         "type": "integer",
         "minimum": 1,
+        "maximum": limits.FEATURE_COPIES,
         "description": "Rings of copies around the original; with start_at_shape the original's own ring counts.",
     },
     radial_distance=_length("mm between consecutive rings, > 0."),
@@ -380,8 +401,8 @@ STEP = {
         },
         "axis": _axis_schema("polar: rotation axis, " + _AXIS_DOC + " or circular edge."),
         "angle": {"type": "number", "minimum": 0, "maximum": 360, "description": "polar: total degrees; default 360."},
-        "occurrences": {"type": "integer", "minimum": 2, "description": "linear, polar, scaled: copies, the "
-                        "original included."},  # fmt: skip
+        "occurrences": {"type": "integer", "minimum": 2, "maximum": limits.FEATURE_COPIES,
+                        "description": "linear, polar, scaled: copies, the original included."},  # fmt: skip
         "reversed": _flag("linear, polar: go the other way."),
         "plane": {
             "type": ["string", "object"],

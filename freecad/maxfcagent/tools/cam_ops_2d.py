@@ -16,6 +16,7 @@ cam.mill_face, cam.mill_facing, cam.adaptive, cam.slot and cam.helix. Lengths mm
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import cam_common as cam
+from . import limits
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -243,12 +244,28 @@ def _check_values(params):
                       params["final_depth"]))  # fmt: skip
 
 
+def _check_passes(job, base, params):
+    """Refuse a depth step, or a number of passes, that gives too many of them; the depths not given are at most those
+    of the stock."""
+    box = job.Stock.Shape.BoundBox
+    span = params.get("start_depth", box.ZMax) - params.get("final_depth", box.ZMin)
+    if "max_pitch" in params:
+        limits.within("params.max_pitch", limits.ratio(span, params["max_pitch"]) * sum(len(subs) for _, subs in base),
+                      limits.CAM_TURNS, "turns", "give a larger max_pitch, or fewer holes")  # fmt: skip
+    steps = max(1, limits.ratio(span, params["step_down"])) if "step_down" in params else 1
+    sides = params.get("num_passes", 1) + params.get("finishing_passes", 0)
+    path = next(("params." + key for key in ("step_down", "num_passes") if key in params), "params.finishing_passes")
+    limits.within(path, steps * sides, limits.CAM_PASSES, "passes (depth steps x side passes)", "give a larger "
+                  "step_down or fewer passes")  # fmt: skip
+
+
 def _operation(tool_id, params):
     op_type, kinds, required, depths, settings, _doc, _example, hint = _OPS[tool_id]
     _check_values(params)
     doc = refs.find_document(params.get("document"))
     job = cam.find_job(doc, params.get("job"))
     base = _bases(job, tool_id, kinds, required, params.get("base")) if kinds else []
+    _check_passes(job, base, params)
     given = [(name, prop) for name, prop in _DEPTHS if name in params and name in depths]
     given += [(name, prop) for name, prop, _schema, _hidden in settings if name in params]
     given += [("coolant_mode", "CoolantMode")] if "coolant_mode" in params else []

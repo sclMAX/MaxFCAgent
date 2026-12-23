@@ -6,6 +6,7 @@ import Part
 
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, ToolError
+from . import limits
 from .document import DOCUMENT_PARAM
 from .part_compound import outside_containers
 from .part_create import _invalid
@@ -62,6 +63,12 @@ def _fields(params):
     for field in ("rings", "symmetry"):
         if params.get(field, 1) < 1:
             raise _invalid("params." + field, "must be >= 1, got %s" % params[field])
+    fewer = "give fewer copies, or make another array"
+    if "count" in params:
+        limits.within("params.count", params["count"] * params.get("count2", 1), limits.COPIES, "copies", fewer)
+    if kind == "circular":
+        limits.within("params.rings", limits.ring_copies(params["rings"], params["radial_distance"],
+                      params["tangential_distance"]), limits.COPIES, "copies", fewer)  # fmt: skip
     if kind == "path":
         if "count" not in params and "spacing" not in params:
             raise _invalid("params.count", "give count, spacing, or both (count copies spacing apart)")
@@ -216,6 +223,10 @@ def _number(description, kind="number"):
     return {"type": kind, "description": description}
 
 
+def _count(description):
+    return {"type": "integer", "maximum": limits.COPIES, "description": description}
+
+
 _REF = {
     "type": ["string", "object"],
     "additionalProperties": False,
@@ -233,14 +244,14 @@ INPUT = {
         "source": {"type": "string", "description": "Object to repeat (name or label); it is hidden, not moved. Not "
                    "inside a Body or App::Part: give the Body itself."},  # fmt: skip
         "kind": {"type": "string", "enum": list(KINDS), "description": "Which array; its fields are in the doc."},
-        "count": _number("linear, polar, path: copies, >= 2, the source included.", "integer"),
+        "count": _count("linear, polar, path: copies, >= 2, the source included."),
         "direction": dict(_REF, description='linear: "X" (default), "Y", "Z" (the source\'s own axes) or a straight '
                           "edge or planar face {object, sub}, not inside a Body or App::Part."),
         "length": _number("linear: mm > 0 from the first to the last copy. Not with spacing."),
         "spacing": _number("linear, path: mm > 0 between copies; polar: degrees between copies (negative turns the "
                            "other way). Not with length / angle."),
         "reversed": dict(_BOOL, description="linear: go the other way; path: start at the path end."),
-        "count2": _number("linear: copies in the second direction, >= 2.", "integer"),
+        "count2": _count("linear: copies in the second direction, >= 2."),
         "direction2": dict(_REF, description='linear: second direction, default "Y".'),
         "length2": _number("linear: mm > 0 in the second direction. Not with spacing2."),
         "spacing2": _number("linear: mm > 0 between copies in the second direction."),
@@ -251,7 +262,7 @@ INPUT = {
         "angle": _number("polar: total degrees, != 0, -360..360; default 360 (evenly round)."),
         "radial_distance": _number("circular: mm > 0 between rings."),
         "tangential_distance": _number("circular: mm > 0 between copies on a ring."),
-        "rings": _number("circular: rings around the center copy, >= 1.", "integer"),
+        "rings": _count("circular: rings around the center copy, >= 1."),
         "binormal": dict(_REF, description='circular: where each ring starts, default "X"; not parallel to axis; '
                          "an edge not inside a Body or App::Part."),
         "flip_binormal": dict(_BOOL, description="circular: start the rings on the other side."),

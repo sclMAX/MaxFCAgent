@@ -24,6 +24,7 @@ import FreeCAD as App
 from .. import fmt, refs
 from ..errors import INVALID_PARAMS, ToolError
 from . import cam_common as cam
+from . import limits
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -165,6 +166,9 @@ def thread_milling(params):
             raise invalid("params.minor_diameter", "%g mm leaves no room for the %g mm bit of %s; 26.3 would still "
                           "cut: give a larger thread or a smaller thread mill" % (params["minor_diameter"],
                           tc.Tool.Diameter.Value, tc.Label))  # fmt: skip
+        depth = sum(clone.Shape.getElement(sub).BoundBox.ZLength for clone, subs in elements for sub in subs)
+        limits.within("params.pitch", limits.ratio(depth, params["pitch"]) * params.get("passes", 1), limits.CAM_TURNS,
+                      "turns (all the holes and passes)", "give a larger pitch or fewer passes or holes")  # fmt: skip
         return elements
 
     def configure(op):
@@ -275,6 +279,9 @@ def deburr(params):
 
 
 def probe(params):
+    limits.within("params.point_count_x", params["point_count_x"] * params["point_count_y"], limits.GRID_CELLS,
+                  "probe points", "give fewer points")  # fmt: skip
+
     def configure(op):
         op.PointCountX, op.PointCountY = params["point_count_x"], params["point_count_y"]
         op.Xoffset, op.Yoffset = params.get("x_offset", 0), params.get("y_offset", 0)

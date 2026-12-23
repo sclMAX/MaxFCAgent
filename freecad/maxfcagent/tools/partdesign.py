@@ -8,6 +8,7 @@ import FreeCAD as App
 
 from .. import refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError
+from . import limits
 from .document import DOCUMENT_PARAM
 
 
@@ -259,6 +260,9 @@ def helix(params):
                 {"path": "params." + name},
             )
     axis = _axis_link(doc, owner, params["axis"], "params.axis", sketch)
+    turns = params["turns"] if "turns" in sizes else limits.ratio(params["height"], params["pitch"])
+    limits.within("params.turns" if "turns" in sizes else "params.pitch", turns, limits.TURNS, "turns",
+                  "give fewer turns, or make a shorter helix and repeat it with a pattern")  # fmt: skip
     feature = owner.newObject("PartDesign::" + _add_or_subtract(params, "Helix"), "Helix")
     feature.Profile = sketch
     feature.ReferenceAxis = axis
@@ -364,6 +368,21 @@ def _check_option(feature, prop, value, path, options=None):
         )
 
 
+def _thread_turns(owner, sketch, feature, params):
+    """About how many turns the thread of one hole has: 26.3 does not tell the pitch, which ISO sizes have in their
+    name (M6x1.0) and is about a seventh of the diameter in the others."""
+    depth = params.get("depth")
+    if depth is None:  # through all: the body, along the holes
+        box = owner.Shape.BoundBox
+        along = sketch.Placement.Rotation.multVec(App.Vector(0, 0, 1))
+        depth = abs(along.x) * box.XLength + abs(along.y) * box.YLength + abs(along.z) * box.ZLength
+    try:
+        pitch = float(params["thread_size"].rpartition("x")[2])
+    except ValueError:
+        pitch = feature.Diameter.Value / 7
+    return limits.ratio(depth, pitch)
+
+
 def hole(params):
     doc = refs.find_document(params.get("document"))
     sketch = refs.find_object(doc, params["sketch"], "params.sketch", refs.SKETCH, "sketch")
@@ -399,6 +418,10 @@ def hole(params):
     else:
         feature.DepthType = "Dimension"
         feature.Depth = params["depth"]
+    if params.get("threaded") and params.get("model_thread"):
+        limits.within("params.model_thread", len(marks) * _thread_turns(owner, sketch, feature, params),
+                      limits.THREAD_TURNS, "turns of modelled thread", "leave model_thread out, or drill fewer or "
+                      "shorter holes per call")  # fmt: skip
     feature.DrillPoint = params.get("drill_point", "angled").capitalize()
     if "drill_point_angle" in params:
         feature.DrillPointAngle = params["drill_point_angle"]
@@ -526,6 +549,7 @@ def _axis_link(doc, owner, ref, path, sketch=None):
 
 # Tool transform -> FreeCAD 26.3 TransformMode: repeat the listed features, or the whole body shape up to them.
 _TRANSFORMS = {"features": "Features", "shape": "Whole shape"}
+_FEWER = "give fewer occurrences, or put several holes or bosses in one sketch and repeat that feature"
 _PATTERN_HINT = "The occurrences overlap the body edge or leave it; reduce occurrences or spacing."
 
 
@@ -568,6 +592,7 @@ def _suppressed_made(feature):
 def _transformed(kind, tool, doc, owner, features, params, count, configure, hint=_PATTERN_HINT):
     """Add a checked PartDesign::<kind> repeating ``features`` with params' transform and suppressed (validated
     against ``count`` occurrences, before anything is created); ``configure(feature)`` sets the rest."""
+    limits.within("params.occurrences", count * len(features), limits.FEATURE_COPIES, "copies of features", _FEWER)
     suppressed = _suppressed(params, count)
     # Added with its Originals already set: a Transformed feature without Originals is not
     # a solid feature of the body, so Body.newObject would neither link it nor move the Tip.
@@ -917,7 +942,8 @@ def _pattern_schema(axis_field, axis_doc, size_field, size_schema, required):
         required,
         {
             axis_field: _axis_schema(axis_doc),
-            "occurrences": {"type": "integer", "minimum": 2, "description": "Total count, the original included."},
+            "occurrences": {"type": "integer", "minimum": 2, "maximum": limits.FEATURE_COPIES,
+                            "description": "Total count, the original included."},  # fmt: skip
             size_field: size_schema,
             "reversed": {"type": "boolean", "description": "Go the other way (default false)."},
         },
@@ -946,7 +972,8 @@ def _linear_pattern_schema():
             "length": {"type": "number", "minimum": 0, "description": "mm from the first to the last copy, > 0 (instead of spacing)."},
             "spacings": _spacings_schema("mm"),
             "direction2": _axis_schema("Second direction of a grid. " + direction_doc),
-            "occurrences2": {"type": "integer", "minimum": 2, "description": "Count along direction2, the original included."},
+            "occurrences2": {"type": "integer", "minimum": 2, "maximum": limits.FEATURE_COPIES,
+                             "description": "Count along direction2, the original included."},  # fmt: skip
             "spacing2": {"type": "number", "minimum": 0, "description": "mm between copies along direction2, > 0."},
             "length2": {"type": "number", "minimum": 0, "description": "mm from the first to the last copy along direction2, > 0."},
             "spacings2": _spacings_schema("mm along direction2"),
@@ -1279,7 +1306,8 @@ def register(registry):
             ["features", "factor", "occurrences"],
             {
                 "factor": {"type": "number", "minimum": 0, "description": "Scale of the last copy, > 0."},
-                "occurrences": {"type": "integer", "minimum": 2, "description": "Total count, the original included."},
+                "occurrences": {"type": "integer", "minimum": 2, "maximum": limits.FEATURE_COPIES,
+                                "description": "Total count, the original included."},  # fmt: skip
             },
         ),
         scaled,

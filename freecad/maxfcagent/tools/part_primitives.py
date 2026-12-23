@@ -5,6 +5,7 @@ import Part
 
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
+from . import limits
 from . import partdesign_primitives as pd
 from .document import DOCUMENT_PARAM
 from .part_attach import _links
@@ -190,7 +191,7 @@ _FIELDS.update({
                       "(default -180); circle, ellipse: arc start, >= 0 and < 360 (default 0); degrees."),
     "angle2": _number("sphere, ellipsoid: end latitude, <= 90 (default 90); torus: tube section end, <= 180 "
                       "(default 180); circle, ellipse: arc end, <= 360 (default 360); degrees, greater than angle1."),
-    "polygon": {"type": "integer", "description": "prism, regular_polygon: number of sides, >= 3."},
+    "polygon": {"type": "integer", "maximum": limits.SIDES, "description": "prism, regular_polygon: number of sides, >= 3."},
     "circumradius": _number("prism, regular_polygon: center to corner, mm > 0."),
     "outer_radius": _number("tube: mm > 0."),
     "inner_radius": _number("tube: mm > 0, less than outer_radius."),
@@ -207,7 +208,7 @@ _FIELDS.update({
     "pitch": _number("helix: rise per turn, mm > 0."),
     "left_handed": {"type": "boolean", "description": "helix: turn clockwise going up; default false."},
     "growth": _number("spiral: radius gained per turn, mm > 0."),
-    "rotations": _number("spiral: number of turns, > 0."),
+    "rotations": dict(_number("spiral: number of turns, > 0."), maximum=limits.TURNS),
 })  # fmt: skip
 
 INPUT = {

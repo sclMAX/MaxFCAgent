@@ -76,7 +76,7 @@ class StorageTests(unittest.TestCase):
             {"name": ""}, {"name": "  "}, {"name": 5}, {"name": "a\nb"}, {"name": "\ud800"}, {"url": "http://api.deepseek.com"},
             {"url": "file:///etc"}, {"url": "https://u:p@h"}, {"url": "https://h:port"}, {"url": None}, {"url": ["x"]},
             {"models": []}, {"models": "abc"}, {"models": None}, {"models": [1, "", "\ud800"]}, {"models": {"a": 1}},
-            {"url": "https://h/" + "x" * 500}, {"models": ["a", "m" * 201]})] + [
+            {"url": "https://h/" + "x" * 500}, {"models": ["m" * 201]})] + [
             dict(DEEPSEEK, id=value) for value in (
                 "claude", "api:", "api:a b", 7, "api:x\n", None, ["api:1"], "api:" + "x" * 200)]
         without = [{name: value for name, value in DEEPSEEK.items() if name != left} for left in ("id", "name", "url",
@@ -132,6 +132,14 @@ class StorageTests(unittest.TestCase):
                                                          models=["m" * 200])):
             first, second = api_providers.entries()
             self.assertEqual((first["name"], len(second["url"]), len(second["models"][0])), ("n" * 60, 500, 200))
+
+    def test_a_model_name_that_is_too_long_does_not_take_its_provider_away(self):
+        long = "m" * 201
+        only = dict(OLLAMA, models=[long])
+        with stub(dict(DEEPSEEK, models=["a", long, 1, "b"]), only) as freecad:
+            self.assertEqual(api_providers.entries(), [dict(DEEPSEEK, models=["a", "b"])])
+            api_providers.remove("api:1")
+            self.assertEqual(json.loads(freecad.params.values["ApiProviders"]), [only], "it stays as it is")
 
     def test_the_removals_the_keyring_has_not_answered(self):
         with stub() as freecad:
