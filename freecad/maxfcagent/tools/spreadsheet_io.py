@@ -33,6 +33,7 @@ from .spreadsheet import (
 )
 from .safe_write import check_target, write_atomic
 from .techdraw_export import _invalid_path
+from .units import quantity
 
 IMPORT_FORMATS = ("csv", "tsv", "xlsx")
 EXPORT_FORMATS = ("csv", "tsv")
@@ -182,7 +183,7 @@ def _reads_as_value(text):
     """True when ``sheet.set(text)`` would not keep ``text`` as text (a number, quantity or formula)."""
     if text.startswith(("=", "'")):
         return True
-    for parse in (float, lambda t: int(t, 0), App.Units.Quantity):
+    for parse in (float, lambda t: int(t, 0), quantity):
         try:
             parse(text)
         except Exception:  # each parser has its own error type; any of them means "not this kind of value"

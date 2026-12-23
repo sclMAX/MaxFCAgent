@@ -29,6 +29,7 @@ DEEPSEEK = {"id": "api:1", "name": "DeepSeek", "url": "https://api.deepseek.com"
 OLLAMA = {"id": "api:2", "name": "Ollama", "url": "http://localhost:11434/v1", "models": ["qwen3", "llama"],
           "images": True}
 ASK_FOR_THE_KEY = "There is no API key for %s. Enter it in the chat's settings (⚙), on the API tab."
+ASKED_AGAIN = "\nYour next message asks the keyring again."
 
 
 def stub(*entries, **values):
@@ -74,7 +75,8 @@ class StorageTests(unittest.TestCase):
         broken = [dict(DEEPSEEK, id="api:3", **change) for change in (
             {"name": ""}, {"name": "  "}, {"name": 5}, {"name": "a\nb"}, {"name": "\ud800"}, {"url": "http://api.deepseek.com"},
             {"url": "file:///etc"}, {"url": "https://u:p@h"}, {"url": "https://h:port"}, {"url": None}, {"url": ["x"]},
-            {"models": []}, {"models": "abc"}, {"models": None}, {"models": [1, "", "\ud800"]}, {"models": {"a": 1}})] + [
+            {"models": []}, {"models": "abc"}, {"models": None}, {"models": [1, "", "\ud800"]}, {"models": {"a": 1}},
+            {"url": "https://h/" + "x" * 500}, {"models": ["a", "m" * 201]})] + [
             dict(DEEPSEEK, id=value) for value in (
                 "claude", "api:", "api:a b", 7, "api:x\n", None, ["api:1"], "api:" + "x" * 200)]
         without = [{name: value for name, value in DEEPSEEK.items() if name != left} for left in ("id", "name", "url",
@@ -125,8 +127,31 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(api_providers.entries(),
                              [dict(DEEPSEEK, name="Deep", models=["a", "b"], images=False)])
 
+    def test_a_long_name_is_cut_as_the_dialog_does(self):
+        with stub(dict(DEEPSEEK, name="n" * 1000), dict(OLLAMA, url="http://localhost/" + "x" * 483,
+                                                         models=["m" * 200])):
+            first, second = api_providers.entries()
+            self.assertEqual((first["name"], len(second["url"]), len(second["models"][0])), ("n" * 60, 500, 200))
+
+    def test_the_removals_the_keyring_has_not_answered(self):
+        with stub() as freecad:
+            self.assertEqual(api_providers.pending_removals(), [])
+            for provider_id in ("api:1", "api:2", "api:1"):
+                api_providers.set_removal(provider_id, True)
+            self.assertEqual(json.loads(freecad.params.values["ApiKeysToRemove"]), ["api:2", "api:1"])
+            self.assertEqual(api_providers.pending_removals(), ["api:2", "api:1"])
+            api_providers.set_removal("api:2", False)
+            self.assertEqual(api_providers.pending_removals(), ["api:1"])
+        for text in ("{", "3", '{"api:1": 1}', "[" * 100000, '[1, null, "claude", "api:a b", ["api:1"]]'):
+            with self.subTest(text[:20]), FreeCADStub({"ApiKeysToRemove": text}):
+                self.assertEqual(api_providers.pending_removals(), [])
+        with stub(DEEPSEEK, ApiKeysToRemove='["api:1", "api:2"]'):
+            self.assertEqual(api_providers.pending_removals(), ["api:2"], "one in use again keeps its key")
+
     def test_the_text_of_each_mistake(self):
         for change, text in (({"name": " "}, "Enter a name."), ({"models": []}, "Enter at least one model."),
+                             ({"url": "https://h/" + "x" * 500}, "The address can have at most 500 characters."),
+                             ({"models": ["m" * 201]}, "A model name can have at most 200 characters."),
                              ({"url": ""}, "The provider's address must be http:// or https:// followed by a server "
                                            "name.")):
             with self.assertRaises(ApiError) as caught:
@@ -278,8 +303,7 @@ class ClientTests(KeyCase):
         self.assertEqual(str(error), ASK_FOR_THE_KEY % "DeepSeek")
         self.store.fail = "The system keyring could not be read (it is locked)."
         locked = api_providers.KeyedClient(DEEPSEEK, self.keys)
-        for _ in range(2):
-            self.assertEqual(str(self.chat(locked)), self.store.fail + "\nA new chat asks the keyring again.")
+        self.assertEqual(str(self.chat(locked)), self.store.fail + ASKED_AGAIN)
         self.assertEqual(self.dialled, [])
         server = self.serve(loopback.OK)  # no keyring at all is no obstacle to a server that needs no key
         self.assertEqual(self.chat(api_providers.KeyedClient(self.entry(server), self.keys)), "ok")
@@ -287,7 +311,7 @@ class ClientTests(KeyCase):
     def test_an_unexpected_error_of_the_keyring_is_not_lost(self):
         with mock.patch.object(self.store, "read", side_effect=OSError("broken")):
             self.assertEqual(str(self.chat(api_providers.KeyedClient(DEEPSEEK, self.keys))),
-                             "OSError: broken\nA new chat asks the keyring again.")
+                             "OSError: broken" + ASKED_AGAIN)
 
     def reads(self):
         return [name for name, *_ in self.store.calls].count("read")
@@ -312,6 +336,29 @@ class ClientTests(KeyCase):
         for _ in range(2):
             self.assertEqual(str(self.chat(remote)), ASK_FOR_THE_KEY % "DeepSeek")
         self.assertEqual(self.reads(), before + 1)
+
+    def test_a_keyring_that_failed_is_asked_again_with_the_next_message(self):
+        """R4-transient-keyring-failure-sticks-for-remote-chat: an unlock prompt closed by mistake."""
+        server = self.serve(loopback.OK)
+        self.route[("api.deepseek.com", 443)] = ("127.0.0.1", server.port)
+        self.store.saved["api:1"] = ("https://api.deepseek.com:443", KEY)
+        client = api_providers.KeyedClient(DEEPSEEK, self.keys)
+        self.store.fail = "locked"
+        for reads in (1, 2):
+            self.assertEqual((str(self.chat(client)), self.reads()), ("locked" + ASKED_AGAIN, reads))
+        self.store.fail = None
+        with mock.patch.object(loopback.ssl, "create_default_context", return_value=loopback.PlainContext()):
+            self.assertEqual(self.chat(client), "ok")
+        self.assertEqual((self.sent_key(server.requests[0]), self.reads()), (KEY, 3))
+
+    def test_a_chat_whose_provider_moved_before_its_first_message_says_so(self):
+        moved = "DeepSeek was edited and now uses another server. Start a New chat to use it."
+        client = api_providers.KeyedClient(DEEPSEEK, self.keys)
+        self.in_thread(self.keys.save, "api:1", "https://api.example.com/v1", NEW_KEY)
+        self.assertEqual((str(self.chat(client)), self.dialled), (moved, []))
+        self.in_thread(self.keys.save, "api:2", "https://api.example.com/v1", NEW_KEY)
+        other = api_providers.KeyedClient(dict(DEEPSEEK, id="api:3"), self.keys)
+        self.assertEqual(str(self.chat(other)), ASK_FOR_THE_KEY % "DeepSeek", "another one moved")
 
     def test_a_401_without_a_key_does_not_ask_the_keyring_again(self):
         server = self.serve(*[loopback.full(b"", "401 No")] * 2)

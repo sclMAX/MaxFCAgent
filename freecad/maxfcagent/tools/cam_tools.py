@@ -15,8 +15,6 @@ no ``.fctb``/``.fctl`` file is ever written. Feeds are mm/min, lengths mm, angle
 
 import json
 
-import FreeCAD as App
-
 from .. import fmt, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, ToolError, closest
 from . import cam_common as cam
@@ -24,6 +22,7 @@ from .cam_common import invalid
 from .cam_job import _tc_info
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
+from .units import quantity
 
 _KINDS = {"App::PropertyLength": "length", "App::PropertyAngle": "angle", "App::PropertyInteger": "integer"}
 _POSITIVE = ("Diameter", "Length")  # lengths that must be > 0; other lengths may be 0
@@ -217,7 +216,7 @@ def _checked(job, tc, state):
 
 def _bundled_number(value, kind):
     if isinstance(value, str):
-        value = App.Units.Quantity(value).Value
+        value = quantity(value).Value
     return int(value) if kind == "integer" else fmt.num(value)
 
 

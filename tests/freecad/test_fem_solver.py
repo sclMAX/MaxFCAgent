@@ -145,6 +145,8 @@ class SolverTest(SolverTestCase):
             ({"kind": "calculix", "settings": {"EigenmodesCount": 1000}}, "params.settings.EigenmodesCount"),
             ({"kind": "calculix", "settings": {"EigenmodeHighLimit": 500}}, "params.settings.EigenmodeHighLimit"),
             ({"kind": "calculix", "settings": {"EigenmodeHighLimit": "2 s"}}, "params.settings.EigenmodeHighLimit"),
+            ({"kind": "calculix", "settings": {"EigenmodeHighLimit": "2 Hz 1 kg"}},
+             "params.settings.EigenmodeHighLimit"),
             ({"kind": "calculix", "settings": {"IterationsControlParameterIter": 4}},
              "params.settings.IterationsControlParameterIter"),
             ({"kind": "elmer", "settings": {"TimestepSizes": ["a"]}}, "params.settings.TimestepSizes"),

@@ -432,7 +432,7 @@ class ChatDock(QtWidgets.QDockWidget):
         if not api_providers.put(entry, new):  # removed while its key was being saved
             self._delete_key(entry["id"])
             return
-        api_providers.KEYS.forget(entry["id"], entry["url"])  # the chat may ask the keyring again
+        api_providers.KEYS.edited(entry["id"])  # the chat may ask the keyring again
         if new and not self.controller.running:
             providers.save(entry["id"])
             self._restart()
@@ -448,18 +448,29 @@ class ChatDock(QtWidgets.QDockWidget):
                 lambda: api_providers.remove(provider_id)):
             self._delete_key(provider_id)
 
-    def _delete_key(self, provider_id):
+    def _delete_key(self, provider_id, before=""):
+        """Delete the key of a provider that is gone. Quitting FreeCAD does not wait for the keyring: the id is
+        remembered until it answers, for ``retry_removals``. A failure is told, after the text ``before``, and that is
+        the end of it."""
+        api_providers.set_removal(provider_id, True)
         keys = api_providers.KEYS
         job = install_dialog.Job(lambda progress, cancelled: keys.delete(provider_id))
         job.start()
-        self._poll_delete(job)
+        self._poll_delete(job, provider_id, before)
 
-    def _poll_delete(self, job):
+    def _poll_delete(self, job, provider_id, before):
         for event in job.poll():
             if event[0] == "failed":
-                QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", event[1])
+                QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", before + event[1])
+            api_providers.set_removal(provider_id, False)
         if job.running:
-            QtCore.QTimer.singleShot(install_dialog.POLL_MS, lambda: self._poll_delete(job))
+            QtCore.QTimer.singleShot(install_dialog.POLL_MS, lambda: self._poll_delete(job, provider_id, before))
+
+    def retry_removals(self):
+        """Delete the keys whose removal the end of an earlier FreeCAD cut short."""
+        for provider_id in api_providers.pending_removals():
+            self._delete_key(provider_id, translate(
+                "MaxFCAgent", "MaxFCAgent tried again to remove the API key of a provider you removed.") + "\n")
 
     def _pick_config(self, config_id, value):
         if not self.controller.set_config(config_id, value):
@@ -575,6 +586,7 @@ def open_chat():
         dock = ChatDock(Gui.getMainWindow(), api_providers.make_agent)
         Gui.getMainWindow().addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
         _state["dock"] = dock
+        dock.retry_removals()
     if not _state["quit_hooked"]:
         QtCore.QCoreApplication.instance().aboutToQuit.connect(_quit)
         _state["quit_hooked"] = True

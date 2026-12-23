@@ -110,9 +110,10 @@ class DisplayUnitTest(FormatTestCase):
 
     def test_bad_unit_is_refused(self):
         self.set({"A1": "10 mm"})
-        err = self.assertUnchangedError("spreadsheet.format", {"cells": ["A1"], "display_unit": "bogus"},
-                                        "params.display_unit")  # fmt: skip
-        self.assertIn("unit", err.message)
+        for unit in ("bogus", "1 kg + 1 mm"):
+            err = self.assertUnchangedError("spreadsheet.format", {"cells": ["A1"], "display_unit": unit},
+                                            "params.display_unit")  # fmt: skip
+            self.assertIn("is not a unit", err.message)
 
     def test_display_unit_on_a_non_quantity_is_refused(self):
         self.set({"A1": "hello", "A2": 5, "B1": "10 mm"})

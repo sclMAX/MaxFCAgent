@@ -20,7 +20,6 @@ from .keyring_store import KEYRING, SESSION, KeyStoreError
 
 OTHER = translate("MaxFCAgent", "Other")
 LOOKING = "looking"  # besides KEYRING, SESSION and None (KeyStore.where): the saved key is still looked for
-NAME_LENGTH = 60  # characters
 WIDTH = 420  # pixels, at least
 _PICKER_ROW, _LAST_ROW = 7, 9  # of the form's grid: the provider's list, and what takes the room there is without it
 
@@ -182,8 +181,9 @@ class ApiDialog(QtWidgets.QDialog):
         self.preset.addItem(OTHER)
         self.preset.currentIndexChanged.connect(self._pick_preset)
         self.name = QtWidgets.QLineEdit()
-        self.name.setMaxLength(NAME_LENGTH)
+        self.name.setMaxLength(api_providers.NAME_LENGTH)
         self.url = QtWidgets.QLineEdit()
+        self.url.setMaxLength(api_providers.URL_LENGTH)
         self.url.textChanged.connect(lambda *_: self._address_changed())
         self.key = QtWidgets.QLineEdit()
         self.key.setEchoMode(QtWidgets.QLineEdit.EchoMode.Password)

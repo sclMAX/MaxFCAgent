@@ -90,6 +90,10 @@ class DialogCase(unittest.TestCase):
             widget = getattr(dialog, name)
             (widget.setPlainText if name == "models" else widget.setText)(value)
 
+    @staticmethod
+    def key_error(text):
+        return api_providers.KeyStoreError(text)
+
     def names(self, dock):
         return [name for name, _ in dock.topbar.provider_combo.items]
 
@@ -288,6 +292,22 @@ class AddTests(DialogCase):
                 self.assertEqual((self.entries(), len(self.key_store.saved)), ([], 1 if fail else 0))
                 self.assertEqual([call[2] for call in stubs.QMessageBox.warnings], [fail] if fail else [])
 
+    def test_a_cancel_while_the_key_is_being_saved_tells_that_it_stayed(self):
+        dock, _ = self.ready()
+        dialog = self.add(dock)
+        self.fill(dialog, key=KEY, models="m")
+        self.key_store.open.clear()  # the unlock prompt
+        dialog.save_button.clicked.emit()
+        self.assertTrue(self.key_store.waiting.wait(loopback.PATIENCE))
+        dialog.cancel_button.clicked.emit()
+        dock.config_dialog.reject()  # the settings are closed too
+        text = "The key could not be removed from the system keyring (no)."
+        with mock.patch.object(self.key_store, "delete", side_effect=self.key_error(text)):
+            self.key_store.open.set()
+            self.pump(lambda: not stubs.QTimer.pending)
+        self.assertEqual((self.entries(), len(self.key_store.saved)), ([], 1))
+        self.assertEqual([(call[0], call[2]) for call in stubs.QMessageBox.warnings], [(dock, text)])
+
     def test_a_closed_dialog_is_released(self):
         dock, _ = self.ready()
         dialog = self.add(dock)
@@ -447,6 +467,25 @@ class EditTests(DialogCase):
         dialog.save_button.clicked.emit()
         self.assertEqual((asked, keys.version("api:1") != before), ([False, True], True))
 
+    def test_an_edit_of_other_fields_keeps_the_key_in_memory(self):
+        """R3-metadata-edit-drops-old-server-key: a chat still on the server the provider then leaves needs it."""
+        self.store(DEEPSEEK, key=KEY)
+        dock, _ = self.ready()
+        keys = self.dock_module.api_providers.KEYS
+        reading = threading.Thread(target=keys.read, args=("api:1", DEEPSEEK["url"]))
+        reading.start()
+        reading.join(loopback.PATIENCE)
+        dialog = self.edit(dock)
+        self.settle(dialog)
+        self.fill(dialog, name="Mine")
+        dialog.save_button.clicked.emit()
+        dialog = self.edit(dock)
+        self.settle(dialog)
+        self.fill(dialog, url="https://api.example.com", key=NEW_KEY)
+        dialog.save_button.clicked.emit()
+        self.settle(dialog)
+        self.assertEqual(keys.read("api:1", DEEPSEEK["url"]), KEY)  # on this thread: the keyring is not asked
+
     def test_without_a_new_key_the_saved_one_stays(self):
         self.store(DEEPSEEK, key=KEY)
         dock, proc = self.ready()
@@ -555,6 +594,47 @@ class RemoveTests(DialogCase):
         dock, _ = self.remove(fail=text)
         self.assertEqual((self.entries(), self.names(dock)), ([], ["Claude", "Codex", "Custom", "Add…"]))
         self.assertEqual([call[2] for call in stubs.QMessageBox.warnings], [text])
+
+
+    def restart(self):
+        """Quit FreeCAD, and open the chat again."""
+        self.about_to_quit.emit()
+        stubs.QTimer.pending.clear()
+        self.dock_module._state["dock"] = None
+        return self.dock_module.open_chat()
+
+    def test_a_removal_cut_short_by_quitting_is_tried_again_at_the_next_start(self):
+        text = "The key could not be removed from the system keyring (no)."
+        for fail in (None, text):
+            with self.subTest(fail):
+                self.setUp()
+                self.store(DEEPSEEK, key=KEY)
+                dock = self.dock_module.open_chat()
+                stubs.QMessageBox.answer = YES
+                cut = threading.Event()
+                self.addCleanup(cut.set)
+                with mock.patch.object(self.key_store, "delete", side_effect=lambda provider_id: cut.wait(20)):
+                    self.pick_add(dock).remove_buttons["api:1"].clicked.emit()
+                self.assertEqual(self.saved_params["ApiKeysToRemove"], '["api:1"]')
+                cut.set()
+                self.key_store.fail = fail
+                dock = self.restart()
+                self.pump(lambda: not stubs.QTimer.pending)
+                self.assertEqual(len(self.key_store.saved), 1 if fail else 0)
+                self.assertEqual([(call[0], call[2]) for call in stubs.QMessageBox.warnings], [
+                    (dock, "MaxFCAgent tried again to remove the API key of a provider you removed.\n" + text)]
+                    if fail else [])
+                self.assertEqual(self.saved_params["ApiKeysToRemove"], "[]", "the user knows now")
+                calls = len(self.key_store.calls)
+                self.restart()
+                self.pump(lambda: not stubs.QTimer.pending)
+                self.assertEqual(len(self.key_store.calls), calls)
+
+    def test_a_removal_the_keyring_answered_is_not_tried_again(self):
+        for fail in (None, "no"):
+            self.setUp()
+            self.remove(fail=fail)
+            self.assertEqual(self.saved_params["ApiKeysToRemove"], "[]")
 
 
 class WholePathTests(DialogCase):

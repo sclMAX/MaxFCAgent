@@ -16,6 +16,7 @@ from ..errors import INVALID_PARAMS, ToolError, closest
 from . import fem_common as fc
 from .material import find_card
 from .partdesign import _with_example
+from .units import quantity as read_quantity
 
 invalid = fc.invalid
 _MATERIAL_KINDS = ("solid", "fluid", "reinforced", "nonlinear")
@@ -126,11 +127,11 @@ def _values(values, path):
                             {"path": where, "closest": closest(key, types)})  # fmt: skip
         kind, units = types[key]
         if kind == "Quantity":
-            unit = App.Units.Quantity("1 " + units if units else "1").Unit
+            unit = read_quantity("1 " + units if units else "1").Unit
             if not isinstance(value, str):
                 raise invalid(where, "give the quantity with its unit, e.g. \"%s\"" % ("1 " + units).strip())
             try:
-                quantity = App.Units.Quantity(value)
+                quantity = read_quantity(value)
             except ValueError as exc:
                 raise invalid(where, "%r is not a quantity: %s" % (value, exc)) from None
             if quantity.Unit != unit:

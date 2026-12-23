@@ -191,6 +191,11 @@ class ConfigDialogTest(ConfigDialogCase):
         for part in ("only MaxFCAgent's tools", "go to the provider's server", "system keyring", "Antigravity can read"):
             self.assertIn(part, note)
 
+    def test_a_long_name_or_server_is_elided_in_its_row(self):
+        self.labels.clear()
+        self.dialog.set_apis([{"id": "api:1", "name": "n" * 60, "server": "s" * 200}])
+        self.assertEqual(self.labels, ["n" * 39 + "…", "s" * 39 + "…"])
+
     def test_the_buttons_of_the_api_tab(self):
         self.dialog.edit_buttons["api:2"].clicked.emit()
         self.dialog.remove_buttons["api:1"].clicked.emit()

@@ -234,6 +234,10 @@
         <translation>¿Quitar %s? También se quita su clave de API del keyring del sistema.</translation>
     </message>
     <message>
+        <source>MaxFCAgent tried again to remove the API key of a provider you removed.</source>
+        <translation>MaxFCAgent volvió a intentar quitar la clave de API de un proveedor quitado.</translation>
+    </message>
+    <message>
         <source>Attach files</source>
         <translation>Adjuntar archivos</translation>
     </message>
@@ -1002,12 +1006,24 @@
         <translation>Ingresar un nombre.</translation>
     </message>
     <message>
+        <source>The address can have at most %d characters.</source>
+        <translation>La dirección puede tener como máximo %d caracteres.</translation>
+    </message>
+    <message>
         <source>Enter at least one model.</source>
         <translation>Ingresar al menos un modelo.</translation>
     </message>
     <message>
-        <source>A new chat asks the keyring again.</source>
-        <translation>Un chat nuevo vuelve a consultar el keyring.</translation>
+        <source>A model name can have at most %d characters.</source>
+        <translation>El nombre de un modelo puede tener como máximo %d caracteres.</translation>
+    </message>
+    <message>
+        <source>Your next message asks the keyring again.</source>
+        <translation>Con el próximo mensaje se vuelve a consultar el keyring.</translation>
+    </message>
+    <message>
+        <source>%s was edited and now uses another server. Start a New chat to use it.</source>
+        <translation>Se editó %s y ahora usa otro servidor. Iniciar un Nuevo chat para usarlo.</translation>
     </message>
     <message>
         <source>There is no API key for %s. Enter it in the chat&apos;s settings (⚙), on the API tab.</source>

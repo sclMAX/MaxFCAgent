@@ -499,7 +499,20 @@ class ErrorTests(ApiTestCase):
             spelled = key[:-1].replace(" ", spaces)
             self.assertEqual(client.shown("no: " + spelled, True), "no:")
             self.assertEqual(client.shown("no: " + spelled + "d!"), "no: ***!")
-        self.assertEqual(client.shown("a" + "%20" * 11 + "b"), "a" + "%20" * 11 + "b", "another text")
+        self.assertEqual(client.shown("a" + "%20" * 12 + "b"), "a" + "%20" * 12 + "b", "another text")
+
+    def test_a_line_break_beside_an_escaped_space_of_a_key_does_not_hide_it(self):
+        """R3-redaction-misses-line-break-beside-escaped-space"""
+        client = ApiClient("https://api.example.com", "ab cd  ef")
+        longest = "\\" * 8 + "u0020"
+        for space in ("%20", "+", "\\u0020", longest):
+            for spelled in ("ab\n%scd%s%sef", "ab%s\r\ncd%s\n%sef", "ab%scd%s%s\nef"):
+                spelled %= (space,) * 3
+                self.assertEqual(client.shown("no: %s!" % spelled), "no: ***!")
+                self.assertEqual(client.shown("no: " + spelled[:-1], True), "no:")
+        every = "".join("\\" * 8 + "u%04x" % ord(char) for char in "ab")
+        client = ApiClient("https://api.example.com", "ab bbbbbbbbbbx")  # the longest start there can be
+        self.assertEqual(client.shown("no: " + every + "\n" + longest + every[13:] * 10, True), "no:")
 
     def test_an_answer_that_ends_early(self):
         partial = delta(content="a")

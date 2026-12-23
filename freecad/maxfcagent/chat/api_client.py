@@ -49,7 +49,9 @@ _HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
 _HEADER_VALUE = re.compile(r"[ -~]+")  # no line break, and no character that is not ASCII
 _FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 _HALF_ESCAPE = re.compile(r"(?:\\{1,8}(?:u[0-9a-f]{0,3})?|%[0-9a-f]?)?", re.IGNORECASE)  # of ``_spellings``, cut short
-_WIDEST = 27  # characters of the longest spelling of one character: \\\\\\\\ud83d\\\\\\\\ude00 and a space before it
+# Characters of the longest spelling of one character: \\\\\\\\ud83d\\\\\\\\ude00 and a space before it. A space of the secret
+# takes no more: 13 for \\\\\\\\u0020, and 13 for the one more there may be beside it
+_WIDEST = 27
 _MESSAGE_FIELDS = ("role", "content", "tool_calls", "function_call")  # the delta's fields that are no other text
 # The client's own headers, which a caller cannot replace
 _OWN_HEADERS = ("authorization", "proxy-authorization", "host", "user-agent", "accept", "accept-encoding",
@@ -162,13 +164,13 @@ def _clean(text):
 def _spellings(secret):
     """For each character of ``secret`` that is no space a pattern of the ways JSON, even inside JSON, or a URL writes
     it, or of its bytes read as Latin-1, as ``http.client`` does. A line break in the middle of it is a space by
-    then."""
+    then: one more than the secret has there."""
     patterns, spaces = [], 0
     for char in secret:
         if char == " ":
             spaces += 1
             continue
-        space = "" if not patterns else r"(?: |\+|%%20|\\{1,8}u0020){0,%d}" % spaces if spaces else " ?"
+        space = "" if not patterns else r"(?: |\+|%%20|\\{1,8}u0020){0,%d}" % (spaces + 1) if spaces else " ?"
         spaces = 0
         data, units = char.encode("utf-8", "surrogatepass"), char.encode("utf-16-be", "surrogatepass")
         plain = r"\\{1,8}" if char == "\\" else r"\\{0,8}" + re.escape(char)

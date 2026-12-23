@@ -8,14 +8,13 @@ reversed merge range (stored as a broken cell with a span of 0), splitting a cel
 and a merge that would delete the contents or alias of its hidden cells.
 """
 
-import FreeCAD as App
-
 from .. import refs
 from ..errors import EXECUTION_ERROR, ToolError
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 from .spreadsheet import _invalid, _json_value, cell_name, expand, find_sheet, merged_ranges, parse_cell, parse_range, \
     range_text
+from .units import quantity
 
 STYLES = ("bold", "italic", "underline")
 HORIZONTAL = ("left", "center", "right")
@@ -79,10 +78,10 @@ def _check_display_unit(sheet, cells, unit):
     if not unit.strip():
         raise _invalid(path, "give a unit such as \"cm\"; to remove a display unit use clear: [\"display_unit\"]")
     try:
-        wanted = App.Units.Quantity(unit).Unit
-    except Exception:  # 26.3 raises ValueError or a Base.ParserError for text that is not a unit
+        wanted = quantity(unit).Unit
+    except ValueError:
         wanted = None
-    if wanted is None or wanted == App.Units.Quantity("1").Unit:
+    if wanted is None or wanted == quantity("1").Unit:
         raise _invalid(path, "%r is not a unit; give one such as mm, cm, in, m^2, deg or N/mm^2" % unit)
     wrong = []
     for cell in cells:

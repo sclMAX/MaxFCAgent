@@ -161,7 +161,7 @@ class ApiAgentToolsTest(DocTestCase):
                  "kind": "api"}
         for images, names in ((False, ["find_commands", "call_command", "inspect_document"]),
                               (True, ["find_commands", "call_command", "screenshot", "inspect_document"])):
-            with mock.patch.object(api_providers, "KEYS", None):
+            with mock.patch.object(api_providers, "KEYS", api_providers.Keys(None)):
                 agent = api_providers.make_agent(dict(entry, images=images), None)
             self.assertEqual(sorted(agent._names), sorted(names))
             self.assertEqual((agent.model, agent.models, agent.server), ("m1", ["m1", "m2"], "api.example.com"))

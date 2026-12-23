@@ -62,6 +62,10 @@ class ProviderItemsTest(unittest.TestCase):
         self.assertEqual(topbar.provider_items(PROVIDERS, "codex"), (
             [("Claude", "claude"), ("Codex", "codex"), ("Add…", "settings:add")], 1))
 
+    def test_a_long_name_is_elided(self):
+        items, _ = topbar.provider_items([{"name": "n" * 40, "id": "a"}, {"name": "n" * 41, "id": "b"}], "a")
+        self.assertEqual([name for name, _ in items[:2]], ["n" * 40, "n" * 39 + "…"])
+
     def test_none_offered_is_only_add_with_nothing_selected(self):
         self.assertEqual(topbar.provider_items([], None), ([("Add…", "settings:add")], -1))
 

@@ -193,6 +193,8 @@ class MechanicalTest(ConstraintTestCase):
             ({"type": "force", "references": face, "values": {"Force": 10}}, "invalid_params", "params.values.Force"),
             ({"type": "force", "references": face, "values": {"Force": "10 mm"}}, "invalid_params",
              "params.values.Force"),
+            ({"type": "force", "references": face, "values": {"Force": "1 N + 1 mm"}}, "invalid_params",
+             "params.values.Force"),
             ({"type": "force", "references": face, "values": {"Force": "ten"}}, "invalid_params",
              "params.values.Force"),
             ({"type": "force", "references": face, "values": {"DirectionVector": [1, 0, 0]}}, "invalid_params",

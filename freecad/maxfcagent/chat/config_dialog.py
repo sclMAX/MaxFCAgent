@@ -16,6 +16,9 @@ from .. import preferences
 from ..i18n import translate
 from . import agents, install_dialog, providers
 from .api_client import ApiClient
+from .topbar import elided
+
+API_TEXT_LENGTH = 40  # characters of a name or a server shown in a row of the API tab
 
 # Qt-free decisions
 
@@ -153,7 +156,7 @@ class ConfigDialog(QtWidgets.QDialog):
         grid.setColumnStretch(1, 1)
         for line, row in enumerate(rows):
             for column, text in enumerate((row["name"], row["server"])):
-                label = QtWidgets.QLabel(text)
+                label = QtWidgets.QLabel(elided(text, API_TEXT_LENGTH))
                 label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
                 label.setWordWrap(True)
                 grid.addWidget(label, line, column)

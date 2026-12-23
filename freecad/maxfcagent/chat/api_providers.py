@@ -22,6 +22,8 @@ from .keyring_store import KeyStore, KeyStoreError, _SessionKey, url_origin
 
 PREF_APIS = "ApiProviders"
 PREF_DAMAGED = "ApiProvidersDamaged"  # a copy of the first text of PREF_APIS that was no list, for the user
+PREF_REMOVALS = "ApiKeysToRemove"  # JSON list of the ids whose key the keyring has not answered to have removed
+NAME_LENGTH, URL_LENGTH, MODEL_LENGTH = 60, 500, 200  # characters
 _ID = re.compile(r"api:[A-Za-z0-9._-]{1,64}")
 
 
@@ -67,13 +69,17 @@ def checked(entry):
     provider_id, name, url, models = (entry.get(field) for field in ("id", "name", "url", "models"))
     if not isinstance(provider_id, str) or not _ID.fullmatch(provider_id):
         raise ApiError("invalid provider id")  # only in a preference edited by hand: not shown
-    name, url = _line(name), _line(url)
+    name, url = _line(name)[:NAME_LENGTH].strip(), _line(url)
     if not name:
         raise ApiError(translate("MaxFCAgent", "Enter a name."))
+    if len(url) > URL_LENGTH:
+        raise ApiError(translate("MaxFCAgent", "The address can have at most %d characters.") % URL_LENGTH)
     ApiClient(url)
     models = [model for model in map(_line, models if isinstance(models, list) else ()) if model]
     if not models:
         raise ApiError(translate("MaxFCAgent", "Enter at least one model."))
+    if max(map(len, models)) > MODEL_LENGTH:
+        raise ApiError(translate("MaxFCAgent", "A model name can have at most %d characters.") % MODEL_LENGTH)
     return {"id": provider_id, "name": name, "url": url, "models": list(dict.fromkeys(models)),
             "images": entry.get("images") is True}
 
@@ -145,21 +151,46 @@ def remove(provider_id):
     providers.forget(provider_id)
 
 
+def _removals():
+    import FreeCAD as App
+
+    try:
+        found = json.loads(App.ParamGet(providers.PREF_GROUP).GetString(PREF_REMOVALS, "") or "[]")
+    except (ValueError, RecursionError):
+        return []
+    return [item for item in found if isinstance(item, str) and _ID.fullmatch(item)] if isinstance(found, list) else []
+
+
+def set_removal(provider_id, pending):
+    """Remember that the key of a removed provider is still to be deleted, or that the keyring has answered."""
+    import FreeCAD as App
+
+    kept = [item for item in _removals() if item != provider_id]
+    App.ParamGet(providers.PREF_GROUP).SetString(PREF_REMOVALS, json.dumps(kept + [provider_id] * pending))
+
+
+def pending_removals():
+    """The ids of ``set_removal`` still pending, without a provider that is back (the preference edited by hand)."""
+    offered = [entry["id"] for entry in entries()]
+    return [provider_id for provider_id in _removals() if provider_id not in offered]
+
+
 # The keys
 
 
 class Keys:
     """The key of each provider, read from the keyring once and then kept in memory until a save, a delete or
     ``forget``. The calls block, also while another one waits for the user to unlock the keyring, except ``version``,
-    ``forget`` and the ``read`` of a key in memory."""
+    ``edited``, ``saved_for``, ``forget`` and the ``read`` of a key in memory."""
 
     def __init__(self, make_store=KeyStore):
         self._make_store = make_store
         self._keyring = threading.Lock()  # one call at a time; held for as long as an unlock prompt is open
-        self._state = threading.Lock()  # for the two below, only for a moment
+        self._state = threading.Lock()  # for the three below, only for a moment
         # By server too: a chat goes on with the old one after its provider was moved to another server
         self._held = {}  # {(provider id, origin): _SessionKey}
-        self._versions = {}  # {provider id: how many times its key was saved, deleted or forgotten}
+        self._versions = {}  # {provider id: how many times its key was saved, deleted or forgotten, or it was edited}
+        self._saved_for = {}  # {provider id: the origin of the last key saved}
 
     def version(self, provider_id):
         """Changes when what ``read`` gave before, a key or none, may no longer be true."""
@@ -197,8 +228,15 @@ class Keys:
         """``KeyStore.save``."""
         with self._keyring:
             note = self._make_store().save(provider_id, url, key)  # when it raises nothing has changed
+            with self._state:
+                self._saved_for[provider_id] = url_origin(url)
             self.forget(provider_id, url)
             return note
+
+    def saved_for(self, provider_id):
+        """The origin of the last key saved since FreeCAD started, or None."""
+        with self._state:
+            return self._saved_for.get(provider_id)
 
     def delete(self, provider_id):
         """``KeyStore.delete``."""
@@ -208,9 +246,12 @@ class Keys:
             finally:
                 self._drop(lambda held: held[0] == provider_id, provider_id)
 
+    def edited(self, provider_id):
+        """Let a chat that found no key, or whose keyring failed, look again. A key in memory stays."""
+        self._drop(lambda held: False, provider_id)
+
     def forget(self, provider_id, url):
-        """Read the key for the server of ``url`` again next time: that server refused it, or the provider was
-        edited."""
+        """Read the key for the server of ``url`` again next time: that server refused it, or another was saved."""
         origin = url_origin(url)
         self._drop(lambda held: held == (provider_id, origin), provider_id)
 
@@ -259,9 +300,9 @@ class _Lookup:
 
 class KeyedClient:
     """The ``ApiClient`` of one chat with ``entry``, whose key it takes at each request, on that request's thread: the
-    ``typed`` one or that of ``keys``. The keyring is asked once in a chat, also when it has no key or fails, and again
-    only when the key was saved or the provider edited since, or the server refused the key. ApiError for a bad
-    address."""
+    ``typed`` one or that of ``keys``. The keyring is asked once in a chat, also when it has no key, and again only when
+    the key was saved or the provider edited since, when the server refused the key or, for a server that needs one,
+    when the keyring failed: that ended the turn, so it is asked once for each message. ApiError for a bad address."""
 
     def __init__(self, entry, keys, typed=None):
         self._id, self._name, self._url, self._keys = entry["id"], entry["name"], entry["url"], keys
@@ -270,6 +311,7 @@ class KeyedClient:
         self._headers = {"x-opencode-session": uuid.uuid4().hex} if same_server(self._url, OPENCODE_GO.url) else None
         self._typed = typed and _SessionKey(url_origin(self._url), typed)
         self._lookup = None  # the last _Lookup
+        self._saved_for = keys.saved_for(self._id)  # when the chat began: another one later is a move
 
     @property
     def server(self):
@@ -285,7 +327,10 @@ class KeyedClient:
             return Answer({"role": "assistant", "content": ""}, None, None, True)
         if key is None and not self._client.local:
             if problem:
-                raise ApiError(problem + "\n" + translate("MaxFCAgent", "A new chat asks the keyring again."))
+                raise ApiError(problem + "\n" + translate("MaxFCAgent", "Your next message asks the keyring again."))
+            if self._keys.saved_for(self._id) not in (self._saved_for, url_origin(self._url)):
+                raise ApiError(translate("MaxFCAgent", "%s was edited and now uses another server. Start a New chat to "
+                                                       "use it.") % self._name)
             raise ApiError(translate("MaxFCAgent", "There is no API key for %s. Enter it in the chat's settings (⚙), on "
                                                    "the API tab.") % self._name)
         self._client = ApiClient(self._url, key, self._headers)
@@ -310,7 +355,8 @@ class KeyedClient:
         if self._typed:
             return self._typed.key, None
         lookup = self._lookup
-        if lookup is None or lookup.version != self._keys.version(self._id):
+        failed = lookup is not None and lookup.done and lookup.problem and not self._client.local
+        if lookup is None or failed or lookup.version != self._keys.version(self._id):
             lookup = self._lookup = _Lookup(self._keys, self._id, self._url)
         elif self._client.local and not lookup.done:
             return None, None
