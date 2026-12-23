@@ -32,6 +32,7 @@ from .document import DOCUMENT_PARAM
 from .objects import _json_value
 from .partdesign import _with_example
 from .spreadsheet_structure import _rollback
+from .units import quantity
 
 VARSET = "App::VarSet"
 SHEET = "Spreadsheet::Sheet"
@@ -459,7 +460,7 @@ def _set(varset, name, value, path):
         ) from exc
     stored = getattr(varset, name)
     stored = getattr(stored, "Value", stored)
-    wanted = App.Units.Quantity(value).Value if kind in _QUANTITIES and isinstance(value, str) else value
+    wanted = quantity(value).Value if kind in _QUANTITIES and isinstance(value, str) else value
     if kind in _QUANTITIES + ("float", "integer", "percent") and abs(stored - wanted) > 1e-9 * max(1.0, abs(wanted)):
         raise _invalid(
             path,

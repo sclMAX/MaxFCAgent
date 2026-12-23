@@ -130,6 +130,12 @@ class ModuleTextTests(unittest.TestCase):
             ("Node.js", "‹not found›")])
         self.assertIn(("‹Installed version›", "0.9"), dialog.rows(plan, "/tmp", "0.9"))
 
+    def test_api_dialog(self):
+        dialog = load_translated("api_dialog")
+        self.assertEqual(dialog.OTHER, "‹Other›")
+        self.assertEqual(dialog.key_note("https://api.example.com"), "‹This provider needs a key.›")
+        self.assertEqual(dialog.fill(None, "DeepSeek", ""), ("", ""))  # a preset's name is not translated
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -137,16 +137,20 @@ class ConfigDialogTest(ConfigDialogCase):
     ROWS = [{"id": "claude", "name": "Claude", "state": "On PATH: /opt/bin/claude-agent-acp", "installable": False,
              "installed": True},
             {"id": "gemini", "name": "Gemini", "state": "Not installed", "installable": True, "installed": False}]
+    APIS = [{"id": "api:2", "name": "Ollama", "url": "http://localhost:11434/v1", "models": ["a"], "images": False},
+            {"id": "api:1", "name": "DeepSeek", "url": "https://api.deepseek.com", "models": ["b"], "images": True}]
 
     def setUp(self):
         super().setUp()
         self.params.strings["AllowedFolders"] = "/data/a"
         self.installs, self.updates, self.uninstalls = [], [], []
-        self.dialog = self.module.ConfigDialog(self.ROWS, self.installs.append, self.updates.append,
-                                               self.uninstalls.append)
+        self.added, self.edits, self.removals = [], [], []
+        self.dialog = self.module.ConfigDialog(
+            self.ROWS, self.installs.append, self.updates.append, self.uninstalls.append,
+            self.module.api_rows(self.APIS), lambda: self.added.append(1), self.edits.append, self.removals.append)
 
     def test_the_agents_tab_comes_first_and_installs_a_missing_agent(self):
-        self.assertEqual([title for title, _ in self.dialog.tabs.tabs], ["Agents", "Folders"])
+        self.assertEqual([title for title, _ in self.dialog.tabs.tabs], ["Agents", "API", "Folders"])
         for text in ("Claude", "On PATH: /opt/bin/claude-agent-acp", "Gemini", "Not installed"):
             self.assertIn(text, self.labels)
         self.assertEqual(list(self.dialog.install_buttons), ["gemini"])
@@ -177,9 +181,39 @@ class ConfigDialogTest(ConfigDialogCase):
         self.assertIs(self.dialog.install_buttons["gemini"], button)
         self.assertEqual(self.labels, [])
 
+    def test_the_api_tab_lists_the_providers_by_name_with_their_server(self):
+        self.assertEqual(self.module.api_rows(self.APIS), [
+            {"id": "api:1", "name": "DeepSeek", "server": "api.deepseek.com"},
+            {"id": "api:2", "name": "Ollama", "server": "localhost:11434"}])
+        shown = [text for text in self.labels if text in ("DeepSeek", "api.deepseek.com", "Ollama", "localhost:11434")]
+        self.assertEqual(shown, ["DeepSeek", "api.deepseek.com", "Ollama", "localhost:11434"])
+        [note] = [text for text in self.labels if "has no web search" in text]
+        for part in ("only MaxFCAgent's tools", "go to the provider's server", "system keyring", "Antigravity can read"):
+            self.assertIn(part, note)
+
+    def test_a_long_name_or_server_is_elided_in_its_row(self):
+        self.labels.clear()
+        self.dialog.set_apis([{"id": "api:1", "name": "n" * 60, "server": "s" * 200}])
+        self.assertEqual(self.labels, ["n" * 39 + "…", "s" * 39 + "…"])
+
+    def test_the_buttons_of_the_api_tab(self):
+        self.dialog.edit_buttons["api:2"].clicked.emit()
+        self.dialog.remove_buttons["api:1"].clicked.emit()
+        self.dialog.add_api_button.clicked.emit()
+        self.assertEqual((self.edits, self.removals, self.added), (["api:2"], ["api:1"], [1]))
+        self.assertEqual((self.installs, self.updates, self.uninstalls, self.dialog.closed_with), ([], [], [], []))
+
+    def test_set_apis_replaces_the_rows_only_when_they_differ(self):
+        button = self.dialog.edit_buttons["api:1"]
+        self.dialog.set_apis(self.module.api_rows(self.APIS))
+        self.assertIs(self.dialog.edit_buttons["api:1"], button)
+        self.dialog.set_apis(self.module.api_rows(self.APIS[:1]))
+        self.assertEqual((list(self.dialog.edit_buttons), list(self.dialog.remove_buttons)), (["api:2"], ["api:2"]))
+        self.assertEqual(list(self.dialog.install_buttons), ["gemini"], "the agents stay")
+
     def edit_folders(self):
         page = self.dialog.folders_page
-        self.assertIs(self.dialog.tabs.tabs[1][1], page.form)
+        self.assertIs(self.dialog.tabs.tabs[2][1], page.form)
         self.assertEqual([item.text() for item in page.folders.items], ["/data/a"], "the saved list is shown")
         page.folders.addItem("/data/b")
         page.use_sandbox.setChecked(False)

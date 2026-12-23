@@ -1,5 +1,48 @@
 """Shared chat test helpers. Test modules import this next to them, however the suite is invoked."""
 
+import threading
+
+from freecad.maxfcagent.chat.keyring_store import KEYRING, KeyStoreError, url_origin
+
+
+class FakeKeyStore:
+    """In the place of ``KeyStore``, with the keys in ``saved``: ``{id: (origin, key)}``. ``calls`` has
+    ``(method, id, thread name)``; ``fail`` is the text of the KeyStoreError the next calls raise, ``note`` what
+    ``save`` returns, and while ``open`` is not set the calls wait, as for the user at an unlock prompt."""
+
+    def __init__(self):
+        self.saved, self.calls, self.fail, self.note = {}, [], None, None
+        self.open, self.waiting = threading.Event(), threading.Event()
+        self.open.set()
+
+    def __call__(self):
+        return self
+
+    def _called(self, name, provider_id):
+        assert threading.current_thread() is not threading.main_thread(), "the GUI thread called the keyring"
+        self.calls.append((name, provider_id, threading.current_thread().name))
+        self.waiting.set()
+        assert self.open.wait(20)
+        if self.fail:
+            raise KeyStoreError(self.fail)
+
+    def save(self, provider_id, url, key):
+        self._called("save", provider_id)
+        self.saved[provider_id] = (url_origin(url), key)
+        return self.note
+
+    def read(self, provider_id, url):
+        self._called("read", provider_id)
+        origin, key = self.saved.get(provider_id, (None, None))
+        return key if origin == url_origin(url) else None
+
+    def where(self, provider_id, url):
+        return None if self.read(provider_id, url) is None else KEYRING
+
+    def delete(self, provider_id):
+        self._called("delete", provider_id)
+        self.saved.pop(provider_id, None)
+
 
 class FakeProviders:
     """Stands in for freecad.maxfcagent.chat.providers: ``offered`` is what ``available()`` returns (or an

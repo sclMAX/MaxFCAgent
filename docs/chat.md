@@ -1,11 +1,11 @@
 # Chat inside FreeCAD
 
-The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agent over the Agent Client Protocol (ACP) and the agent drives this FreeCAD through the MaxFCAgent tools. By default the agent is Claude, through `claude-agent-acp`.
+The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agent over the Agent Client Protocol (ACP) and the agent drives this FreeCAD through the MaxFCAgent tools. By default the agent is Claude, through `claude-agent-acp`. MaxFCAgent also has an agent of its own, for any model behind an OpenAI-compatible API: see [Use a model through an API key](#use-a-model-through-an-api-key).
 
 ## Prerequisites
 
 - FreeCAD 26.3 or later, with the MaxFCAgent addon installed (or `python3 tools/freecad-dev.py`, see the README).
-- An ACP agent. The panel can install Claude, Codex, Gemini and Antigravity for you (see [Install an agent](#install-an-agent)), or you install one yourself, for example `npm install -g @agentclientprotocol/claude-agent-acp`.
+- An ACP agent, or a provider with an API key, which needs nothing installed (see [Use a model through an API key](#use-a-model-through-an-api-key)). The panel can install Claude, Codex, Gemini and Antigravity for you (see [Install an agent](#install-an-agent)), or you install one yourself, for example `npm install -g @agentclientprotocol/claude-agent-acp`.
 - The agent signed in to its service. The agent itself asks for this on first use.
 - Host `python3` >= 3.10 on `PATH`, **only as a fallback**. The chat gives the agent the MaxFCAgent MCP tools. For agents that advertise MCP over HTTP (ACP `mcpCapabilities.http`; Claude, Codex and Antigravity do), MaxFCAgent serves them from inside FreeCAD on 127.0.0.1, an ephemeral port, with a secret made for that session, and no host Python is needed. Otherwise, or if that server cannot start, the chat registers the stdio MCP server (`mcp/maxfcagent_mcp.py`), which runs on the host `python3`, not on FreeCAD's interpreter; an info line in the chat says so: "The MCP server over HTTP could not start (...); using the stdio MCP server, which needs python3."
 
@@ -38,12 +38,15 @@ App.ParamGet("User parameter:BaseApp/Preferences/Mod/MaxFCAgent").SetString("Age
 
   A custom command keeps its agent's own tools, so it starts with the notice "Custom command: its own tools are not limited, only the sandbox limits it." (with the sandbox off: "Custom command: its own tools are not limited, and the sandbox is off.").
 
+After them come, by name, the providers you added with an API key. When a name is used twice, the server tells them apart, for example "DeepSeek (api.deepseek.com)". One provider alone, of any kind, is enough for the chat to start.
+
 The last entry is always **Add…**. It opens the chat's settings, as the **⚙** button at the right of the selectors does, and leaves the provider in use as it was. With no provider found, **Add…** is the only entry.
 
-The settings have two tabs:
+The settings have three tabs:
 
 - **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button. An agent MaxFCAgent installed has **Update…** and **Uninstall** buttons, also when the chat uses the one on `PATH` instead; if it runs through npx and npx is missing, it says "Installed by MaxFCAgent, version …; needs npx (Node.js) on PATH". See [Update or uninstall an agent](#update-or-uninstall-an-agent).
-- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use, with a check box that makes a folder read-only (its files can be read but not written, also when it holds the open document), and the sandbox switch (see [Security](security.md#folders-the-tools-may-use)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab is done either way.
+- **API** lists the providers with an API key, each with its name, its server and the **Edit…** and **Remove** buttons, and adds one with **Add provider…**. See [Use a model through an API key](#use-a-model-through-an-api-key).
+- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use, with a check box that makes a folder read-only (its files can be read but not written, also when it holds the open document), and the sandbox switch (see [Security](security.md#folders-the-tools-may-use)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab, and what you change in the API tab, is done either way.
 
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
@@ -66,6 +69,52 @@ Both are in the **Agents** tab, only for an agent MaxFCAgent installed; one on `
 
 - **Update…** opens the **Update <Agent>** dialog, which reads the ACP registry then; MaxFCAgent never looks for updates on its own. If the registry's version is not newer, the dialog says, for example, "Gemini 0.73.0 is up to date." Otherwise it shows the same details as an install, plus the installed version, and nothing is downloaded until you click **Update**. Then, if that agent is the one in use, a new chat starts with it; a chat with another agent goes on. The older versions MaxFCAgent installed are removed. Versions are compared by their first three numbers, so a pre-release and its final release (`1.0.0-beta` and `1.0.0`) count as the same version.
 - **Uninstall** asks first. It removes the agent's folder, `<FreeCAD user data dir>/MaxFCAgent/agents/<id>`, with every version in it. It keeps the agent's own settings and sign-in (for example `~/.claude`), the packages npx downloaded to npm's cache, and an agent on `PATH`. If the agent is the one in use, its chat ends before the removal and a new one starts with the next provider found; with none, the chat says so and the selector offers only **Add…**. A chat with another agent goes on. If the folder cannot be removed, a message says why; MaxFCAgent never deletes through a symbolic link.
+
+## Use a model through an API key
+
+MaxFCAgent's own agent works with any model behind an OpenAI-compatible API (Chat Completions, with streaming and tool calls). It runs inside FreeCAD: there is nothing to install, and it needs neither the bridge nor `python3`. The model has to support tool calls to do anything in FreeCAD.
+
+### Add a provider
+
+1. Open the settings with **⚙** or **Add…**, and click **Add provider…** in the **API** tab.
+2. Pick a **Preset**. It fills in the name and the address, and the dialog says whether a key is needed:
+
+   | Preset | Address | Key |
+   |---|---|---|
+   | DeepSeek | `https://api.deepseek.com` | yes |
+   | NaN | `https://api.nan.builders/v1` | yes |
+   | OpenCode Go | `https://opencode.ai/inference/go/openai/v1` | yes |
+   | OpenRouter | `https://openrouter.ai/api/v1` | yes |
+   | Ollama | `http://localhost:11434/v1` | no |
+   | Other | the one your provider gives, up to and without `/chat/completions` | yes, unless the server is on this computer |
+
+   The address must start with `https://`; `http://` is only for a server on this computer (`localhost`, `127.0.0.1` or `::1`).
+3. Paste the **API key**. The field hides it, and a saved key is never shown again. It is kept in the system keyring, which may ask you to unlock it (see [Security](security.md#api-keys)).
+4. Enter the **Models**, one name per line. The first is the default and the others are offered in the chat's model selector. Or click **Fetch list**, which asks the provider, and check the ones to use; the field above the list filters it. It uses the key you typed or, without one, the saved key, so it reads the keyring too, which may ask you to unlock it.
+5. Check **This model accepts images** only if it does. Then the agent can look at the 3D view with the `screenshot` tool. It is off by default, and applies to every model of this provider.
+6. Click **Add**. The provider appears in the chat's first selector. The current chat goes on; a chat with the new provider starts by itself only when no agent is running.
+
+**Edit…** changes any of this. Leave the key empty to keep the saved one. If the address changes to another server, the key has to be entered again, since the saved one is never sent there. When the chat is using the provider, the changes apply from the next **New chat**.
+
+**Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and a new one starts with the next provider found. If the keyring fails to remove the key, the provider is removed anyway, a message says so, and MaxFCAgent does not try again: remove it with your keyring's own program (see [Security](security.md#api-keys)). If you quit FreeCAD before the keyring answers, MaxFCAgent tries again when you open the chat after the next start, and says so if that fails.
+
+The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, without their keys. If you edit it by hand, an entry that is not valid is not offered and stays there as you wrote it. A name is cut at 60 characters; an address over 500 characters or a model name over 200 is not valid. The settings and the selector show the first 39 characters of a longer name. If the whole text is not a JSON list, a copy of it is kept in the string `ApiProvidersDamaged` before the next change replaces it; an earlier copy is not replaced.
+
+### What this agent can do
+
+- It uses MaxFCAgent's tools, all of them except `screenshot` when images are off. It has no shell, no files of its own and no web search.
+- It works without permission prompts. **↶ undo** undoes a turn as with the other agents, and the tools write only in the [allowed folders](security.md#folders-the-tools-may-use).
+- It takes no attachments yet: images and PDFs are refused with a message.
+- It has no effort selector.
+
+### Its limits
+
+- **Rounds**: after 50 rounds of tool calls in one turn it stops and says so; send a message to let it go on.
+- **Long conversations**: the whole conversation goes with each request. When it no longer fits the model, the server refuses it and the chat suggests a new one. A tool result over 50,000 characters is cut, and the model is told.
+- **A busy server** (errors 429, 500, 502 and 503) is asked again twice, after 1 and 3 seconds or the time it asks for. If it asks for more than 30 seconds, its error is shown at once. A server that sends nothing for 300 seconds is given up.
+- **Key**: it is read from the keyring at the first message. Without one, the chat says "There is no API key for <name>. Enter it in the chat's settings (⚙), on the API tab." A chat asks the keyring once, and remembers that it has no key until you save the provider again in the settings or start a **New chat**. If the keyring fails or stays locked (for example, you closed its unlock prompt), your next message asks it again. A server on this computer simply gets no key in both cases, and the keyring is not asked again. If you moved the provider to another server before the chat's first message, the chat says "<name> was edited and now uses another server. Start a New chat to use it." After the server refuses a key (error 401) it is read again with the next message.
+- **Images** that the server refuses, or that the model picked next may not take, are left out of the conversation.
+- **Proxy**: the system's `http://` proxy is used. A SOCKS proxy, or an `https://` one with a password, is refused.
 
 ## Use the chat
 
@@ -92,7 +141,7 @@ Every message carries the current FreeCAD selection as context: each selected ob
 
 ### Permissions
 
-When the agent asks permission for a tool call, the conversation shows a card, "<agent> asks permission", with the tool call's title and one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. Stopping the turn (Esc or the round button) answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its card disappears. The title is shown as plain text, exactly as the agent sent it.
+MaxFCAgent's own agent asks for none. When another agent asks permission for a tool call, the conversation shows a card, "<agent> asks permission", with the tool call's title and one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. Stopping the turn (Esc or the round button) answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its card disappears. The title is shown as plain text, exactly as the agent sent it.
 
 ## Attachments
 

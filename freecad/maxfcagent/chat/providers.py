@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat's agent providers (Claude, Codex, Gemini, Antigravity, a custom command): their launch commands and
-the saved choice.
+the saved choice. The providers reached through an API key (``api_providers``) are offered after them.
 
 Only providers whose command resolves on this machine are offered. A curated agent (``agents.CURATED``) resolves
 from PATH first, then from what MaxFCAgent installed in ``install_root()``, then (Claude only) from ``npx``; the
@@ -15,6 +15,7 @@ import shutil
 
 from ..i18n import translate
 from . import agents
+from .api_client import ApiClient
 
 PREF_GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 PREF_AGENT_COMMAND = "AgentCommand"
@@ -86,6 +87,17 @@ def save_pick(provider_id, config_id, value):
     App.ParamGet(PREF_GROUP).SetString(PREF_PICKS, json.dumps(picks, sort_keys=True))
 
 
+def forget(provider_id):
+    """Drop the picks saved for ``provider_id``, and the saved choice when it is that one."""
+    import FreeCAD as App
+
+    picks = _all_picks()
+    if picks.pop(provider_id, None) is not None:
+        App.ParamGet(PREF_GROUP).SetString(PREF_PICKS, json.dumps(picks, sort_keys=True))
+    if saved() == provider_id:
+        save("")
+
+
 def _split(command):
     """``command`` as argv. On Windows backslashes are path separators, not escapes, so a path such as
     ``"C:\\Program Files\\agent.exe"`` survives; as in Windows, only double quotes group words (also inside
@@ -154,10 +166,29 @@ def _first(*resolvers):
     return resolvers[-1]()
 
 
-def available_providers(custom_command, which=shutil.which, installed=None):
+def _offered_apis(entries, taken):
+    """``entries`` (``api_providers.entries()``) by name, with ``kind: "api"``. A name that repeats another one's,
+    those ``taken`` by the agents included, is told apart by the server and, for the same server, by a number."""
+    names = [name.casefold() for name in [*taken, *(entry["name"] for entry in entries)]]
+    used, offered = set(), []
+    for entry in sorted(entries, key=lambda entry: entry["name"].casefold()):
+        name = entry["name"]
+        if names.count(name.casefold()) > 1:
+            name = "%s (%s)" % (name, ApiClient(entry["url"]).server)
+        number, first = 1, name
+        while name.casefold() in used:
+            number += 1
+            name = "%s %d" % (first, number)
+        used.add(name.casefold())
+        offered.append(dict(entry, name=name, kind="api"))
+    return offered
+
+
+def available_providers(custom_command, which=shutil.which, installed=None, apis=()):
     """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``gemini``,
-    ``antigravity`` and, when ``custom_command`` is not blank, ``custom``; each only when its command resolves.
-    ``installed`` is ``agents.installed()``. Raises ChatError when none does: the custom command's problem if one
+    ``antigravity`` and, when ``custom_command`` is not blank, ``custom``; each only when its command resolves. Then
+    ``apis``, which are ``api_providers.entries()``, as ``_offered_apis`` gives them.
+    ``installed`` is ``agents.installed()``. Raises ChatError when there is none: the custom command's problem if one
     is set, else how to install the Claude adapter."""
     installed = installed or {}
 
@@ -178,15 +209,19 @@ def available_providers(custom_command, which=shutil.which, installed=None):
             offered.append({"id": provider_id, "name": name, "argv": resolve()})
         except ChatError as exc:
             problems[provider_id] = exc
+    offered += _offered_apis(apis, [provider["name"] for provider in offered])
     if not offered:
         raise problems.get("custom", problems["claude"])
     return offered
 
 
 def available(which=shutil.which):
-    """``available_providers`` with the ``AgentCommand`` preference as the custom command and the agents
-    MaxFCAgent installed."""
-    return available_providers(read_agent_preference(), which, agents.installed(install_root()))
+    """``available_providers`` with the ``AgentCommand`` preference as the custom command, the agents MaxFCAgent
+    installed and the providers of the ``ApiProviders`` preference."""
+    from . import api_providers  # which uses this module
+
+    return available_providers(read_agent_preference(), which, agents.installed(install_root()),
+                               api_providers.entries())
 
 
 def session_meta(provider_id):

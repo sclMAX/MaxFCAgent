@@ -34,6 +34,7 @@ from ..errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAM
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
 from .safe_write import open_folder
+from .units import quantity as read_quantity
 
 EXTENSION = ".FCMat"
 DENSITY_UNIT = "kg/m^3"  # the unit of the Density model
@@ -67,7 +68,7 @@ def _quantity(value, unit):
 
 def _density(card):
     text = card.PhysicalProperties.get("Density")
-    return {"value": _quantity(App.Units.Quantity(text), DENSITY_UNIT), "unit": DENSITY_UNIT} if text else None
+    return {"value": _quantity(read_quantity(text), DENSITY_UNIT), "unit": DENSITY_UNIT} if text else None
 
 
 def _summary(card):
@@ -461,10 +462,10 @@ def _value_text(prop, value, path, name):
         if not isinstance(value, str):
             raise _invalid(path, "%s is a Quantity: give %s" % (name, example))
         try:
-            quantity = App.Units.Quantity(value)
-        except (ValueError, ArithmeticError):
+            quantity = read_quantity(value)
+        except ValueError:
             raise _invalid(path, "%s: %r is not a quantity; give %s" % (name, value, example)) from None
-        if quantity.Unit != App.Units.Quantity("1 " + unit).Unit:
+        if quantity.Unit != read_quantity("1 " + unit).Unit:
             raise _invalid(path, "%s: %r has no unit compatible with %s; give %s" % (name, value, unit, example))
         return "%r %s" % (_finite(float(_quantity(quantity, unit)), value, path, name), unit)
     if kind == "Float" and _number(value):

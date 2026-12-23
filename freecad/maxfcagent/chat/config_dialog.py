@@ -1,19 +1,24 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The chat's settings dialog (S1-S4 of odd/tasks/agent-config.md), opened by the top bar's "Add…" and ⚙.
+"""The chat's settings dialog (S1-S4, S7 of odd/tasks/agent-config.md), opened by the top bar's "Add…" and ⚙.
 
 The Agents tab lists each curated agent with its state, an Install… button for a missing one, and Update… and
-Uninstall for one MaxFCAgent installed. The Folders tab is the page of Edit > Preferences > MaxFCAgent
+Uninstall for one MaxFCAgent installed. The API tab lists the providers reached through an API key, with Edit… and
+Remove, and adds one (``api_dialog``). The Folders tab is the page of Edit > Preferences > MaxFCAgent
 (``preferences.AllowedFoldersPage``): the same list and sandbox switch, saved by OK. The rows are decided by the
-Qt-free ``agent_rows``, tested on the host. The dialog sets no colors: it keeps FreeCAD's theme.
+Qt-free ``agent_rows`` and ``api_rows``, tested on the host. The dialog sets no colors: it keeps FreeCAD's theme.
 """
 
 import shutil
 
-from PySide import QtWidgets
+from PySide import QtCore, QtWidgets
 
 from .. import preferences
 from ..i18n import translate
-from . import agents, providers
+from . import agents, install_dialog, providers
+from .api_client import ApiClient
+from .topbar import elided
+
+API_TEXT_LENGTH = 40  # characters of a name or a server shown in a row of the API tab
 
 # Qt-free decisions
 
@@ -44,18 +49,27 @@ def _state(argv, manifest, which):
     return translate("MaxFCAgent", "On PATH: %s") % argv[0]
 
 
+def api_rows(entries):
+    """One ``{"id", "name", "server"}`` per entry of ``api_providers.entries()``, by name as the chat offers them."""
+    return [{"id": entry["id"], "name": entry["name"], "server": ApiClient(entry["url"]).server}
+            for entry in sorted(entries, key=lambda entry: entry["name"].casefold())]
+
+
 # Qt widget
 
 
 class ConfigDialog(QtWidgets.QDialog):
     """The settings, showing ``rows`` (``agent_rows``); ``on_install(provider_id)`` runs for an Install… click,
-    ``on_update`` and ``on_uninstall`` for the other two buttons."""
+    ``on_update`` and ``on_uninstall`` for the other two buttons. ``apis`` are ``api_rows``; ``on_add_api()``,
+    ``on_edit_api(provider_id)`` and ``on_remove_api(provider_id)`` run for the buttons of that tab."""
 
-    def __init__(self, rows, on_install, on_update, on_uninstall, parent=None):
+    def __init__(self, rows, on_install, on_update, on_uninstall, apis, on_add_api, on_edit_api, on_remove_api,
+                 parent=None):
         super().__init__(parent)
         self._on_install, self._on_update, self._on_uninstall = on_install, on_update, on_uninstall
-        self._rows = None  # the rows shown
-        self._agents = None  # the widget holding them, replaced by set_agents
+        self._on_edit_api, self._on_remove_api = on_edit_api, on_remove_api
+        self._rows = self._api_rows = None  # the rows shown
+        self._agents = self._apis = None  # the widgets holding them, replaced by set_agents and set_apis
         self.setWindowTitle(translate("MaxFCAgent", "MaxFCAgent settings"))
         layout = QtWidgets.QVBoxLayout(self)
         self.tabs = QtWidgets.QTabWidget()
@@ -64,6 +78,24 @@ class ConfigDialog(QtWidgets.QDialog):
         self._agents_layout = QtWidgets.QVBoxLayout(agents_tab)
         self._agents_layout.addStretch(1)  # below the rows
         self.tabs.addTab(agents_tab, translate("MaxFCAgent", "Agents"))
+        api_tab = QtWidgets.QWidget()
+        self._api_layout = QtWidgets.QVBoxLayout(api_tab)
+        note = QtWidgets.QLabel(translate(
+            "MaxFCAgent",
+            "MaxFCAgent's own agent works with any model behind an OpenAI-compatible API. It can use only MaxFCAgent's "
+            "tools and has no web search. Your messages and the data of the model it reads go to the provider's "
+            "server. The API keys are kept in the system keyring, which Antigravity can read.",
+        ))  # fmt: skip
+        note.setWordWrap(True)
+        self._api_layout.addWidget(note)
+        add_row = QtWidgets.QHBoxLayout()
+        self.add_api_button = QtWidgets.QPushButton(translate("MaxFCAgent", "Add provider…"))
+        self.add_api_button.clicked.connect(lambda *_: on_add_api())
+        add_row.addWidget(self.add_api_button)
+        add_row.addStretch(1)
+        self._api_layout.addLayout(add_row)
+        self._api_layout.addStretch(1)
+        self.tabs.addTab(api_tab, translate("MaxFCAgent", "API"))
         self.folders_page = preferences.AllowedFoldersPage()
         self.folders_page.loadSettings()
         self.tabs.addTab(self.folders_page.form, translate("MaxFCAgent", "Folders"))
@@ -78,6 +110,7 @@ class ConfigDialog(QtWidgets.QDialog):
         buttons.addWidget(self.ok_button)
         layout.addLayout(buttons)
         self.set_agents(rows)
+        self.set_apis(apis)
 
     def set_agents(self, rows):
         """Show ``rows`` in the Agents tab instead of the ones there. The same rows keep their widgets: new ones would
@@ -108,12 +141,42 @@ class ConfigDialog(QtWidgets.QDialog):
                     grid, line, 3, translate("MaxFCAgent", "Uninstall"), self._on_uninstall, row["id"])
         self._agents_layout.insertWidget(0, self._agents)
 
+    def set_apis(self, rows):
+        """Show ``rows`` in the API tab, as ``set_agents`` does in its own."""
+        if rows == self._api_rows:
+            return
+        self._api_rows = rows
+        if self._apis is not None:
+            self._apis.hide()
+            self._apis.deleteLater()
+        self._apis = QtWidgets.QWidget()
+        self.edit_buttons, self.remove_buttons = {}, {}  # provider id -> its button
+        grid = QtWidgets.QGridLayout(self._apis)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setColumnStretch(1, 1)
+        for line, row in enumerate(rows):
+            for column, text in enumerate((row["name"], row["server"])):
+                label = QtWidgets.QLabel(elided(text, API_TEXT_LENGTH))
+                label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+                grid.addWidget(label, line, column)
+            self.edit_buttons[row["id"]] = self._button(
+                grid, line, 2, translate("MaxFCAgent", "Edit…"), self._on_edit_api, row["id"])
+            self.remove_buttons[row["id"]] = self._button(
+                grid, line, 3, translate("MaxFCAgent", "Remove"), self._on_remove_api, row["id"])
+        self._api_layout.insertWidget(1, self._apis)  # below the note
+
     @staticmethod
     def _button(grid, line, column, text, callback, provider_id):
         button = QtWidgets.QPushButton(text)
         button.clicked.connect(lambda *_: callback(provider_id))
         grid.addWidget(button, line, column)
         return button
+
+    def event(self, event):
+        handled = super().event(event)
+        install_dialog.fit_height(self, event)
+        return handled
 
     def _save(self):
         self.folders_page.saveSettings()

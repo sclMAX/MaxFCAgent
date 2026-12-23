@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import unittest
+import urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -490,6 +491,29 @@ class ErrorTests(ApiTestCase):
         self.assertEqual(self.fails(broken)[0], "The server answered with error 401: bad")
         self.assertEqual(self.fails(full(b"no task", "401 X"))[0], "The server answered with error 401: no task")
 
+    def test_the_first_part_of_a_key_with_many_spaces_is_not_shown_either(self):
+        """R2-redaction-bound-comment-inaccurate: its longest spelling, also when only the last character is missing."""
+        key = "a" + " " * 10 + "b" + " " * 10 + "cd"
+        client = ApiClient("https://api.example.com", key)
+        for spaces in ("%20", "\\" * 8 + "u0020"):
+            spelled = key[:-1].replace(" ", spaces)
+            self.assertEqual(client.shown("no: " + spelled, True), "no:")
+            self.assertEqual(client.shown("no: " + spelled + "d!"), "no: ***!")
+        self.assertEqual(client.shown("a" + "%20" * 12 + "b"), "a" + "%20" * 12 + "b", "another text")
+
+    def test_a_line_break_beside_an_escaped_space_of_a_key_does_not_hide_it(self):
+        """R3-redaction-misses-line-break-beside-escaped-space"""
+        client = ApiClient("https://api.example.com", "ab cd  ef")
+        longest = "\\" * 8 + "u0020"
+        for space in ("%20", "+", "\\u0020", longest):
+            for spelled in ("ab\n%scd%s%sef", "ab%s\r\ncd%s\n%sef", "ab%scd%s%s\nef"):
+                spelled %= (space,) * 3
+                self.assertEqual(client.shown("no: %s!" % spelled), "no: ***!")
+                self.assertEqual(client.shown("no: " + spelled[:-1], True), "no:")
+        every = "".join("\\" * 8 + "u%04x" % ord(char) for char in "ab")
+        client = ApiClient("https://api.example.com", "ab bbbbbbbbbbx")  # the longest start there can be
+        self.assertEqual(client.shown("no: " + every + "\n" + longest + every[13:] * 10, True), "no:")
+
     def test_an_answer_that_ends_early(self):
         partial = delta(content="a")
         for reply in (head() + partial, head() + partial + b'data: {"choi', chunked(partial), head(), b"",
@@ -870,6 +894,17 @@ class ProxyTests(ApiTestCase):
         reply = b"HTTP/1.1 407 No: Basic dXNlcjpwQHNz\r\n\r\n"
         text, _ = self.refused(self.through, "http://user:p%40ss@proxy.example.com:3128", reply)
         self.assertIn("407 No: Basic ***)", text)
+
+    def test_a_proxy_password_with_spaces_or_accents_is_not_shown(self):
+        """R3-redaction-loses-quoted-proxy-password-forms"""
+        password = "mi clave ñandú 9😀z"
+        quoted = urllib.parse.quote(password)
+        for shown in (quoted, quoted.lower(), urllib.parse.quote_plus(password), json.dumps(password)[1:-1],
+                      password.encode().decode("latin-1"), json.dumps(json.dumps(password))):
+            with self.subTest(shown):
+                text, _ = self.refused(self.through, "http://user:%s@proxy.example.com:3128" % quoted,
+                                       b"HTTP/1.1 407 No: " + shown.encode("latin-1") + b" end\r\n\r\n")
+                self.assertRegex(text, r"407 No: \W*\*\*\*\W* end\)")
 
     def test_a_proxy_of_another_kind_is_refused(self):
         for proxy in ("socks5://proxy.example.com:3128", "http://", "http://proxy.example.com:port"):

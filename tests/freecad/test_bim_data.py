@@ -188,6 +188,7 @@ class ScheduleTest(DataTestCase):
         self.assertEqual([o["name"] for o in walls["objects"]], [self.wall])
         by_type = self.call("bim.query", {"bim_type": "Wall", "property": {"name": "Width", "value": "100 mm"}})
         self.assertEqual([o["name"] for o in by_type["objects"]], [self.wall2])
+        self.assertEqual(self.call("bim.query", {"property": {"name": "Width", "value": "1 kg + 1 mm"}})["count"], 0)
         sql = self.call("bim.query", {"sql": "SELECT Label, IfcType FROM document WHERE IfcType = 'Column'"})
         self.assertEqual((sql["headers"], sql["rows"]), (["Label", "IfcType"], [[self.wall2, "Column"]]))
         self.assertEqual(self.snapshot(), before)
@@ -231,6 +232,8 @@ class RefusalTest(DataTestCase):
             ("bim.schedule", {"rows": [{"operation": "W", "value": "count", "filter": "IfcType"}]},
              "invalid_params", "params.rows[0].filter"),
             ("bim.schedule", {"rows": [{"operation": "W", "value": "Shape.Volume", "unit": "parsecs^3"}]},
+             "invalid_params", "params.rows[0].unit"),
+            ("bim.schedule", {"rows": [{"operation": "Weight", "value": "Mass", "unit": "kg + 1 mm"}]},
              "invalid_params", "params.rows[0].unit"),
             ("bim.report", {"statements": [{"query": "SELEC Label"}]}, "invalid_params",
              "params.statements[0].query"),

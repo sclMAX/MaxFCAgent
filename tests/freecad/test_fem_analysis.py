@@ -216,6 +216,8 @@ class MaterialTest(FemTestCase):
             ({"kind": "solid", "values": {"YoungModulus": "1 GPa"}}, "invalid_params", "params.values.YoungModulus"),
             ({"kind": "solid", "values": {"YoungsModulus": "abc"}}, "invalid_params", "params.values.YoungsModulus"),
             ({"kind": "solid", "values": {"YoungsModulus": "7 kg"}}, "invalid_params", "params.values.YoungsModulus"),
+            ({"kind": "solid", "values": {"YoungsModulus": "1 GPa + 1 kg"}}, "invalid_params",
+             "params.values.YoungsModulus"),
             ({"kind": "solid", "values": {"YoungsModulus": 210}}, "invalid_params", "params.values.YoungsModulus"),
             ({"kind": "solid", "values": {"PoissonRatio": "x"}}, "invalid_params", "params.values.PoissonRatio"),
             ({"kind": "solid", "values": {"OgdenExponent": 2.5}}, "invalid_params",

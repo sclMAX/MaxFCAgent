@@ -18,6 +18,7 @@ import FreeCAD as App
 from ..errors import closest
 from . import fem_common as fc
 from .partdesign import _with_example
+from .units import quantity as read_quantity
 
 invalid = fc.invalid
 _ANY = ("Face", "Edge", "Vertex")
@@ -171,7 +172,7 @@ def _value(doc, obj, prop, value, where):
         if not isinstance(value, str):
             raise invalid(where, "give the quantity with its unit, e.g. \"1 %s\"" % unit)
         try:
-            quantity = App.Units.Quantity(value)
+            quantity = read_quantity(value)
         except ValueError as exc:
             raise invalid(where, "%r is not a quantity: %s" % (value, exc)) from None
         if quantity.Unit != current.Unit:

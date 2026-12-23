@@ -230,6 +230,14 @@
         <translation>Es el agente en uso: el chat actual termina.</translation>
     </message>
     <message>
+        <source>Remove %s? Its API key is removed from the system keyring too.</source>
+        <translation>¿Quitar %s? También se quita su clave de API del keyring del sistema.</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent tried again to remove the API key of a provider you removed.</source>
+        <translation>MaxFCAgent volvió a intentar quitar la clave de API de un proveedor quitado.</translation>
+    </message>
+    <message>
         <source>Attach files</source>
         <translation>Adjuntar archivos</translation>
     </message>
@@ -338,12 +346,140 @@
         <translation>Agentes</translation>
     </message>
     <message>
+        <source>MaxFCAgent&apos;s own agent works with any model behind an OpenAI-compatible API. It can use only MaxFCAgent&apos;s tools and has no web search. Your messages and the data of the model it reads go to the provider&apos;s server. The API keys are kept in the system keyring, which Antigravity can read.</source>
+        <translation>El agente propio de MaxFCAgent funciona con cualquier modelo detrás de una API compatible con OpenAI. Solo puede usar las herramientas de MaxFCAgent y no tiene búsqueda web. Los mensajes y los datos del modelo que lee van al servidor del proveedor. Las claves de API se guardan en el keyring del sistema, que Antigravity puede leer.</translation>
+    </message>
+    <message>
+        <source>Add provider…</source>
+        <translation>Agregar proveedor…</translation>
+    </message>
+    <message>
+        <source>API</source>
+        <translation>API</translation>
+    </message>
+    <message>
         <source>Folders</source>
         <translation>Carpetas</translation>
     </message>
     <message>
+        <source>Edit…</source>
+        <translation>Editar…</translation>
+    </message>
+    <message>
+        <source>Other</source>
+        <translation>Otro</translation>
+    </message>
+    <message>
+        <source>The key is kept in the system keyring.</source>
+        <translation>La clave se guarda en el keyring del sistema.</translation>
+    </message>
+    <message>
+        <source>The address is on another server: enter the key again. The saved one is not sent there.</source>
+        <translation>La dirección es de otro servidor: volver a ingresar la clave. La guardada no se envía allí.</translation>
+    </message>
+    <message>
+        <source>Saved: leave empty to keep it.</source>
+        <translation>Guardada: dejar vacío para conservarla.</translation>
+    </message>
+    <message>
+        <source>Saved only until FreeCAD closes: leave empty to keep it.</source>
+        <translation>Guardada solo hasta que se cierre FreeCAD: dejar vacío para conservarla.</translation>
+    </message>
+    <message>
+        <source>Looking for the saved key…</source>
+        <translation>Buscando la clave guardada…</translation>
+    </message>
+    <message>
+        <source>Leave empty to keep the saved key, if there is one.</source>
+        <translation>Dejar vacío para conservar la clave guardada, si hay una.</translation>
+    </message>
+    <message>
+        <source>This provider needs a key.</source>
+        <translation>Este proveedor necesita una clave.</translation>
+    </message>
+    <message>
+        <source>No key is needed for most servers on this computer.</source>
+        <translation>La mayoría de los servidores en este equipo no necesitan clave.</translation>
+    </message>
+    <message>
+        <source>Add provider</source>
+        <translation>Agregar proveedor</translation>
+    </message>
+    <message>
+        <source>Edit %s</source>
+        <translation>Editar %s</translation>
+    </message>
+    <message>
+        <source>The chat is using this provider: the changes apply from the next New chat.</source>
+        <translation>El chat está usando este proveedor: los cambios se aplican desde el próximo Nuevo chat.</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
+    </message>
+    <message>
+        <source>Add</source>
+        <translation>Agregar</translation>
+    </message>
+    <message>
+        <source>Save</source>
+        <translation>Guardar</translation>
+    </message>
+    <message>
+        <source>One name per line; the first is the default</source>
+        <translation>Un nombre por línea; el primero es el predeterminado</translation>
+    </message>
+    <message>
+        <source>Fetch list</source>
+        <translation>Obtener lista</translation>
+    </message>
+    <message>
+        <source>Filter the list</source>
+        <translation>Filtrar la lista</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s models</source>
+        <translation>Los modelos del proveedor</translation>
+    </message>
+    <message>
+        <source>This model accepts images</source>
+        <translation>Este modelo acepta imágenes</translation>
+    </message>
+    <message>
+        <source>&amp;Preset:</source>
+        <translation>&amp;Plantilla:</translation>
+    </message>
+    <message>
+        <source>&amp;Name:</source>
+        <translation>&amp;Nombre:</translation>
+    </message>
+    <message>
+        <source>&amp;Address:</source>
+        <translation>&amp;Dirección:</translation>
+    </message>
+    <message>
+        <source>API &amp;key:</source>
+        <translation>&amp;Clave de API:</translation>
+    </message>
+    <message>
+        <source>&amp;Models:</source>
+        <translation>&amp;Modelos:</translation>
+    </message>
+    <message>
+        <source>Asking %s for its models…</source>
+        <translation>Pidiendo sus modelos a %s…</translation>
+    </message>
+    <message>
+        <source>The provider lists no models. Type their names.</source>
+        <translation>El proveedor no lista ningún modelo. Escribir los nombres.</translation>
+    </message>
+    <message>
+        <source>Enter the API key.</source>
+        <translation>Ingresar la clave de API.</translation>
+    </message>
+    <message>
+        <source>Saving the key… The system keyring may ask you to unlock it.</source>
+        <translation>Guardando la clave… El keyring del sistema puede pedir que se lo desbloquee.</translation>
     </message>
     <message>
         <source>OK</source>
@@ -542,8 +678,8 @@
         <translation>Permitir que las herramientas de MaxFCAgent lean y escriban en otra carpeta, solo para este chat</translation>
     </message>
     <message>
-        <source>Settings: agents and folders</source>
-        <translation>Configuración: agentes y carpetas</translation>
+        <source>Settings: agents, API providers and folders</source>
+        <translation>Configuración: agentes, proveedores por API y carpetas</translation>
     </message>
     <message>
         <source>Folders given to this chat:</source>
@@ -864,6 +1000,34 @@
     <message>
         <source>The server ended the answer before it was whole: %s.</source>
         <translation>El servidor terminó la respuesta antes de completarla: %s.</translation>
+    </message>
+    <message>
+        <source>Enter a name.</source>
+        <translation>Ingresar un nombre.</translation>
+    </message>
+    <message>
+        <source>The address can have at most %d characters.</source>
+        <translation>La dirección puede tener como máximo %d caracteres.</translation>
+    </message>
+    <message>
+        <source>Enter at least one model.</source>
+        <translation>Ingresar al menos un modelo.</translation>
+    </message>
+    <message>
+        <source>A model name can have at most %d characters.</source>
+        <translation>El nombre de un modelo puede tener como máximo %d caracteres.</translation>
+    </message>
+    <message>
+        <source>Your next message asks the keyring again.</source>
+        <translation>Con el próximo mensaje se vuelve a consultar el keyring.</translation>
+    </message>
+    <message>
+        <source>%s was edited and now uses another server. Start a New chat to use it.</source>
+        <translation>Se editó %s y ahora usa otro servidor. Iniciar un Nuevo chat para usarlo.</translation>
+    </message>
+    <message>
+        <source>There is no API key for %s. Enter it in the chat&apos;s settings (⚙), on the API tab.</source>
+        <translation>No hay clave de API para %s. Ingresarla en la configuración del chat (⚙), en la pestaña API.</translation>
     </message>
 </context>
 <context>

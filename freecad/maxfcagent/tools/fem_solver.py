@@ -29,6 +29,7 @@ from .. import executor, fmt, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError, closest
 from . import fem_common as fc
 from .partdesign import _with_example
+from .units import quantity as read_quantity
 
 invalid = fc.invalid
 SOLVER = "Fem::FemSolverObjectPython"
@@ -91,7 +92,7 @@ def _value(obj, prop, value, where):
     elif isinstance(current, App.Units.Quantity):
         unit = str(current.Unit).split("[", 1)[-1].rstrip("]") or "ratio"
         try:
-            quantity = App.Units.Quantity(value) if isinstance(value, str) else None
+            quantity = read_quantity(value) if isinstance(value, str) else None
         except ValueError:
             quantity = None
         if quantity is None or quantity.Unit != current.Unit:

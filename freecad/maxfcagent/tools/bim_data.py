@@ -16,6 +16,7 @@ from . import bim_common as bc
 from . import material as wave5
 from . import spreadsheet as ss
 from .partdesign import _with_example
+from .units import quantity
 
 _HINT = "Check the parameters in the tool doc."
 _QUANTITIES = ("Length", "Width", "Height", "Area", "HorizontalArea", "VerticalArea", "Volume")  # BIM_IfcQuantities
@@ -63,7 +64,7 @@ def _assign(doc, material, objects):
 
 def _density(mat):
     text = mat.Material.get("Density")
-    return float(App.Units.Quantity(text).getValueAs("kg/m^3")) if text else None
+    return float(quantity(text).getValueAs("kg/m^3")) if text else None
 
 
 def _card(params):
@@ -343,8 +344,8 @@ def _schedule(params):
                 raise bc.invalid("%s.%s" % (path, key), "must not be empty")
         unit = row.get("unit", "")
         try:
-            unit and App.Units.Quantity("1 " + unit)
-        except (ValueError, RuntimeError, OSError):
+            unit and quantity("1 " + unit)
+        except ValueError:
             raise bc.invalid(path + ".unit", "%r is not a unit, e.g. m, m^2, m^3, deg" % unit) from None
         bad = [f for f in row.get("filter", "").split(";") if f.strip() and not _FILTER.match(f.strip())]
         if bad:
@@ -403,8 +404,8 @@ def _equal(value, text):
     """A property value against its text: quantities by value and unit ("100 mm" == 100.0 mm), others as text."""
     if isinstance(value, App.Units.Quantity):
         try:
-            other = App.Units.Quantity(text)
-        except (ValueError, RuntimeError):
+            other = quantity(text)
+        except ValueError:
             return False
         return other.Unit == value.Unit and abs(other.Value - value.Value) <= 1e-9 * max(1, abs(value.Value))
     return str(value) == text

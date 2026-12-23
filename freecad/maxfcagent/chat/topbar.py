@@ -24,15 +24,21 @@ ADD_FOLDER_TOOLTIP = translate("MaxFCAgent", "Let MaxFCAgent's tools read and wr
                                              "only")
 ADD_ITEM = translate("MaxFCAgent", "Add…")
 ADD_DATA = "settings:add"  # the "Add…" entry's data: opens the settings, is no provider id
-SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents and folders")
+SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents, API providers and folders")
+NAME_LENGTH = 40  # characters of a provider's name shown in the combo
 
 
 # Qt-free decisions
 
 
+def elided(text, length):
+    """``text`` in at most ``length`` characters."""
+    return text if len(text) <= length else text[:length - 1] + "…"
+
+
 def provider_items(providers, current):
     """([(name, id)], index of ``current`` or -1) for the provider combo: the offered ones, then "Add…"."""
-    items = [(p["name"], p["id"]) for p in providers]
+    items = [(elided(p["name"], NAME_LENGTH), p["id"]) for p in providers]
     ids = [provider_id for _, provider_id in items]
     return [*items, (ADD_ITEM, ADD_DATA)], ids.index(current) if current in ids else -1
 
@@ -194,6 +200,7 @@ class TopBar(QtWidgets.QWidget):
         combo.setAccessibleName(name.capitalize())
         combo.setToolTip(tooltip)
         combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        combo.setMinimumWidth(80)  # else the panel is never narrower than an API's long model name
         return combo
 
     def _button(self, text, tooltip, callback):

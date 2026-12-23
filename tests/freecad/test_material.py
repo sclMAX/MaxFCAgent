@@ -476,6 +476,7 @@ class CreateTest(UserLibraryTestCase):
         cases = (
             ({"models": ["Density"], "physical": {"Density": "12 mm"}}, "params.physical.Density", "kg/m^3"),
             ({"models": ["Density"], "physical": {"Density": "heavy"}}, "params.physical.Density", "quantity"),
+            ({"models": ["Density"], "physical": {"Density": "1 kg + 1 mm"}}, "params.physical.Density", "quantity"),
             ({"models": ["Density"], "physical": {"Density": "7"}}, "params.physical.Density", "kg/m^3"),
             ({"models": ["Isotropic Linear Elastic"], "physical": {"PoissonRatio": "x"}},
              "params.physical.PoissonRatio", "number"),

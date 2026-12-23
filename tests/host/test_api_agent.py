@@ -383,7 +383,7 @@ class TurnTests(AgentTestCase):
             self.assertEqual(len(self.history()), 1)  # nothing is left of it
 
     def test_the_reasons_that_run_the_calls(self):
-        for finish in ("tool_calls", "function_call", "stop", "end_turn", None):
+        for finish in ("tool_calls", "function_call", "stop", "end_turn", "eos", "eos_token", "stop_sequence", None):
             self.ran.clear()
             whole = answer("", call("a"))._replace(finish_reason=finish)
             self.assertEqual(self.ask(whole, answer("ok")._replace(finish_reason=finish)), "end_turn", finish)
@@ -473,6 +473,25 @@ class TurnTests(AgentTestCase):
         self.assertEqual(self.history()[3]["content"][1]["type"], "image_url")
         self.agent.set_config_option("model", "m2")
         self.assertEqual(self.history()[3]["content"], self.LEFT_OUT)
+
+    def test_another_model_in_the_middle_of_a_round_gets_only_the_images_after_it(self):
+        """R3-model-switch-keeps-pending-images: those of the round are not in the conversation yet."""
+        self.results["screenshot"] = ok("Screenshot", PNG)
+        for tool, last in (("call_command", self.LEFT_OUT), ("screenshot", [
+                *({"type": "text", "text": text} for text in self.LEFT_OUT.split("\n")),
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,aVZC"}}])):
+            with self.subTest(tool):
+                self.start(answer("", call("a", "screenshot"), call("b", tool)), answer("I see"), images=True,
+                           models=["m1", "m2"])
+                self.agent.prompt("hi")
+                self.poll_until(lambda: (0, "completed") in self.listener.tools())
+                self.assertNotIn((1, "completed"), self.listener.tools())
+                self.agent.set_config_option("model", "m2")
+                self.assertEqual(self.finish(), "end_turn")
+                self.assertEqual((self.client.bodies[1]["model"], self.client.bodies[1]["messages"][-1]["content"]),
+                                 ("m2", last))
+                self.agent.set_config_option("model", "m1")
+                self.assertEqual(self.history()[-2]["content"], self.LEFT_OUT, "the note is there once")
 
 
 class ErrorTests(AgentTestCase):
