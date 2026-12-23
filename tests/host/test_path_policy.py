@@ -318,7 +318,7 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         with mock.patch.object(path_policy.os, "lstat", lstat):
             self.assertRefused(os.path.join(spelled, "a.step"), True, ["marked read-only"])
 
-    def test_missing_and_relative_marks_are_skipped(self):
+    def test_missing_and_relative_marks_are_ignored(self):
         self.read_only = [os.path.join(self.allowed, "gone"), "relative/folder"]
         self.assertWritable(os.path.join(self.allowed, "a.step"))
 
