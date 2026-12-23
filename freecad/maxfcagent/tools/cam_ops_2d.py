@@ -244,19 +244,31 @@ def _check_values(params):
                       params["final_depth"]))  # fmt: skip
 
 
-def _check_passes(job, base, params):
-    """Refuse a depth step, or a number of passes, that gives too many of them; the depths not given are at most those
-    of the stock."""
-    box = job.Stock.Shape.BoundBox
-    span = params.get("start_depth", box.ZMax) - params.get("final_depth", box.ZMin)
+def _depth(op, prop, given):
+    """The start or final depth ``op`` will have: the ``given`` one, or what the SetupSheet's expression makes of the
+    one 26.3 finds in the base geometry (``updateDepths`` has run)."""
+    if given is not None:
+        return given
+    formula = dict(op.ExpressionEngine).get(prop)
+    value = op.evalExpression(formula) if formula else getattr(op, prop)
+    return float(getattr(value, "Value", value))
+
+
+def _check_passes(op, base, params):
+    """Refuse a depth step, or a number of passes, that gives too many of them, before ``op`` makes its path."""
+    if not any(name in params for name in ("max_pitch", "step_down", "num_passes", "finishing_passes")):
+        return
+    op.Proxy.updateDepths(op, True)
+    span = _depth(op, "StartDepth", params.get("start_depth")) - _depth(op, "FinalDepth", params.get("final_depth"))
+    depths = "" if "final_depth" in params else ", or give final_depth"
     if "max_pitch" in params:
         limits.within("params.max_pitch", limits.ratio(span, params["max_pitch"]) * sum(len(subs) for _, subs in base),
-                      limits.CAM_TURNS, "turns", "give a larger max_pitch, or fewer holes")  # fmt: skip
+                      limits.CAM_TURNS, "turns", "give a larger max_pitch or fewer holes" + depths)  # fmt: skip
     steps = max(1, limits.ratio(span, params["step_down"])) if "step_down" in params else 1
     sides = params.get("num_passes", 1) + params.get("finishing_passes", 0)
     path = next(("params." + key for key in ("step_down", "num_passes") if key in params), "params.finishing_passes")
     limits.within(path, steps * sides, limits.CAM_PASSES, "passes (depth steps x side passes)", "give a larger "
-                  "step_down or fewer passes")  # fmt: skip
+                  "step_down or fewer passes" + depths)  # fmt: skip
 
 
 def _operation(tool_id, params):
@@ -265,7 +277,6 @@ def _operation(tool_id, params):
     doc = refs.find_document(params.get("document"))
     job = cam.find_job(doc, params.get("job"))
     base = _bases(job, tool_id, kinds, required, params.get("base")) if kinds else []
-    _check_passes(job, base, params)
     given = [(name, prop) for name, prop in _DEPTHS if name in params and name in depths]
     given += [(name, prop) for name, prop, _schema, _hidden in settings if name in params]
     given += [("coolant_mode", "CoolantMode")] if "coolant_mode" in params else []
@@ -278,6 +289,7 @@ def _operation(tool_id, params):
             _set(op, prop, params[name])
         if hasattr(op, "ClearingPattern"):  # 26.3 updates which settings the pattern uses only on its change
             op.Proxy.onChanged(op, "ClearingPattern")
+        _check_passes(op, base, params)
         for method in _SLOT_CHECKS if op_type == "Slot" else ():
             setattr(op.Proxy, method, _recording(getattr(op.Proxy, method), hits))
 

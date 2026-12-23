@@ -177,25 +177,31 @@ def _export_settings(params, name):
     return settings
 
 
-def _mesh_item(doc, ref, field, settings):
-    """``(object, mesh in document coordinates)``: a Mesh::Feature as it is, a shape tessellated with ``settings``."""
-    import MeshPart
-
+def _mesh_source(doc, ref, field):
+    """``(object, its shape in document coordinates)``, or None for the shape of a Mesh::Feature."""
     obj = refs.find_object(doc, ref, field)
     if obj.isDerivedFrom("Mesh::Feature"):
+        return obj, None
+    obj = _shaped(doc, ref, field)
+    return obj, _global(obj)
+
+
+def _mesh_item(obj, shape, field, settings):
+    """The mesh in document coordinates of a ``_mesh_source``: a Mesh::Feature's as it is, a shape tessellated with
+    ``settings``."""
+    import MeshPart
+
+    if shape is None:
         mesh = obj.Mesh.copy()
         mesh.Placement = obj.getGlobalPlacement()  # the Mesh::Feature's own placement and its containers'
-        return obj, mesh
-    obj = _shaped(doc, ref, field)
-    shape = _global(obj)
-    _check_facets(shape, "standard", settings)
+        return mesh
     mesh = MeshPart.meshFromShape(Shape=shape, LinearDeflection=settings["linear_deflection"],
                                   AngularDeflection=math.radians(settings["angular_deflection"]),
                                   Relative=settings["relative"])  # fmt: skip
     if not mesh.CountFacets:
         raise ToolError(BAD_REFERENCE, "%s: %r has no faces to mesh (only wires, edges or points)" % (field, obj.Name),
                         {"path": field})  # fmt: skip
-    return obj, mesh
+    return mesh
 
 
 def _mesh_bbox(meshes):
@@ -220,7 +226,9 @@ def export(params):
         objects = [_shaped(doc, ref, field) for ref, field in zip(params["objects"], fields)]
         items = [(obj.Label, _global(obj)) for obj in objects]
     else:
-        objects, meshes = zip(*[_mesh_item(doc, ref, field, settings) for ref, field in zip(params["objects"], fields)])
+        objects, shapes = zip(*[_mesh_source(doc, ref, field) for ref, field in zip(params["objects"], fields)])
+        _check_facets([shape for shape in shapes if shape is not None], "standard", settings)
+        meshes = [_mesh_item(*item, settings) for item in zip(objects, shapes, fields)]
         items = [(obj.Label, mesh) for obj, mesh in zip(objects, meshes)]
     writer = _write_ascii_stl if params.get("ascii") else WRITERS[name]
     size = write_atomic(path, lambda temp: writer(temp, items, path), overwrite, "model.export")

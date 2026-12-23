@@ -22,6 +22,7 @@ GROOVES = 100  # of a precast pillar: 12 s
 PRECAST_HOLES = 200  # of a precast slab: 100 take 4 s, 300 take 29 s
 TEETH = 500  # of a gear (21 s) or a sprocket (28 s)
 RING_TEETH = 300  # of an internal gear: 45 s, 650 MB
+WIRE_TURNS = 10000  # of a helix wire: 14 s; 26.3 makes no more either
 SIDES = 3000  # of a prism or a polygon: 5 s; 10,000 take 40 s
 SKETCH_SIDES = 500  # of a sketch polygon: 2.5 s; 1,000 take 23 s and 700 MB
 TURNS = 160  # of a spiral (0.3 s) or a swept helix (2 s); past about 165 it is minutes: 200 take 80 s
@@ -30,7 +31,8 @@ SAMPLING = 500  # points around a circle of a mesh sphere: 500,000 triangles, 4 
 FACETS = 1000000  # triangles of a mesh cylinder or cone: 1,200,000 take 11 s, 790 MB
 SMOOTHING = 1000000000  # passes x triangles: 500 million take 10 s
 MIN_ANGLE = 1  # degrees between the triangles of a sphere: 1.2 take 9 s, 0.7 over a minute
-CURVED_FACETS = 300000  # triangles of freeform and round faces, as ``curved_facets`` counts: 110,000 take 4 s, 450 MB
+CURVED_FACETS = 300000  # triangles of round and freeform faces, of all the objects together: 150,000 take 4 s, 450 MB
+_POINTS = 4  # in each direction of a face, where its curvature is read
 MEFISTO_CELLS = 20000  # squares of max_length on the faces: 9,600 take 11 s, 38,000 over a minute
 NETGEN_CELLS = 100000  # the same for a Netgen surface mesh: 86,000 take 20 s
 SEGMENTS = 100  # Netgen elements per edge or radius: 80 take 10 s, 160 take 32 s
@@ -63,13 +65,43 @@ def ratio(size, step):
     return size / step if step else math.inf
 
 
+def cells(size, step, dimensions):
+    """How many squares (2 dimensions) or cubes (3) with the side ``step`` fill ``size``, an area or a volume."""
+    for _ in range(dimensions):
+        size = ratio(size, step)
+    return size
+
+
 def ring_copies(rings, radial, tangential):
     """Copies of a circular array with ``rings`` rings around the centre copy."""
-    return 1 + math.pi * radial * rings * (rings + 1) / tangential
+    return 1 + ratio(math.pi * radial * rings * (rings + 1), tangential)
 
 
-def curved_facets(shape, deflection):
-    """About how many triangles a tessellation makes of the faces curved both ways. Flat faces, cylinders and cones
-    stay cheap at any deflection. The radius of a face is taken as half its size."""
-    return sum(ratio(face.Area, deflection * face.BoundBox.DiagonalLength / 2) for face in shape.Faces
-               if type(face.Surface).__name__ not in ("Plane", "Cylinder", "Cone"))  # fmt: skip
+def _bending(face):
+    """The mean curvature that decides the triangles of ``face``, 1/mm. 26.3 cuts a B-spline or an extruded curve as fine
+    along its straight direction as along the other, so there it is the larger of the two; else their geometric mean."""
+    both = type(face.Surface).__name__ in ("Sphere", "Toroid", "SurfaceOfRevolution")
+    low_u, high_u, low_v, high_v = face.ParameterRange
+    found = []
+    for i in range(_POINTS):
+        for j in range(_POINTS):
+            u, v = low_u + (high_u - low_u) * (i + 0.5) / _POINTS, low_v + (high_v - low_v) * (j + 0.5) / _POINTS
+            try:
+                a, b = face.curvatureAt(u, v)
+            except Exception:  # none there: a corner of the surface
+                continue
+            found.append(math.sqrt(abs(a * b)) if both else max(abs(a), abs(b)))
+    return sum(found) / len(found) if found else 0
+
+
+def curved_facets(shape, deflection, relative=False):
+    """About how many triangles a tessellation makes of round and freeform faces, from half to twice 26.3's count; flat
+    faces, cylinders and cones stay cheap at any deflection. With ``relative`` the deflection of a face is that part of the mean size of its edges."""
+    total = 0
+    for face in shape.Faces:
+        if type(face.Surface).__name__ in ("Plane", "Cylinder", "Cone"):
+            continue
+        sizes = [edge.BoundBox.DiagonalLength for edge in face.Edges if edge.Length] if relative else []
+        scale = sum(sizes) / len(sizes) if sizes else 1
+        total += ratio(0.8 * face.Area * _bending(face), deflection * scale)
+    return total

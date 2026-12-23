@@ -68,6 +68,9 @@ def _fields(params):
         raise _invalid("polygon", "must be >= 3 sides, got %s" % values["polygon"])
     if shape == "helix" and not -90 < values.get("angle", 0) < 90:
         raise _invalid("angle", "must be > -90 and < 90 (the cone half-angle), got %s" % values["angle"])
+    if shape == "helix":
+        limits.within("params.pitch", limits.ratio(values["height"], values["pitch"]), limits.WIRE_TURNS, "turns",
+                      "give a larger pitch or a smaller height")  # fmt: skip
     if shape == "line":
         for field in ("start", "end"):
             values[field] = pd._vector(values[field], "params." + field)

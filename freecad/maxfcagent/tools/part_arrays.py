@@ -150,6 +150,11 @@ def _set(doc, feature, source, params):
             if not closed:
                 raise _invalid("params.cyclic_offset", "only shifts copies on a closed path; 26.3 ignores it here")
             feature.CyclicOffset = params["cyclic_offset"]
+        if "count" not in params:
+            length = sum(e.Length for e in [path.Shape.getElement(e) for e in edges] or path.Shape.Edges)
+            length -= params.get("start_offset", 0) + params.get("end_offset", 0)
+            limits.within("params.spacing", limits.ratio(length, params["spacing"]) + 1, limits.COPIES, "copies",
+                          "give a larger spacing, or make another array")  # fmt: skip
         feature.Path = (path, edges)
         feature.SpacingMode = "Fixed count and spacing" if "count" in params and "spacing" in params else (
             "Fixed count" if "count" in params else "Fixed spacing")  # fmt: skip

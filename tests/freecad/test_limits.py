@@ -11,6 +11,8 @@ import os
 import tempfile
 from unittest import mock
 
+import FreeCAD as App
+import MeshPart
 import Part
 
 from freecad.maxfcagent.registry import ToolError
@@ -212,10 +214,10 @@ class ProductLimitsTest(LimitCases, DocTestCase):
         box = self.box()
         ball = self.call("part.primitive", {"shape": "sphere", "radius": 10})["name"]
         fine = {"object": ball, "linear_deflection": 0.01}
-        with mock.patch.object(limits, "CURVED_FACETS", 7000):  # 400 pi / (0.01 x half the diagonal, 17.3) = 7255
+        with mock.patch.object(limits, "CURVED_FACETS", 9000):  # it makes 10,148
             self.refused("params.linear_deflection", "mesh.from_shape", fine)
             self.refused("params.linear_deflection", "mesh.from_shape",
-                         dict(fine, linear_deflection=0.01 / 34.7, relative=True))  # fmt: skip
+                         dict(fine, linear_deflection=0.01 / 23, relative=True))  # fmt: skip
             folder = tempfile.mkdtemp()
             path = os.path.join(folder, "ball.stl")
             self.refused("params.linear_deflection", "model.export",
@@ -224,6 +226,11 @@ class ProductLimitsTest(LimitCases, DocTestCase):
             self.call("mesh.from_shape", dict(fine, linear_deflection=0.02))
             for flat in (box, self.call("part.primitive", {"shape": "cylinder", "radius": 5, "height": 5})["name"]):
                 self.call("mesh.from_shape", {"object": flat, "linear_deflection": 0.0001})
+            other = self.call("part.primitive", {"shape": "sphere", "radius": 10})["name"]
+            both = {"objects": [ball, other], "path": path, "linear_deflection": 0.02}
+            self.assertIn("fewer objects", self.refused("params.linear_deflection", "model.export", both).message)
+            self.assertEqual(os.listdir(folder), [])
+            self.call("model.export", dict(both, objects=[ball]))
         error = self.call_error("mesh.from_shape", {"object": ball, "angular_deflection": 0.99})
         self.assertEqual((error.code, error.details["path"]), ("invalid_params", "params.angular_deflection"))
         self.assertIn("1 degree or more", error.message)
@@ -236,6 +243,86 @@ class ProductLimitsTest(LimitCases, DocTestCase):
             self.refused("params.edge_length", "mesh.primitive", {"shape": "cylinder", "radius": 5, "length": 10})
         facets = tube["mesh"]["facets"]
         self.bounded("SMOOTHING", 3 * facets, "params.iterations", "mesh.smooth", {"mesh": tube["name"], "iterations": 3})
+
+    def wavy(self, count, height):
+        """A part of ``count`` B-spline faces of 100 x 100 mm, as a STEP file brings them: ``height`` mm of waves."""
+        points = [[App.Vector(12.5 * i, 12.5 * j, height * math.sin(3 * i / 8) * math.cos(3 * j / 8))
+                   for j in range(9)] for i in range(9)]  # fmt: skip
+        surface = Part.BSplineSurface()
+        surface.interpolate(points)
+        feature = self.doc.addObject("Part::Feature", "Wavy")
+        feature.Shape = Part.Compound([surface.toShape().translated(App.Vector(0, 0, 50 * i)) for i in range(count)])
+        self.doc.recompute()
+        return feature.Name
+
+    def test_nearly_flat_freeform_faces_are_meshed_and_curved_ones_refused(self):
+        flat, curved = self.wavy(40, 0.05), self.wavy(40, 15)
+        bow = Part.BSplineCurve()
+        bow.interpolate([App.Vector(0, 0, 0), App.Vector(30, 2, 0), App.Vector(60, 0, 0)])
+        extruded = self.doc.addObject("Part::Feature", "Extruded")
+        extruded.Shape = Part.Compound([bow.toShape().extrude(App.Vector(0, 0, 50 + i)) for i in range(40)])
+        fine = {"linear_deflection": 0.005}
+        for name in (flat, extruded.Name):
+            with self.subTest(name):
+                self.assertLess(self.call("mesh.from_shape", dict(fine, object=name))["mesh"]["facets"], 150000)
+                path = os.path.join(tempfile.mkdtemp(), "part.stl")
+                self.call("model.export", dict(fine, objects=[name], path=path))
+        self.refused("params.linear_deflection", "mesh.from_shape", dict(fine, object=curved))
+        for shape in (Part.makeSphere(10), Part.makeTorus(20, 5), self.shape(self.wavy(1, 15)), extruded.Shape.Faces[0]):
+            for deflection in (0.01, 0.002):
+                facets = MeshPart.meshFromShape(Shape=shape.copy(), LinearDeflection=deflection,
+                                                AngularDeflection=0.5).CountFacets  # fmt: skip
+                with self.subTest(type(shape.Faces[0].Surface).__name__, deflection=deflection, facets=facets):
+                    guess = limits.curved_facets(shape, deflection)
+                    self.assertTrue(facets / 2 < guess < 2 * facets, guess)
+
+    def test_relative_deflection_is_that_of_each_face(self):
+        """Small balls far apart: their deflection is a part of their own size, not of the whole object's."""
+        balls = self.doc.addObject("Part::Feature", "Balls")
+        balls.Shape = Part.Compound([Part.makeSphere(1, App.Vector(50 * i, 0, 0)) for i in range(20)])
+        with mock.patch.object(limits, "CURVED_FACETS", 40000):  # it makes 51,200
+            self.refused("params.linear_deflection", "mesh.from_shape",
+                         {"object": balls.Name, "linear_deflection": 0.002, "relative": True})  # fmt: skip
+
+    def test_a_link_array_by_spacing_and_a_helix_wire(self):
+        box = self.box()
+        line = self.call("draft.wire", {"points": [[0, 0, 0], [100, 0, 0]]})["name"]
+        path = {"source": box, "kind": "path", "path": line, "spacing": 20}
+        self.assertEqual(self.bounded("COPIES", 6, "params.spacing", "part.link_array", path)["copies"], 6)
+        with mock.patch.object(limits, "COPIES", 4):
+            self.call("part.link_array", dict(path, start_offset=20, end_offset=20))
+            self.call("part.link_array", dict(path, count=4))
+        self.bounded("WIRE_TURNS", 3, "params.pitch", "part.primitive",
+                     {"shape": "helix", "pitch": 2, "height": 6, "radius": 5})  # fmt: skip
+
+    def test_an_inch_size_is_no_pitch(self):
+        """8 mm of a 1 inch thread (8 per inch) are under 3 turns, not 8."""
+        body, _, _ = self.make_plate()
+        hole = self.call("sketch.create", {"body": body, "plane": "XY", "geometry": [
+            {"type": "circle", "center": [50, 30], "radius": 1}]})["name"]  # fmt: skip
+        thread = {"sketch": hole, "thread_type": "unc", "thread_size": "1", "threaded": True, "model_thread": True,
+                  "reversed": True, "depth": 8}  # fmt: skip
+        with mock.patch.object(limits, "THREAD_TURNS", 2):
+            self.refused("params.model_thread", "partdesign.hole", thread)
+        with mock.patch.object(limits, "THREAD_TURNS", 3):
+            self.call("partdesign.hole", thread)
+
+    def test_a_netgen_mesh_without_its_shape(self):
+        mesh = self.call("fem.mesh_netgen", {"shape": self.box(), "fineness": "VeryCoarse"})["name"]
+        self.doc.getObject(mesh).Shape = None
+        for tool, params in (("fem.mesh_netgen", {"mesh": mesh}), ("fem.mesh_netgen", {"mesh": mesh, "max_size": 3})):
+            before = self.snapshot()
+            error = self.call_error(tool, params)
+            self.assertEqual((error.code, error.details["path"]), ("invalid_params", "params.mesh"), error.message)
+            self.assertIn("make a new mesh with shape", error.message)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_a_huge_size_is_no_error(self):
+        box = self.box()
+        self.call("fem.mesh_netgen", {"shape": box, "max_size": 1e150, "fineness": "VeryCoarse"})
+        self.assertEqual(limits.cells(1000, 1e300, 3), 0)
+        self.assertEqual(limits.cells(1000, 5, 3), 8)
+        self.assertEqual(limits.ring_copies(2, 5, 0), math.inf)
 
     def test_netgen_meshes(self):
         box = self.box()
@@ -304,9 +391,9 @@ class WithinTest(DocTestCase):
                 limits.within("params.x", count, 5, "things", "give fewer")
             self.assertTrue(caught.exception.message.endswith("; give fewer"))
 
-    def test_only_faces_curved_both_ways_count(self):
+    def test_flat_faces_cylinders_and_cones_are_cheap(self):
         self.assertEqual(limits.curved_facets(Part.Compound([Part.makeBox(1, 1, 1), Part.makeCone(1, 2, 3)]), 1e-9), 0)
-        self.assertAlmostEqual(limits.curved_facets(Part.makeSphere(10), 0.01), 7255, delta=1)
+        self.assertAlmostEqual(limits.curved_facets(Part.makeSphere(10), 0.01), 10053, delta=1)
 
 
 class CamLimitsTest(LimitCases, CamTestCase):
@@ -328,9 +415,19 @@ class CamLimitsTest(LimitCases, CamTestCase):
                    "finishing_passes": 1}  # fmt: skip
         self.bounded("CAM_PASSES", 12, "params.step_down", "cam.profile", profile)
         with self.at("CAM_PASSES", 10):  # the stock is 12 mm high, 1 more than the model above and below
-            self.refused("params.step_down", "cam.mill_face", {"base": [self.face_at(10)], "step_down": 1})
+            error = self.refused("params.step_down", "cam.profile", {"step_down": 1})
+            self.assertIn("or give final_depth", error.message)
+            self.assertNotIn("final_depth", self.refused("params.step_down", "cam.profile",
+                                                         {"step_down": 0.5, "final_depth": 0}).message)  # fmt: skip
             self.refused("params.finishing_passes", "cam.profile", {"finishing_passes": 10, "finishing_offset": 0.1})
             self.call("cam.profile", {"start_depth": 10, "final_depth": 0, "step_down": 1})
+
+    def test_depths_left_out_are_those_of_the_base(self):
+        """From the stock top, 11, to the pocket floor, 6, and to the top face, 10: not the 12 mm of the stock."""
+        self.bounded("CAM_PASSES", 5, "params.step_down", "cam.pocket_shape", {"base": [self.face_at(6)], "step_down": 1})
+        self.bounded("CAM_PASSES", 4, "params.step_down", "cam.mill_face", {"base": [self.face_at(10)], "step_down": 0.25})
+        self.job.SetupSheet.StartDepthExpression = "OpStartDepth + 2 mm"
+        self.bounded("CAM_PASSES", 7, "params.step_down", "cam.pocket_shape", {"base": [self.face_at(6)], "step_down": 1})
 
     def test_helix_and_thread_turns_of_every_hole(self):
         wall = {"object": self.model, "sub": self.hole_wall()}

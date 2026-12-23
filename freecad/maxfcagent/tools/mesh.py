@@ -276,16 +276,14 @@ def _from_shape_settings(params):
     return method, settings
 
 
-def _check_facets(shape, method, settings):
-    """Refuse settings that make too many triangles of ``shape``, before it is meshed."""
+def _check_facets(shapes, method, settings):
+    """Refuse settings that make too many triangles of ``shapes`` together, before they are meshed."""
     if method == "standard":
-        deflection = settings["linear_deflection"]
-        if settings["relative"]:
-            deflection *= shape.BoundBox.DiagonalLength
-        limits.within("params.linear_deflection", limits.curved_facets(shape, deflection), limits.CURVED_FACETS,
-                      "triangles", "give a larger linear_deflection")  # fmt: skip
+        facets = sum(limits.curved_facets(shape, settings["linear_deflection"], settings["relative"]) for shape in shapes)
+        limits.within("params.linear_deflection", facets, limits.CURVED_FACETS, "triangles", "give a larger "
+                      "linear_deflection" + (", or fewer objects" if len(shapes) > 1 else ""))  # fmt: skip
     elif "max_length" in settings:
-        limits.within("params.max_length", limits.ratio(shape.Area, settings["max_length"] ** 2),
+        limits.within("params.max_length", limits.cells(sum(shape.Area for shape in shapes), settings["max_length"], 2),
                       limits.MEFISTO_CELLS if method == "mefisto" else limits.NETGEN_CELLS, "squares of max_length",
                       "give a larger max_length" + (", or method standard" if method == "mefisto" else ""))  # fmt: skip
 
@@ -304,7 +302,7 @@ def from_shape(params):
     if not shape.Faces:
         raise ToolError(BAD_REFERENCE, "params.object: %r has no faces to mesh (only wires, edges or points)"
                         % obj.Name, {"path": "params.object"})  # fmt: skip
-    _check_facets(shape, method, settings)
+    _check_facets([shape], method, settings)
     if method == "mefisto":
         mesh = MeshPart.meshFromShape(Shape=shape, MaxLength=settings["max_length"])
     elif method == "netgen":

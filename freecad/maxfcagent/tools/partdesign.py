@@ -3,6 +3,7 @@
 linear_pattern, mirrored and scaled."""
 
 import json
+import re
 
 import FreeCAD as App
 
@@ -376,11 +377,8 @@ def _thread_turns(owner, sketch, feature, params):
         box = owner.Shape.BoundBox
         along = sketch.Placement.Rotation.multVec(App.Vector(0, 0, 1))
         depth = abs(along.x) * box.XLength + abs(along.y) * box.YLength + abs(along.z) * box.ZLength
-    try:
-        pitch = float(params["thread_size"].rpartition("x")[2])
-    except ValueError:
-        pitch = feature.Diameter.Value / 7
-    return limits.ratio(depth, pitch)
+    pitch = re.fullmatch(r"M[\d.]+x([\d.]+)", params["thread_size"])
+    return limits.ratio(depth, float(pitch[1]) if pitch else feature.Diameter.Value / 7)
 
 
 def hole(params):
