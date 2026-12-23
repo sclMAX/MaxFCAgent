@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """The chat's top bar (S1, S5): provider, model and effort selectors with the ⚙ settings button (S1, S2 of
-odd/tasks/agent-config.md), then the session's context line with New chat. A turn is undone from the transcript's
-"↶ undo" link.
+odd/tasks/agent-config.md), then the session's context line with Add folder… (S5 there) and New chat. A turn is
+undone from the transcript's "↶ undo" link.
 
 Controller-agnostic: the dock passes callbacks in and calls the setters. The decisions (combo contents, the
 agent label, the context line, the stylesheet) are the Qt-free functions below, tested on the host. Every color
@@ -19,6 +19,9 @@ PROVIDER_TOOLTIP = translate("MaxFCAgent", "The agent provider. Changing the pro
 MODEL_TOOLTIP = translate("MaxFCAgent", "The model the agent offers")
 EFFORT_TOOLTIP = translate("MaxFCAgent", "The reasoning effort the agent offers")
 NEW_CHAT_TOOLTIP = translate("MaxFCAgent", "Stop this agent and start a fresh agent and session")
+ADD_FOLDER = translate("MaxFCAgent", "Add folder…")
+ADD_FOLDER_TOOLTIP = translate("MaxFCAgent", "Let MaxFCAgent's tools read and write in another folder, for this chat "
+                                             "only")
 ADD_ITEM = translate("MaxFCAgent", "Add…")
 ADD_DATA = "settings:add"  # the "Add…" entry's data: opens the settings, is no provider id
 SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents and folders")
@@ -61,6 +64,11 @@ def context_line(document, folder):
     return " · ".join(part for part in (document, folder) if part)
 
 
+def context_tooltip(text, granted):
+    """The context line's tooltip: its whole ``text``, then the folders the user gave to this chat."""
+    return "\n".join([text, translate("MaxFCAgent", "Folders given to this chat:"), *granted]) if granted else text
+
+
 def stylesheet(t):
     """The top bar's QSS from theme tokens ``t``, set on its inner body and styling widgets by object name."""
     return """
@@ -84,17 +92,20 @@ QLabel#context {{ color: {muted}; background: transparent; }}
 
 
 class TopBar(QtWidgets.QWidget):
-    """Provider, model and effort combos and the settings button; context line and New chat.
+    """Provider, model and effort combos and the settings button; context line, Add folder… and New chat.
 
     Callbacks in: on_provider(provider_id), on_config(config_id, value), on_new_chat(),
-    on_settings() for the settings button and the "Add…" entry (the combo then shows the current provider again).
-    Setters out: set_providers, set_options, set_context. Refills block the combos' signals, so
+    on_settings() for the settings button and the "Add…" entry (the combo then shows the current provider again),
+    on_add_folder().
+    Setters out: set_providers, set_options, set_context, set_grants. Refills block the combos' signals, so
     showing the controller's state never calls back into it."""
 
-    def __init__(self, on_provider, on_config, on_new_chat, on_settings, parent=None):
+    def __init__(self, on_provider, on_config, on_new_chat, on_settings, on_add_folder, parent=None):
         super().__init__(parent)
         self._on_provider, self._on_config, self._on_settings = on_provider, on_config, on_settings
         self._provider_index = -1
+        self._granted = []  # the folders given to this chat, for the context line's tooltip
+        self._context = ""
         self._option_ids = {}  # combo -> the config option id it shows
         # The stylesheet goes on this body, not on the bar: a widget with its own stylesheet gets its
         # pre-stylesheet palette back on every re-polish, which would hide palette changes from _apply_theme.
@@ -134,6 +145,9 @@ class TopBar(QtWidgets.QWidget):
         self.context.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         self.context.setSizePolicy(QtWidgets.QSizePolicy.Policy.Ignored, QtWidgets.QSizePolicy.Policy.Preferred)
         actions.addWidget(self.context, 1)
+        self.folder_button = self._button(ADD_FOLDER, ADD_FOLDER_TOOLTIP, on_add_folder)
+        self.folder_button.setAccessibleName(ADD_FOLDER_TOOLTIP)
+        actions.addWidget(self.folder_button)
         self.new_button = self._button(NEW_CHAT, NEW_CHAT_TOOLTIP, on_new_chat)
         actions.addWidget(self.new_button)
         layout.addLayout(actions)
@@ -162,8 +176,15 @@ class TopBar(QtWidgets.QWidget):
             combo.show()
 
     def set_context(self, text):
+        self._context = text
         self.context.setText(text)
-        self.context.setToolTip(text)
+        self.context.setToolTip(context_tooltip(text, self._granted))
+
+    def set_grants(self, enabled, granted):
+        """Whether the session can take a folder now, and the ones it was given."""
+        self._granted = granted
+        self.folder_button.setEnabled(enabled)
+        self.context.setToolTip(context_tooltip(self._context, granted))
 
     # Internals
 

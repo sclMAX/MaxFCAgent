@@ -1943,6 +1943,160 @@ class SessionFolderPolicyTests(Base):
         self.assertEqual(path_policy.allowed_folders(), [])
 
 
+class FolderGrantTests(Base):
+    """S5 (odd/tasks/agent-config.md, L19): the user gives a folder to this chat; it ends with the session."""
+
+    GIVEN = "For this chat, MaxFCAgent's tools may also read and write in %s. It ends with the chat."
+    OWN_TOOLS = " The agent's own tools get no new access: the running sandbox stays as it started."
+
+    def setUp(self):
+        super().setUp()
+        root = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-grant-test-"))
+        self.addCleanup(shutil.rmtree, root, True)
+        self.cwd, self.folder, self.other = [os.path.join(root, name) for name in ("cwd", "given", "ñandú")]
+        for folder in (self.cwd, self.folder, self.other):
+            os.mkdir(folder)
+        self.read_only = ""
+        self.saved = []
+        group = types.SimpleNamespace(
+            GetString=lambda key, default: self.read_only if key == "ReadOnlyFolders" else default,
+            SetString=lambda *args: self.saved.append(args))
+        freecad = types.SimpleNamespace(ActiveDocument=None, ParamGet=lambda path: group)
+        patcher = mock.patch.dict(sys.modules, {"FreeCAD": freecad})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(path_policy.set_session_folder, None)
+        self.make([CLAUDE, CODEX])
+
+    def make(self, offered, sandboxed=True):
+        self.ctl = ChatController(
+            self.view, FakeTransport, start_bridge=self.start_bridge, agent_command=list,
+            session_cwd=lambda: self.cwd, selection=lambda: list(self.selection), turns=self.turns, capture=no_capture,
+            providers=FakeProviders(offered),
+            sandbox=lambda argv, *rest: (["/usr/bin/bwrap", "--", *argv] if sandboxed else argv, None, None))
+
+    def allowed(self):
+        path_policy.check(os.path.join(self.folder, "a.step"), write=True)
+
+    def assertEnded(self):
+        self.assertEqual((path_policy.session_grants(), self.ctl.granted_folders), ([], []))
+        with self.assertRaises(chat.ToolError):
+            self.allowed()
+
+    def prompt_texts(self, t, text):
+        self.assertTrue(self.ctl.send(text))
+        msg = t.last()
+        t.reply({"id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return [block["text"] for block in msg["params"]["prompt"]]
+
+    def told(self, *folders):
+        return ("The user gave this chat access to these folders; the maxfcagent tools may now read and write in "
+                "them until the chat ends:\n" + "\n".join('- "%s"' % folder for folder in folders))
+
+    def test_without_a_live_session_nothing_is_granted(self):
+        self.assertFalse(self.ctl.grant_folder(self.folder))
+        self.ctl.start()  # the agent has not made its session yet
+        before = list(self.ctl.transcript)
+        self.assertFalse(self.ctl.grant_folder(self.folder))
+        self.assertEqual((self.ctl.transcript, path_policy.session_grants()), (before, []))
+
+    def test_a_grant_works_at_once_and_is_shown(self):
+        self.ready()
+        with self.assertRaises(chat.ToolError):
+            self.allowed()
+        self.view.events.clear()
+        self.assertTrue(self.ctl.grant_folder(self.folder))
+        self.allowed()
+        self.assertEqual(self.ctl.granted_folders, [self.folder])
+        self.assertEqual(self.texts("info")[-1], self.GIVEN % self.folder)
+        self.assertIn("state", self.view.events)
+        self.assertEqual(self.saved, [], "nothing goes to the preferences")
+
+    def test_a_refused_grant_says_why_and_the_agent_is_not_told(self):
+        t = self.ready()
+        self.read_only = self.folder
+        self.assertFalse(self.ctl.grant_folder(self.folder))
+        self.assertIn("%s was not given to this chat: it is in the folder %s, which is marked read-only."
+                      % (self.folder, self.folder), self.texts("info")[-1])
+        self.assertFalse(self.ctl.grant_folder(self.cwd))
+        self.assertEqual(self.texts("info")[-1], "%s was not given to this chat: MaxFCAgent's tools may already "
+                                                 "write there." % self.cwd)
+        self.assertEqual(self.prompt_texts(t, "hola"), ["hola"])
+        self.assertEnded()
+
+    def test_the_line_says_when_the_agents_own_tools_cannot_write_there(self):
+        antigravity = {"id": "antigravity", "name": "Antigravity", "argv": ["/usr/bin/agy", "acp"]}
+        for provider, noted in ((CLAUDE, False), (CODEX, False), (GEMINI, True), (antigravity, True), (CUSTOM, True)):
+            for sandboxed in (True, False):
+                with self.subTest(provider=provider["id"], sandboxed=sandboxed):
+                    self.make([provider], sandboxed)
+                    self.ready()
+                    self.ctl.grant_folder(self.folder)
+                    self.assertEqual(self.texts("info")[-1], self.GIVEN % self.folder
+                                     + (self.OWN_TOOLS if noted and sandboxed else ""))
+
+    def test_the_next_prompt_tells_the_agent_once(self):
+        t = self.ready()
+        self.ctl.grant_folder(self.folder)
+        self.ctl.grant_folder(self.other)
+        self.assertEqual(self.prompt_texts(t, "hola"), [self.told(self.folder, self.other), "hola"])
+        self.assertEqual(self.prompt_texts(t, "otra"), ["otra"])
+        self.assertEqual(self.texts("user"), ["hola", "otra"], "the transcript shows only the user's text")
+
+    def test_it_follows_the_context_of_an_agent_without_a_system_prompt(self):
+        self.ctl.start()
+        t = self.transport
+        t.reply({"id": t.last()["id"], "result": {"protocolVersion": 1}})
+        t.reply({"id": t.last()["id"], "result": {"sessionId": "sess_1"}})
+        self.ctl.grant_folder(self.folder)
+        self.assertEqual(self.prompt_texts(t, "hola"), [chat.AGENT_CONTEXT, self.told(self.folder), "hola"])
+
+    def test_a_prompt_that_was_not_sent_leaves_it_for_the_next_one(self):
+        t = self.ready()
+        self.ctl.grant_folder(self.folder)
+        with mock.patch.object(self.ctl._client, "prompt", side_effect=chat.AcpError("not written")):
+            self.assertFalse(self.ctl.send("hola"))
+        self.assertEqual(self.prompt_texts(t, "hola"), [self.told(self.folder), "hola"])
+
+    def test_every_way_a_session_ends_clears_the_grants(self):
+        def missing():
+            raise ChatError("Cannot find the agent")
+
+        def failed_start():
+            self.ctl._session_cwd = missing
+            self.ctl.start()
+
+        def failed_shutdown():
+            self.transport.terminate = mock.Mock(side_effect=RuntimeError("kill failed"))
+            with self.assertRaises(RuntimeError):
+                self.ctl.close()
+
+        for name, end in (("New chat", lambda: self.ctl.start()), ("provider", lambda: self.ctl.set_provider("codex")),
+                          ("close", lambda: self.ctl.close()), ("exit", lambda: self.transport.on_exit("crashed")),
+                          ("failed start", failed_start), ("failed shutdown", failed_shutdown)):
+            with self.subTest(name):
+                self.make([CLAUDE, CODEX])
+                self.ready()
+                self.assertTrue(self.ctl.grant_folder(self.folder))
+                self.allowed()
+                end()
+                self.assertEnded()
+
+    def test_the_agent_is_told_only_of_folders_it_can_still_write(self):
+        """Verification F4: one folder is gone and the other marked read-only before the next message."""
+        t = self.ready()
+        self.assertTrue(self.ctl.grant_folder(self.folder))
+        self.assertTrue(self.ctl.grant_folder(self.other))
+        os.rmdir(self.other)
+        self.read_only = self.folder
+        self.assertEqual(self.prompt_texts(t, "hola"), ["hola"])
+
+    def test_the_next_session_is_not_told_of_an_ended_grant(self):
+        self.ready()
+        self.ctl.grant_folder(self.folder)
+        self.assertEqual(self.prompt_texts(self.ready(), "hola"), ["hola"])
+
+
 class SessionFolderStartTests(Base):
     """S4a in the controller: the document's folder when saved, else a new session folder per start."""
 

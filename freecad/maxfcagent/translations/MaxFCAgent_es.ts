@@ -116,6 +116,14 @@
         <translation>No se puede enviar: %s. Hay que quitarlos para enviar.</translation>
     </message>
     <message>
+        <source>For this chat, MaxFCAgent&apos;s tools may also read and write in %s. It ends with the chat.</source>
+        <translation>Para este chat, las herramientas de MaxFCAgent también pueden leer y escribir en %s. Termina con el chat.</translation>
+    </message>
+    <message>
+        <source>The agent&apos;s own tools get no new access: the running sandbox stays as it started.</source>
+        <translation>Las herramientas propias del agente no obtienen ningún acceso nuevo: el sandbox en ejecución queda como empezó.</translation>
+    </message>
+    <message>
         <source>only PDF, PNG and JPEG files can be attached</source>
         <translation>solo se pueden adjuntar archivos PDF, PNG y JPEG</translation>
     </message>
@@ -200,6 +208,10 @@
     <message>
         <source>MaxFCAgent chat</source>
         <translation>Chat de MaxFCAgent</translation>
+    </message>
+    <message>
+        <source>Choose a folder for this chat</source>
+        <translation>Elegir una carpeta para este chat</translation>
     </message>
     <message>
         <source>Uninstall %s? MaxFCAgent removes the files it installed. The agent&apos;s sign-in is kept.</source>
@@ -514,8 +526,20 @@
         <translation>Detener este agente e iniciar un agente y una sesión nuevos</translation>
     </message>
     <message>
+        <source>Add folder…</source>
+        <translation>Agregar carpeta…</translation>
+    </message>
+    <message>
+        <source>Let MaxFCAgent&apos;s tools read and write in another folder, for this chat only</source>
+        <translation>Permitir que las herramientas de MaxFCAgent lean y escriban en otra carpeta, solo para este chat</translation>
+    </message>
+    <message>
         <source>Settings: agents and folders</source>
         <translation>Configuración: agentes y carpetas</translation>
+    </message>
+    <message>
+        <source>Folders given to this chat:</source>
+        <translation>Carpetas dadas a este chat:</translation>
     </message>
     <message>
         <source>tool call</source>
@@ -668,6 +692,22 @@
     <message>
         <source>Its keyring is reachable through a filtered D-Bus proxy (org.freedesktop.secrets only).</source>
         <translation>Su keyring es accesible a través de un proxy D-Bus filtrado (solo org.freedesktop.secrets).</translation>
+    </message>
+    <message>
+        <source>%s was not given to this chat: it is not the absolute path of an existing folder.</source>
+        <translation>No se dio %s a este chat: no es la ruta absoluta de una carpeta existente.</translation>
+    </message>
+    <message>
+        <source>%s was not given to this chat: the name of the folder it leads to is not valid UTF-8 text.</source>
+        <translation>No se dio %s a este chat: el nombre de la carpeta a la que lleva no es texto UTF-8 válido.</translation>
+    </message>
+    <message>
+        <source>%s was not given to this chat: it is in the folder %s, which is marked read-only. To change it: Edit &gt; Preferences &gt; MaxFCAgent, or the Folders tab of the chat&apos;s settings.</source>
+        <translation>No se dio %s a este chat: está en la carpeta %s, que está marcada como solo lectura. Para cambiarlo: Editar &gt; Preferencias &gt; MaxFCAgent, o la pestaña Carpetas de la configuración del chat.</translation>
+    </message>
+    <message>
+        <source>%s was not given to this chat: MaxFCAgent&apos;s tools may already write there.</source>
+        <translation>No se dio %s a este chat: las herramientas de MaxFCAgent ya pueden escribir ahí.</translation>
     </message>
 </context>
 <context>

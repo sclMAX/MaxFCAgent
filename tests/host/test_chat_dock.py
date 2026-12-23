@@ -172,10 +172,17 @@ CONFIG_OPTIONS = [
 
 
 class QFileDialog:
-    """``getOpenFileNames`` returns ``picked`` (paths, or [] for Cancel) and records its arguments."""
+    """``getOpenFileNames`` returns ``picked`` (paths, or [] for Cancel) and ``getExistingDirectory`` ``folder`` ("" for
+    Cancel); both record their arguments."""
 
     picked = []
+    folder = ""
     calls = []
+
+    @staticmethod
+    def getExistingDirectory(*args):
+        QFileDialog.calls.append(args)
+        return QFileDialog.folder
 
     @staticmethod
     def getOpenFileNames(*args):
@@ -465,7 +472,7 @@ def forget(name):
 class ChatDockTest(unittest.TestCase):
     def setUp(self):
         Widget.instances, Widget.unhandled_keys, QProcess.instances, QTimer.pending = [], [], [], []
-        QFileDialog.picked, QFileDialog.calls = [], []
+        QFileDialog.picked, QFileDialog.folder, QFileDialog.calls = [], "", []
         QMessageBox.answer, QMessageBox.questions, QMessageBox.warnings = QMessageBox.StandardButton.No, [], []
         QPainter.widget_ops = []
         self.about_to_quit = Signal()
@@ -1207,6 +1214,71 @@ class ChatDockTest(unittest.TestCase):
         gear.clicked.emit()
         dock.config_dialog.open.assert_called_once_with()
         self.assertEqual(len(QProcess.instances), 1)
+
+    # A folder for this chat only (S5 of odd/tasks/agent-config.md)
+
+    def test_the_folder_button_gives_the_picked_folder_to_this_chat(self):
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        self.addCleanup(path_policy.set_session_folder, None)
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-dock-given-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        dock, proc = self.open()
+        button, tooltip = dock.topbar.folder_button, dock.topbar.context.setToolTip
+        text = "Let MaxFCAgent's tools read and write in another folder, for this chat only"
+        self.assertEqual(button.args, ("Add folder…",))
+        button.setToolTip.assert_called_once_with(text)
+        button.setAccessibleName.assert_called_once_with(text)
+        button.setEnabled.assert_called_with(False)
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        button.setEnabled.assert_called_with(False)
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        button.setEnabled.assert_called_with(True)
+        before = list(dock.controller.transcript)
+        button.clicked.emit()  # Cancel
+        self.assertEqual(QFileDialog.calls, [(dock, "Choose a folder for this chat")])
+        self.assertEqual((dock.controller.transcript, path_policy.session_grants()), (before, []))
+        QFileDialog.folder = folder
+        button.clicked.emit()
+        self.assertEqual(path_policy.session_grants(), [folder])
+        self.assertEqual(len(dock.controller.transcript), len(before) + 1)
+        tooltip.assert_called_with("%s\nFolders given to this chat:\n%s" % (proc.cwd, folder))
+        dock.topbar.context.setText.assert_called_with(proc.cwd)
+        self.assertEqual(self.saved_params, {}, "nothing goes to the preferences")
+        dock.topbar.new_button.clicked.emit()
+        button.setEnabled.assert_called_with(False)
+        self.assertEqual(path_policy.session_grants(), [])
+        tooltip.assert_called_with(QProcess.instances[-1].cwd)
+
+    def test_a_folder_picked_after_the_agent_exited_is_not_given(self):
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        dock, proc = self.ready()
+
+        def exits_meanwhile(*args):  # the dialog runs the event loop
+            proc.running = False
+            proc.finished.emit(1, QProcess.ExitStatus.NormalExit)
+            return self.home
+
+        with mock.patch.object(QFileDialog, "getExistingDirectory", exits_meanwhile):
+            dock.topbar.folder_button.clicked.emit()
+        self.assertEqual(path_policy.session_grants(), [])
+        dock.topbar.folder_button.setEnabled.assert_called_with(False)
+
+    def test_a_folder_picked_for_a_replaced_chat_is_not_given(self):  # verification F2
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        self.addCleanup(path_policy.set_session_folder, None)
+        dock, _ = self.ready()
+
+        def replaced(*args):
+            dock.controller.start()
+            proc = QProcess.instances[-1]
+            for result in ({"protocolVersion": 1}, {"sessionId": "sess_2"}):
+                proc.out({"id": proc.messages()[-1]["id"], "result": result})
+            return self.home
+
+        with mock.patch.object(QFileDialog, "getExistingDirectory", replaced):
+            dock.topbar.folder_button.clicked.emit()
+        self.assertTrue(dock.controller.can_attach)
+        self.assertEqual(path_policy.session_grants(), [])
 
     def test_a_closed_settings_dialog_is_released(self):
         dock, proc = self.ready()

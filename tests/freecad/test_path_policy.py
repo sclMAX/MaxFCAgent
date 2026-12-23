@@ -71,6 +71,27 @@ class AllowedFoldersTest(PolicyCase):
         self.call("model.export", {"objects": ["Box"], "path": os.path.join(self.outside, "box.step")})
 
 
+    def test_a_folder_given_to_the_chat_is_allowed_until_the_session_ends(self):
+        """S5 (odd/tasks/agent-config.md)."""
+        session = tempfile.gettempdir()  # run_tests.py's session folder
+        self.addCleanup(path_policy.set_session_folder, session)
+        step = os.path.join(self.outside, "box.step")
+        export = {"objects": ["Box"], "path": step}
+        self.assertRefused("model.export", export, words=(OUTSIDE, HINT, "Add folder…"))
+        self.assertEqual(path_policy.grant_session_folder(self.outside), (self.outside, None))
+        self.call("model.export", export)
+        self.call("model.import", {"path": step})
+        with open(step, "rb") as handle:
+            written = handle.read()
+        path_policy.set_session_folder(None)
+        path_policy.set_session_folder(session)
+        self.assertRefused("model.export", dict(export, overwrite=True))
+        self.assertRefused("model.export", dict(export, path=os.path.join(self.outside, "new.step")))
+        self.assertEqual(os.listdir(self.outside), ["box.step"])
+        with open(step, "rb") as handle:
+            self.assertEqual(handle.read(), written)
+
+
 class ReadOnlyCase(PolicyCase):
     """S6 (odd/tasks/agent-config.md): ``self.allowed`` and ``self.marked`` stand in for the two preference lists."""
 

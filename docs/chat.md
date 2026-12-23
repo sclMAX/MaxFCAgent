@@ -71,7 +71,7 @@ Both are in the **Agents** tab, only for an agent MaxFCAgent installed; one on `
 
 The panel has three parts:
 
-- **Top bar**: the provider, model and effort selectors and the **⚙** settings button; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas") and **New chat**.
+- **Top bar**: the provider, model and effort selectors and the **⚙** settings button; below them the active document and the session's folder (for example "Placa.FCStd · /home/max/Documentos/placas"), **Add folder…** and **New chat**.
 - **Conversation**: your messages and the agent's replies as bubbles. Replies are Markdown (bold, lists, tables, code). The agent's tool calls in a row fold into one line such as "⚙ 5 steps ✓", or "⚙ 44 steps 38 ✓ 6 ✗" when some failed; click it (or press Space or Enter on it) to see each step, with the FreeCAD command it ran (for example `partdesign.pad`). While a turn runs, "working… 12 s · Esc stops" shows how long it has taken. Info lines and errors (in the error color) appear in between. If the agent exits, the last lines it wrote to stderr are shown.
 - **Composer**: the command bar (Screenshot, Mark up, Attach file, Add note) with the selection chip, then the message box with the pending attachments and one round button that sends, or stops while a turn runs, then a hint line.
 
@@ -80,6 +80,7 @@ Keys and actions:
 - **Enter** sends what you typed; **Shift+Enter** starts a new line. Sending is possible once the session is ready and while no turn runs.
 - **Esc**, anywhere in the dock, or the round button while a turn runs, asks the agent to cancel the turn (`session/cancel`).
 - **New chat** stops the current agent and starts a fresh agent and session.
+- **Add folder…**, enabled while a session is up, picks a folder that MaxFCAgent's tools may read and write until this chat ends (**New chat**, another provider, closing the panel or the agent's exit). It works at once, keeps the conversation and is not saved: to give a folder for good, use the **Folders** tab of the settings. The chat says "For this chat, MaxFCAgent's tools may also read and write in <folder>. It ends with the chat.", or why the folder was not given: a read-only folder holds it, or the tools may already write there. For Gemini, Antigravity and a custom command in the sandbox it adds "The agent's own tools get no new access: the running sandbox stays as it started." Your next message tells the agent which folders you gave. The tooltip of the line with the document and the folder lists them. See [Security](security.md#folders-the-tools-may-use).
 - **↶ undo**, under the last reply, undoes the last finished turn (see below).
 - **Add note** runs the MaxFCAgent **Add note** command on the current selection.
 

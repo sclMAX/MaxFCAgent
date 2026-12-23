@@ -7,11 +7,15 @@ Every tool that opens a file at a path the agent gives checks it with ``check`` 
 2. the chat session folder, set by the chat with ``set_session_folder``;
 3. the folders listed in MaxFCAgent's preferences (Edit > Preferences > MaxFCAgent): the string ``AllowedFolders``
    in ``User parameter:BaseApp/Preferences/Mod/MaxFCAgent``, absolute folders separated by ``os.pathsep``
-   (":" on Linux and macOS, ";" on Windows), so a folder whose path holds that character cannot be listed.
+   (":" on Linux and macOS, ";" on Windows), so a folder whose path holds that character cannot be listed;
+4. the folders the user gives to the current chat session (S5, odd/tasks/agent-config.md), added only by the chat's
+   button through ``grant_session_folder``: kept in memory, never saved, and gone when the session's folder is set
+   again or cleared.
 
 The string ``ReadOnlyFolders`` of the same group, in the same format, marks folders read-only (S6,
 odd/tasks/agent-config.md): the tools read there but do not write. For a write, the deepest folder of the two lists
-that holds the path decides, and read-only wins a tie; the document's and the session's folder never lift a mark.
+that holds the path decides, and read-only wins a tie; the document's folder, the session's and the ones given to
+it never lift a mark.
 
 A folder that does not exist is skipped, its mark too. Paths are compared after ``os.path.realpath``, so neither
 ".." nor a symbolic link leads out of an allowed folder; marks are compared by the folders' identity on disk, so
@@ -23,18 +27,52 @@ import os
 import stat
 
 from .errors import INVALID_PARAMS, ToolError
+from .i18n import translate
 
 PREFERENCES = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 ALLOWED_FOLDERS = "AllowedFolders"
 READ_ONLY_FOLDERS = "ReadOnlyFolders"
-HINT = "Save the document in the project folder, or add the folder in Edit > Preferences > MaxFCAgent."
+HINT = ("Save the document in the project folder, add the folder in Edit > Preferences > MaxFCAgent or, for one chat "
+        "only, with the chat's \"Add folder…\" button.")
 
-_session = {"folder": None}
+_session = {"folder": None, "grants": ()}  # grants: the real paths of the folders the user gave to this session
 
 
 def set_session_folder(path):
-    """The chat session's folder, or None when there is none."""
-    _session["folder"] = path or None
+    """The chat session's folder, or None when there is none. The folders given to the session before end here."""
+    _session.update(folder=path or None, grants=())
+
+
+def session_grants():
+    """The folders given to this session that are still what the user gave: one that is missing, or whose path now
+    goes through a symbolic link, is left out."""
+    return [folder for folder in _session["grants"] if os.path.isdir(folder) and os.path.realpath(folder) == folder]
+
+
+def grant_session_folder(folder):
+    """Let the tools read and write in ``folder`` until the session ends. Only a click of the user may lead here: no
+    tool calls it. Returns ``(its real path, None)``, or ``(None, why it was not given)``, a text for the user."""
+    if not os.path.isabs(folder) or not os.path.isdir(folder):
+        return None, translate("MaxFCAgent", "%s was not given to this chat: it is not the absolute path of an "
+                                             "existing folder.") % folder
+    real = os.path.realpath(folder)
+    try:
+        real.encode("utf-8")
+    except UnicodeEncodeError:  # no message to the agent could name it
+        return None, translate("MaxFCAgent", "%s was not given to this chat: the name of the folder it leads to is not "
+                                             "valid UTF-8 text.") % folder
+    mark = read_only_mark(real)
+    if mark:
+        return None, translate("MaxFCAgent", "%s was not given to this chat: it is in the folder %s, which is marked "
+                                             "read-only. To change it: Edit > Preferences > MaxFCAgent, or the "
+                                             "Folders tab of the chat's settings.") % (real, mark)
+    # not the active document's folder: that access goes when another document becomes active
+    lasting = _real_folders([_session["folder"], *session_grants(), *preference_folders()])
+    if any(_inside(real, writable) and read_only_mark(writable) is None for writable in lasting):
+        return None, translate("MaxFCAgent", "%s was not given to this chat: MaxFCAgent's tools may already write "
+                                             "there.") % real
+    _session["grants"] += (real,)
+    return real, None
 
 
 def parse_folders(text):
@@ -110,9 +148,9 @@ def _real_folders(candidates):
 
 
 def allowed_folders():
-    """The real paths of the allowed folders that exist: the active document's, the session's, the preferences'. The
-    first two may be marked read-only: ``writable_folders`` leaves those out."""
-    return _real_folders([_document_folder(), _session["folder"]] + preference_folders())
+    """The real paths of the allowed folders that exist: the active document's, the session's, those given to it, the
+    preferences'. All but the last may be marked read-only: ``writable_folders`` leaves those out."""
+    return _real_folders([_document_folder(), _session["folder"], *session_grants(), *preference_folders()])
 
 
 def writable_folders():
