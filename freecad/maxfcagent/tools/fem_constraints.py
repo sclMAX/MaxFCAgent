@@ -174,7 +174,7 @@ def _value(doc, obj, prop, value, where):
         try:
             quantity = read_quantity(value)
         except ValueError as exc:
-            raise invalid(where, "%r is not a quantity: %s" % (value, exc)) from None
+            raise invalid(where, str(exc)) from None
         if quantity.Unit != current.Unit:
             raise invalid(where, "%r is not in units of %s" % (value, unit))
         return quantity, value

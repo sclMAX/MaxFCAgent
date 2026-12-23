@@ -9,6 +9,7 @@ from .. import refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import bim_common as bc
 from .bim_structure import _presets
+from .limits import BIM_PARTS
 from .partdesign import _with_example
 
 _HINT = "Check the parameters in the tool doc."
@@ -274,7 +275,7 @@ _TOOLS = (
       "rising from height_start to height_end; Arch's defaults are tiny (100/200 mm).",
       {"base": "Line", "height_start": 500, "height_end": 1000, "strut_width": 60, "strut_height": 80,
        "rod_size": 20, "rod_sections": 4}),
-     bc.schema(["base"], dict(_NAMED, base=_OBJECT, rod_sections={"type": "integer", "description": "Rod bays, >= "
+     bc.schema(["base"], dict(_NAMED, base=_OBJECT, rod_sections={"type": "integer", "maximum": BIM_PARTS, "description": "Rod bays, >= "
                "1."}, rod_type={"type": "string", "enum": ["Round", "Square"]}, rod_mode={"type": "string", "enum": [
                "/|/|/|", "/\\/\\/\\", "/|\\|/|\\"]}, **{k: _POSITIVE for k in _TRUSS_SIZES}))),  # fmt: skip
     ("bim.fence", _reported("bim.fence", _fence, _HINT, lambda o: {"sections": o.NumberOfSections,

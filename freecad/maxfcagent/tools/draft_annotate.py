@@ -16,6 +16,7 @@ from draftutils import utils
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import draft_common as dc
+from . import limits
 from .cam_common import input_file
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -177,6 +178,10 @@ def _hatch(doc, params):
                          ", ".join(patterns)))  # fmt: skip
     scale = dc.positive(params, "scale") if "scale" in params else 1
     links = _links(doc, params)
+    size = max(obj.Shape.getElement(sub).BoundBox.DiagonalLength if sub else obj.Shape.BoundBox.DiagonalLength
+               for obj, (sub,) in links)  # fmt: skip
+    limits.within("params.scale", limits.ratio(size, scale), limits.HATCH_LINES, "lines across the largest face",
+                  "give a larger scale")  # fmt: skip
     obj = Draft.make_hatch(links, path, params["pattern"], scale, params.get("rotation", 0))
     return dc.created(obj, "draft.hatch", "The objects need planar faces.")
 

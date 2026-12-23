@@ -7,6 +7,7 @@ an open line base, on which Arch makes a null shape. Rebar is Arch's own (S7, no
 
 from .. import refs
 from . import bim_common as bc
+from . import limits
 from .bim_spatial import _axes
 from .partdesign import _with_example
 
@@ -15,7 +16,8 @@ _HOSTS = ("Structure", "Precast")  # Draft types a rebar can be hosted in
 _PRECAST = ("Beam", "I-Beam", "Pillar", "Panel", "Slab", "Stairs")
 _PRECAST_SIZES = ("chamfer", "dent_length", "dent_width", "dent_height", "base", "hole_major", "hole_minor",
                   "hole_spacing", "groove_depth", "groove_height", "groove_spacing", "down_length", "riser", "tread")
-_PRECAST_COUNTS = ("hole_number", "groove_number", "riser_number")
+_PRECAST_COUNTS = {"hole_number": limits.PRECAST_HOLES, "groove_number": limits.GROOVES,
+                   "riser_number": limits.BIM_PARTS}  # fmt: skip
 
 
 def _presets():
@@ -189,10 +191,10 @@ def _precast(doc, params):
     import ArchPrecast
 
     sizes = {k: bc.positive(params, k) for k in ("length", "width", "height")}
-    for key in _PRECAST_SIZES + _PRECAST_COUNTS:
+    for key in (*_PRECAST_SIZES, *_PRECAST_COUNTS):
         if params.get(key, 0) < 0:
             raise bc.invalid("params." + key, "must be >= 0, got %s" % params[key])
-    extra = {k.replace("_", ""): params[k] for k in _PRECAST_SIZES + _PRECAST_COUNTS if k in params}
+    extra = {k.replace("_", ""): params[k] for k in (*_PRECAST_SIZES, *_PRECAST_COUNTS) if k in params}
     if params["type"] == "Slab":
         extra["slabtype"] = params.get("slab_type", "Champagne")
     precast = ArchPrecast.makePrecast(params["type"], **dict(sizes, **extra))
@@ -209,7 +211,7 @@ def _structural_system(doc, params):
     if bc.bim_type(structure) not in _HOSTS:
         raise bc.invalid("params.structure", "%r is a %s: give a structure (bim.column, bim.beam, bim.structure)"
                          % (structure.Name, bc.bim_type(structure)))  # fmt: skip
-    return Arch.makeStructuralSystem([structure], _axes(doc, params["axes"], "params.axes"), name=params.get("name"))
+    return Arch.makeStructuralSystem([structure], _axes(doc, params["axes"], "params.axes", limits.COPIES), name=params.get("name"))
 
 
 def _rebar_base(doc, params, host):
@@ -267,7 +269,9 @@ def _rebar(doc, params):
         rebar.OffsetEnd = params["offset_end"]
     if spacing:  # Arch spreads two bars over the whole span: fit as many as the spacing allows
         doc.recompute()
-        rebar.Amount = int(rebar.Spacing.Value / spacing + 1e-9) + 1
+        gaps = limits.ratio(rebar.Spacing.Value, spacing) + 1e-9
+        limits.within("params.spacing", gaps + 1, limits.REBARS, "bars", "give a larger spacing")
+        rebar.Amount = int(gaps) + 1
     return rebar
 
 
@@ -328,7 +332,7 @@ _TOOLS = (
          height=_POSITIVE, slab_type={"type": "string", "enum": ["Champagne", "Hat"], "description":
                                       "Slab section; default Champagne."},
          **{k: _number("mm >= 0.") for k in _PRECAST_SIZES},
-         **{k: {"type": "integer", "description": ">= 0."} for k in _PRECAST_COUNTS}))),  # fmt: skip
+         **{k: {"type": "integer", "maximum": most, "description": ">= 0."} for k, most in _PRECAST_COUNTS.items()}))),  # fmt: skip
     ("bim.structural_system", bc.run("bim.structural_system", _structural_system, _HINT),
      ("BIM structural system: a structure repeated at the intersections of axes (at the axis starts with one).",
       {"structure": "Column", "axes": ["Axis", "Axis001"]}),
@@ -344,7 +348,7 @@ _TOOLS = (
                "label of the structure."}, "path": {"type": "string", "description": "Open wire or sketch."},
                "face": {"type": "string", "description": "Face of the host, e.g. Face6."}, "points": {"type":
                "array", "items": _POINT, "description": "On face, global, >= 2."}, "diameter": _POSITIVE,
-               "amount": {"type": "integer", "description": "Bars, >= 1."}, "spacing": _POSITIVE, "offset":
+               "amount": {"type": "integer", "maximum": limits.REBARS, "description": "Bars, >= 1."}, "spacing": _POSITIVE, "offset":
                _number("Cover at both ends, mm; default Arch's."), "offset_end": _number("End cover, mm.")})),
 )  # fmt: skip
 

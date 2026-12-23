@@ -24,6 +24,7 @@ import Path
 from .. import refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from . import cam_common as cam
+from . import limits
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .part_compound import outside_containers
@@ -59,6 +60,17 @@ def _op3d(op_type, tool, params):
                       "it out" % params["strategy"])  # fmt: skip
     job = _job(params)
     base = _faces(job, params.get("faces", []))
+    if "sample_interval" in params:
+        box = job.Stock.Shape.BoundBox
+        samples = limits.ratio(max(box.XLength, box.YLength), params["sample_interval"])
+        if op_type == "Waterline" or params.get("strategy") == "Waterline":
+            limits.within("params.sample_interval", samples, limits.WATERLINE_SAMPLES, "samples along the stock",
+                          "give a larger sample_interval")  # fmt: skip
+        else:
+            bit = cam.tool_controller(job, params.get("tool_controller"), "params.tool_controller").Tool
+            line = bit.Diameter.Value * params.get("step_over", 100) / 100
+            limits.within("params.sample_interval", samples * limits.ratio(min(box.XLength, box.YLength), line),
+                          limits.SURFACE_POINTS, "samples", "give a larger sample_interval or step_over")  # fmt: skip
 
     def configure(op):
         op.Base = base
@@ -334,6 +346,11 @@ def op_array(params):
         raise invalid("params.offset", "must not be [0, 0, 0]: every copy would cut the same place")
     if kind == "Polar" and not params.get("angle", 360):
         raise invalid("params.angle", "must not be 0: every copy would cut the same place")
+    if kind != "Points":
+        copies = params["copies"] if kind != "Linear2D" else (params.get("copies_x", 0) + 1) * (
+            params.get("copies_y", 0) + 1)  # fmt: skip
+        limits.within("params.copies" if kind != "Linear2D" else "params.copies_x", copies, limits.COPIES, "copies",
+                      "give fewer copies, or make another array")  # fmt: skip
     job = _job(params)
     ops = _same_tool(job, params["operations"], "params.operations")
     points = _points(job.Document, params) if kind == "Points" else None

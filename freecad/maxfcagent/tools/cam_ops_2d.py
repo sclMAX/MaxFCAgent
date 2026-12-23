@@ -16,6 +16,7 @@ cam.mill_face, cam.mill_facing, cam.adaptive, cam.slot and cam.helix. Lengths mm
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import cam_common as cam
+from . import limits
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -243,6 +244,33 @@ def _check_values(params):
                       params["final_depth"]))  # fmt: skip
 
 
+def _depth(op, prop, given):
+    """The start or final depth ``op`` will have: the ``given`` one, or what the SetupSheet's expression makes of the
+    one 26.3 finds in the base geometry (``updateDepths`` has run)."""
+    if given is not None:
+        return given
+    formula = dict(op.ExpressionEngine).get(prop)
+    value = op.evalExpression(formula) if formula else getattr(op, prop)
+    return float(getattr(value, "Value", value))
+
+
+def _check_passes(op, base, params):
+    """Refuse a depth step, or a number of passes, that gives too many of them, before ``op`` makes its path."""
+    if not any(name in params for name in ("max_pitch", "step_down", "num_passes", "finishing_passes")):
+        return
+    op.Proxy.updateDepths(op, True)
+    span = _depth(op, "StartDepth", params.get("start_depth")) - _depth(op, "FinalDepth", params.get("final_depth"))
+    depths = "" if "final_depth" in params else ", or give final_depth"
+    if "max_pitch" in params:
+        limits.within("params.max_pitch", limits.ratio(span, params["max_pitch"]) * sum(len(subs) for _, subs in base),
+                      limits.CAM_TURNS, "turns", "give a larger max_pitch or fewer holes" + depths)  # fmt: skip
+    steps = max(1, limits.ratio(span, params["step_down"])) if "step_down" in params else 1
+    sides = params.get("num_passes", 1) + params.get("finishing_passes", 0)
+    path = next(("params." + key for key in ("step_down", "num_passes") if key in params), "params.finishing_passes")
+    limits.within(path, steps * sides, limits.CAM_PASSES, "passes (depth steps x side passes)", "give a larger "
+                  "step_down or fewer passes" + depths)  # fmt: skip
+
+
 def _operation(tool_id, params):
     op_type, kinds, required, depths, settings, _doc, _example, hint = _OPS[tool_id]
     _check_values(params)
@@ -261,6 +289,7 @@ def _operation(tool_id, params):
             _set(op, prop, params[name])
         if hasattr(op, "ClearingPattern"):  # 26.3 updates which settings the pattern uses only on its change
             op.Proxy.onChanged(op, "ClearingPattern")
+        _check_passes(op, base, params)
         for method in _SLOT_CHECKS if op_type == "Slot" else ():
             setattr(op.Proxy, method, _recording(getattr(op.Proxy, method), hits))
 

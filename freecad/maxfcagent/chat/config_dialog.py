@@ -9,6 +9,7 @@ Qt-free ``agent_rows`` and ``api_rows``, tested on the host. OK also saves the A
 boxes (S9). The dialog sets no colors: it keeps FreeCAD's theme.
 """
 
+import html
 import shutil
 
 from PySide import QtCore, QtWidgets
@@ -173,8 +174,10 @@ class ConfigDialog(QtWidgets.QDialog):
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setColumnStretch(1, 1)
         for line, row in enumerate(rows):
-            for column, text in enumerate((row["name"], row["server"])):
-                label = QtWidgets.QLabel(elided(text, API_TEXT_LENGTH))
+            # The end of a server is its domain, whose owner gets the key: a long start must not hide it
+            for column, (text, start) in enumerate(((row["name"], False), (row["server"], True))):
+                label = QtWidgets.QLabel(elided(text, API_TEXT_LENGTH, start))
+                label.setToolTip("<p>%s</p>" % html.escape(text))
                 label.setTextFormat(QtCore.Qt.TextFormat.PlainText)
                 label.setWordWrap(True)
                 grid.addWidget(label, line, column)

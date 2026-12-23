@@ -133,7 +133,7 @@ def _values(values, path):
             try:
                 quantity = read_quantity(value)
             except ValueError as exc:
-                raise invalid(where, "%r is not a quantity: %s" % (value, exc)) from None
+                raise invalid(where, str(exc)) from None
             if quantity.Unit != unit:
                 raise invalid(where, "%r is not in units of %s" % (value, units or "a ratio"))
             found[key] = value

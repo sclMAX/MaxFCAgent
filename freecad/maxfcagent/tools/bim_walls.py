@@ -9,6 +9,7 @@ import FreeCAD as App
 
 from .. import refs
 from . import bim_common as bc
+from . import limits
 from .partdesign import _with_example
 
 _HINT = "Check the parameters in the tool doc."
@@ -93,6 +94,8 @@ def _curtain_wall(doc, params):
     import Arch
 
     base = bc.shaped(doc, params["base"], "params.base")
+    limits.within("params.vertical_sections", params.get("vertical_sections", 1) * params.get("horizontal_sections", 1),
+                  limits.PANELS, "panels", "give fewer sections, or split the wall")  # fmt: skip
     wall = Arch.makeCurtainWall(base, name=params.get("name"))
     if "height" in params:
         wall.Height = bc.positive(params, "height")

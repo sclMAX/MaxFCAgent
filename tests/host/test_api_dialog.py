@@ -611,10 +611,16 @@ class RemoveTests(DialogCase):
                 self.store(DEEPSEEK, key=KEY)
                 dock = self.dock_module.open_chat()
                 stubs.QMessageBox.answer = YES
-                cut = threading.Event()
+                asked, cut = threading.Event(), threading.Event()
                 self.addCleanup(cut.set)
-                with mock.patch.object(self.key_store, "delete", side_effect=lambda provider_id: cut.wait(20)):
+
+                def delete(provider_id):
+                    asked.set()
+                    cut.wait(20)
+
+                with mock.patch.object(self.key_store, "delete", side_effect=delete):
                     self.pick_add(dock).remove_buttons["api:1"].clicked.emit()
+                    self.assertTrue(asked.wait(loopback.PATIENCE), "the thread has to ask before the patch goes")
                 self.assertEqual(self.saved_params["ApiKeysToRemove"], '["api:1"]')
                 cut.set()
                 self.key_store.fail = fail

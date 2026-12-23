@@ -14,6 +14,7 @@ from ..errors import GUI_REQUIRED, ToolError
 from .assembly import _ASM, _COMPONENT, _SOLVED, _schema, _with_solve, find_assembly, find_component
 from .assembly_joint import _JOINT, find_joint
 from .part_create import _invalid, _vector
+from . import limits
 from .partdesign import _with_example
 
 VIEW_GROUP, SIMULATION_GROUP = "Assembly::ViewGroup", "Assembly::SimulationGroup"
@@ -118,6 +119,8 @@ def simulation_create(params):
         raise _invalid("params.end", "must be after start (%s s)" % values["start"])
     if not 0 < values["step"] <= values["end"] - values["start"]:
         raise _invalid("params.step", "must be greater than 0 and at most end - start")
+    limits.within("params.step", limits.ratio(values["end"] - values["start"], values["step"]), limits.FRAMES,
+                  "frames", "give a larger step or a shorter time")  # fmt: skip
     if values["tolerance"] <= 0:
         raise _invalid("params.tolerance", "must be greater than 0")
     _require_gui("assembly.simulation_create")

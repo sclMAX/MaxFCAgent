@@ -5,6 +5,7 @@ import FreeCAD as App
 
 from .. import fmt, refs
 from ..errors import INVALID_PARAMS, ToolError
+from . import limits
 from .document import DOCUMENT_PARAM
 from .partdesign import _checked_solid, _miss_hint, _with_example
 from .sketch import PLANES, _support
@@ -192,7 +193,7 @@ INPUT = {
         "angle3": _number("sphere, ellipsoid, torus: sweep about z, degrees > 0 and <= 360; default 360."),
         "first_angle": _number("cylinder, prism: lean the axis toward x, degrees, > -90 and < 90; default 0."),
         "second_angle": _number("cylinder, prism: lean the axis toward y, degrees, > -90 and < 90; default 0."),
-        "polygon": {"type": "integer", "description": "prism: number of sides, >= 3."},
+        "polygon": {"type": "integer", "maximum": limits.SIDES, "description": "prism: number of sides, >= 3."},
         "circumradius": _number("prism: center to corner, mm > 0."),
         "xmin": _number("wedge: base x start, mm."),
         "xmax": _number("wedge: base x end, > xmin."),

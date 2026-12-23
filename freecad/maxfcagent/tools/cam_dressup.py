@@ -24,6 +24,7 @@ import FreeCAD as App
 from .. import fmt, refs
 from ..errors import EXECUTION_ERROR, ToolError
 from . import cam_common as cam
+from . import limits
 from .cam_common import invalid
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -208,6 +209,19 @@ def _set(obj, prop, value):
     setattr(obj, prop, App.Vector(*value) if isinstance(value, list) else value)
 
 
+def _check_size(base, params):
+    fewer = "give fewer copies, or cam.op_array, which takes %d" % limits.COPIES
+    if params.get("type") == "Linear2D":
+        copies = (params.get("copies_x", 0) + 1) * (params.get("copies_y", 0) + 1)
+        limits.within("params.copies_x", copies, limits.DRESSUP_COPIES, "copies", fewer)
+    else:
+        limits.within("params.copies", params.get("copies", 0), limits.DRESSUP_COPIES, "copies", fewer)
+    for name in ("segment_length", "step_over"):
+        if name in params:
+            limits.within("params." + name, limits.ratio(base.Path.Length, params[name]), limits.PATH_PIECES,
+                          "pieces of the path", "give a larger " + name)  # fmt: skip
+
+
 def dressup(kind):
     module, how, defaults, hint, props = _DRESSUPS[kind]
     tool = "cam.dressup_" + kind
@@ -223,6 +237,7 @@ def dressup(kind):
             extra["probefile"] = cam.input_file(params["probe_file"], "params.probe_file", "a probe point file",
                                                 _PROBE_EXTENSIONS)  # fmt: skip
         cam.check_path(base, tool, "Dress an operation that has a path.")
+        _check_size(base, params)
         before = base.Path.toGCode()
         obj = _build(job, base, module, how)
         if "label" in params:

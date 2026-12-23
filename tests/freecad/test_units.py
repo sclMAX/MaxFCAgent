@@ -55,6 +55,21 @@ class QuantityTest(DocTestCase):
 
 
 class ToolsTest(DocTestCase):
+    def test_a_fem_text_that_is_no_quantity_is_told_once(self):
+        box = self.call("part.primitive", {"shape": "box", "length": 10, "width": 10, "height": 10})["name"]
+        self.call("fem.analysis", {})
+        for text in ("1 kg + 1 mm", "10 mm +"):
+            for tool, name, params in (
+                ("fem.material", "YoungsModulus", {"kind": "solid"}),
+                ("fem.mechanical_constraint", "ForceX", {
+                    "type": "rigid_body", "references": [{"object": box, "sub": "Face2"}]}),
+            ):  # fmt: skip
+                with self.subTest(tool, text=text):
+                    error = self.call_error(tool, dict(params, values={name: text}))
+                    start = "params.values.%s: %r is not a quantity: " % (name, text)
+                    self.assertEqual((error.code, error.message[:len(start)]), ("invalid_params", start))
+                    self.assertEqual(error.message.count("is not a quantity"), 1)
+
     def test_the_parsers_freecad_guards_itself_refuse_them_too(self):
         varset = self.call("varset.create", {"properties": [{"name": "L", "type": "length", "value": "1 mm"}]})["name"]
         before = self.snapshot()

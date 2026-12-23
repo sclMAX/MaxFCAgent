@@ -9,6 +9,7 @@ ignores sub-elements) and the same object twice gives an empty compound."""
 
 from .. import refs
 from . import draft_common as dc
+from . import limits
 from . import surface_common as sc
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -120,8 +121,10 @@ _TOOLS = (
         "face": sc.ref_schema("Face", "The face to extend: an object with one face, or {object, sub: FaceN}."),
         "symmetric_u": {"type": "boolean", "description": "Same extension on both U sides; default false."},
         "symmetric_v": {"type": "boolean", "description": "Same extension on both V sides; default false."},
-        "samples_u": {"type": "integer", "minimum": 2, "description": "Sample points along U; default 32."},
-        "samples_v": {"type": "integer", "minimum": 2, "description": "Sample points along V; default 32."},
+        "samples_u": {"type": "integer", "minimum": 2, "maximum": limits.SURFACE_SAMPLES,
+                      "description": "Sample points along U; default 32."},
+        "samples_v": {"type": "integer", "minimum": 2, "maximum": limits.SURFACE_SAMPLES,
+                      "description": "Sample points along V; default 32."},
         "tolerance": _number("Approximation tolerance in mm, > 0, default 0.1.", 0, 10),
         "u_neg": _fraction("U", "start"), "u_pos": _fraction("U", "end"),
         "v_neg": _fraction("V", "start"), "v_pos": _fraction("V", "end"),

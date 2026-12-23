@@ -63,19 +63,31 @@ class CheckTest(PartShapeTestCase):
         problems = self.call("part.check", {"object": open_solid})["problems"]
         self.assertEqual(problems, [{"sub": "Solid1", "type": "Solid", "problem": "not closed (open shell)"}])
 
-    def test_the_boolean_check_of_an_infinite_shape_is_refused(self):
+    def test_the_boolean_check_of_an_infinite_line_is_refused(self):
         """26.3 crashes on an infinite line."""
         body = self.doc.addObject("PartDesign::Body", "Body")
         axis = next(o for o in body.Origin.OriginFeatures if o.Role == "X_Axis").Name
         line = Part.Line(App.Vector(0, 0, 0), App.Vector(1, 0, 0))
         mixed = self.fixed("Mixed", Part.Compound([self.shape("Box"), line.toShape()]))
         half = self.fixed("Half", line.toShape(0, 1e100))
-        plane = self.doc.addObject("Part::DatumPlane", "Plane").Name
-        for name in (axis, mixed, half, plane):
+        for name in (axis, mixed, half):
             with self.subTest(name):
                 self.assertUnchanged("part.check", {"object": name, "bop": True}, "invalid_params", "params.bop",
                                      ("infinite",))
                 self.assertTrue(self.call("part.check", {"object": name})["valid"], "the other checks take it")
+
+    def test_the_boolean_check_takes_an_infinite_plane(self):
+        body = self.doc.addObject("PartDesign::Body", "Body")
+        origin = next(o for o in body.Origin.OriginFeatures if o.Role == "XY_Plane").Name
+        datum = self.doc.addObject("Part::DatumPlane", "Plane").Name
+        crossing = self.fixed("Crossing", Part.Compound([
+            Part.Plane().toShape(), Part.Plane(App.Vector(), App.Vector(1, 0, 0)).toShape()]))  # fmt: skip
+        for name in (origin, datum, crossing):
+            with self.subTest(name):
+                self.assertTrue(self.call("part.check", {"object": name, "bop": True})["valid"])
+        mixed = self.fixed("Mixed", Part.Compound([self.shape("Box"), Part.Plane().toShape()]))
+        [problem] = self.call("part.check", {"object": mixed, "bop": True})["problems"]
+        self.assertIn("boolean check: ", problem["problem"])
 
     def test_object_without_shape_is_a_bad_reference(self):
         group = self.doc.addObject("App::DocumentObjectGroup", "Group").Name

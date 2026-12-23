@@ -27,6 +27,7 @@ import FreeCAD as App
 from .. import refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
 from . import fem_common as fc
+from . import limits
 from .partdesign import _with_example
 
 invalid = fc.invalid
@@ -240,6 +241,9 @@ def _target(doc, params, tool, types):
     obj = _find_mesh(doc, params["mesh"])
     if fc.fem_type(obj) not in types:
         raise invalid("params.mesh", "%r is a %s, not a mesh of %s" % (obj.Name, fc.fem_type(obj), tool))
+    if obj.Shape is None:
+        raise invalid("params.mesh", "%r has no shape to mesh any more (it was deleted or unlinked); make a new mesh "
+                      "with shape" % obj.Name)  # fmt: skip
     return obj
 
 
@@ -328,6 +332,11 @@ def mesh_netgen(params):
     current = (_value(obj.MaxSize), _value(obj.MinSize)) if obj is not None else (1000, 0)
     high, low = _sizes(params, current[0], current[1], False)
     timeout = _timeout(params)
+    meshed = (shape if obj is None else obj.Shape).Shape
+    if engine == "builtin" and not meshed.isNull():  # Netgen tells what a null one is
+        cells = limits.cells(meshed.Volume, high, 3) if meshed.Solids else limits.cells(meshed.Area, high, 2)
+        limits.within("params.max_size", cells, limits.FEM_CELLS, "elements' cells of max_size", "give a larger "
+                      "max_size, or mesh with fem.mesh_gmsh, which has a timeout")  # fmt: skip
     python = fc.require_binary("fem.mesh_netgen", "netgen") if engine == "python" else None
     if obj is None:
         if engine == "builtin":

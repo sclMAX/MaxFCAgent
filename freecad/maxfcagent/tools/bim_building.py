@@ -7,6 +7,7 @@ import zipfile
 from .. import refs
 from . import bim_common as bc
 from .cam_common import input_file
+from .limits import BIM_PARTS
 from .partdesign import _with_example
 
 _HINT = "Check the parameters in the tool doc."
@@ -263,7 +264,7 @@ _TOOLS = (
                                                               "steps": 14}),
      bc.schema(["width", "height"], dict(_COMMON, base=dict(_OBJECT, description="Name or label of a line to run "
                "along; not with length or placement."), length=_POSITIVE, width=_POSITIVE, height=dict(_POSITIVE, description=
-               "Total rise, mm > 0."), steps={"type": "integer", "description": "Number of steps, >= 2."},
+               "Total rise, mm > 0."), steps={"type": "integer", "maximum": BIM_PARTS, "description": "Number of steps, >= 2."},
                placement=bc.PLACEMENT_PARAM))),  # fmt: skip
     ("bim.railing", _railing,
      ("BIM stair railings (Arch_StairsRailing): adds Arch's railings to stairs that have none and sets the "
