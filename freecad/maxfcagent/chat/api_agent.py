@@ -16,6 +16,8 @@ import collections
 import json
 import queue
 import re
+import secrets
+import sys
 import threading
 
 from ..acp.client import MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError
@@ -26,10 +28,15 @@ MAX_ROUNDS = 50  # of tool calls in one prompt: each is a paid request, and a mo
 MAX_RESULT = 50000  # characters of a tool result sent to the model: some 15,000 tokens, paid again in each request
 MAX_QUOTE = 300  # characters of the model's own text quoted back to it or shown as a tool's title
 
-# Finish reasons of an answer that is not whole, as ACP stop reasons
+# Finish reasons of an answer that is not whole, as ACP stop reasons, and those of one that is; any other is an error
 _CUT = {"length": "max_tokens", "content_filter": "refusal"}
+_WHOLE = ("tool_calls", "function_call", "stop", "end_turn", None)
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # the names OpenAI's API accepts
 _TOO_LONG = re.compile(r"context.{0,20}(length|window|size)|(prompt|input|request) is too (long|large)", re.IGNORECASE)
+
+# How a server says that the model takes no pictures; the statuses are also those of other refusals of the content
+_IMAGE_STATUSES = (400, 404, 413, 415, 422)
+_IMAGE_WORDS = re.compile(r"image|\bvision|multi-?modal", re.IGNORECASE)
 
 _Call = collections.namedtuple("_Call", "id shown name arguments problem")  # problem: why it cannot run, or None
 
@@ -45,6 +52,10 @@ class _Turn:
 
 def _quote(text):
     return text if len(text) <= MAX_QUOTE else text[:MAX_QUOTE] + "…"
+
+
+def _not_json(constant):
+    raise ValueError("%s is not JSON" % constant)
 
 
 def _internal(exc):
@@ -76,11 +87,13 @@ class ApiAgent:
 
     ``tools`` are MCP tool definitions (``name``, ``description``, ``inputSchema``), and ``run_tool(name, arguments)``
     returns an MCP CallToolResult; what it raises becomes an error the model reads. ``models`` are the ids offered by
-    the model selector. ``images``: the provider accepts pictures; without it leave out the tools that only give one."""
+    the model selector. ``images``: the provider accepts pictures; without it leave out the tools that only give one.
+
+    ``model`` is the one the next request goes to, ``server`` the address it goes to, as text for the user."""
 
     def __init__(self, client, model, tools, run_tool, listener, models=(), images=False):
-        self._client, self._model, self._run_tool, self._listener = client, model, run_tool, listener
-        self._models = list(models) if model in models else [model, *models]
+        self._client, self.model, self._run_tool, self._listener = client, model, run_tool, listener
+        self.models = list(models) if model in models else [model, *models]
         self._names = [tool["name"] for tool in tools]
         self._tools = [{"type": "function", "function": {
             "name": tool["name"], "description": tool["description"], "parameters": tool["inputSchema"]}}
@@ -93,6 +106,15 @@ class ApiAgent:
         self._shown = 0  # tool calls so far: the server's ids may repeat, those of the transcript may not
         self.session_id = None
         self.closed = False
+
+    @property
+    def server(self):
+        return self._client.server
+
+    @property
+    def busy(self):
+        """Whether ``poll()`` has something to do, or may have soon."""
+        return self._turn is not None or bool(self._events)
 
     # What ChatController calls
 
@@ -117,8 +139,10 @@ class ApiAgent:
         self._turn = _Turn()
 
     def set_config_option(self, config_id, value):
-        """The only option is the model, for the next request."""
-        self._model = value
+        """The only option is the model, for the next request. Another one may not take the pictures so far."""
+        if value != self.model:
+            self._drop_images()
+        self.model = value
         self._tell_config()
 
     def cancel(self):
@@ -167,7 +191,7 @@ class ApiAgent:
     def _tell_config(self):
         self._events.append(("on_config_options", [{
             "id": "model", "name": translate("MaxFCAgent", "Model"), "category": "model", "type": "select",
-            "currentValue": self._model, "options": [{"value": name, "name": name} for name in self._models]}]))
+            "currentValue": self.model, "options": [{"value": name, "name": name} for name in self.models]}]))
 
     def _step(self, turn):
         if turn.inbox is not None:
@@ -180,7 +204,7 @@ class ApiAgent:
             self._fail(translate("MaxFCAgent", "The model was stopped after %d rounds of tool calls in one turn. Send "
                                                "a message to let it go on.") % turn.rounds)
         else:
-            body = {"model": self._model, "messages": list(self._messages)}
+            body = {"model": self.model, "messages": list(self._messages)}
             if self._tools:
                 body["tools"] = self._tools
             turn.inbox = queue.SimpleQueue()
@@ -199,12 +223,19 @@ class ApiAgent:
         if isinstance(outcome, Exception):
             if turn.cancel.cancelled:
                 self._end("cancelled")
+            elif isinstance(outcome, ApiError):
+                text = _error_text(outcome)
+                refused = outcome.status in _IMAGE_STATUSES or _IMAGE_WORDS.search(str(outcome))
+                if refused and self._drop_images():  # else every later request would be refused too
+                    text += "\n" + translate("MaxFCAgent", "The images were left out of the conversation, since the "
+                                                           "model may not take them. Send a message to go on.")
+                self._fail(text)
             else:
-                self._fail(_error_text(outcome) if isinstance(outcome, ApiError) else _internal(outcome))
+                self._fail(_internal(outcome))
             return
-        message, stop = dict(outcome.message), _CUT.get(outcome.finish_reason)
+        message, reason = dict(outcome.message), outcome.finish_reason
         calls = message.pop("tool_calls", None)
-        if calls and not stop:
+        if calls and reason in _WHOLE:
             turn.calls = collections.deque(self._checked(calls))
             message["tool_calls"] = calls = [
                 {"id": call.id, "type": "function", "function": {
@@ -214,8 +245,11 @@ class ApiAgent:
             turn.rounds += 1
         if message["content"] or turn.calls:  # some servers refuse an empty message
             self._messages.append(message)
-        if not turn.calls:
-            self._end(stop or "end_turn")
+        if reason not in _WHOLE and reason not in _CUT and not turn.cancel.cancelled:
+            self._fail(translate("MaxFCAgent", "The server ended the answer before it was whole: %s.")
+                       % self._client.shown(reason))
+        elif not turn.calls:
+            self._end(_CUT.get(reason, "end_turn"))
         for call in list(turn.calls):
             self._update("tool_call", toolCallId=call.shown, title=_quote("mcp__%s__%s" % (MCP_SERVER_NAME, call.name)),
                          kind="other", status="pending", rawInput=call.arguments or {})
@@ -226,11 +260,12 @@ class ApiAgent:
         for item in calls:
             self._shown += 1
             shown, name, text = "call-%d" % self._shown, item["function"]["name"], item["function"]["arguments"]
-            call_id = shown if item["id"] in ids else item["id"]
+            call_id = "call_" + secrets.token_hex(12) if item["id"] in ids else item["id"]
             ids.add(call_id)
             problem = None
             try:
-                arguments = json.loads(text) if text.strip() else {}  # some models send nothing for no arguments
+                # some models send nothing for no arguments
+                arguments = json.loads(text, parse_constant=_not_json) if text.strip() else {}
             except (ValueError, RecursionError):
                 arguments = None
             if not isinstance(arguments, dict):
@@ -249,7 +284,7 @@ class ApiAgent:
             try:
                 result = self._run_tool(call.name, call.arguments)
                 text, failed = self._read(turn, result), bool(result.get("isError"))
-            except Exception as exc:
+            except BaseException as exc:  # SystemExit too: else the call would stay the next one for ever
                 text, failed = "%s: %s" % (type(exc).__name__, exc), True
         if len(text) > MAX_RESULT:
             text = text[:MAX_RESULT] + "\n[Cut: these are the first %d of %d characters. Ask for less.]" % (
@@ -286,6 +321,17 @@ class ApiAgent:
                 {"type": "text", "text": "The images of the tool results above, in order:"}, *turn.images]})
             turn.images = []
 
+    def _drop_images(self):
+        """Put a note in the place of the conversation's pictures; whether there were any."""
+        found = False
+        for index, message in enumerate(self._messages):
+            if isinstance(message["content"], list):  # a new message: a request under way may be reading the old one
+                texts = [part["text"] for part in message["content"] if part["type"] == "text"]
+                self._messages[index] = dict(message, content="\n".join(
+                    [*texts, "[They were left out of the conversation: the model may not take images.]"]))
+                found = True
+        return found
+
     def _settle(self, text):
         """Forget the turn, once each call without a result has ``text`` as its own."""
         turn = self._turn
@@ -302,7 +348,20 @@ class ApiAgent:
         self._emit("on_prompt_finished", reason)
 
     def _fail(self, text):
-        """End the turn, if there is one, with an error."""
+        """End the turn, if there is one, with an error. The listener may be what failed, and may fail again: the
+        turn still ends, and the error is told once more before it is given up."""
         self.cancel()  # its request may still be under way
-        self._settle("MaxFCAgent had an internal error: this call did not run.")
-        self._emit("on_error", text, "session/prompt")
+        method = None if self._turn is None else "session/prompt"  # a turn that has ended does not end again
+        while self._turn is not None:
+            try:
+                self._settle("MaxFCAgent had an internal error: this call did not run.")
+            except Exception:
+                pass  # ``text`` tells of an error already; each pass settles at least one call
+        for _ in range(2):
+            try:
+                self._emit("on_error", text, method)
+                return
+            except Exception as exc:
+                problem = exc
+        print("MaxFCAgent's own agent: %s; reporting it failed: %s: %s" % (text, type(problem).__name__, problem),
+              file=sys.stderr)

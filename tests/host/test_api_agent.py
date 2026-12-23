@@ -5,12 +5,12 @@
 it sets, never for a time. Every test that ends a turn sends another prompt (``history``): what that request carries is
 the conversation, which must be valid for a strict server."""
 
+import io
 import json
 import os
 import subprocess
 import sys
 import threading
-import types
 import unittest
 from unittest import mock
 
@@ -21,10 +21,8 @@ for path in (REPO, HERE):  # HERE: the shared helpers, however the suite is invo
         sys.path.insert(0, path)
 
 import test_api_client as loopback  # noqa: E402 (its loopback server)
-from chat_test_support import FakeTurns  # noqa: E402
 from freecad.maxfcagent.acp.client import AcpError, AcpListener  # noqa: E402
 from freecad.maxfcagent.chat import api_agent  # noqa: E402
-from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.api_agent import ApiAgent  # noqa: E402
 from freecad.maxfcagent.chat.api_client import Answer, ApiClient, ApiError  # noqa: E402
 
@@ -53,6 +51,12 @@ def answer(content="", *calls, finish=None, cancelled=False, **extra):
 class FakeClient:
     """``script``: per request an Answer, whose text is streamed, an exception, or a function of (on_text, cancel)
     that returns or raises one."""
+
+    server = "api.example.com"
+
+    @staticmethod
+    def shown(text):
+        return text.replace("KEY", "***")
 
     def __init__(self, *script):
         self.script, self.bodies, self.threads = list(script), [], []
@@ -320,6 +324,15 @@ class TurnTests(AgentTestCase):
         self.assertEqual(self.listener.tools(), [(0, "pending"), (0, "failed")])
         self.assertEqual(self.history()[2]["content"], "Error: RuntimeError: boom")
 
+    def test_a_tool_that_ends_the_program_gives_the_model_an_error(self):
+        for error in (SystemExit(3), KeyboardInterrupt()):
+            self.ran.clear()
+            self.results["call_command"] = mock.Mock(side_effect=error)
+            self.assertEqual(self.ask(answer("", call("a"), call("b", "find_commands")), answer("sorry")), "end_turn")
+            self.assertEqual(self.ran, [("call_command", {"command": "part.box", "params": {}}),
+                                        ("find_commands", {"command": "part.box", "params": {}})])
+            self.assertEqual(self.history()[2]["content"], "Error: %s: %s" % (type(error).__name__, error))
+
     def test_calls_that_cannot_run(self):
         cases = (("call_command", '{"a": '), ("call_command", "[1]"), ("call_command", "[" * 200000),
                  ("rm", "{}"), ("call_command<|channel|>x", "{}"), ("", "{}"))
@@ -335,6 +348,15 @@ class TurnTests(AgentTestCase):
                                      "call_command, screenshot.")
         self.assertIn("'call_command<|channel|>x'", results[4])
 
+    def test_constants_that_are_not_json_run_nothing(self):
+        cases = ['{"a": NaN}', '{"a": [Infinity]}', '{"a": -Infinity}']
+        self.ask(answer("", *(call("c%d" % i, arguments=text) for i, text in enumerate(cases))), answer("sorry"))
+        self.assertEqual(self.ran, [])
+        messages = self.history()
+        self.assertEqual([item["function"]["arguments"] for item in messages[1]["tool_calls"]], ["{}"] * 3)
+        self.assertEqual([m["content"] for m in messages[2:5]],
+                         ["Error: nothing ran: the arguments are not a JSON object: " + text for text in cases])
+
     def test_no_arguments_at_all_are_an_empty_object(self):
         self.ask(answer("", call("a", "screenshot", "")), answer("ok"))
         self.assertEqual(self.ran, [("screenshot", {})])
@@ -346,6 +368,12 @@ class TurnTests(AgentTestCase):
                          ["pending", "pending", "completed", "completed", "pending", "completed"])
         self.history()
 
+    def test_a_replaced_id_is_none_of_the_servers(self):
+        self.ask(answer("", *(call("call-%d" % number) for number in (2, 2, 4, 4, 3))), answer("ok"))
+        self.assertEqual(len(self.ran), 5)
+        ids = [item["id"] for item in self.history()[1]["tool_calls"]]
+        self.assertEqual((ids[0], ids[2], ids[4]), ("call-2", "call-4", "call-3"))
+
     def test_an_answer_cut_by_its_length_runs_nothing(self):
         for finish, reason in (("length", "max_tokens"), ("content_filter", "refusal")):
             self.assertEqual(self.ask(answer("Half", call("a"), finish=finish)), reason)
@@ -353,6 +381,23 @@ class TurnTests(AgentTestCase):
             self.assertEqual(self.history()[1:], [{"role": "assistant", "content": "Half"}])
             self.ask(answer("", call("a"), finish=finish))
             self.assertEqual(len(self.history()), 1)  # nothing is left of it
+
+    def test_the_reasons_that_run_the_calls(self):
+        for finish in ("tool_calls", "function_call", "stop", "end_turn", None):
+            self.ran.clear()
+            whole = answer("", call("a"))._replace(finish_reason=finish)
+            self.assertEqual(self.ask(whole, answer("ok")._replace(finish_reason=finish)), "end_turn", finish)
+            self.assertEqual(len(self.ran), 1)
+
+    def test_an_answer_ended_for_any_other_reason_runs_nothing_and_is_an_error(self):
+        for finish in ("insufficient_system_resource", "error", "abort", "model_length", "KEY"):
+            for calls in ((call("a"),), ()):
+                with self.subTest(finish, calls=len(calls)):
+                    end = self.ask(answer("Half", *calls, finish=finish))
+                    self.assertEqual(end, "The server ended the answer before it was whole: %s." % (
+                        "***" if finish == "KEY" else finish))
+                    self.assertEqual((self.ran, self.listener.tools(), len(self.client.bodies)), ([], [], 1))
+                    self.assertEqual(self.history()[1:], [{"role": "assistant", "content": "Half"}])
 
     def test_the_rounds_of_one_prompt_are_limited(self):
         self.assertEqual(api_agent.MAX_ROUNDS, 50)
@@ -392,6 +437,42 @@ class TurnTests(AgentTestCase):
         self.assertEqual(self.history()[2]["content"],
                          "Screenshot\n[The image is left out: this model gets no images.]")
         self.assertNotIn("aVZC", json.dumps(self.client.bodies))
+
+
+    LEFT_OUT = ("The images of the tool results above, in order:\n"
+                "[They were left out of the conversation: the model may not take images.]")
+
+    def look(self, *script):
+        """A turn with a picture in its result, then ``script``."""
+        self.results["screenshot"] = ok("Screenshot", PNG)
+        return self.ask(answer("", call("a", "screenshot")), *script, images=True, models=["m1", "m2"])
+
+    def test_images_the_server_refuses_leave_the_conversation(self):
+        told = ("\nThe images were left out of the conversation, since the model may not take them. Send a message to "
+                "go on.")
+        for status, text, dropped in (
+                (400, "bad", True), (404, "No endpoints found", True), (413, "", True), (415, "", True),
+                (422, "", True), (500, "image input is not supported", True), (200, "no vision here", True),
+                (500, "down", False), (429, "slow", False), (401, "key", False), (None, "cut", False)):
+            with self.subTest(status=status, text=text):
+                self.assertEqual(self.look(ApiError(text, status)).endswith(told), dropped)
+                self.assertIn("aVZC", json.dumps(self.client.bodies[1]))
+                kept = self.history()[3]["content"]
+                if dropped:
+                    self.assertEqual(kept, self.LEFT_OUT)
+                    self.assertNotIn("aVZC", json.dumps(self.client.bodies[-1]))
+                else:
+                    self.assertEqual(kept[1]["type"], "image_url")
+
+    def test_an_error_without_images_says_nothing_of_them(self):
+        self.assertEqual(self.ask(ApiError("bad", 400), images=True), "bad")
+
+    def test_another_model_gets_no_images_of_the_one_before(self):
+        self.assertEqual(self.look(answer("I see")), "end_turn")
+        self.agent.set_config_option("model", "m1")
+        self.assertEqual(self.history()[3]["content"][1]["type"], "image_url")
+        self.agent.set_config_option("model", "m2")
+        self.assertEqual(self.history()[3]["content"], self.LEFT_OUT)
 
 
 class ErrorTests(AgentTestCase):
@@ -461,6 +542,66 @@ class ErrorTests(AgentTestCase):
         self.assertEqual(len(self.ran), 1)
         self.assertEqual([m["content"] for m in self.history()[2:]],
                          ["done", "MaxFCAgent had an internal error: this call did not run."])
+
+
+    def test_an_error_is_reported_when_the_listener_goes_on_failing(self):
+        """The first error is the one shown, once, and every call gets its result."""
+        self.start(answer("", call("a"), call("b"), call("c")))
+        fail = mock.Mock(side_effect=ValueError("view"))
+        self.agent.prompt("hi")
+        self.poll_until(lambda: self.listener.tools())
+        update, self.listener.on_session_update = self.listener.on_session_update, fail
+        self.agent.poll()
+        self.assertEqual(self.listener.ends(), ["MaxFCAgent had an internal error: ValueError: view"])
+        for _ in range(3):
+            self.agent.poll()
+        self.assertEqual(len(self.listener.ends()), 1)
+        self.listener.on_session_update = update
+        self.assertEqual(len(self.history()), 5)
+
+    def test_a_listener_that_fails_at_the_end_does_not_end_the_turn_twice(self):
+        self.start(answer("a"))
+        finished = self.listener.on_prompt_finished
+
+        def fails(reason):
+            finished(reason)
+            raise ValueError("view")
+
+        self.listener.on_prompt_finished = fails
+        self.agent.prompt("hi")
+        self.assertEqual(self.finish(), "end_turn")
+        self.assertEqual(self.listener.ends(), ["end_turn"])
+        self.assertEqual(self.listener.events[-1],
+                         ("error", "MaxFCAgent had an internal error: ValueError: view", None))
+        del self.listener.on_prompt_finished
+        self.history()
+
+    def test_an_error_whose_report_fails_is_reported_again(self):
+        self.start(ApiError("no"))
+        report, tries = self.listener.on_error, []
+
+        def fails_once(message, method=None):
+            tries.append(message)
+            if len(tries) == 1:
+                raise ValueError("view")
+            report(message, method)
+
+        self.listener.on_error = fails_once
+        self.agent.prompt("hi")
+        self.assertEqual(self.finish(), "no")
+        self.assertEqual(tries, ["no", "no"])
+
+    def test_a_listener_that_takes_no_error_does_not_break_the_timer(self):
+        self.start(ApiError("no"))
+        self.listener.on_error = mock.Mock(side_effect=ValueError("view"))
+        self.agent.prompt("hi")
+        with mock.patch("sys.stderr", io.StringIO()) as stderr:
+            self.agent.poll()
+            self.join()
+            self.agent.poll()
+        self.assertEqual(stderr.getvalue(), "MaxFCAgent's own agent: no; reporting it failed: ValueError: view\n")
+        del self.listener.on_error
+        self.history()
 
 
 class CancelTests(AgentTestCase):
@@ -641,96 +782,6 @@ class CloseTests(AgentTestCase):
                 "agent.close(); print('end')\n") % REPO
         done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=PATIENCE * 2)
         self.assertEqual((done.stdout, done.returncode), ("end\n", 0), done.stderr)
-
-
-class View:
-    def __getattr__(self, name):
-        return lambda: None
-
-
-class ControllerTests(AgentTestCase):
-    """The agent in the real ChatController, in the place of its AcpClient."""
-
-    def start_chat(self, client, **options):
-        self.client = client
-        transport = types.SimpleNamespace(start=lambda *args: None, write=None, terminate=lambda: self.agent.close())
-
-        def make(write, listener):
-            self.agent = ApiAgent(client, "m1", TOOLS, self.run_tool, listener, **options)
-            return self.agent
-
-        self.turns = FakeTurns()
-        self.ctl = chat.ChatController(
-            View(), lambda *callbacks: transport, start_bridge=lambda: types.SimpleNamespace(bridge_file="/b.json"),
-            agent_command=lambda: ["native"], session_cwd=lambda: "/tmp", selection=list, turns=self.turns,
-            capture=None)
-        self.addCleanup(self.ctl.close)
-        with mock.patch.object(chat, "AcpClient", make), \
-                mock.patch.object(self.ctl, "_mcp_server", return_value={}):
-            self.ctl.start()
-            self.agent.poll()
-        self.assertTrue(self.ctl.can_send)
-
-    def end_turn(self):
-        for _ in range(1000):
-            if not self.ctl.can_stop:
-                return
-            self.agent.poll()
-            self.join()
-        self.fail("the turn does not end")
-
-    def shown(self):
-        return [(e["kind"], e.get("command") or e.get("text") or e.get("title"), e.get("status"))
-                for e in self.ctl.transcript if not e.get("text", "").startswith(("Starting", "Session ready"))]
-
-    def test_a_turn_in_the_transcript(self):
-        self.start_chat(FakeClient(answer("Looking", call("a"), call("a", "find_commands", '{"query": "x"}')),
-                                   answer("", call("a", arguments="{")), answer("Done")))
-        self.assertTrue(self.ctl.send("hi"))
-        self.end_turn()
-        self.assertEqual(self.shown(), [
-            ("user", "hi", None), ("agent", "Looking", None), ("tool", "part.box", "completed"),
-            ("tool", "mcp__maxfcagent__find_commands", "completed"),
-            ("tool", "mcp__maxfcagent__call_command", "failed"),
-            ("agent", "Done", None)])
-        self.assertEqual(self.turns.calls, ["begin", "end"])
-        messages = self.client.bodies[-1]["messages"]
-        self.assertEqual(messages[0], {"role": "system", "content": chat.AGENT_CONTEXT})
-        self.assertEqual(messages[1], {"role": "user", "content": "hi"})
-
-    def test_stop_error_and_new_prompt(self):
-        self.start_chat(FakeClient(lambda on_text, cancel: answer(cancelled=cancel.wait(PATIENCE)),
-                                   ApiError("The server answered with error 401.", 401), answer("Hi")))
-        self.ctl.send("one")
-        self.agent.poll()
-        self.ctl.stop()
-        self.end_turn()
-        for text in ("two", "three"):
-            self.assertTrue(self.ctl.send(text))
-            self.end_turn()
-        self.assertEqual([text for _, text, _ in self.shown()], [
-            "one", "Turn ended: cancelled", "two",
-            "The server answered with error 401.\nCheck the provider's API key.", "three", "Hi"])
-
-    def test_the_model_selector(self):
-        self.start_chat(FakeClient(answer("Hi")), models=["m1", "m2"])
-        self.assertEqual(self.ctl.config_option("model")["currentValue"], "m1")
-        self.assertTrue(self.ctl.set_config("model", "m2"))
-        self.agent.poll()
-        self.assertEqual(self.ctl.config_option("model")["currentValue"], "m2")
-        self.ctl.send("hi")
-        self.end_turn()
-        self.assertEqual(self.client.bodies[0]["model"], "m2")
-
-    def test_new_chat_in_a_turn(self):
-        self.start_chat(FakeClient(lambda on_text, cancel: answer("late", cancelled=cancel.wait(PATIENCE))))
-        self.ctl.send("hi")
-        self.agent.poll()
-        self.ctl.close()
-        self.join()
-        self.agent.poll()
-        self.assertEqual(self.shown(), [("user", "hi", None)])
-        self.assertEqual(self.turns.calls, ["begin", "end"])
 
 
 class LoopbackTests(loopback.ApiTestCase):

@@ -210,9 +210,28 @@ class QMessageBox:
 
 
 class QTimer:
-    """``QTimer.singleShot`` queues the callback; ``run_event_loop`` runs it, as control returning to Qt would."""
+    """``QTimer.singleShot`` queues the callback; ``run_event_loop`` runs it, as control returning to Qt would. A timer
+    that repeats is in ``instances``; ``fire`` is one tick of it."""
 
     pending = []
+    instances = weakref.WeakSet()
+
+    def __init__(self):
+        self.timeout, self.active, self.interval = Signal(), False, None
+        QTimer.instances.add(self)
+
+    def setInterval(self, ms):
+        self.interval = ms
+
+    def start(self):
+        self.active = True
+
+    def stop(self):
+        self.active = False
+
+    def fire(self):
+        if self.active:
+            self.timeout.emit()
 
     @staticmethod
     def singleShot(ms, callback):
@@ -472,6 +491,7 @@ def forget(name):
 class ChatDockTest(unittest.TestCase):
     def setUp(self):
         Widget.instances, Widget.unhandled_keys, QProcess.instances, QTimer.pending = [], [], [], []
+        QTimer.instances = weakref.WeakSet()
         QFileDialog.picked, QFileDialog.folder, QFileDialog.calls = [], "", []
         QMessageBox.answer, QMessageBox.questions, QMessageBox.warnings = QMessageBox.StandardButton.No, [], []
         QPainter.widget_ops = []
@@ -702,6 +722,106 @@ class ChatDockTest(unittest.TestCase):
         self.assertFalse(dock.controller.can_send)
         self.dock_module.open_chat()
         self.assertEqual(len(QProcess.instances), 2, "reopening starts a fresh agent")
+
+    # The native agent (S7 of odd/tasks/agent-config.md): polled by a timer, no process
+
+    def open_native(self):
+        """The dock with a stand-in for the native agent; returns (dock, agent, its timer)."""
+        self.saved_params["Provider"] = "api:x"
+        api = {"id": "api:x", "name": "X", "kind": "api"}
+        found = self.dock_module.providers.available
+        patch = mock.patch.object(self.dock_module.providers, "available", lambda: [*found(), api])
+        patch.start()
+        self.addCleanup(patch.stop)
+        agent = mock.MagicMock(name="agent", model="m", models=["m"], server="api.example.com", busy=True, closed=False,
+                               session_id="api")
+        make = mock.MagicMock(return_value=agent)
+        dock = self.dock_module._state["dock"] = self.dock_module.ChatDock(self.main_window, make)
+        self.dock_module.open_chat()
+        make.assert_called_once_with(api, dock.controller)
+        [timer] = QTimer.instances
+        return dock, agent, timer
+
+    def test_native_the_timer_polls_while_the_session_is_open(self):
+        dock, agent, timer = self.open_native()
+        self.assertEqual((QProcess.instances, self.bridge_starts, timer.active), ([], 0, True))
+        self.assertTrue(30 <= timer.interval <= 50, timer.interval)
+        agent.poll.assert_not_called()
+        timer.fire()
+        agent.poll.assert_called_once_with()
+        agent.busy = False
+        timer.fire()
+        self.assertEqual((timer.interval, timer.active), (250, True), "slower with nothing to do")
+        agent.busy = True
+        timer.fire()
+        self.assertTrue(30 <= timer.interval <= 50)
+
+    def test_native_every_end_of_the_session_stops_the_timer(self):
+        for end in (lambda dock: dock.closeEvent(mock.MagicMock()), lambda dock: self.about_to_quit.emit(),
+                    lambda dock: dock.controller.set_provider("codex")):
+            dock, agent, timer = self.open_native()
+            end(dock)
+            self.assertFalse(timer.active)
+            agent.close.assert_called_once_with()
+            run_event_loop()
+            gone = weakref.ref(timer)
+            del timer
+            gc.collect()
+            self.assertIsNone(gone(), "the timer is released")
+            self.dock_module._state.update(dock=None, quit_hooked=False)
+            self.about_to_quit.slots.clear()
+
+    def test_native_no_poll_while_the_bridge_runs_a_tool_and_the_other_way_round(self):
+        dock, agent, timer = self.open_native()
+        bridge = self.dock_module.gui_bridge
+        served = mock.MagicMock()
+        bridge._state.update(bridge=served, timer=mock.MagicMock(), busy=True)  # a tool of the bridge runs the event loop
+        timer.fire()
+        agent.poll.assert_not_called()
+        bridge._state["busy"] = False
+
+        def poll():  # a tool of the agent runs it
+            bridge._poll()
+            timer.fire()
+            bridge.stop()
+
+        agent.poll.side_effect = poll
+        timer.fire()
+        agent.poll.assert_called_once_with()
+        served.poll.assert_not_called()
+        served.stop.assert_called_once_with()
+        self.assertEqual((bridge._state["busy"], bridge.is_running()), (False, False), "the deferred stop is done")
+        agent.poll.side_effect = RuntimeError("boom")
+        self.assertRaises(RuntimeError, timer.fire)
+        self.assertFalse(bridge._state["busy"])
+
+    def test_native_a_timer_dropped_in_its_own_signal_outlives_it(self):
+        """As with a QProcess: Qt must not find its sender gone."""
+        dock, agent, timer = self.open_native()
+        transport = weakref.ref(dock.controller._transport)
+
+        def poll():
+            dock.controller.close()
+            run_event_loop()  # that of the tool in which the user closed the chat
+            gc.collect()
+            self.assertIsNotNone(transport())
+            self.assertIn(transport(), self.dock_module._retired)
+
+        agent.poll.side_effect = poll
+        timer.fire()
+        self.assertEqual(len(self.dock_module._retired), 1)
+        run_event_loop()
+        self.assertEqual(len(self.dock_module._retired), 0)
+
+    def test_native_the_settings_open_with_it_in_use(self):
+        dock, agent, timer = self.open_native()
+        self.assertEqual(dock.topbar.provider_combo.current(), "X")
+        self.assertIsNotNone(self.pick_add(dock))
+
+    def test_the_product_offers_no_native_agent(self):
+        dock, proc = self.ready()
+        self.assertTrue(all("argv" in provider for provider in dock.controller.providers))
+        self.assertEqual(len(QTimer.instances), 0)
 
     def test_quitting_freecad_terminates_the_agent(self):
         dock, proc = self.ready()
