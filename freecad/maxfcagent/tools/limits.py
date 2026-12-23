@@ -96,7 +96,8 @@ def _bending(face):
 
 def curved_facets(shape, deflection, relative=False):
     """About how many triangles a tessellation makes of round and freeform faces, from half to twice 26.3's count; flat
-    faces, cylinders and cones stay cheap at any deflection. With ``relative`` the deflection of a face is that part of the mean size of its edges."""
+    faces, cylinders and cones stay cheap at any deflection. With ``relative`` the deflection of a face is that part of
+    the mean size of its edges."""
     total = 0
     for face in shape.Faces:
         if type(face.Surface).__name__ in ("Plane", "Cylinder", "Cone"):

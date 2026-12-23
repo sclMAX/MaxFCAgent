@@ -39,8 +39,8 @@ behind an API key, and a per-agent web switch. One branch and PR per slice (see 
 | T4 | S6 | worker and parent; Risk item 2: verified three times, escalated review approved | `feat/folder-access`, 24af111 to 2cd10f4, PR #121 (9ff12cf) |
 | T5 | S8 | worker: `chat/keyring_store.py`; Risk item 2: verified, escalated review | `feat/api-keyring`, 16a85db and 22c098b, PR #123 (f9121eb) |
 | T6 | S7 (core) | worker, in slices: T6a HTTP and SSE client (`feat/api-http`, 3beae8e, PR #124, 0a6fc62); T6b client and loop (`feat/api-agent`, 8338c36, PR #125); T6c in-process tools, transport, controller (`feat/api-controller`, PR #126, ed083a2); T6d provider storage and T6e API tab, translations, docs, in one branch (`feat/api-providers`, 71968fe, 78f05eb; `fix/api-verification`) | one branch per slice |
-| T9 | S7 (safety) | limits on the counts a tool takes (copies, teeth, mesh points...), for every agent | next branch, own PR |
-| T7 | S7 (attachments; undo is done, L33) | worker | `feat/api-attachments` |
+| T9 | S7 (safety) | worker: `tools/limits.py` and the tools that count, for every agent; Risk item 3: escalated review | `fix/tool-limits` |
+| T7 | S7 (attachments; undo is done, L33) | worker and parent; Risk item 2: escalated review approved | `feat/api-attachments`, d9164f7, PR #130 (854f877) |
 | T8 | S9 | worker and parent; Risk item 2 | `feat/web-switch`, 9eb3508, PR #128 (68b696a); `fix/codex-apps`, 34e1e2f, PR #129 |
 
 ## Log
