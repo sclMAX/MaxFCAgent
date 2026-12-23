@@ -674,6 +674,10 @@
         <translation>no se encontró secret-tool; hay que instalarlo: el paquete es libsecret-tools en Debian y Ubuntu, y en general libsecret en las demás distribuciones</translation>
     </message>
     <message>
+        <source>it is locked</source>
+        <translation>está bloqueado</translation>
+    </message>
+    <message>
         <source>Windows error %d</source>
         <translation>error %d de Windows</translation>
     </message>

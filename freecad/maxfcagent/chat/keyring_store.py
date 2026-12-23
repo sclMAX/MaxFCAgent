@@ -11,7 +11,7 @@ Where the keyring cannot be used the key stays in this process's memory, never i
 taken and the new one raised after its ``except`` block, since ``TimeoutExpired`` holds the program's output.
 
 The calls are synchronous and NOT for the GUI thread: the keyring may ask the user to unlock it, and each program run
-(up to four in a call) waits for that up to ``TIMEOUT`` seconds before it is killed.
+(up to five in a call) waits for that up to ``TIMEOUT`` seconds before it is killed.
 """
 
 import ctypes
@@ -154,9 +154,15 @@ class _SecretTool(_ProgramKeyring):
 
     def find(self, provider_id):
         code, entry, error = self._run(["lookup", *self._attributes(provider_id)])
-        if code and error:
-            raise self._failure(code, error)
-        return None if code else entry
+        if not code:
+            return entry
+        if not error:  # no entry, or one still locked since the user closed the prompt: only search tells
+            code, listed, error = self._run(["search", *self._attributes(provider_id)])
+            if not code and not listed:
+                return None
+            if not code:
+                raise KeyStoreError(translate("MaxFCAgent", "it is locked"))
+        raise self._failure(code, error)
 
     def clear(self, provider_id):
         code, _, error = self._run(["clear", *self._attributes(provider_id)])
@@ -298,7 +304,7 @@ class KeyStore:
 
     def read(self, provider_id, url):
         """The provider's key, or None when there is none for the origin of ``url``. Raises KeyStoreError when the
-        keyring fails. (On Linux an unlock prompt the user closes may look like no key.)"""
+        keyring fails or stays locked."""
         provider_id, origin = _checked_id(provider_id), _origin(url)
         held = self._memory.get(provider_id)
         if held is not None:  # newer than what the keyring has

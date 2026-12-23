@@ -69,9 +69,10 @@ class FakeProgram:
 
 
 class FakeSecretTool(FakeProgram):
-    """``locked``: as the real one, ``clear`` leaves locked entries and ``lookup`` unlocks them."""
+    """``locked``: as the real one, ``clear`` leaves locked entries, ``lookup`` unlocks them unless the user closes
+    the prompt (``dismissed``), then as if there were none, and ``search`` lists them locked too."""
 
-    locked = False
+    locked = dismissed = False
 
     def answer(self, argv, data):
         action, rest = argv[1], argv[2:]
@@ -86,7 +87,11 @@ class FakeSecretTool(FakeProgram):
             if not self.locked:
                 self.entries.pop(attributes, None)
             return 0, "", ""
+        if action == "search":
+            return 0, "[/1]\nlabel = MaxFCAgent API key\n" if attributes in self.entries else "", ""
         assert action == "lookup", argv
+        if self.locked and self.dismissed:
+            return 1, "", ""
         self.locked = False
         return (0, self.entries[attributes], "") if attributes in self.entries else (1, "", "")
 
@@ -382,7 +387,16 @@ class LinuxTests(ProgramRules, StoreTest):
         self.program.calls.clear()
         self.store.delete(ID)
         self.assertEqual([call.argv[1:] for call in self.program.calls],
-                         [["clear", *attributes], ["lookup", *attributes]])
+                         [["clear", *attributes], ["lookup", *attributes], ["search", *attributes]])
+
+    def test_a_closed_unlock_prompt_is_not_taken_for_no_key(self):
+        self.store.save(ID, URL, KEY)
+        self.program.locked = self.program.dismissed = True
+        self.assertEqual(self.refused(self.store.read, ID, URL),
+                         "The system keyring could not be read (it is locked).")
+        self.assertEqual(self.refused(self.store.delete, ID),
+                         "The key could not be removed from the system keyring (it is locked).")
+        self.assertEqual(len(self.program.entries), 1)
 
     def test_a_delete_removes_an_entry_that_was_locked(self):
         self.store.save(ID, URL, KEY)
