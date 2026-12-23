@@ -4,7 +4,7 @@ the saved choice.
 
 Only providers whose command resolves on this machine are offered. A curated agent (``agents.CURATED``) resolves
 from PATH first, then from what MaxFCAgent installed in ``install_root()``, then (Claude only) from ``npx``; the
-others are listed by ``not_installed`` so the panel can offer to install them. The user's last choice is the
+settings dialog (config_dialog) lists the others and can install them. The user's last choice is the
 ``Provider`` string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
 """
 
@@ -187,12 +187,6 @@ def available(which=shutil.which):
     """``available_providers`` with the ``AgentCommand`` preference as the custom command and the agents
     MaxFCAgent installed."""
     return available_providers(read_agent_preference(), which, agents.installed(install_root()))
-
-
-def not_installed(offered):
-    """The curated agents ``offered`` lacks, as ``{"id", "name"}``: the panel offers to install them."""
-    ids = {p["id"] for p in offered}
-    return [{"id": entry["provider"], "name": entry["name"]} for entry in agents.CURATED if entry["provider"] not in ids]
 
 
 def session_meta(provider_id):

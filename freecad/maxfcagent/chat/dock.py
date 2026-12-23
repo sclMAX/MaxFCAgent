@@ -15,7 +15,7 @@ from PySide import QtCore, QtWidgets
 from .. import gui_bridge, turns
 from ..commands import NOTE_COMMAND
 from ..i18n import translate
-from . import install_dialog, providers, sandbox
+from . import agents, config_dialog, install_dialog, providers, sandbox
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
@@ -188,7 +188,8 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
-                             on_install=self._install_agent)
+                             on_settings=self._open_settings)
+        self.config_dialog = None
         self.install_dialog = None
         self.transcript = Transcript(lambda: self.controller.undo_turn(),
                                      lambda request_id, option_id: self.controller.choose_permission(
@@ -242,13 +243,29 @@ class ChatDock(QtWidgets.QDockWidget):
     def _pick_provider(self, provider_id):
         self.controller.set_provider(provider_id)
 
-    def _install_agent(self, provider_id):
-        """An "install…" entry was picked: the Install dialog says what it would install; nothing starts yet."""
-        dialog = self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(),
-                                                                    self._agent_installed, self)
-        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)  # each pick makes a new one; a closed one goes
-        dialog.finished.connect(lambda *_: self._install_dialog_closed(dialog))
+    def _agent_rows(self):
+        return config_dialog.agent_rows(self.controller.providers, agents.installed(providers.install_root()))
+
+    def _open_settings(self):
+        """The top bar's ⚙ or "Add…": the settings dialog, on its Agents tab."""
+        dialog = self.config_dialog = config_dialog.ConfigDialog(self._agent_rows(), self._install_agent, self)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(lambda *_: self._config_dialog_closed(dialog))
         dialog.open()  # window-modal; the dock is its parent
+
+    def _config_dialog_closed(self, dialog):
+        if self.config_dialog is dialog:
+            self.config_dialog = None
+
+    def _install_agent(self, provider_id):
+        """An Install… button of the settings was clicked: the Install dialog says what it would install; nothing
+        starts yet."""
+        parent = self if self.config_dialog is None else self.config_dialog
+        dialog = self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(),
+                                                                    self._agent_installed, parent)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)  # each click makes a new one; a closed one goes
+        dialog.finished.connect(lambda *_: self._install_dialog_closed(dialog))
+        dialog.open()  # window-modal
 
     def _install_dialog_closed(self, dialog):
         if self.install_dialog is dialog:
@@ -343,8 +360,9 @@ class ChatDock(QtWidgets.QDockWidget):
         self.composer.set_can_send(controller.can_send)
         self.composer.set_can_attach(controller.can_attach)
         self.transcript.set_busy_since(controller.busy_since)
-        self.topbar.set_providers(controller.providers, controller.provider,
-                                  providers.not_installed(controller.providers))
+        self.topbar.set_providers(controller.providers, controller.provider)
+        if self.config_dialog is not None:  # an agent installed from it shows as installed
+            self.config_dialog.set_agents(self._agent_rows())
         self._show_agent()
         self.transcript_changed()  # the transcript's "↶ undo" follows can_undo
 

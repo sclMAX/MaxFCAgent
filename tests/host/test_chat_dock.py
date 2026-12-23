@@ -465,7 +465,9 @@ class ChatDockTest(unittest.TestCase):
         qtwidgets = types.SimpleNamespace(
             QPushButton=QPushButton, QComboBox=QComboBox, QFileDialog=QFileDialog, QDialog=QDialog,
             QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
-                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar")})
+                "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar",
+                "QTabWidget", "QListWidget", "QCheckBox", "QAbstractItemView")})
+        qtwidgets.QAbstractItemView.SelectionMode = mock.MagicMock(name="SelectionMode")
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
         self.observers = []
@@ -500,6 +502,7 @@ class ChatDockTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         for name in ("freecad.maxfcagent.chat.dock", "freecad.maxfcagent.chat.markup_editor",
                      "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.chat.install_dialog",
+                     "freecad.maxfcagent.chat.config_dialog", "freecad.maxfcagent.preferences",
                      "freecad.maxfcagent.commands",
                      "freecad.maxfcagent.gui_bridge", "freecad.maxfcagent.turns"):
             forget(name)
@@ -514,6 +517,7 @@ class ChatDockTest(unittest.TestCase):
                 (self.dock_module, ("turns", self.turns)),
                 (providers, ("available", lambda: providers.available_providers(
                     sys.executable + " fake-agent.py", fake_which, self.installed))),
+                (providers.agents, ("installed", lambda root: dict(self.installed))),
                 (importlib.import_module("freecad.maxfcagent.chat.theme"),
                  ("palette_roles", lambda palette: DARK_ROLES))):
             patch = mock.patch.object(target, *value)
@@ -1092,8 +1096,7 @@ class ChatDockTest(unittest.TestCase):
         dock, proc = self.ready()
         combo = dock.topbar.provider_combo
         self.assertEqual(combo.items, [("Claude", "claude"), ("Codex", "codex"), ("Custom", "custom"),
-                                       ("Gemini — install…", "install:gemini"),
-                                       ("Antigravity — install…", "install:antigravity")])
+                                       ("Add…", "settings:add")])
         self.assertEqual(combo.current(), "Custom")
         dock.transcript.set_agent_label.assert_called_with("Custom")
         self.assertEqual(len(QProcess.instances), 1, "showing the providers starts nothing")
@@ -1146,7 +1149,70 @@ class ChatDockTest(unittest.TestCase):
         dock.topbar.new_button.clicked.emit()
         self.assertEqual((dock.topbar.model_combo.items, dock.topbar.effort_combo.items), ([], []))
 
-    # S5 installing an agent from the panel
+    # The settings dialog (S1, S2 of odd/tasks/agent-config.md)
+
+    def pick_add(self, dock):
+        """Pick the provider combo's "Add…"; returns the settings dialog it opened."""
+        combo = dock.topbar.provider_combo
+        combo.setCurrentIndex([data for _, data in combo.items].index("settings:add"))
+        return dock.config_dialog
+
+    def row_labels(self, since):
+        """The texts of the labels made since ``since`` widgets existed."""
+        return [w.args[0] for w in Widget.instances[since:] if type(w).__name__ == "QLabel" and w.args]
+
+    def test_add_opens_the_settings_and_keeps_the_provider_in_use(self):
+        dock, proc = self.ready()
+        self.assertIsNone(dock.config_dialog)
+        since = len(Widget.instances)
+        dialog = self.pick_add(dock)
+        self.assertIs(dialog.args[-1], dock)
+        dialog.open.assert_called_once_with()
+        self.assertEqual(dock.topbar.provider_combo.current(), "Custom", "the combo shows the provider in use")
+        self.assertEqual((len(QProcess.instances), dock.controller.provider, self.saved_params), (1, "custom", {}))
+        self.assertNotIn("terminate", proc.calls)
+        labels = self.row_labels(since)
+        self.assertIn("On PATH: /opt/bin/claude-agent-acp", labels)
+        self.assertEqual(labels.count("Not installed"), 2)
+        self.assertEqual(list(dialog.install_buttons), ["gemini", "antigravity"])
+
+    def test_the_gear_button_opens_the_settings(self):
+        dock, proc = self.ready()
+        gear = dock.topbar.settings_button
+        self.assertEqual(gear.args, ("⚙",))
+        gear.setObjectName.assert_called_once_with("topButton")
+        gear.setToolTip.assert_called_once_with("Settings: agents and folders")
+        gear.setAccessibleName.assert_called_once_with("Settings: agents and folders")
+        gear.clicked.emit()
+        dock.config_dialog.open.assert_called_once_with()
+        self.assertEqual(len(QProcess.instances), 1)
+
+    def test_a_closed_settings_dialog_is_released(self):
+        dock, proc = self.ready()
+        first = self.pick_add(dock)
+        first.setAttribute.assert_called_once_with(self.qt.WidgetAttribute.WA_DeleteOnClose)
+        first.finished.connect.call_args[0][0](0)
+        self.assertIsNone(dock.config_dialog)
+        second = self.pick_add(dock)
+        self.assertIsNot(second, first)
+        first.finished.connect.call_args[0][0](0)  # a late signal of the first never drops the second
+        self.assertIs(dock.config_dialog, second)
+
+    def test_without_providers_the_combo_offers_only_add(self):
+        def none_found():
+            raise self.dock_module.providers.ChatError("Cannot find the agent")
+
+        with mock.patch.object(self.dock_module.providers, "available", none_found):
+            dock = self.dock_module.open_chat()
+        combo = dock.topbar.provider_combo
+        self.assertEqual((combo.items, combo.current()), ([("Add…", "settings:add")], None))
+        combo.setEnabled.assert_not_called()  # a combo is enabled unless told otherwise
+        dialog = self.pick_add(dock)
+        dialog.open.assert_called_once_with()
+        self.assertIsNone(combo.current())
+        self.assertEqual(list(dialog.install_buttons), ["claude", "codex", "gemini", "antigravity"])
+
+    # S5 installing an agent from the settings dialog
 
     GEMINI_PLAN = {"id": "gemini", "provider": "gemini", "name": "Gemini", "title": "Gemini CLI", "version": "0.73.0",
                    "kind": "npx", "ready": True, "problem": None, "package": "@google/gemini-cli@0.73.0",
@@ -1155,7 +1221,7 @@ class ChatDockTest(unittest.TestCase):
               "cmd": "gemini", "args": ["--acp"], "dir": "/data/MaxFCAgent/agents/gemini/0.73.0"}
 
     def pick_install(self, plan=None, install=None):
-        """A ready dock whose provider combo's "Gemini — install…" was picked, with the registry plan
+        """A ready dock whose settings dialog's Install… button for Gemini was clicked, with the registry plan
         ``plan`` and ``install`` as the installer; returns (dock, proc, dialog, calls)."""
         calls = []
         dialog_module = importlib.import_module("freecad.maxfcagent.chat.install_dialog")
@@ -1177,15 +1243,14 @@ class ChatDockTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         dock, proc = self.ready()
-        combo = dock.topbar.provider_combo
-        combo.setCurrentIndex([data for _, data in combo.items].index("install:gemini"))
+        self.pick_add(dock).install_buttons["gemini"].clicked.emit()
         return dock, proc, dock.install_dialog, calls
 
-    def test_an_install_entry_opens_the_dialog_and_nothing_downloads_before_install(self):
+    def test_an_install_button_opens_the_dialog_and_nothing_downloads_before_install(self):
         dock, proc, dialog, calls = self.pick_install()
         self.assertEqual(dock.topbar.provider_combo.current(), "Custom", "the combo shows the provider in use")
         self.assertEqual((len(QProcess.instances), dock.controller.provider), (1, "custom"), "no new chat")
-        self.assertIs(dialog.args[-1], dock)
+        self.assertIs(dialog.args[-1], dock.config_dialog)
         dialog.open.assert_called_once_with()
         dialog.setWindowTitle.assert_called_with("Install Gemini")
         dialog.install_button.setEnabled.assert_called_with(False)
@@ -1205,8 +1270,7 @@ class ChatDockTest(unittest.TestCase):
         run_event_loop()
         first.finished.connect.call_args[0][0](0)  # the user closed it
         self.assertIsNone(dock.install_dialog)
-        combo = dock.topbar.provider_combo
-        combo.setCurrentIndex([data for _, data in combo.items].index("install:gemini"))
+        dock.config_dialog.install_buttons["gemini"].clicked.emit()
         second = dock.install_dialog
         self.assertIsNot(second, first)
         second.setAttribute.assert_called_once_with(self.qt.WidgetAttribute.WA_DeleteOnClose)
@@ -1216,6 +1280,7 @@ class ChatDockTest(unittest.TestCase):
     def test_install_selects_the_agent_and_starts_a_new_chat_with_it(self):
         dock, proc, dialog, calls = self.pick_install()
         run_event_loop()
+        since = len(Widget.instances)
         dialog.install_button.clicked.emit()
         run_event_loop()
         self.assertEqual(calls, [("plan", "gemini"), ("install", "gemini", "/home/u/.local/share/FreeCAD/MaxFCAgent")])
@@ -1229,7 +1294,9 @@ class ChatDockTest(unittest.TestCase):
         combo = dock.topbar.provider_combo
         self.assertEqual(combo.current(), "Gemini")
         self.assertEqual([data for _, data in combo.items], ["claude", "codex", "gemini", "custom",
-                                                             "install:antigravity"])
+                                                             "settings:add"])
+        self.assertIn("Installed by MaxFCAgent, version 0.73.0", self.row_labels(since))
+        self.assertEqual(list(dock.config_dialog.install_buttons), ["antigravity"], "the open settings follow")
 
     def test_cancel_during_install_stops_it_and_selects_nothing(self):
         started, finished = threading.Event(), threading.Event()
@@ -1314,8 +1381,7 @@ class ChatDockTest(unittest.TestCase):
 
         with mock.patch.object(dialog_module, "build_plan", build_plan):
             dock, proc = self.ready()
-            combo = dock.topbar.provider_combo
-            combo.setCurrentIndex([data for _, data in combo.items].index("install:antigravity"))
+            self.pick_add(dock).install_buttons["antigravity"].clicked.emit()
             run_event_loop()
         dock.install_dialog.error.setText.assert_called_with("Cannot read the ACP registry: timed out")
         dock.install_dialog.install_button.setEnabled.assert_called_with(False)

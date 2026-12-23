@@ -58,23 +58,12 @@ MODEL = {"id": "model", "name": "Model", "category": "model", "type": "select", 
 
 
 class ProviderItemsTest(unittest.TestCase):
-    def test_names_with_ids_and_the_current_one_selected(self):
-        self.assertEqual(topbar.provider_items(PROVIDERS, "codex"), ([("Claude", "claude"), ("Codex", "codex")], 1))
+    def test_offered_names_with_ids_then_add_and_the_current_one_selected(self):
+        self.assertEqual(topbar.provider_items(PROVIDERS, "codex"), (
+            [("Claude", "claude"), ("Codex", "codex"), ("Add…", "settings:add")], 1))
 
-    def test_none_offered_is_empty_with_nothing_selected(self):
-        self.assertEqual(topbar.provider_items([], None), ([], -1))
-
-    def test_not_installed_agents_follow_as_install_entries(self):
-        missing = [{"id": "gemini", "name": "Gemini"}, {"id": "antigravity", "name": "Antigravity"}]
-        self.assertEqual(topbar.provider_items(PROVIDERS, "codex", missing), (
-            [("Claude", "claude"), ("Codex", "codex"), ("Gemini — install…", "install:gemini"),
-             ("Antigravity — install…", "install:antigravity")], 1))
-        self.assertEqual(topbar.provider_items([], None, missing[:1]), ([("Gemini — install…", "install:gemini")], -1))
-
-    def test_an_install_entry_names_the_agent_to_install(self):
-        self.assertEqual(topbar.install_target("install:gemini"), "gemini")
-        self.assertIsNone(topbar.install_target("gemini"))
-        self.assertIsNone(topbar.install_target(None))
+    def test_none_offered_is_only_add_with_nothing_selected(self):
+        self.assertEqual(topbar.provider_items([], None), ([("Add…", "settings:add")], -1))
 
 
 class OptionItemsTest(unittest.TestCase):
