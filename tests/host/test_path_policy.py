@@ -273,6 +273,19 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         self.preferences, self.read_only = saved["AllowedFolders"].split(os.pathsep), [library]
         self.assertMarked(os.path.join(alias, "a.step"), library)
 
+    def test_an_allowed_folder_replaced_by_a_link_does_not_lift_a_mark(self):
+        """N2: a listed folder that was missing, now a link the agent made to a folder below the mark."""
+        library, below = self.folder("library"), self.folder("library/bolts")
+        alias = os.path.join(self.allowed, "old")
+        self.read_only, self.preferences = [library], [alias]
+        os.symlink(below, alias)
+        self.assertMarked(os.path.join(alias, "a.step"), library)
+        self.assertMarked(os.path.join(below, "a.step"), library)
+        drawings = self.folder("drawings")  # with no mark involved a listed link still gives access
+        os.unlink(alias)
+        os.symlink(drawings, alias)
+        self.assertWritable(os.path.join(drawings, "a.step"))
+
     def test_a_mark_whose_real_path_the_list_cannot_hold_is_saved_as_given(self):
         for index, name in enumerate(("lib%srary" % os.pathsep, "library ", "library\n")):
             with self.subTest(name=name):

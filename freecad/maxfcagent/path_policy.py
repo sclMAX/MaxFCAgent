@@ -124,13 +124,16 @@ def writable_folders():
 
 def _deciding_mark(ancestors, allowed, read_only):
     """The folder of ``read_only`` that decides for the folder chain ``ancestors`` (their ``os.stat`` results, the
-    deepest first), or None when one of ``allowed`` decides or none is in the chain. Read-only wins a tie."""
+    deepest first), or None when one of ``allowed`` decides or none is in the chain. Read-only wins a tie. One of
+    ``allowed`` reached through a symbolic link never decides: the link could have been made to lift the mark."""
     listed = []
     for folders, marked in ((read_only, True), (allowed, False)):
         for folder in folders:
             try:
                 status = os.stat(folder) if os.path.isabs(folder) else None
             except (OSError, ValueError):  # missing, or a NUL character
+                continue
+            if not marked and os.path.realpath(folder) != os.path.normpath(folder):
                 continue
             if status is not None and stat.S_ISDIR(status.st_mode):
                 listed.append((status, folder if marked else None))

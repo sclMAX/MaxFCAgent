@@ -124,6 +124,29 @@ class ReadOnlyFoldersTest(ReadOnlyCase):
         self.call("document.save", {})
         self.call("model.export", {"objects": ["Box"], "path": step, "overwrite": True})
 
+    def test_a_document_whose_ifc_file_is_marked_is_not_saved(self):
+        """N1: NativeIFC writes a project's IfcFilePath by itself, a moment after the document is saved."""
+        ifc = self.write(self.outside, "lib.ifc")
+        target = os.path.join(self.inside, "plate.FCStd")
+        for index, owner in enumerate((self.box, self.doc)):  # a project object, or a document locked to one file
+            with self.subTest(owner=owner.Name):
+                self.marked = []
+                owner.addProperty("App::PropertyFile", "IfcFilePath")  # as nativeifc.ifc_tools adds it
+                owner.IfcFilePath = ifc
+                path = os.path.join(self.inside, "new%d.FCStd" % index)
+                self.marked = [self.outside]
+                field = owner.Name + ".IfcFilePath"
+                self.assertRefused("document.save", {"path": path}, field, (ifc, self.MARKED))
+                self.assertFalse(os.path.exists(path))
+                self.marked = []
+                self.call("document.save", {"path": target, "overwrite": True})
+                self.marked = [self.outside]
+                before = self.files(self.inside)
+                self.assertRefused("document.save", {}, field, (ifc, self.MARKED))
+                self.assertEqual(self.files(self.inside), before)
+                owner.IfcFilePath = ""
+                self.call("document.save", {})
+
     def test_a_marked_folder_outside_the_others_is_readable(self):
         path = os.path.join(self.outside, "box.brep")
         self.box.Shape.exportBrep(path)
