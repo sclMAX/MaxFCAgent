@@ -642,12 +642,60 @@
         <translation>Não é possível adicionar %r: o nome começa ou termina com um espaço em branco, que a lista não conserva.</translation>
     </message>
     <message>
+        <source>The API key is empty.</source>
+        <translation>A chave de API está vazia.</translation>
+    </message>
+    <message>
+        <source>The API key was not saved: it has a line break, a control character or a character that is not ASCII. Copy it again from your provider.</source>
+        <translation>A chave de API não foi guardada: tem uma quebra de linha, um carácter de controlo ou um carácter que não é ASCII. Copie-a de novo do seu fornecedor.</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s address must be http:// or https:// followed by a server name.</source>
+        <translation>O endereço do fornecedor deve ser http:// ou https:// seguido do nome de um servidor.</translation>
+    </message>
+    <message>
+        <source>the key is too long for it</source>
+        <translation>a chave é demasiado longa para ele</translation>
+    </message>
+    <message>
+        <source>%s was not found</source>
+        <translation>%s não foi encontrado</translation>
+    </message>
+    <message>
         <source>timed out after %d seconds</source>
         <translation>tempo esgotado após %d segundos</translation>
     </message>
     <message>
         <source>exit code %d</source>
         <translation>código de saída %d</translation>
+    </message>
+    <message>
+        <source>secret-tool was not found; install it: the package is libsecret-tools on Debian and Ubuntu, usually libsecret elsewhere</source>
+        <translation>o secret-tool não foi encontrado; instale-o: o pacote é libsecret-tools no Debian e no Ubuntu, e em geral libsecret nas outras distribuições</translation>
+    </message>
+    <message>
+        <source>Windows error %d</source>
+        <translation>erro %d do Windows</translation>
+    </message>
+    <message>
+        <source>the saved key could not be read back</source>
+        <translation>não foi possível voltar a ler a chave guardada</translation>
+    </message>
+    <message>
+        <source>The key could not be saved in the system keyring (%s). It is kept in memory only, until FreeCAD closes.</source>
+        <translation>Não foi possível guardar a chave no keyring do sistema (%s). Fica apenas em memória, até o FreeCAD fechar.</translation>
+    </message>
+    <message>
+        <source>The system keyring could not be read (%s).</source>
+        <translation>Não foi possível ler o keyring do sistema (%s).</translation>
+    </message>
+    <message>
+        <source>it is still there</source>
+        <translation>continua lá</translation>
+    </message>
+    <message>
+        <source>The key could not be removed from the system keyring (%s).</source>
+        <translation>Não foi possível remover a chave do keyring do sistema (%s).</translation>
     </message>
     <message>
         <source>Cannot start the agent in its sandbox: bwrap cannot create a sandbox on this system (%s). Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent.</source>

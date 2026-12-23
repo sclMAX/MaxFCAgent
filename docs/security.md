@@ -62,6 +62,22 @@ When the sandbox refuses to start, the new, still empty chat session folder made
 
 On Windows and macOS there is no sandbox: the agent runs as your user, limited only by its own tools above.
 
+## API keys
+
+The part of MaxFCAgent that keeps API keys is in place, but nothing uses it yet: it comes with the providers reached through an API key. This is how it keeps their keys.
+
+Each provider's key is kept in your system's keyring, never in FreeCAD's preferences, a file or an environment variable:
+
+- **Linux**: the Secret Service (GNOME Keyring, KWallet, KeePassXC), through the program `secret-tool`. Install it if it is missing: the package is `libsecret-tools` on Debian and Ubuntu, usually `libsecret` elsewhere. The entry has the attributes `application maxfcagent` and `provider <id>`;
+- **macOS**: the login Keychain, through the system's `security` program: a generic password of the service `MaxFCAgent`;
+- **Windows**: the Credential Manager: a generic credential `MaxFCAgent/<id>`.
+
+The key is given to those programs through their standard input, not in their arguments, which other programs can see. It is kept with the scheme, host and port of the provider's address and used only for them: after a change of server the key has to be entered again.
+
+**Without a keyring** (the program is missing, no keyring service runs, it stays locked or refuses, or it does not answer within 120 seconds) the key stays in FreeCAD's memory only, until FreeCAD closes: "The key could not be saved in the system keyring (<reason>). It is kept in memory only, until FreeCAD closes." An earlier key of that provider may then still be in the keyring, and it is used again after FreeCAD restarts. Once a later save reaches the keyring, the copy in memory goes.
+
+The keyring protects a key from other users and from who reads your disk, not from the programs you run: see the limits below.
+
 ## Known limits
 
 Not fixed:
@@ -76,6 +92,7 @@ Not fixed:
 - `document.save` does not check where a NativeIFC project's file is, other than for a read-only folder: FreeCAD can update an IFC file outside the allowed folders after the save, as it does when you save.
 - The chat still makes its own empty session folder under `~/MaxFCAgent` when a mark covers it.
 - Antigravity, through its D-Bus proxy, can ask your unlocked keyring for any secret in it, not only its own sign-in. The proxy lets it talk to the whole keyring daemon, so it can also reach that daemon's other interfaces (with KDE's ksecretd, for example, changing a wallet's password or quitting the daemon).
+- The API keys MaxFCAgent keeps in the keyring are among what Antigravity can ask for that way. With the sandbox off, and always on macOS and Windows, any agent with a shell of its own can ask the unlocked keyring for them too, as any program you run can.
 - Exports are first written in the system's temporary folder, so a large export needs room there as well as in the target folder.
 - Browser and mail profiles are hidden only at the listed paths; other browsers' profile folders stay readable.
 - Codex, Gemini and Antigravity may try to save a setting in their read-only settings files (for example a chosen sign-in method); inside the sandbox that write fails. A sandboxed Codex session was checked to start normally.
