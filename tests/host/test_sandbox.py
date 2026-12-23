@@ -121,6 +121,25 @@ class SandboxArgvTests(unittest.TestCase):
             "--bind", "/h/.claude", "/h/.claude", "--ro-bind", "/a/m/w/r", "/a/m/w/r",
             "--ro-bind", "/h/.claude/hooks", "/h/.claude/hooks", "--chdir", "/a/m/w", "--", *AGENT])
 
+    def test_the_folders_down_to_a_marked_one_are_pinned_with_the_mode_they_had(self):
+        """F1: a folder bound on itself cannot be renamed, so a mark below it keeps its path."""
+        def binds(argv):
+            return [(arg, argv[i + 1]) for i, arg in enumerate(argv) if i >= len(HEAD) and arg in ("--bind", "--ro-bind")]
+
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p/a/m/x/w"], marked=["/p/a/m", "/p/a/m/x/w/b/n"],
+                                    bwrap=BWRAP)
+        self.assertEqual(binds(argv), [
+            ("--bind", "/p"), ("--bind", "/p/a"), ("--ro-bind", "/p/a/m"), ("--bind", "/p/a/m/x/w"),
+            ("--bind", "/p/a/m/x/w/b"), ("--ro-bind", "/p/a/m/x/w/b/n")])  # /p/a/m/x is read-only: not touched
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p/x/w"], marked=["/p/x/w/m"], bwrap=BWRAP)
+        self.assertEqual(binds(argv), [("--bind", "/p"), ("--bind", "/p/x"), ("--bind", "/p/x/w"),
+                                       ("--ro-bind", "/p/x/w/m")])  # above an inner writable folder too
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p/x/w"], marked=["/q/a/m"], bwrap=BWRAP)
+        self.assertEqual(binds(argv), [("--bind", "/p"), ("--bind", "/p/x"), ("--bind", "/p/x/w"),
+                                       ("--ro-bind", "/q/a/m")])  # else a link at /p/x/w to /q/a/m/sub lifts the mark
+        argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p/x/w"], bwrap=BWRAP)
+        self.assertEqual(binds(argv), [("--bind", "/p"), ("--bind", "/p/x/w")])  # without a mark, as before
+
     def test_a_marked_folder_is_never_writable_nor_uncovers_a_private_mount(self):
         argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p", "/x"], marked=["/p", "/x"], bwrap=BWRAP)
         self.assertEqual(argv, HEAD + ["--ro-bind", "/p", "/p", "--ro-bind", "/x", "/x", "--chdir", "/p", "--", *AGENT])
@@ -458,6 +477,19 @@ class PrepareTests(HomeFixture):
                                read_only=[self.project])
         self.assertEqual(self.folder_binds(argv), [("--ro-bind", self.project), ("--bind", below),
                                                    ("--bind", os.path.join(below, "deep"))])
+
+    def test_a_mark_that_cannot_be_bound_in_a_writable_folder_is_named(self):
+        """(b): it does not exist or cannot be examined when the chat starts."""
+        gone, state = os.path.join(self.project, "x", "gone"), self.mkdir("home", ".claude")
+        in_state = os.path.join(state, "gone")
+        marked = self.mkdir("project", "marked")
+        others = [os.path.join(self.root, "gone"), os.path.join(marked, "gone"), "relative/gone", marked]
+        argv, note = self.prepare("custom", read_only=[gone, *others, in_state])
+        self.assertNotIn(gone, argv)
+        self.assertTrue(note.endswith(" in a private /tmp. These read-only folders were not found or cannot be examined, "
+                                      "so the agent may write there until the next New chat: %s, %s." % (gone, in_state)),
+                        note)
+        self.assertNotIn("until the next New chat", self.prepare("custom", read_only=others)[1])
 
     def test_the_settings_and_the_hidden_paths_come_after_a_marked_folder(self):
         settings, ssh = self.touch("home", ".claude", "settings.json"), self.mkdir("home", ".ssh")
@@ -851,6 +883,26 @@ class RealBwrapTests(HomeFixture):
         self.assertEqual((result.returncode, result.stdout),
                          (0, "project written\ninner refused\nlibrary refused\nmine written\ndone\n"), result.stderr)
         self.assertEqual((os.listdir(inner), os.listdir(library), os.listdir(mine)), ([], ["mine"], ["new"]))
+
+    def test_a_folder_holding_a_marked_one_cannot_be_renamed(self):
+        """F1: the mark is on a path; renaming a folder above it would leave the marked one unprotected. Also between
+        two marks, above an allowed folder and in the agent's own state folders."""
+        first = self.mkdir("project", "g", "a", "m")
+        second = self.mkdir("project", "g", "a", "m", "x", "w", "b", "n")
+        allowed = os.path.join(first, "x", "w")
+        state = self.mkdir("home", ".claude", "projects", "m")
+        parents = [os.path.join(self.project, "g"), os.path.join(self.project, "g", "a"), first,
+                   os.path.join(first, "x"), allowed, os.path.join(allowed, "b"), second, os.path.dirname(state), state]
+        script = self.TRY + "".join('mv "%s" "%s-moved" 2>/dev/null && echo "moved %s"; ' % (p, p, p) for p in parents)
+        script += "".join('try "%s" "%s"; ' % (path, name) for path, name in (
+            (parents[0], "g"), (parents[1], "a"), (first, "m"), (parents[3], "x"), (allowed, "w"), (parents[5], "b"),
+            (second, "n"), (os.path.dirname(state), "projects"), (state, "state")))
+        result = self.run_inside(script + "mkdir plain && mv plain plain2 && echo plain moved", allowed=[allowed],
+                                 read_only=[first, second, state])
+        self.assertEqual((result.returncode, result.stdout), (0, "g written\na written\nm refused\nx refused\n"
+                         "w written\nb written\nn refused\nprojects written\nstate refused\nplain moved\n"),
+                         result.stderr)
+        self.assertEqual((os.listdir(second), os.listdir(state)), ([], []))
 
     def test_a_marked_folder_under_tmp_is_seen_read_only(self):
         """S6: the sandbox's /tmp is private; a folder listed under the real one is still there, read-only."""

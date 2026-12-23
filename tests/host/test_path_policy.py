@@ -252,6 +252,43 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         self.read_only = [alias]
         self.assertMarked(os.path.join(self.allowed, "library", "a.step"), alias)
 
+    def test_a_mark_is_saved_by_its_real_path(self):
+        """F1: the link can be replaced in a writable folder, the folder it names stays marked."""
+        library = self.folder("library")
+        alias = os.path.join(self.allowed, "alias")
+        os.symlink(library, alias)
+        path_policy.set_preference_folders([self.allowed], [alias, library])
+        self.assertEqual(dict(self.saved), {"AllowedFolders": self.allowed, "ReadOnlyFolders": library})
+
+    def test_a_writable_folder_is_saved_by_its_real_path(self):
+        """F1: a listed link in a writable folder could be pointed at a folder below a mark, lifting it there."""
+        library, drawings = self.folder("library"), self.folder("drawings")
+        alias = os.path.join(self.allowed, "alias")
+        os.symlink(drawings, alias)
+        path_policy.set_preference_folders([self.allowed, alias, drawings], [library])
+        saved = dict(self.saved)
+        self.assertEqual(saved["AllowedFolders"], os.pathsep.join([self.allowed, drawings]))
+        os.unlink(alias)
+        os.symlink(self.folder("library/bolts"), alias)
+        self.preferences, self.read_only = saved["AllowedFolders"].split(os.pathsep), [library]
+        self.assertMarked(os.path.join(alias, "a.step"), library)
+
+    def test_a_mark_whose_real_path_the_list_cannot_hold_is_saved_as_given(self):
+        for index, name in enumerate(("lib%srary" % os.pathsep, "library ", "library\n")):
+            with self.subTest(name=name):
+                alias = os.path.join(self.root, "alias%d" % index)
+                os.symlink(self.folder(name), alias)
+                path_policy.set_preference_folders([], [alias])
+                self.assertEqual(self.saved[-2], ("ReadOnlyFolders", alias))
+        path_policy.set_preference_folders([], ["relative/folder"])  # not resolved against the working directory
+        self.assertEqual(self.saved[-2], ("ReadOnlyFolders", "relative/folder"))
+
+    def test_the_labels_of_a_refusal_are_computed_only_when_refusing(self):
+        self.read_only = [self.folder("library")]
+        path = self.file(self.allowed, "a.step")
+        with mock.patch.object(path_policy, "read_only_mark", side_effect=AssertionError("computed")):
+            self.assertEqual(path_policy.check(path, write=False), path)
+
     def test_a_mark_holds_for_another_spelling_of_the_folder(self):
         """A file system that ignores case (macOS): os.path.realpath keeps the spelling it was given."""
         library = self.folder("allowed/library")

@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """expression.set, expression.clear and expression.list: bind any property to an expression (wave 2, T6, S5)."""
 
-from .. import path_policy, refs
+from .. import refs
 from ..errors import INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
-from .objects import _is_file_property, _json_value
+from .objects import _is_file_property, _json_value, check_file_value
 from .partdesign import _with_example
 from .sketch_edit import DIMENSIONS
 
@@ -57,7 +57,7 @@ def _target(doc, binding, index):
 
 def _check_file_expression(obj, prop, expression, path):
     """A file property FreeCAD reads on recompute (object.set's rule) takes only a string literal <<path>> whose
-    path is in an allowed folder (S3): any other expression could compute a path outside them."""
+    path object.set would take (S3, S6): any other expression could compute a path outside them."""
     if "." in prop or not _is_file_property(obj, prop):
         return
     text = expression.strip()
@@ -72,7 +72,7 @@ def _check_file_expression(obj, prop, expression, path):
     except RuntimeError as exc:  # Base.ParserError, e.g. <<a>>>
         raise _invalid(path, "%s.%s = %r: %s; give a string literal <<absolute path>>" % (obj.Name, prop, expression, exc)) from exc
     if value != "":
-        path_policy.check(value, write=False, field=path)
+        check_file_value(obj, prop, value, path)
 
 
 def _constraint(sketch, parts, path):

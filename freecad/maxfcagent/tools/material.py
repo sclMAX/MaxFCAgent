@@ -29,7 +29,7 @@ import uuid
 import FreeCAD as App
 import Materials
 
-from .. import fmt, refs
+from .. import fmt, path_policy, refs
 from ..errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
 from .document import DOCUMENT_PARAM
 from .partdesign import _with_example
@@ -382,6 +382,9 @@ def _write(manager, card, path, target, keep_uuid, replaced=None):
     its file now holds another UUID, so a new UUID would leave the old card listed at the same path. Returns the
     written card's UUID."""
     root, final = target
+    mark = path_policy.write_mark(final)  # before manager.save, which writes the temporary card by its path
+    if mark:
+        raise path_policy.read_only_error(final, mark)
     created = []
     folder = os.path.dirname(final)
     while not os.path.isdir(folder):

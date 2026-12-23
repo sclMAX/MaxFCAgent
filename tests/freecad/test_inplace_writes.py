@@ -392,11 +392,22 @@ class MaterialTest(Swap, UserLibraryTestCase):
 
     def test_a_card_in_a_user_library_marked_read_only_is_refused(self):
         """S6 (odd/tasks/agent-config.md): the library is no allowed folder, but its mark holds too."""
+        uuid = self.create("Card.FCMat", models=["Density"], physical={"Density": 3})["uuid"]
+
+        def state():
+            with open(self.card_file("Card.FCMat"), "rb") as handle:
+                return os.listdir(self.user_dir), os.stat(self.user_dir).st_mtime_ns, handle.read()
+
+        before = state()
         with mock.patch.object(path_policy, "read_only_folders", lambda: [self.user_dir]):
-            error = self.call_error("material.create", {"path": "Dir/Card.FCMat", "models": ["Density"],
-                                                        "physical": {"Density": 4}})  # fmt: skip
-        self.assertIn("marked read-only", error.message)
-        self.assertEqual((tree(self.user_dir), os.listdir(self.user_dir)), ([], []))
+            for tool, params in (("material.create", {"path": "Dir/Card.FCMat", "models": ["Density"]}),
+                                 ("material.create", {"path": "Card.FCMat", "models": ["Density"], "overwrite": True}),
+                                 ("material.edit", {"uuid": uuid})):
+                with self.subTest(tool=tool, path=params.get("path")):
+                    error = self.call_error(tool, dict(params, physical={"Density": 4}))
+                    self.assertEqual(error.code, INVALID_PARAMS)
+                    self.assertIn("marked read-only", error.message)
+                    self.assertEqual(state(), before, "not even a temporary file (F4)")
 
     def test_a_card_path_on_another_drive_is_not_inside_the_user_library(self):
         def commonpath(paths):

@@ -112,15 +112,42 @@ def _parent_first(paths):
     return ordered
 
 
+def _folder_binds(writable, marked):
+    """``{folder: bwrap option}``: the ``writable`` folders and the ``marked`` ones, read-only also when in both."""
+    return {**dict.fromkeys(writable, "--bind"), **dict.fromkeys(marked, "--ro-bind")}
+
+
+def _bound_writable(path, binds):
+    """The innermost folder of ``binds`` that holds ``path`` is a writable one."""
+    holders = [folder for folder in binds if _inside(path, folder)]
+    return bool(holders) and binds[max(holders, key=len)] == "--bind"
+
+
+def _pins(binds):
+    """The folders above those of ``binds`` that the agent could rename (F1, odd/tasks/agent-config.md), when a folder
+    is marked: above a marked one, that would leave its mark on an empty path; above a writable one, a link to a folder
+    below the mark could take its place and lift it. Bound on themselves, writable as they are, they are mount points
+    and cannot be renamed."""
+    pins = {}
+    for path in binds if "--ro-bind" in binds.values() else ():
+        folder = os.path.dirname(path)
+        while folder != os.path.dirname(folder):
+            if folder not in binds and _bound_writable(folder, binds):
+                pins[folder] = "--bind"
+            folder = os.path.dirname(folder)
+    return pins
+
+
 def sandbox_argv(argv, *, cwd, writable=(), marked=(), readonly=(), hidden_dirs=(), hidden_files=(), runtime_dir=None,
                  bridge_dir=None, bus_socket=None, bwrap="bwrap"):
     """``argv`` run by ``bwrap`` in ``cwd``. Later mounts cover earlier ones: the root read-only, a fresh /dev, /proc
     and /tmp, ``runtime_dir`` emptied, ``bridge_dir`` read-only, ``bus_socket`` (with a ``runtime_dir``) at
     ``runtime_dir/bus``, then ``cwd`` and ``writable`` writable and the ``marked`` folders read-only (also when they
-    are ``cwd`` or in ``writable``), each folder after the ones it is in, ``readonly`` read-only again, and last the
-    ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing writable uncovers them. A socket bound read-only
-    still connects. A ``marked`` folder that holds /tmp or ``runtime_dir`` is not bound, unless it is inside a writable
-    one: it would uncover the real one, and the root is read-only already."""
+    are ``cwd`` or in ``writable``), each folder after the ones it is in, with the ones between them pinned (``_pins``),
+    ``readonly`` read-only again, and last the ``hidden_dirs`` emptied and ``hidden_files`` blanked, so nothing
+    writable uncovers them. A socket bound read-only still connects. A ``marked`` folder that holds /tmp or
+    ``runtime_dir`` is not bound, unless it is inside a writable one: it would uncover the real one, and the root is
+    read-only already."""
     args = [bwrap, *NAMESPACE_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
     if runtime_dir:
         args += ["--tmpfs", runtime_dir]
@@ -128,14 +155,14 @@ def sandbox_argv(argv, *, cwd, writable=(), marked=(), readonly=(), hidden_dirs=
         args += ["--ro-bind", bridge_dir, bridge_dir]
     if runtime_dir and bus_socket:
         args += ["--ro-bind", bus_socket, os.path.join(runtime_dir, "bus")]
-    options = dict.fromkeys([cwd, *writable], "--bind")
-    options.update(dict.fromkeys(marked, "--ro-bind"))
+    binds = _folder_binds([cwd, *writable], marked)
+    binds.update(_pins(binds))
     covered = [path for path in ("/dev", "/proc", "/tmp", runtime_dir) if path]
-    for path in _parent_first(options):
-        if options[path] == "--ro-bind" and any(_inside(mount, path) for mount in covered) and not any(
-                option == "--bind" and _inside(path, folder) for folder, option in options.items()):
+    for path in _parent_first(binds):
+        if binds[path] == "--ro-bind" and any(_inside(mount, path) for mount in covered) and not any(
+                option == "--bind" and _inside(path, folder) for folder, option in binds.items()):
             continue
-        args += [options[path], path, path]
+        args += [binds[path], path, path]
     for path in readonly:
         args += ["--ro-bind", path, path]
     for path in hidden_dirs:
@@ -359,6 +386,12 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), read_on
     else:  # the session's folder is marked read-only
         line = translate("MaxFCAgent", "The agent runs in a sandbox (bwrap): it can write only in its own settings "
                                        "folders and in a private /tmp.")
+    binds = _folder_binds(writable + state, marked)
+    unbound = [path for path in read_only if os.path.isabs(path) and not os.path.isdir(path)
+               and _bound_writable(os.path.realpath(path), binds)]
+    if unbound:
+        line += " " + translate("MaxFCAgent", "These read-only folders were not found or cannot be examined, so the "
+                                              "agent may write there until the next New chat: %s.") % ", ".join(unbound)
     bus_socket = stop = None
     if provider_id == "antigravity":  # it reads its sign-in from the keyring (org.freedesktop.secrets)
         address = _bus_address(environ, runtime[0]) if runtime else None

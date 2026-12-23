@@ -169,6 +169,18 @@ class AllowedFoldersPageTests(unittest.TestCase):
     def marked(self):
         return [item.text() for item in self.page.folders.items if item.checkState() == CHECK.Checked]
 
+    def test_a_folder_starting_or_ending_with_white_space_is_not_added(self):
+        """F3: the list strips it on reading, so its mark would fall on another path."""
+        self.page.loadSettings()
+        for picked in ("/data/a ", "/data/a\t", "/data/a\n"):
+            with self.subTest(picked):
+                self.warnings.clear()
+                self.picked = picked
+                self.add.clicked.emit()
+                self.assertEqual(self.listed(), [])
+                self.assertEqual(self.warnings, [("MaxFCAgent", "%r cannot be added: its name starts or ends with white "
+                                                               "space, which the list does not keep." % picked)])
+
     def test_every_folder_is_in_one_list_and_the_read_only_ones_are_checked(self):
         """S6 (odd/tasks/agent-config.md): one list, a check box per folder; a folder in both preferences shows once,
         read-only."""

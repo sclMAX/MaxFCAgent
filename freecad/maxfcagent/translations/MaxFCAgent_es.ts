@@ -614,6 +614,10 @@
         <translation>No se puede agregar %s: su nombre contiene %r, que separa las carpetas en la lista.</translation>
     </message>
     <message>
+        <source>%r cannot be added: its name starts or ends with white space, which the list does not keep.</source>
+        <translation>No se puede agregar %r: su nombre empieza o termina con un espacio en blanco, que la lista no conserva.</translation>
+    </message>
+    <message>
         <source>timed out after %d seconds</source>
         <translation>se agotó el tiempo después de %d segundos</translation>
     </message>
@@ -648,6 +652,10 @@
     <message>
         <source>The agent runs in a sandbox (bwrap): it can write only in its own settings folders and in a private /tmp.</source>
         <translation>El agente se ejecuta en un sandbox (bwrap): solo puede escribir en sus propias carpetas de configuración y en un /tmp privado.</translation>
+    </message>
+    <message>
+        <source>These read-only folders were not found or cannot be examined, so the agent may write there until the next New chat: %s.</source>
+        <translation>Estas carpetas de solo lectura no se encontraron o no se pueden examinar, así que el agente puede escribir allí hasta el próximo Nuevo chat: %s.</translation>
     </message>
     <message>
         <source>Antigravity cannot reach your keyring in the sandbox (no session D-Bus was found), so it may not sign in. Turn the sandbox off in Edit &gt; Preferences &gt; MaxFCAgent if it does not.</source>

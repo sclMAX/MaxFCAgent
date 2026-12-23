@@ -68,6 +68,10 @@ class AllowedFoldersPage:
             QtWidgets.QMessageBox.warning(self.form, "MaxFCAgent", translate(
                 "MaxFCAgent", "%s cannot be added: its name holds %r, which separates the folders in the list.")
                 % (folder, os.pathsep))
+        elif folder != folder.strip():  # the list strips it on reading: a mark would fall on another path
+            QtWidgets.QMessageBox.warning(self.form, "MaxFCAgent", translate(
+                "MaxFCAgent", "%r cannot be added: its name starts or ends with white space, which the list does not "
+                              "keep.") % folder)
         elif folder and folder not in self._listed():
             self._append(folder, False)
 
