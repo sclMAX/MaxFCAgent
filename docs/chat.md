@@ -42,8 +42,8 @@ The last entry is always **Add…**. It opens the chat's settings, as the **⚙*
 
 The settings have two tabs:
 
-- **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button.
-- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use and the sandbox switch (see [Security](security.md)). **OK** saves it; **Cancel** saves nothing. An agent installed from the Agents tab stays installed either way.
+- **Agents** lists Claude, Codex, Gemini and Antigravity with where each one comes from: "Installed by MaxFCAgent, version …", "Runs through npx: …" (Claude's pinned package), "On PATH: …" with the program's path, or "Not installed" with an **Install…** button. An agent MaxFCAgent installed has **Update…** and **Uninstall** buttons, also when the chat uses the one on `PATH` instead; if it runs through npx and npx is missing, it says "Installed by MaxFCAgent, version …; needs npx (Node.js) on PATH". See [Update or uninstall an agent](#update-or-uninstall-an-agent).
+- **Folders** is the same page as **Edit > Preferences > MaxFCAgent**: the folders the tools may use and the sandbox switch (see [Security](security.md)). **OK** saves it; **Cancel** saves nothing. What you install, update or uninstall in the Agents tab is done either way.
 
 Changing the provider ends the current chat and starts a new one with it. The choice is saved as the `Provider` string in the same preference group; without a saved choice the chat uses **Custom** when it is set, else the first provider found.
 
@@ -59,6 +59,13 @@ Open the settings with **Add…** in the provider selector or with **⚙**, and 
 - **An npx package** (Codex, Gemini, and Claude where no binary fits). The dialog shows the npm package and its pinned version, the package's size when npm gives it (the package only, not its dependencies) and the Node.js version found. Install saves only the pinned command; npx downloads the package when the agent first starts. These agents need Node.js with `npx` and `node` on `PATH`, at least the version the package's npm `engines` field asks for. MaxFCAgent never installs Node.js: without it, or with one too old, the dialog says so and how to get it (nodejs.org, or your system's packages), then restart FreeCAD.
 
 After a successful install the dialog selects the agent. An agent already on `PATH` is used before an installed one. The agent handles its own sign-in the first time you use it.
+
+### Update or uninstall an agent
+
+Both are in the **Agents** tab, only for an agent MaxFCAgent installed; one on `PATH` is yours to update.
+
+- **Update…** opens the **Update <Agent>** dialog, which reads the ACP registry then; MaxFCAgent never looks for updates on its own. If the registry's version is not newer, the dialog says, for example, "Gemini 0.73.0 is up to date." Otherwise it shows the same details as an install, plus the installed version, and nothing is downloaded until you click **Update**. Then, if that agent is the one in use, a new chat starts with it; a chat with another agent goes on. The older versions MaxFCAgent installed are removed. Versions are compared by their first three numbers, so a pre-release and its final release (`1.0.0-beta` and `1.0.0`) count as the same version.
+- **Uninstall** asks first. It removes the agent's folder, `<FreeCAD user data dir>/MaxFCAgent/agents/<id>`, with every version in it. It keeps the agent's own settings and sign-in (for example `~/.claude`), the packages npx downloaded to npm's cache, and an agent on `PATH`. If the agent is the one in use, its chat ends before the removal and a new one starts with the next provider found; with none, the chat says so and the selector offers only **Add…**. A chat with another agent goes on. If the folder cannot be removed, a message says why; MaxFCAgent never deletes through a symbolic link.
 
 ## Use the chat
 

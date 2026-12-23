@@ -248,7 +248,8 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _open_settings(self):
         """The top bar's ⚙ or "Add…": the settings dialog, on its Agents tab."""
-        dialog = self.config_dialog = config_dialog.ConfigDialog(self._agent_rows(), self._install_agent, self)
+        dialog = self.config_dialog = config_dialog.ConfigDialog(
+            self._agent_rows(), self._install_agent, self._update_agent, self._uninstall_agent, self)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.finished.connect(lambda *_: self._config_dialog_closed(dialog))
         dialog.open()  # window-modal; the dock is its parent
@@ -260,9 +261,20 @@ class ChatDock(QtWidgets.QDockWidget):
     def _install_agent(self, provider_id):
         """An Install… button of the settings was clicked: the Install dialog says what it would install; nothing
         starts yet."""
-        parent = self if self.config_dialog is None else self.config_dialog
-        dialog = self.install_dialog = install_dialog.InstallDialog(provider_id, providers.install_root(),
-                                                                    self._agent_installed, parent)
+        self._open_install_dialog(provider_id, self._agent_installed)
+
+    def _update_agent(self, provider_id):
+        """An Update… button of the settings was clicked: the Install dialog, which offers only a newer version."""
+        manifest = agents.installed(providers.install_root()).get(agents.curated(provider_id)["id"])
+        self._open_install_dialog(provider_id, self._agent_updated, manifest["version"] if manifest else None)
+
+    def _settings_parent(self):
+        """The parent of a dialog opened from the settings."""
+        return self if self.config_dialog is None else self.config_dialog
+
+    def _open_install_dialog(self, provider_id, on_installed, installed_version=None):
+        dialog = self.install_dialog = install_dialog.InstallDialog(
+            provider_id, providers.install_root(), on_installed, self._settings_parent(), installed_version)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)  # each click makes a new one; a closed one goes
         dialog.finished.connect(lambda *_: self._install_dialog_closed(dialog))
         dialog.open()  # window-modal
@@ -274,8 +286,56 @@ class ChatDock(QtWidgets.QDockWidget):
     def _agent_installed(self, provider_id):
         """Use the agent just installed: save it as the choice and start a new chat, which offers it."""
         providers.save(provider_id)
+        self._restart()
+
+    def _restart(self):
+        """A new chat with the saved provider or, when it is not found any more, the next one."""
         self.controller.provider = None  # start() then takes the saved choice from the refreshed providers
         self.controller.start()
+
+    def _refresh_providers(self):
+        """Offer what is found now, without touching the running chat."""
+        try:
+            self.controller.providers = providers.available()
+        except providers.ChatError:  # none is
+            self.controller.providers = []
+        self.state_changed()
+
+    def _agent_updated(self, provider_id):
+        """Use the new version, in a new chat only when this agent is the one in use, then remove the older ones."""
+        if provider_id == self.controller.provider:
+            self._agent_installed(provider_id)
+        else:
+            self._refresh_providers()
+        root, agent_id = providers.install_root(), agents.curated(provider_id)["id"]
+        agents.remove_older(root, agent_id, agents.installed(root)[agent_id]["version"])
+
+    def _uninstall_agent(self, provider_id):
+        """An Uninstall button of the settings was clicked: ask, then remove the agent. The one in use is stopped
+        first, and a new chat starts with the next provider found."""
+        entry = agents.curated(provider_id)
+        text = translate("MaxFCAgent", "Uninstall %s? MaxFCAgent removes the files it installed. "
+                                       "The agent's sign-in is kept.") % entry["name"]
+        if provider_id == self.controller.provider:
+            text += "\n\n" + translate("MaxFCAgent", "It is the agent in use: the current chat ends.")
+        buttons = QtWidgets.QMessageBox.StandardButton
+        if QtWidgets.QMessageBox.question(self._settings_parent(), "MaxFCAgent", text, buttons.Yes | buttons.No,
+                                          buttons.No) != buttons.Yes:
+            return
+        in_use = provider_id == self.controller.provider  # an install finishing meanwhile may have changed it
+        if in_use:
+            self.controller.close()
+        problem = None
+        try:
+            agents.uninstall(providers.install_root(), entry["id"])
+        except agents.AgentError as exc:
+            problem = str(exc)
+        if in_use:
+            self._restart()
+        else:
+            self._refresh_providers()
+        if problem is not None:
+            QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", problem)
 
     def _pick_config(self, config_id, value):
         if not self.controller.set_config(config_id, value):
@@ -361,7 +421,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self.composer.set_can_attach(controller.can_attach)
         self.transcript.set_busy_since(controller.busy_since)
         self.topbar.set_providers(controller.providers, controller.provider)
-        if self.config_dialog is not None:  # an agent installed from it shows as installed
+        if self.config_dialog is not None:  # an agent installed or removed from it shows so
             self.config_dialog.set_agents(self._agent_rows())
         self._show_agent()
         self.transcript_changed()  # the transcript's "↶ undo" follows can_undo

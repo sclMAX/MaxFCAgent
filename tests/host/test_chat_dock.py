@@ -183,6 +183,25 @@ class QFileDialog:
         return list(QFileDialog.picked), ""
 
 
+class QMessageBox:
+    """``question`` answers ``answer`` and, like ``warning``, records its arguments."""
+
+    class StandardButton:
+        Yes, No = 1, 2
+
+    answer = StandardButton.No
+    questions, warnings = [], []
+
+    @staticmethod
+    def question(*args):
+        QMessageBox.questions.append(args)
+        return QMessageBox.answer
+
+    @staticmethod
+    def warning(*args):
+        QMessageBox.warnings.append(args)
+
+
 class QTimer:
     """``QTimer.singleShot`` queues the callback; ``run_event_loop`` runs it, as control returning to Qt would."""
 
@@ -447,6 +466,7 @@ class ChatDockTest(unittest.TestCase):
     def setUp(self):
         Widget.instances, Widget.unhandled_keys, QProcess.instances, QTimer.pending = [], [], [], []
         QFileDialog.picked, QFileDialog.calls = [], []
+        QMessageBox.answer, QMessageBox.questions, QMessageBox.warnings = QMessageBox.StandardButton.No, [], []
         QPainter.widget_ops = []
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
@@ -464,6 +484,7 @@ class ChatDockTest(unittest.TestCase):
         qtgui = types.SimpleNamespace(QImage=QImage, QPainter=QPainter, QPen=QPen, QColor=QColor)
         qtwidgets = types.SimpleNamespace(
             QPushButton=QPushButton, QComboBox=QComboBox, QFileDialog=QFileDialog, QDialog=QDialog,
+            QMessageBox=QMessageBox,
             QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
                 "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar",
                 "QTabWidget", "QListWidget", "QCheckBox", "QAbstractItemView")})
@@ -1220,9 +1241,9 @@ class ChatDockTest(unittest.TestCase):
     GEMINI = {"id": "gemini", "version": "0.73.0", "kind": "binary", "sha256": "a" * 64, "url": "https://x/y",
               "cmd": "gemini", "args": ["--acp"], "dir": "/data/MaxFCAgent/agents/gemini/0.73.0"}
 
-    def pick_install(self, plan=None, install=None):
-        """A ready dock whose settings dialog's Install… button for Gemini was clicked, with the registry plan
-        ``plan`` and ``install`` as the installer; returns (dock, proc, dialog, calls)."""
+    def pick_install(self, plan=None, install=None, buttons="install_buttons"):
+        """A ready dock whose settings dialog's Install… button for Gemini (or the one in ``buttons``) was clicked,
+        with the registry plan ``plan`` and ``install`` as the installer; returns (dock, proc, dialog, calls)."""
         calls = []
         dialog_module = importlib.import_module("freecad.maxfcagent.chat.install_dialog")
 
@@ -1243,7 +1264,7 @@ class ChatDockTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         dock, proc = self.ready()
-        self.pick_add(dock).install_buttons["gemini"].clicked.emit()
+        getattr(self.pick_add(dock), buttons)["gemini"].clicked.emit()
         return dock, proc, dock.install_dialog, calls
 
     def test_an_install_button_opens_the_dialog_and_nothing_downloads_before_install(self):
@@ -1385,6 +1406,163 @@ class ChatDockTest(unittest.TestCase):
             run_event_loop()
         dock.install_dialog.error.setText.assert_called_with("Cannot read the ACP registry: timed out")
         dock.install_dialog.install_button.setEnabled.assert_called_with(False)
+
+    # Update and uninstall from the settings dialog (S3 of odd/tasks/agent-config.md)
+
+    OLD_GEMINI = dict(GEMINI, version="0.72.0", dir="/data/MaxFCAgent/agents/gemini/0.72.0")
+    ROOT = "/home/u/.local/share/FreeCAD/MaxFCAgent"
+
+    def pick_update(self, provider="custom", plan=None):
+        """``pick_install`` for the Update… button of Gemini 0.72.0, with ``provider`` in use; also the list
+        ``remove_older`` calls go to, each with how many agent processes had been started by then."""
+        self.installed["gemini"] = self.OLD_GEMINI
+        self.saved_params["Provider"] = provider
+        removed = []
+        patch = mock.patch.object(self.dock_module.agents, "remove_older",
+                                  lambda *args: removed.append((*args, len(QProcess.instances))))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return (*self.pick_install(plan=plan, buttons="update_buttons"), removed)
+
+    def test_update_shows_the_installed_version_and_installs_nothing_before_the_click(self):
+        dock, proc, dialog, calls, removed = self.pick_update()
+        dialog.setWindowTitle.assert_called_with("Update Gemini")
+        self.assertEqual(dialog.install_button.args, ("Update",))
+        run_event_loop()
+        text = dialog.details.setText.call_args[0][0]
+        self.assertIn("Agent: Gemini CLI 0.73.0\n", text)
+        self.assertIn("Installed version: 0.72.0", text)
+        dialog.install_button.setEnabled.assert_called_with(True)
+        self.assertEqual((calls, removed), ([("plan", "gemini")], []))
+
+    def test_an_agent_without_a_newer_version_is_up_to_date(self):
+        for version in ("0.72.0", "0.71.0"):
+            with self.subTest(registry=version):
+                self.setUp()
+                dock, proc, dialog, calls, removed = self.pick_update(plan=dict(self.GEMINI_PLAN, version=version))
+                run_event_loop()
+                dialog.status.setText.assert_called_with("Gemini 0.72.0 is up to date.")
+                dialog.status.hide.assert_called_once_with()  # only while the dialog was built
+                dialog.install_button.hide.assert_called_with()
+                dialog.cancel_button.setText.assert_called_with("Close")
+                dialog.install_button.clicked.emit()  # even if the click got through
+                run_event_loop()
+                self.assertEqual((calls, removed), ([("plan", "gemini")], []))
+
+    def test_an_update_the_registry_cannot_offer_shows_why(self):
+        plan = dict(self.GEMINI_PLAN, version=None, kind=None, ready=False,
+                    problem="The ACP registry does not list Gemini.")
+        dock, proc, dialog, calls, removed = self.pick_update(plan=plan)
+        run_event_loop()
+        dialog.error.setText.assert_called_with("The ACP registry does not list Gemini.")
+
+    def test_updating_the_agent_in_use_starts_a_new_chat_then_removes_the_older_versions(self):
+        dock, proc, dialog, calls, removed = self.pick_update("gemini")
+        self.assertEqual(proc.program, "/data/MaxFCAgent/agents/gemini/0.72.0/gemini")
+        run_event_loop()
+        dialog.install_button.clicked.emit()
+        run_event_loop()
+        self.assertIn("terminate", proc.calls)
+        self.assertEqual(QProcess.instances[-1].program, "/data/MaxFCAgent/agents/gemini/0.73.0/gemini")
+        self.assertEqual(dock.controller.provider, "gemini")
+        self.assertEqual(removed, [(self.ROOT, "gemini", "0.73.0", 2)])
+        dialog.accept.assert_called_once_with()
+
+    def test_updating_another_agent_keeps_the_running_chat(self):
+        dock, proc, dialog, calls, removed = self.pick_update("codex")
+        run_event_loop()
+        since = len(Widget.instances)
+        dialog.install_button.clicked.emit()
+        run_event_loop()
+        self.assertNotIn("terminate", proc.calls)
+        self.assertEqual((len(QProcess.instances), dock.controller.provider, self.saved_params),
+                         (1, "codex", {"Provider": "codex"}))
+        self.assertTrue(dock.controller.can_send)
+        self.assertEqual(dock.topbar.provider_combo.current(), "Codex")
+        self.assertIn("Installed by MaxFCAgent, version 0.73.0", self.row_labels(since))
+        self.assertEqual(removed, [(self.ROOT, "gemini", "0.73.0", 1)])
+
+    def pick_uninstall(self, provider, answer, error=None):
+        """A ready dock with ``provider`` in use whose settings dialog's Uninstall button for Gemini was clicked
+        and the question answered ``answer``; returns (dock, proc, calls), ``calls`` holding what ``uninstall`` got
+        and whether the agent running before had been stopped by then."""
+        self.installed["gemini"] = self.GEMINI
+        self.saved_params["Provider"] = provider
+        QMessageBox.answer = answer
+        calls = []
+
+        def uninstall(root, agent_id):
+            calls.append((root, agent_id, "terminate" in proc.calls and not proc.running))
+            if error is not None:
+                raise self.dock_module.agents.AgentError(error)
+            del self.installed["gemini"]
+
+        patch = mock.patch.object(self.dock_module.agents, "uninstall", uninstall)
+        patch.start()
+        self.addCleanup(patch.stop)
+        dock, proc = self.ready()
+        self.pick_add(dock).uninstall_buttons["gemini"].clicked.emit()
+        return dock, proc, calls
+
+    def test_uninstall_asks_first_and_no_changes_nothing(self):
+        for provider, ends in (("gemini", True), ("codex", False)):
+            with self.subTest(provider=provider):
+                self.setUp()
+                dock, proc, calls = self.pick_uninstall(provider, QMessageBox.StandardButton.No)
+                [(parent, _, text, _, default)] = QMessageBox.questions
+                self.assertIs(parent, dock.config_dialog)
+                self.assertIn("Uninstall Gemini?", text)
+                self.assertIn("sign-in is kept", text)
+                self.assertEqual("the current chat ends" in text, ends)
+                self.assertEqual(default, QMessageBox.StandardButton.No)
+                self.assertEqual((calls, len(QProcess.instances), dock.controller.provider), ([], 1, provider))
+                self.assertNotIn("terminate", proc.calls)
+                self.assertEqual(list(dock.config_dialog.uninstall_buttons), ["gemini"])
+
+    def test_uninstalling_the_agent_in_use_stops_it_first_then_starts_the_next_provider(self):
+        dock, proc, calls = self.pick_uninstall("gemini", QMessageBox.StandardButton.Yes)
+        self.assertEqual(calls, [(self.ROOT, "gemini", True)], "its process was gone before the removal")
+        self.assertEqual((len(QProcess.instances), dock.controller.provider), (2, "custom"))
+        self.assertEqual(QProcess.instances[-1].program, sys.executable)
+        self.assertEqual(dock.topbar.provider_combo.current(), "Custom")
+        self.assertNotIn("gemini", [data for _, data in dock.topbar.provider_combo.items])
+        self.assertEqual(list(dock.config_dialog.uninstall_buttons), [])
+        self.assertEqual(QMessageBox.warnings, [])
+
+    def test_uninstalling_another_agent_keeps_the_running_chat(self):
+        dock, proc, calls = self.pick_uninstall("codex", QMessageBox.StandardButton.Yes)
+        self.assertEqual(calls, [(self.ROOT, "gemini", False)])
+        self.assertNotIn("terminate", proc.calls)
+        self.assertEqual((len(QProcess.instances), dock.controller.provider), (1, "codex"))
+        self.assertTrue(dock.controller.can_send)
+        combo = dock.topbar.provider_combo
+        self.assertEqual((combo.current(), [data for _, data in combo.items]),
+                         ("Codex", ["claude", "codex", "custom", "settings:add"]))
+        self.assertEqual(list(dock.config_dialog.install_buttons), ["gemini", "antigravity"])
+
+    def test_uninstalling_the_only_agent_shows_that_none_is_found(self):
+        providers = self.dock_module.providers
+        with mock.patch.object(providers, "available", lambda: providers.available_providers(
+                "", lambda name: None, self.installed)):
+            dock, proc, calls = self.pick_uninstall("gemini", QMessageBox.StandardButton.Yes)
+        self.assertEqual((len(calls), len(QProcess.instances)), (1, 1))
+        self.assertEqual((dock.topbar.provider_combo.items, dock.topbar.provider_combo.current()),
+                         ([("Add…", "settings:add")], None))
+        self.assertEqual(dock.controller.transcript[-1]["kind"], "error")
+        self.assertIn("Cannot find the agent", dock.controller.transcript[-1]["text"])
+
+    def test_a_failed_removal_is_reported_and_the_rows_show_what_is_installed(self):
+        for provider, started in (("codex", 1), ("gemini", 2)):  # the agent in use was stopped: it starts again
+            with self.subTest(provider=provider):
+                self.setUp()
+                dock, proc, calls = self.pick_uninstall(provider, QMessageBox.StandardButton.Yes,
+                                                        error="Cannot remove /data/gemini: in use")
+                [(parent, _, text)] = QMessageBox.warnings
+                self.assertIs(parent, dock.config_dialog)
+                self.assertEqual(text, "Cannot remove /data/gemini: in use")
+                self.assertEqual((len(QProcess.instances), dock.controller.provider), (started, provider))
+                self.assertTrue(QProcess.instances[-1].running)
+                self.assertEqual(list(dock.config_dialog.uninstall_buttons), ["gemini"])
 
     # S4 markups
 
