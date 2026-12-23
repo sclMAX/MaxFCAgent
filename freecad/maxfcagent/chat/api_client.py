@@ -40,6 +40,7 @@ MAX_MODELS_BODY = 4 * 1024 * 1024  # bytes: hundreds of models with their descri
 MAX_ARGUMENTS = 1024 * 1024  # characters of an answer's tool arguments in all: real calls take kilobytes, and the agent
 # parses them on FreeCAD's main thread, where 20 MB froze the window and took 500 MB of memory
 MAX_TOOL_CALLS = 128  # in one answer: a few bytes on the wire make a call that takes much more memory
+MAX_ANNOTATIONS = 32  # files a server says it read, in one answer: one for each PDF of the conversation
 MAX_EXTRA_FIELDS = 8  # other text fields kept from the deltas (reasoning_content); servers send one or two
 DETAIL_LENGTH = 300  # characters of a server's error shown to the user
 
@@ -52,7 +53,9 @@ _HALF_ESCAPE = re.compile(r"(?:\\{1,8}(?:u[0-9a-f]{0,3})?|%[0-9a-f]?)?", re.IGNO
 # Characters of the longest spelling of one character: \\\\\\\\ud83d\\\\\\\\ude00 and a space before it. A space of the secret
 # takes no more: 13 for \\\\\\\\u0020, and 13 for the one more there may be beside it
 _WIDEST = 27
-_MESSAGE_FIELDS = ("role", "content", "tool_calls", "function_call")  # the delta's fields that are no other text
+# The data of a picture or a file of the request, which a server may quote: after its mark, or on its own
+_DATA = re.compile(r"(;base64,)[A-Za-z0-9+/=\\.…]+|(?=[a-z0-9+/=]{0,99}[A-Z])[A-Za-z0-9+/=]{100,}")
+_MESSAGE_FIELDS = ("role", "content", "tool_calls", "function_call", "annotations")  # the delta's fields that are no other text
 # The client's own headers, which a caller cannot replace
 _OWN_HEADERS = ("authorization", "proxy-authorization", "host", "user-agent", "accept", "accept-encoding",
                 "content-type", "content-length", "transfer-encoding", "connection")
@@ -317,11 +320,14 @@ class _Assembly:
         self._on_text, self._cancel = on_text, cancel
         self._content, self._extra = [], {}  # lists of pieces: {field: [text...]}
         self._calls, self._by_index, self._arguments = [], {}, 0  # the last: characters so far
+        self._annotations = []
         self._answered = self._finish = self._usage = None
 
     def answer(self, cancelled=False):
         message = {"role": "assistant", "content": _clean("".join(self._content))}
         message.update((name, _clean("".join(pieces))) for name, pieces in self._extra.items())
+        if self._annotations:
+            message["annotations"] = self._annotations
         if cancelled:
             return Answer(message, None, self._usage, True)
         if self._calls:
@@ -425,6 +431,12 @@ class _Assembly:
                 continue
             if name in self._extra or (len(self._extra) < MAX_EXTRA_FIELDS and _FIELD.fullmatch(name)):
                 self._extra.setdefault(name, []).append(value)
+        # What OpenRouter read in a PDF for a model that cannot: sent back, it does not read and charge for it again
+        found = delta.get("annotations")
+        for item in found if isinstance(found, list) else ():
+            if _dict(item).get("type") == "file" and item not in self._annotations \
+                    and len(self._annotations) < MAX_ANNOTATIONS:
+                self._annotations.append(item)
         text = _content(delta.get("content"))
         if text:
             self._cancel._check()
@@ -629,14 +641,15 @@ class ApiClient:
                         response.status)
 
     def shown(self, text, cut=False):
-        """``text`` fit for the user: without the key in any spelling, in one line and cut short. ``cut``: more
-        followed it, so that it may end with the first part of the key."""
+        """``text`` fit for the user: without the key in any spelling or an attachment's data, in one line and
+        cut short. ``cut``: more followed it, so that it may end with the first part of the key."""
         text = " ".join("".join(char for char in text if char.isprintable() or char.isspace()).split())
         # After that, which could join a secret's parts, and before the text is cut
         for secret, patterns in self._secrets.items():
             if patterns:
                 text = re.sub("".join(patterns), "***", text, flags=re.IGNORECASE)
                 text = self._without_start(patterns, text, _WIDEST * len(secret)) if cut else text
+        text = _DATA.sub(lambda found: (found[1] or "") + "…", text)  # after the key, of which it could leave a part
         return text if len(text) <= DETAIL_LENGTH else text[:DETAIL_LENGTH] + "…"
 
     @staticmethod

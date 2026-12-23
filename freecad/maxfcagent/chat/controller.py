@@ -756,9 +756,15 @@ class ChatController(AcpListener):
         return chosen["argv"]
 
     def _not_accepted(self, capability):
-        what = translate("MaxFCAgent", CAPABILITY_NAMES[capability])  # values marked by QT_TRANSLATE_NOOP
+        if self._api_provider and capability == "image":
+            return translate("MaxFCAgent", "\"%s\" is off for this provider. If the model takes images, check that "
+                                           "box in the chat's settings (⚙), on the API tab, with Edit…, and start a "
+                                           "New chat") % (
+                translate("MaxFCAgent", "This model accepts images"))
         if self._api_provider:
-            return translate("MaxFCAgent", "MaxFCAgent's own agent does not accept %s") % what
+            return translate("MaxFCAgent", "this provider's server takes no PDF files. Attach images of its pages "
+                                           "instead")
+        what = translate("MaxFCAgent", CAPABILITY_NAMES[capability])  # values marked by QT_TRANSLATE_NOOP
         return translate("MaxFCAgent", "the agent does not accept %s (it did not advertise promptCapabilities.%s)") % (
             what, capability)
 

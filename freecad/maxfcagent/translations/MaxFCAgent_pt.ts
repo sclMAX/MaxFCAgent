@@ -92,6 +92,10 @@
         <translation>arquivos incorporados</translation>
     </message>
     <message>
+        <source>this provider&apos;s server takes no PDF files. Attach images of its pages instead</source>
+        <translation>o servidor deste provedor não aceita arquivos PDF. Anexar imagens das suas páginas em vez disso</translation>
+    </message>
+    <message>
         <source>the agent does not accept %s (it did not advertise promptCapabilities.%s)</source>
         <translation>o agente não aceita %s (não anunciou promptCapabilities.%s)</translation>
     </message>
@@ -182,8 +186,8 @@
         <translation>O servidor MCP via HTTP não pôde iniciar (%s); usando o servidor MCP via stdio, que requer python3.</translation>
     </message>
     <message>
-        <source>MaxFCAgent&apos;s own agent does not accept %s</source>
-        <translation>o agente próprio do MaxFCAgent não aceita %s</translation>
+        <source>&quot;%s&quot; is off for this provider. If the model takes images, check that box in the chat&apos;s settings (⚙), on the API tab, with Edit…, and start a New chat</source>
+        <translation>&quot;%s&quot; está desativado para este provedor. Se o modelo aceitar imagens, marcar essa caixa nas configurações do chat (⚙), no separador API, com Editar…, e iniciar um Novo chat</translation>
     </message>
     <message>
         <source>Cannot attach %s: %s.</source>
@@ -1004,6 +1008,10 @@
     <message>
         <source>The model was stopped after %d rounds of tool calls in one turn. Send a message to let it go on.</source>
         <translation>O modelo foi parado após %d rondas de chamadas a ferramentas num turno. Enviar uma mensagem para que continue.</translation>
+    </message>
+    <message>
+        <source>The images and files were left out of the conversation, since the model may not take them. Send a message to go on.</source>
+        <translation>As imagens e os arquivos foram retirados da conversa, pois o modelo pode não aceitá-los. Enviar uma mensagem para continuar.</translation>
     </message>
     <message>
         <source>The images were left out of the conversation, since the model may not take them. Send a message to go on.</source>
