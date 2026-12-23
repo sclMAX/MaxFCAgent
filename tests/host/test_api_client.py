@@ -137,6 +137,7 @@ def hold(data):
 
 class PlainContext:
     """In place of the TLS context: no encryption, so that the loopback server can answer an https:// address."""
+    verify_mode, check_hostname = ssl.CERT_REQUIRED, True  # Python 3.11's HTTPSConnection reads them
 
     verify_mode, check_hostname = ssl.CERT_REQUIRED, True  # Python 3.11's HTTPSConnection reads them
 
@@ -323,6 +324,16 @@ class StreamTests(ApiTestCase):
             {"id": "c0", "type": "function", "function": {"name": "run", "arguments": '{"a": 1}'}},
             {"id": "c1", "type": "function", "function": {"name": "search", "arguments": '{"q": "ñ"}'}}]})
 
+    def test_a_used_index_with_a_new_id_starts_another_call(self):
+        answer, _ = self.ask(chunked(
+            tool(index=0, id="a", function={"name": "f", "arguments": '{"x"'}),
+            tool(index=0, function={"arguments": ": 1}"}),
+            tool(index=0, id="b", function={"name": "g", "arguments": '{"y"'}),
+            tool(index=0, function={"arguments": ": 2}"}),
+            delta("tool_calls"), DONE))
+        self.assertEqual([(c["id"], c["function"]["name"], c["function"]["arguments"])
+                          for c in answer.message["tool_calls"]], [("a", "f", '{"x": 1}'), ("b", "g", '{"y": 2}')])
+
     def test_tool_calls_without_an_index(self):
         def calls(*parts):
             answer = self.ask(chunked(*(tool(**part) for part in parts), delta("tool_calls"), DONE))[0]
@@ -406,6 +417,31 @@ class ErrorTests(ApiTestCase):
                       chunked(b"data: " + b"[" * 200000 + b"\n\n"), b"SSH-2.0-OpenSSH_9\r\n"):
             self.assertEqual(self.fails(reply)[0], INVALID, reply[:200])
 
+    def early(self, answer, leave):
+        """The error of a request whose body the server does not read: it sends ``answer`` and then closes the
+        connection (``leave``) or keeps it."""
+        def reply(server, connection):
+            while b"\r\n\r\n" not in connection.recv(65536, socket.MSG_PEEK):
+                pass
+            connection.sendall(answer)
+            if not leave:
+                server.reached.wait(PATIENCE)
+
+        server = self.serve(reply)
+        body = dict(BODY, messages=[{"role": "user", "content": "x" * 30_000_000}])  # more than the sockets' buffers
+        try:
+            return self.refused(self.client(server).chat, body, print, RecordingCancel())
+        finally:
+            server.reached.set()
+
+    def test_a_refusal_sent_before_the_whole_request_is_read(self):
+        refusal = full({"error": "too big"}, "413 Content Too Large")
+        self.assertEqual(self.early(refusal, True), ("The server answered with error 413: too big", 413))
+        self.assertEqual(self.early(b"", True), (CUT, None))
+        with mock.patch.object(api_client, "READ_TIMEOUT", 0.3), mock.patch.object(api_client, "CONNECT_TIMEOUT", 0.3):
+            self.assertEqual(self.early(refusal, False), ("The server answered with error 413: too big", 413))
+            self.assertEqual(self.early(b"", False), ("The server sent nothing for 0 seconds.", None))
+
     def test_a_silent_server_times_out(self):
         with mock.patch.object(api_client, "READ_TIMEOUT", 0.1):
             for data in (b"", head() + delta(content="a")):
@@ -418,6 +454,22 @@ class ErrorTests(ApiTestCase):
             text, status = self.refused(self.client(server).chat, BODY, print, Cancel())
         self.assertEqual((text, status), ("127.0.0.1 did not answer in 15 seconds.", None))
         self.assertEqual(dial.call_args.args[1], 15)
+
+    def test_an_unexpected_error_while_connecting_does_not_leave_the_caller_waiting(self):
+        caught = []
+
+        def ask():
+            try:
+                ApiClient("https://api.example.com", KEY).chat(BODY, print, Cancel())
+            except Exception as exc:
+                caught.append(exc)
+
+        with mock.patch.object(socket, "create_connection", side_effect=RuntimeError("boom")):
+            thread = threading.Thread(target=ask, daemon=True)
+            thread.start()
+            thread.join(PATIENCE / 4)
+        self.assertEqual([(type(e), str(e)) for e in caught],
+                         [(ApiError, "Could not connect to api.example.com (RuntimeError: boom).")])
 
     def test_a_name_that_is_not_found(self):
         with mock.patch.object(socket, "create_connection", side_effect=socket.gaierror(-2, "Name not known")):
@@ -733,6 +785,13 @@ class ProxyTests(ApiTestCase):
             text, _ = self.refused(self.through, proxy, b"")
             self.assertEqual(text, "MaxFCAgent cannot use the system's proxy: it must be an http:// one.")
         self.assertEqual(self.dialled, [])
+
+    def test_a_password_is_not_sent_in_clear_to_an_https_proxy(self):
+        text, _ = self.refused(self.through, "https://user:s3cret@proxy.example.com:3128", self.tunnel)
+        self.assertEqual(text, "MaxFCAgent cannot use the system's https:// proxy: its user and password would be sent "
+                               "without encryption.")
+        self.assertEqual(self.dialled, [])
+        self.assertEqual(self.through("https://proxy.example.com:3128", self.tunnel).message["content"], "ok")
 
     def test_no_proxy_for_an_excluded_or_a_loopback_address(self):
         environ = {"https_proxy": "http://proxy.example.com:3128", "http_proxy": "http://proxy.example.com:3128",

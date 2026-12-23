@@ -178,7 +178,11 @@ class _Exchange:
         connection.connect()
         self.connected = True
         connection.sock.settimeout(READ_TIMEOUT)
-        connection.request(method, path, data, headers)
+        try:
+            connection.request(method, path, data, headers)
+        except OSError:
+            # The server may have refused the request without reading it all: its answer, if any, is already here
+            connection.sock.settimeout(CONNECT_TIMEOUT)
         self.response = connection.getresponse()
 
     def _connect(self, address, timeout, source_address=None):
@@ -191,6 +195,8 @@ class _Exchange:
                 result = socket.create_connection(address, timeout)
             except (OSError, ValueError) as exc:
                 result = exc
+            except BaseException as exc:  # whatever it is, the caller is waiting
+                result = OSError("%s: %s" % (type(exc).__name__, exc))
             with lock:
                 outcome.append(result)
                 late = bool(abandoned)
@@ -390,6 +396,8 @@ class _Assembly:
         index, call_id, name = part.get("index"), _text(part.get("id")), _text(function.get("name"))
         if isinstance(index, int):
             call = self._by_index.get(index)
+            if call and call_id and call["id"] and call_id != call["id"]:  # another call
+                call = None
         else:  # without an index a new id, or a name without an id, starts another call
             call = self._calls[-1] if self._calls else None
             if call and (call_id != call["id"] if call_id else name):
@@ -593,6 +601,9 @@ class ApiClient:
                                                    "one."))
         headers = {}
         if parts.username is not None:
+            if parts.scheme == "https":
+                raise ApiError(translate("MaxFCAgent", "MaxFCAgent cannot use the system's https:// proxy: its user "
+                                                       "and password would be sent without encryption."))
             user, password = (urllib.parse.unquote(part or "") for part in (parts.username, parts.password))
             if password and password not in self._secrets:
                 self._secrets.append(password)
