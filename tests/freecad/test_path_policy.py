@@ -144,6 +144,9 @@ class ReadOnlyFoldersTest(ReadOnlyCase):
                 before = self.files(self.inside)
                 self.assertRefused("document.save", {}, field, (ifc, self.MARKED))
                 self.assertEqual(self.files(self.inside), before)
+                owner.IfcFilePath = os.path.relpath(ifc, self.inside)  # FreeCAD: from the document's folder
+                self.assertRefused("document.save", {}, field, (self.outside, self.MARKED))
+                self.assertRefused("document.save", {"path": path}, field, (self.outside, self.MARKED))
                 owner.IfcFilePath = ""
                 self.call("document.save", {})
 

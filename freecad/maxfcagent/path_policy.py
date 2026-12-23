@@ -129,11 +129,12 @@ def _deciding_mark(ancestors, allowed, read_only):
     listed = []
     for folders, marked in ((read_only, True), (allowed, False)):
         for folder in folders:
-            try:
-                status = os.stat(folder) if os.path.isabs(folder) else None
-            except (OSError, ValueError):  # missing, or a NUL character
-                continue
             if not marked and os.path.realpath(folder) != os.path.normpath(folder):
+                continue
+            look = os.stat if marked else os.lstat  # an allowed one swapped for a link meanwhile is still a link
+            try:
+                status = look(folder if marked else os.path.normpath(folder)) if os.path.isabs(folder) else None
+            except (OSError, ValueError):  # missing, or a NUL character
                 continue
             if status is not None and stat.S_ISDIR(status.st_mode):
                 listed.append((status, folder if marked else None))

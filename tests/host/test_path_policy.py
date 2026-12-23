@@ -281,6 +281,10 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         os.symlink(below, alias)
         self.assertMarked(os.path.join(alias, "a.step"), library)
         self.assertMarked(os.path.join(below, "a.step"), library)
+        real_realpath = os.path.realpath  # a real folder again right after its link was looked up: a race
+        with mock.patch.object(path_policy.os.path, "realpath",
+                               lambda path: path if path == alias else real_realpath(path)):
+            self.assertEqual(path_policy.deciding_mark(below, [alias], [library]), library)
         drawings = self.folder("drawings")  # with no mark involved a listed link still gives access
         os.unlink(alias)
         os.symlink(drawings, alias)
