@@ -52,7 +52,7 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
 from . import web_switch
-from .agent_env import agent_environment
+from .agent_env import agent_environment, codex_config
 from .api_client import ApiError
 from .keyring_store import KeyStoreError
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
@@ -347,6 +347,9 @@ class ChatController(AcpListener):
         self._add("info", translate("MaxFCAgent", "Starting the agent: %s (in %s)") % (" ".join(argv), cwd))
         if sandbox_line:
             self._add("info", sandbox_line)
+        if self.provider == "codex" and codex_config(os.environ.get("CODEX_CONFIG"))[1]:
+            self._add("info", translate("MaxFCAgent", "The environment variable CODEX_CONFIG is not a JSON object, so "
+                                                      "this agent starts without what it holds."))
         self._await_policy_warning = False
         if web_line:
             self._add(web_kind, web_line)

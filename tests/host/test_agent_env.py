@@ -45,7 +45,7 @@ class AgentEnvironmentTests(unittest.TestCase):
             "gemini": {"GEMINI_API_KEY", "GOOGLE_CLOUD_PROJECT"},
             "antigravity": {"GOOGLE_CLOUD_PROJECT", "ANTIGRAVITY_HOME"},
         }
-        fixed = {"codex": {"INITIAL_AGENT_MODE"}}
+        fixed = {"codex": {"INITIAL_AGENT_MODE", "CODEX_CONFIG"}}
         for provider_id, own in cases.items():
             with self.subTest(provider_id):
                 env = agent_environment(ENVIRON, provider_id)

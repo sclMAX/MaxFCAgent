@@ -2200,7 +2200,8 @@ class AgentEnvironmentStartTests(Base):
     def test_the_provider_decides_which_variables_pass(self):
         base = {"PATH": "/usr/bin", "HOME": "/home/u"}
         self.assertEqual(self.start_with([CLAUDE]), dict(base, ANTHROPIC_API_KEY="a"))
-        self.assertEqual(self.start_with([CODEX]), dict(base, OPENAI_API_KEY="o", INITIAL_AGENT_MODE="read-only"))
+        self.assertEqual(self.start_with([CODEX]), dict(
+            base, OPENAI_API_KEY="o", INITIAL_AGENT_MODE="read-only", CODEX_CONFIG='{"features": {"apps": false}}'))
         self.assertEqual(self.start_with([CUSTOM]), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"))
         self.assertEqual(self.start_with(None), dict(base, ANTHROPIC_API_KEY="a", OPENAI_API_KEY="o"),
                          "the agent command without providers gets every provider's variables")

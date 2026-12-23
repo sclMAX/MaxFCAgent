@@ -5,18 +5,18 @@ The switch is ``providers.web_enabled``. Off means without the agent's own searc
 ACP has no switch for them, so each agent has its own way:
 
 - Claude: ``providers.session_meta`` leaves its two web tools out;
-- Codex: codex-acp merges the JSON object of the variable ``CODEX_CONFIG`` into its session's configuration. Without
-  its own search a real session searched through an app of the user's ChatGPT account (``codex_apps``), so those go too;
+- Codex: ``web_search`` in its ``CODEX_CONFIG`` (``agent_env.codex_config``, which always leaves out the apps of the
+  user's ChatGPT account: without its own search a real session searched through one of them);
 - Gemini: ``--admin-policy`` loads ``GEMINI_POLICY``, which denies its two web tools. Gemini ignores it when the system
   has policies of its own. Its warning, ``GEMINI_IGNORES``, goes to stderr, but in ACP mode only when it exits (0.74.1),
   so ``turn_off`` looks at the system's folder too.
 """
 
-import json
 import os
 import sys
 
 from ..i18n import translate
+from .agent_env import codex_config
 
 # Its real path: the sandbox binds it (sandbox.prepare).
 GEMINI_POLICY = os.path.join(os.path.dirname(os.path.realpath(__file__)), "gemini-no-web.toml")
@@ -37,13 +37,7 @@ def turn_off(provider_id, argv, env):
     ``env``, and the transcript line that says so, an "error" when it could not be done."""
     line = translate("MaxFCAgent", "Web search is off for this agent.")
     if provider_id == "codex":
-        line += " " + translate("MaxFCAgent", "The apps of your ChatGPT account are off too, since one of them can search "
-                                              "the web.")
-        config, lost = _codex_config(env.get("CODEX_CONFIG"))
-        if lost:
-            line += " " + translate("MaxFCAgent", "The environment variable CODEX_CONFIG is not a JSON object, so this "
-                                                  "agent starts without what it holds.")
-        return argv, dict(env, CODEX_CONFIG=config), "info", line
+        return argv, dict(env, CODEX_CONFIG=codex_config(env.get("CODEX_CONFIG"), web_search="disabled")[0]), "info", line
     if provider_id == "gemini":
         problem = _gemini_problem()
         if problem:
@@ -61,20 +55,6 @@ def still_on(reason):
 def gemini_ignored():
     """The line for Gemini's own warning."""
     return still_on(translate("MaxFCAgent", "Gemini ignores MaxFCAgent's policy."))
-
-
-def _codex_config(inherited):
-    """``(CODEX_CONFIG with the web off, whether what it held is lost)``. An unusable one would stop codex-acp, or the
-    web would stay on."""
-    try:
-        config = json.loads(inherited) if inherited else {}  # codex-acp takes an empty one as none
-    except ValueError:
-        config = None
-    lost = not isinstance(config, dict)
-    config = {} if lost else config
-    features = config.get("features")
-    features = dict(features if isinstance(features, dict) else {}, apps=False)
-    return json.dumps(dict(config, web_search="disabled", features=features)), lost
 
 
 def _gemini_problem():

@@ -1046,10 +1046,6 @@
         <translation>La búsqueda web está desactivada para este agente.</translation>
     </message>
     <message>
-        <source>The apps of your ChatGPT account are off too, since one of them can search the web.</source>
-        <translation>Las aplicaciones de la cuenta de ChatGPT también quedan desactivadas, porque una de ellas puede buscar en la web.</translation>
-    </message>
-    <message>
         <source>The environment variable CODEX_CONFIG is not a JSON object, so this agent starts without what it holds.</source>
         <translation>La variable de entorno CODEX_CONFIG no es un objeto JSON, por lo que este agente se inicia sin su contenido.</translation>
     </message>
