@@ -761,6 +761,70 @@
         <source>%s was not given to this chat: MaxFCAgent&apos;s tools may already write there.</source>
         <translation>No se dio %s a este chat: las herramientas de MaxFCAgent ya pueden escribir ahí.</translation>
     </message>
+    <message>
+        <source>The server&apos;s answer is too large.</source>
+        <translation>La respuesta del servidor es demasiado grande.</translation>
+    </message>
+    <message>
+        <source>The server&apos;s answer is not one MaxFCAgent understands. Check the provider&apos;s address.</source>
+        <translation>MaxFCAgent no entiende la respuesta del servidor. Revisar la dirección del proveedor.</translation>
+    </message>
+    <message>
+        <source>The connection ended before the answer was complete.</source>
+        <translation>La conexión terminó antes de completar la respuesta.</translation>
+    </message>
+    <message>
+        <source>The server sent nothing for %d seconds.</source>
+        <translation>El servidor no envió nada durante %d segundos.</translation>
+    </message>
+    <message>
+        <source>The server reported an error: %s</source>
+        <translation>El servidor informó un error: %s</translation>
+    </message>
+    <message>
+        <source>The API key has a character that cannot be sent. Save it again.</source>
+        <translation>La clave de API tiene un carácter que no se puede enviar. Guardarla de nuevo.</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s address must start with https://; http:// is only for a server on this computer (localhost).</source>
+        <translation>La dirección del proveedor debe empezar con https://; http:// es solo para un servidor en este equipo (localhost).</translation>
+    </message>
+    <message>
+        <source>The address of the model list must be on the provider&apos;s own server.</source>
+        <translation>La dirección de la lista de modelos debe estar en el mismo servidor del proveedor.</translation>
+    </message>
+    <message>
+        <source>The provider&apos;s address can have only a server name, a port and a path, without spaces or accents.</source>
+        <translation>La dirección del proveedor solo puede tener un nombre de servidor, un puerto y una ruta, sin espacios ni acentos.</translation>
+    </message>
+    <message>
+        <source>%s did not answer in %d seconds.</source>
+        <translation>%s no respondió en %d segundos.</translation>
+    </message>
+    <message>
+        <source>No secure connection to %s (%s).</source>
+        <translation>Sin conexión segura con %s (%s).</translation>
+    </message>
+    <message>
+        <source>Could not connect to %s (%s).</source>
+        <translation>No se pudo conectar con %s (%s).</translation>
+    </message>
+    <message>
+        <source>The server redirects to %s, which MaxFCAgent does not follow. Correct the provider&apos;s address.</source>
+        <translation>El servidor redirige a %s y MaxFCAgent no sigue redirecciones. Corregir la dirección del proveedor.</translation>
+    </message>
+    <message>
+        <source>The server answered with error %d.</source>
+        <translation>El servidor respondió con el error %d.</translation>
+    </message>
+    <message>
+        <source>The server answered with error %d: %s</source>
+        <translation>El servidor respondió con el error %d: %s</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent cannot use the system&apos;s proxy: it must be an http:// one.</source>
+        <translation>MaxFCAgent no puede usar el proxy del sistema: debe ser uno http://.</translation>
+    </message>
 </context>
 <context>
     <name>MaxFCAgent_AddNote</name>
