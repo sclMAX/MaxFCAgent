@@ -30,13 +30,16 @@ MAX_QUOTE = 300  # characters of the model's own text quoted back to it or shown
 
 # Finish reasons of an answer that is not whole, as ACP stop reasons, and those of one that is; any other is an error
 _CUT = {"length": "max_tokens", "content_filter": "refusal"}
-_WHOLE = ("tool_calls", "function_call", "stop", "end_turn", None)
+_WHOLE = ("tool_calls", "function_call", "stop", "end_turn", "eos", "eos_token", "stop_sequence", None)
 _NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")  # the names OpenAI's API accepts
 _TOO_LONG = re.compile(r"context.{0,20}(length|window|size)|(prompt|input|request) is too (long|large)", re.IGNORECASE)
 
 # How a server says that the model takes no pictures; the statuses are also those of other refusals of the content
 _IMAGE_STATUSES = (400, 404, 413, 415, 422)
 _IMAGE_WORDS = re.compile(r"image|\bvision|multi-?modal", re.IGNORECASE)
+
+_IMAGES_ABOVE = {"type": "text", "text": "The images of the tool results above, in order:"}
+_LEFT_OUT = {"type": "text", "text": "[They were left out of the conversation: the model may not take images.]"}
 
 _Call = collections.namedtuple("_Call", "id shown name arguments problem")  # problem: why it cannot run, or None
 
@@ -317,18 +320,22 @@ class ApiAgent:
 
     def _show_images(self, turn):
         if turn.images:
-            self._messages.append({"role": "user", "content": [
-                {"type": "text", "text": "The images of the tool results above, in order:"}, *turn.images]})
+            only_note = turn.images == [_LEFT_OUT]
+            self._messages.append({"role": "user", "content":
+                                   _IMAGES_ABOVE["text"] + "\n" + _LEFT_OUT["text"] if only_note else
+                                   [_IMAGES_ABOVE, *turn.images]})
             turn.images = []
 
     def _drop_images(self):
-        """Put a note in the place of the conversation's pictures; whether there were any."""
+        """Put a note in the place of the conversation's pictures, those waiting for the end of the round included;
+        whether there were any."""
         found = False
+        if self._turn is not None and self._turn.images:
+            self._turn.images, found = [_LEFT_OUT], True
         for index, message in enumerate(self._messages):
             if isinstance(message["content"], list):  # a new message: a request under way may be reading the old one
-                texts = [part["text"] for part in message["content"] if part["type"] == "text"]
-                self._messages[index] = dict(message, content="\n".join(
-                    [*texts, "[They were left out of the conversation: the model may not take images.]"]))
+                texts = [part["text"] for part in [*message["content"], _LEFT_OUT] if part["type"] == "text"]
+                self._messages[index] = dict(message, content="\n".join(dict.fromkeys(texts)))
                 found = True
         return found
 

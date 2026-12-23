@@ -25,7 +25,8 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from chat_test_support import FakeTurns  # noqa: E402
+from chat_test_support import FakeKeyStore, FakeTurns  # noqa: E402
+from freecad.maxfcagent.chat import api_providers, controller, theme  # noqa: E402,F401 (for good, not under the stubs)
 
 
 class Signal:
@@ -116,6 +117,96 @@ class QComboBox(Widget):
 
     def hide(self):
         self.visible = False
+
+
+class QLineEdit(Widget):
+    """A text that tells of its changes, as Qt does also for ``setText``."""
+
+    EchoMode = mock.MagicMock(name="EchoMode")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.value, self.textChanged = "", Signal()
+
+    def text(self):
+        return self.value
+
+    def setText(self, text):
+        if text != self.value:
+            self.value = text
+            self.textChanged.emit(text)
+
+    def hasFocus(self):
+        return False
+
+
+class QPlainTextEdit(QLineEdit):
+    def toPlainText(self):
+        return self.value
+
+    def setPlainText(self, text):
+        self.value = text
+        self.textChanged.emit()
+
+    def fontMetrics(self):
+        return types.SimpleNamespace(lineSpacing=lambda: 16)
+
+
+class QCheckBox(Widget):
+    checked = False
+
+    def setChecked(self, checked):
+        self.checked = bool(checked)
+
+    def isChecked(self):
+        return self.checked
+
+
+class QListWidget(Widget):
+    """Items with a text, a check state and whether they are hidden; ``itemChanged`` unless signals are blocked."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.items, self.itemChanged, self.blocked = [], Signal(), False
+
+    def blockSignals(self, blocked):
+        old, self.blocked = self.blocked, blocked
+        return old
+
+    def clear(self):
+        self.items = []
+
+    def addItem(self, text):
+        self.items.append(ListItem(self, text))
+
+    def addItems(self, texts):
+        for text in texts:
+            self.addItem(text)
+
+    def count(self):
+        return len(self.items)
+
+    def item(self, row):
+        return self.items[row]
+
+
+class ListItem:
+    def __init__(self, owner, text):
+        self.owner, self.value, self.state, self.hidden = owner, text, None, False
+
+    def text(self):
+        return self.value
+
+    def checkState(self):
+        return self.state
+
+    def setCheckState(self, state):
+        changed, self.state = state is not self.state, state
+        if changed and not self.owner.blocked:
+            self.owner.itemChanged.emit(self)
+
+    def setHidden(self, hidden):
+        self.hidden = hidden
 
 
 def widget_class(name):
@@ -511,10 +602,11 @@ class ChatDockTest(unittest.TestCase):
         qtgui = types.SimpleNamespace(QImage=QImage, QPainter=QPainter, QPen=QPen, QColor=QColor)
         qtwidgets = types.SimpleNamespace(
             QPushButton=QPushButton, QComboBox=QComboBox, QFileDialog=QFileDialog, QDialog=QDialog,
-            QMessageBox=QMessageBox,
+            QMessageBox=QMessageBox, QLineEdit=QLineEdit, QPlainTextEdit=QPlainTextEdit, QCheckBox=QCheckBox,
+            QListWidget=QListWidget,
             QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
                 "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar",
-                "QTabWidget", "QListWidget", "QCheckBox", "QAbstractItemView")})
+                "QTabWidget", "QAbstractItemView")})
         qtwidgets.QAbstractItemView.SelectionMode = mock.MagicMock(name="SelectionMode")
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
@@ -550,21 +642,24 @@ class ChatDockTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         for name in ("freecad.maxfcagent.chat.dock", "freecad.maxfcagent.chat.markup_editor",
                      "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.chat.install_dialog",
-                     "freecad.maxfcagent.chat.config_dialog", "freecad.maxfcagent.preferences",
-                     "freecad.maxfcagent.commands",
+                     "freecad.maxfcagent.chat.config_dialog", "freecad.maxfcagent.chat.api_dialog",
+                     "freecad.maxfcagent.preferences", "freecad.maxfcagent.commands",
                      "freecad.maxfcagent.gui_bridge", "freecad.maxfcagent.turns"):
             forget(name)
             self.addCleanup(forget, name)
         self.dock_module = importlib.import_module("freecad.maxfcagent.chat.dock")
         self.bridge_starts = 0
         self.turns = FakeTurns()
-        providers = self.dock_module.providers
+        self.key_store = FakeKeyStore()  # never the user's keyring
+        self.addCleanup(self.key_store.open.set)
+        providers, api_providers = self.dock_module.providers, self.dock_module.api_providers
         self.installed = {}  # what agents.installed() finds
         for target, value in (
+                (api_providers, ("KEYS", api_providers.Keys(self.key_store))),
                 (self.dock_module.gui_bridge, ("start", self.start_bridge)),
                 (self.dock_module, ("turns", self.turns)),
                 (providers, ("available", lambda: providers.available_providers(
-                    sys.executable + " fake-agent.py", fake_which, self.installed))),
+                    sys.executable + " fake-agent.py", fake_which, self.installed, api_providers.entries()))),
                 (providers.agents, ("installed", lambda root: dict(self.installed))),
                 (importlib.import_module("freecad.maxfcagent.chat.theme"),
                  ("palette_roles", lambda palette: DARK_ROLES))):
@@ -818,7 +913,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(dock.topbar.provider_combo.current(), "X")
         self.assertIsNotNone(self.pick_add(dock))
 
-    def test_the_product_offers_no_native_agent(self):
+    def test_no_native_agent_is_offered_until_the_user_adds_a_provider(self):
         dock, proc = self.ready()
         self.assertTrue(all("argv" in provider for provider in dock.controller.providers))
         self.assertEqual(len(QTimer.instances), 0)
@@ -1329,8 +1424,8 @@ class ChatDockTest(unittest.TestCase):
         gear = dock.topbar.settings_button
         self.assertEqual(gear.args, ("⚙",))
         gear.setObjectName.assert_called_once_with("topButton")
-        gear.setToolTip.assert_called_once_with("Settings: agents and folders")
-        gear.setAccessibleName.assert_called_once_with("Settings: agents and folders")
+        gear.setToolTip.assert_called_once_with("Settings: agents, API providers and folders")
+        gear.setAccessibleName.assert_called_once_with("Settings: agents, API providers and folders")
         gear.clicked.emit()
         dock.config_dialog.open.assert_called_once_with()
         self.assertEqual(len(QProcess.instances), 1)

@@ -24,7 +24,7 @@ ADD_FOLDER_TOOLTIP = translate("MaxFCAgent", "Let MaxFCAgent's tools read and wr
                                              "only")
 ADD_ITEM = translate("MaxFCAgent", "Add…")
 ADD_DATA = "settings:add"  # the "Add…" entry's data: opens the settings, is no provider id
-SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents and folders")
+SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents, API providers and folders")
 
 
 # Qt-free decisions
@@ -194,6 +194,7 @@ class TopBar(QtWidgets.QWidget):
         combo.setAccessibleName(name.capitalize())
         combo.setToolTip(tooltip)
         combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToContents)
+        combo.setMinimumWidth(80)  # else the panel is never narrower than an API's long model name
         return combo
 
     def _button(self, text, tooltip, callback):

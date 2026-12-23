@@ -21,11 +21,15 @@ An agent outside FreeCAD (the MCP server, also with `--headless`) has no chat se
 
 ## The agent's own tools
 
-Besides the MaxFCAgent tools, every agent has tools of its own (a shell, file reading and writing, the web). ACP gives the client no general switch for them, so what the chat can do depends on the provider:
+Besides the MaxFCAgent tools, every agent except MaxFCAgent's own has tools of its own (a shell, file reading and writing, the web). ACP gives the client no general switch for them, so what the chat can do depends on the provider:
 
 - **Claude**: each session asks `claude-agent-acp` (through `session/new` `_meta.claudeCode.options`) for only these built-in tools: `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch`. Claude can read and search any file your user can read (inside the sandbox: any file the sandbox shows) and use the web, but it has no shell, cannot write or edit files and starts no subagents. The MaxFCAgent MCP tools come on top, so it changes your model only through them. The session also loads none of your Claude settings files (`settingSources` is empty): hooks, permission rules and MCP servers configured there do not apply in the chat. Your sign-in still works. Only the session's own MCP server loads (`strictMcpConfig`, `disableClaudeAiConnectors`): the connectors of your claude.ai account (for example Claude Docs) are not offered in the chat. Bypassing permissions is not allowed (`allowDangerouslySkipPermissions` is false), even when your `~/.claude/settings.json` sets `"defaultMode": "bypassPermissions"`, which `claude-agent-acp` reads on its own: the MaxFCAgent tools, `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch` run without asking, and any other call asks you in the chat. The chat also refuses to switch Claude to a mode that approves calls on its own (`auto`, `acceptEdits`, `bypassPermissions`); only `default`, `plan` and `dontAsk` are accepted. A real session checked this: asked for every tool it can call, Claude listed exactly `Glob`, `Grep`, `Read`, `WebFetch`, `WebSearch` and the MCP server's tools.
 - **Codex**: `codex-acp` starts in its `read-only` mode (the variable `INITIAL_AGENT_MODE=read-only` is set for it). Codex's own sandbox then lets its commands read but not write; changes to your model still go through the MaxFCAgent MCP tools. Codex keeps its shell for reading. The chat never switches Codex out of it: a request to set Codex's mode (the option whose category or id is `mode`) to anything but `read-only` is refused.
 - **Gemini, Antigravity and a custom command**: no client-side setting is known, and their tools stay as the agent sets them. Only the sandbox below limits what they write. A custom command starts with a notice in the chat: "Custom command: its own tools are not limited, only the sandbox limits it.", or with the sandbox off, "Custom command: its own tools are not limited, and the sandbox is off."
+
+- **MaxFCAgent's own agent**, which runs the providers with an API key, has no tools of its own: no shell, no files, no web. The model can only ask for MaxFCAgent's tools, with the rules for folders above, and they run without asking you. It has no process either: it runs inside FreeCAD, so the environment and the sandbox below do not concern it.
+
+**What goes to an API provider.** Each request sends the whole conversation to the server of the provider's address: MaxFCAgent's instructions, your messages, the selection that goes with them, the folders you gave to the chat, and the results of the tools, which hold the data of your model that the agent read. Pictures of the 3D view go only when **This model accepts images** is checked for that provider. What the provider does with it depends on its own terms. The connection is encrypted (`https://`) unless the server is on this computer, and redirects are not followed.
 
 **Environment.** The agent process gets only `PATH`, `HOME`, the locale, `XDG_*`, `TERM`, the proxy variables and its provider's own variables (`ANTHROPIC_*`, `OPENAI_*`, ...). On Windows it also gets the system's own variables (`SYSTEMROOT`, `WINDIR`, `SYSTEMDRIVE`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `COMSPEC`, `PATHEXT`, `PROGRAMDATA`, `PROGRAMFILES*`), and names match without regard to case there.
 
@@ -64,7 +68,7 @@ On Windows and macOS there is no sandbox: the agent runs as your user, limited o
 
 ## API keys
 
-The part of MaxFCAgent that keeps API keys is in place, but nothing uses it yet: it comes with the providers reached through an API key. This is how it keeps their keys.
+The providers of the **API** tab of the chat's settings (see [Use a model through an API key](chat.md#use-a-model-through-an-api-key)) use an API key. The agents that MaxFCAgent starts as a program sign in on their own; MaxFCAgent never gives them these keys.
 
 Each provider's key is kept in your system's keyring, never in FreeCAD's preferences, a file or an environment variable:
 
@@ -73,6 +77,8 @@ Each provider's key is kept in your system's keyring, never in FreeCAD's prefere
 - **Windows**: the Credential Manager: a generic credential `MaxFCAgent/<id>`.
 
 The key is given to those programs through their standard input, not in their arguments, which other programs can see. It is kept with the scheme, host and port of the provider's address and used only for them: after a change of server the key has to be entered again.
+
+The key is read from the keyring at the first message of a chat, not when FreeCAD or the chat starts, and when you edit the provider. It then stays in FreeCAD's memory until FreeCAD closes, and is read again after the server refuses it (error 401) or after you save another. It goes only to the provider's server, in the request's `Authorization` header, and it is removed from the errors the chat shows. **Remove** deletes it from the keyring together with the provider; if the keyring fails, the provider goes anyway and a message says that the key may still be there.
 
 **Without a keyring** (the program is missing, no keyring service runs, it stays locked or refuses, the key is too long for it, or it does not answer within 120 seconds) the key stays in FreeCAD's memory only, until FreeCAD closes: "The key could not be saved in the system keyring (<reason>). It is kept in memory only, until FreeCAD closes." An earlier key of that provider may then still be in the keyring, and it is used again after FreeCAD restarts, or after the new key is removed from memory but the keyring fails to remove the old one, which MaxFCAgent reports. Once a later save reaches the keyring, the copy in memory goes.
 

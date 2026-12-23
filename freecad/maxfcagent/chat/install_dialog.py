@@ -20,6 +20,8 @@ from PySide import QtCore, QtWidgets
 
 from ..i18n import translate
 from . import agents, theme
+from .api_client import ApiError
+from .keyring_store import KeyStoreError
 
 POLL_MS = 50
 SIGN_IN_NOTE = translate("MaxFCAgent", "The agent may ask you to sign in on first use.")
@@ -145,7 +147,7 @@ class Job:
             result = self._work(lambda done, total: self._events.put(("progress", done, total)), self._cancel.is_set)
         except agents.InstallCancelled:
             self._events.put(("cancelled",))
-        except agents.AgentError as exc:
+        except (agents.AgentError, ApiError, KeyStoreError) as exc:  # their text is for the user
             self._events.put(("failed", str(exc)))
         except Exception as exc:  # a bug or an unexpected OS error: shown, never lost in the thread
             self._events.put(("failed", "%s: %s" % (type(exc).__name__, exc)))
@@ -165,6 +167,13 @@ class Job:
 
 
 # Qt widget
+
+
+def fit_height(dialog, event):
+    """For the ``event()`` of a dialog with texts that wrap: never lower than they need at its width. Qt does not see to
+    it, and they would be cut or overlap."""
+    if event.type() in (QtCore.QEvent.Type.LayoutRequest, QtCore.QEvent.Type.Resize) and dialog.layout():
+        dialog.setMinimumHeight(dialog.layout().minimumHeightForWidth(dialog.width()))
 
 
 class InstallDialog(QtWidgets.QDialog):

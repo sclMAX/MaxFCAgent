@@ -15,6 +15,7 @@ import threading
 import time
 import traceback
 import unittest
+import urllib.parse
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -870,6 +871,17 @@ class ProxyTests(ApiTestCase):
         reply = b"HTTP/1.1 407 No: Basic dXNlcjpwQHNz\r\n\r\n"
         text, _ = self.refused(self.through, "http://user:p%40ss@proxy.example.com:3128", reply)
         self.assertIn("407 No: Basic ***)", text)
+
+    def test_a_proxy_password_with_spaces_or_accents_is_not_shown(self):
+        """R3-redaction-loses-quoted-proxy-password-forms"""
+        password = "mi clave ñandú 9😀z"
+        quoted = urllib.parse.quote(password)
+        for shown in (quoted, quoted.lower(), urllib.parse.quote_plus(password), json.dumps(password)[1:-1],
+                      password.encode().decode("latin-1"), json.dumps(json.dumps(password))):
+            with self.subTest(shown):
+                text, _ = self.refused(self.through, "http://user:%s@proxy.example.com:3128" % quoted,
+                                       b"HTTP/1.1 407 No: " + shown.encode("latin-1") + b" end\r\n\r\n")
+                self.assertRegex(text, r"407 No: \W*\*\*\*\W* end\)")
 
     def test_a_proxy_of_another_kind_is_refused(self):
         for proxy in ("socks5://proxy.example.com:3128", "http://", "http://proxy.example.com:port"):

@@ -211,6 +211,23 @@ class TurnTests(Base):
             "The server answered with error 401.\nCheck the provider's API key.", "three", "Hi"])
         self.assertEqual(self.turns.calls, ["begin", "end"] * 3)
 
+    def test_a_failure_at_the_end_of_a_turn_leaves_the_chat_usable(self):
+        """R3-end-failure-before-listener-records-it, with the real controller: what it calls to end a turn fails."""
+        for owner, name in ((self.turns, "end"), (self.view, "state_changed"), (self.view, "permissions_changed")):
+            with self.subTest(name):
+                self.start(answer("one"), answer("two"))
+                self.ctl.transcript.clear()
+                self.ctl.send("hi")
+                self.ctl.permissions["r"] = {}  # so that the end has some to clear
+                with mock.patch.object(owner, name, side_effect=ValueError("broken")):
+                    self.finish()
+                self.assertEqual(self.texts("error"), ["MaxFCAgent had an internal error: ValueError: broken"])
+                self.assertEqual((self.ctl.can_stop, self.ctl.can_send, self.ctl.busy_since), (False, True, None))
+                self.turns.running = False
+                self.assertTrue(self.ctl.send("again"))
+                self.finish()
+                self.assertEqual(self.texts("agent"), ["one", "two"])
+
     def test_new_chat_in_a_turn(self):
         self.start(until_cancelled)
         self.ctl.send("one")

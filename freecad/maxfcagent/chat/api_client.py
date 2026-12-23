@@ -159,12 +159,22 @@ def _clean(text):
 
 
 def _spellings(secret):
-    """For each character of ``secret`` (ASCII) a pattern of the ways JSON, even inside JSON, or a URL writes it. A
-    line break in the middle of it is a space by then."""
-    patterns = []
-    for char in secret.replace(" ", ""):
+    """For each character of ``secret`` that is no space a pattern of the ways JSON, even inside JSON, or a URL writes
+    it, or of its bytes read as Latin-1, as ``http.client`` does. A line break in the middle of it is a space by
+    then."""
+    patterns, space = [], ""
+    for char in secret:
+        if char == " ":
+            space = r"(?: |\+|%20|\\{1,8}u0020)*" if patterns else ""
+            continue
+        data, units = char.encode("utf-8", "surrogatepass"), char.encode("utf-16-be", "surrogatepass")
         plain = r"\\{1,8}" if char == "\\" else r"\\{0,8}" + re.escape(char)
-        patterns.append("%s(?:%s|%%%02x|\\\\{1,8}u%04x)" % (" ?" if patterns else "", plain, ord(char), ord(char)))
+        if not char.isascii():
+            plain += "|" + re.escape("".join(byte for byte in data.decode("latin-1") if byte.isprintable()))
+        patterns.append("%s(?:%s|%s|%s)" % (
+            space, plain, "".join("%%%02x" % byte for byte in data),
+            "".join(r"\\{1,8}u%s" % units[at:at + 2].hex() for at in range(0, len(units), 2))))
+        space = " ?"
     return patterns
 
 
@@ -472,7 +482,8 @@ class ApiClient:
                 raise ValueError("invalid extra header")
         parts = urllib.parse.urlsplit(origin)
         self.scheme, self.host, self.port = parts.scheme, parts.hostname, parts.port
-        if self.scheme != "https" and self.host not in _LOOPBACK:
+        self.local = self.host in _LOOPBACK  # a server on this computer
+        if self.scheme != "https" and not self.local:
             raise ApiError(translate("MaxFCAgent", "The provider's address must start with https://; http:// is only "
                                                    "for a server on this computer (localhost)."))
         self._origin, self._path = origin, path.rstrip("/")
@@ -627,7 +638,7 @@ class ApiClient:
     def _without_start(patterns, text):
         """``text`` without a last part that is the start of the secret of ``patterns``."""
         patterns = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
-        for start in range(max(0, len(text) - 16 * len(patterns)), len(text)):  # no spelling takes more characters
+        for start in range(max(0, len(text) - 32 * len(patterns)), len(text)):  # more than any spelling takes
             end = start
             for pattern in patterns:
                 found = pattern.match(text, end)
@@ -640,7 +651,7 @@ class ApiClient:
 
     def proxy(self):
         """The system's proxy for this https:// provider: (host, port, headers for the proxy alone), or None."""
-        if self.host in _LOOPBACK or self.host.startswith("127."):
+        if self.local or self.host.startswith("127."):
             return None
         address = urllib.request.getproxies().get("https")
         if not address or urllib.request.proxy_bypass("%s:%d" % (self.host, self.port)):

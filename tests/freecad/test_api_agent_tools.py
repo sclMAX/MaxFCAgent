@@ -13,7 +13,7 @@ import FreeCAD as App
 
 from _support import DocTestCase, SYSTEM_TEMP, outside_folder
 from freecad.maxfcagent import mcp_http, path_policy, turns
-from freecad.maxfcagent.chat import controller as chat
+from freecad.maxfcagent.chat import api_providers, controller as chat
 from freecad.maxfcagent.chat.api_agent import ApiAgent
 from freecad.maxfcagent.chat.api_client import Answer
 from freecad.maxfcagent.chat.api_tools import agent_tools
@@ -154,6 +154,17 @@ class ApiAgentToolsTest(DocTestCase):
         self.assertEqual(tools, mcp_http.mcp_module().TOOLS)
         result = run_tool("screenshot", {})  # headless: it reaches the command, which needs the GUI
         self.assertEqual((result["isError"], json.loads(result["content"][0]["text"])["code"]), (True, "gui_required"))
+
+    def test_the_agent_the_chat_makes_for_a_provider(self):
+        """The product's own factory, with the real tools; a request would fail: there is no such keyring here."""
+        entry = {"id": "api:test", "name": "Test", "url": "https://api.example.com/v1", "models": ["m1", "m2"],
+                 "kind": "api"}
+        for images, names in ((False, ["find_commands", "call_command", "inspect_document"]),
+                              (True, ["find_commands", "call_command", "screenshot", "inspect_document"])):
+            with mock.patch.object(api_providers, "KEYS", None):
+                agent = api_providers.make_agent(dict(entry, images=images), None)
+            self.assertEqual(sorted(agent._names), sorted(names))
+            self.assertEqual((agent.model, agent.models, agent.server), ("m1", ["m1", "m2"], "api.example.com"))
 
     def test_the_call_is_the_registrys_not_the_users(self):
         """The bridge gives this through the registry: without it the turn could not be undone."""
