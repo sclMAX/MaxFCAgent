@@ -3,7 +3,8 @@
 
 Top bar (provider, model, effort, New chat), then the transcript (its "↶ undo" link undoes the last turn),
 then the composer. Everything runs on the Qt main thread: QProcess delivers the agent's output through signals
-there. Closing the dock or quitting FreeCAD terminates the agent process.
+there, and MaxFCAgent's own agent, which has no process, is polled by a timer. Closing the dock or quitting FreeCAD
+terminates the agent process, or stops the timer.
 """
 
 import base64
@@ -27,11 +28,13 @@ START_WAIT_MS = 10000
 # Streamed chunks arrive many per second and each redraw diffs the whole transcript on the main thread, which
 # also runs the agent's tool calls: redraw at most once per this interval.
 REDRAW_DELAY_MS = 50
+API_POLL_MS = 40  # between two polls of MaxFCAgent's own agent while it works: its text looks live
+API_IDLE_MS = 250  # while it waits for the user
 
 _state = {"dock": None, "quit_hooked": False}
 # Terminated transports, kept referenced until control returns to the event loop: the controller drops
 # a transport from inside its QProcess's own signals (exit, version mismatch), and a QProcess freed
-# during its own emission crashes FreeCAD.
+# during its own emission crashes FreeCAD. The same goes for the timer of a PollTransport.
 _retired = set()
 # Native file dialogs may match patterns case-sensitively; a drawing saved as PLANO.PDF must show.
 ATTACH_FILTER = translate("MaxFCAgent", "PDF and images (*.pdf *.png *.jpg *.jpeg *.PDF *.PNG *.JPG *.JPEG)")
@@ -135,6 +138,48 @@ class QProcessTransport:
                           % (self._program, self._proc.errorString()))
 
 
+class PollTransport:
+    """The controller's transport for MaxFCAgent's own agent: a timer polls it while its session is open.
+
+    Its tools run in the poll, on the main thread, and a tool may spin a nested event loop, in which this timer and
+    the bridge's go on. ``gui_bridge``'s busy mark keeps them apart: neither starts a call inside one of the other."""
+
+    def __init__(self, agent):
+        self._agent, self._polling, self._terminated = agent, False, False
+        self._timer = QtCore.QTimer()
+        self._timer.setInterval(API_POLL_MS)
+        self._timer.timeout.connect(self._poll)
+
+    def start(self):
+        self._timer.start()
+
+    def terminate(self):
+        self._terminated = True
+        self._timer.stop()
+        self._agent.close()
+        _retired.add(self)
+        if not self._polling:  # else _poll does, once it is out of any nested event loop
+            self._release()
+
+    def _release(self):
+        QtCore.QTimer.singleShot(0, lambda: _retired.discard(self))
+
+    def _poll(self):
+        bridge = gui_bridge._state
+        if bridge["busy"]:
+            return
+        bridge["busy"] = self._polling = True
+        try:
+            self._agent.poll()
+        finally:
+            bridge["busy"] = self._polling = False
+            self._timer.setInterval(API_POLL_MS if self._agent.busy else API_IDLE_MS)
+            if self._terminated:
+                self._release()
+            if bridge["stop_requested"]:  # asked for meanwhile, and put off as during a request of the bridge
+                gui_bridge.stop()
+
+
 def document_name():
     """The active document's file name if it was saved, else its label; "" with no document."""
     import FreeCAD as App
@@ -178,9 +223,9 @@ class SelectionObserver:
 
 class ChatDock(QtWidgets.QDockWidget):
     """The chat panel: TopBar, Transcript (it takes the stretch) and Composer. Their callbacks call the
-    controller; the controller tells the dock what to redraw."""
+    controller; the controller tells the dock what to redraw. ``make_api_agent`` is the controller's."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, make_api_agent=None):
         super().__init__(translate("MaxFCAgent", "MaxFCAgent chat"), parent)
         self.setObjectName("MaxFCAgentChat")
         body = QtWidgets.QWidget()
@@ -217,7 +262,8 @@ class ChatDock(QtWidgets.QDockWidget):
             self, QProcessTransport, start_bridge=lambda: gui_bridge.start(),
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
             selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view(),
-            providers=providers, new_session_folder=self._new_session_folder, sandbox=sandbox.for_chat)
+            providers=providers, new_session_folder=self._new_session_folder, sandbox=sandbox.for_chat,
+            make_api_agent=make_api_agent, make_api_transport=PollTransport)
         self.state_changed()
         self.config_changed()
 
@@ -252,7 +298,8 @@ class ChatDock(QtWidgets.QDockWidget):
             self.controller.grant_folder(folder)
 
     def _agent_rows(self):
-        return config_dialog.agent_rows(self.controller.providers, agents.installed(providers.install_root()))
+        programs = [provider for provider in self.controller.providers if "argv" in provider]  # not the APIs
+        return config_dialog.agent_rows(programs, agents.installed(providers.install_root()))
 
     def _open_settings(self):
         """The top bar's ⚙ or "Add…": the settings dialog, on its Agents tab."""

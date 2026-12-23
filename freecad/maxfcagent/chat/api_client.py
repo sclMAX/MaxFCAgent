@@ -11,6 +11,7 @@ quote it, so show it as plain text.
 """
 
 import base64
+import codecs
 import email.utils
 import http.client
 import json
@@ -36,6 +37,8 @@ MAX_EVENT = 4 * 1024 * 1024  # bytes of a line, an event or a plain JSON answer:
 MAX_ANSWER = 64 * 1024 * 1024  # bytes of a whole stream: 128,000 tokens at some 300 bytes of JSON each are 38 MB
 MAX_ERROR_BODY = 64 * 1024  # bytes: only its message is shown
 MAX_MODELS_BODY = 4 * 1024 * 1024  # bytes: hundreds of models with their descriptions take about 1 MB
+MAX_ARGUMENTS = 1024 * 1024  # characters of an answer's tool arguments in all: real calls take kilobytes, and the agent
+# parses them on FreeCAD's main thread, where 20 MB froze the window and took 500 MB of memory
 MAX_TOOL_CALLS = 128  # in one answer: a few bytes on the wire make a call that takes much more memory
 MAX_EXTRA_FIELDS = 8  # other text fields kept from the deltas (reasoning_content); servers send one or two
 DETAIL_LENGTH = 300  # characters of a server's error shown to the user
@@ -45,6 +48,7 @@ _PATH = re.compile(r"[!-~]*")
 _HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
 _HEADER_VALUE = re.compile(r"[ -~]+")  # no line break, and no character that is not ASCII
 _FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_HALF_ESCAPE = re.compile(r"(?:\\{1,8}(?:u[0-9a-f]{0,3})?|%[0-9a-f]?)?", re.IGNORECASE)  # of ``_spellings``, cut short
 _MESSAGE_FIELDS = ("role", "content", "tool_calls", "function_call")  # the delta's fields that are no other text
 # The client's own headers, which a caller cannot replace
 _OWN_HEADERS = ("authorization", "proxy-authorization", "host", "user-agent", "accept", "accept-encoding",
@@ -129,7 +133,7 @@ def _silent(status):
 def _json(text):
     """``text`` (bytes) parsed, or None when it is not valid JSON."""
     try:
-        return json.loads(text.decode("utf-8", "replace"))
+        return json.loads(text.decode("utf-8-sig", "replace"))
     except (ValueError, RecursionError):
         return None
 
@@ -140,6 +144,28 @@ def _dict(value):
 
 def _text(value):
     return value if isinstance(value, str) else ""
+
+
+def _content(value):
+    """The text of a ``content``: a string, or a list of parts."""
+    if isinstance(value, list):
+        return "".join(_text(_dict(part).get("text")) for part in value)
+    return _text(value)
+
+
+def _clean(text):
+    """``text`` with its lone surrogates replaced by U+FFFD: a strict server refuses them in every later request."""
+    return text if text.isascii() else text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
+def _spellings(secret):
+    """For each character of ``secret`` (ASCII) a pattern of the ways JSON, even inside JSON, or a URL writes it. A
+    line break in the middle of it is a space by then."""
+    patterns = []
+    for char in secret.replace(" ", ""):
+        plain = r"\\{1,8}" if char == "\\" else r"\\{0,8}" + re.escape(char)
+        patterns.append("%s(?:%s|%%%02x|\\\\{1,8}u%04x)" % (" ?" if patterns else "", plain, ord(char), ord(char)))
+    return patterns
 
 
 def _retry_after(value):
@@ -254,14 +280,14 @@ class _Exchange:
         return body
 
     def read_error(self):
-        """What there is of an error's body, up to MAX_ERROR_BODY."""
-        body = bytearray()
+        """What there is of an error's body, up to MAX_ERROR_BODY, and whether it was cut."""
+        body, cut = bytearray(), False
         try:
             while len(body) < MAX_ERROR_BODY and (piece := self.read()):
                 body += piece
         except ApiError:
-            pass  # the status alone is worth showing
-        return bytes(body[:MAX_ERROR_BODY])
+            cut = True  # the status alone is worth showing
+        return bytes(body[:MAX_ERROR_BODY]), cut or len(body) >= MAX_ERROR_BODY
 
     def close(self):
         self._cancel._interrupts(None)
@@ -276,25 +302,26 @@ class _Assembly:
     def __init__(self, on_text, cancel):
         self._on_text, self._cancel = on_text, cancel
         self._content, self._extra = [], {}  # lists of pieces: {field: [text...]}
-        self._calls, self._by_index = [], {}
+        self._calls, self._by_index, self._arguments = [], {}, 0  # the last: characters so far
         self._answered = self._finish = self._usage = None
 
     def answer(self, cancelled=False):
-        message = {"role": "assistant", "content": "".join(self._content)}
-        message.update((name, "".join(pieces)) for name, pieces in self._extra.items())
+        message = {"role": "assistant", "content": _clean("".join(self._content))}
+        message.update((name, _clean("".join(pieces))) for name, pieces in self._extra.items())
         if cancelled:
             return Answer(message, None, self._usage, True)
         if self._calls:
             message["tool_calls"] = [
-                {"id": call["id"] or "call_%d" % number, "type": "function",  # the tool's result must name an id
-                 "function": {"name": call["name"], "arguments": "".join(call["arguments"])}}
+                # the tool's result must name an id
+                {"id": _clean(call["id"]) or "call_%d" % number, "type": "function",
+                 "function": {"name": _clean(call["name"]), "arguments": _clean("".join(call["arguments"]))}}
                 for number, call in enumerate(self._calls)]
         return Answer(message, self._finish, self._usage, False)
 
     def read(self, exchange, client):
         """Read the whole stream, or the plain JSON answer some servers give instead."""
         self._status, self._client = exchange.response.status, client
-        plain, buffer, searched, total = None, bytearray(), 0, 0
+        plain, buffer, searched, total, start = None, bytearray(), 0, 0, b""
         data, size, events = [], 0, False  # the `data:` lines of the event being read
         while True:
             try:
@@ -309,9 +336,11 @@ class _Assembly:
             if total > MAX_ANSWER:
                 raise _too_large(self._status)
             if plain is None:
-                piece = piece.lstrip()
-                if not piece:
+                piece = (start + piece).lstrip()
+                if codecs.BOM_UTF8.startswith(piece):  # nothing so far, or a part of the mark
+                    start = piece
                     continue
+                piece = piece.removeprefix(codecs.BOM_UTF8)
                 plain = piece.startswith(b"{")  # no line of an event stream starts so
             buffer += piece
             while not plain and (end := buffer.find(b"\n", searched)) >= 0:
@@ -382,11 +411,11 @@ class _Assembly:
                 continue
             if name in self._extra or (len(self._extra) < MAX_EXTRA_FIELDS and _FIELD.fullmatch(name)):
                 self._extra.setdefault(name, []).append(value)
-        text = _text(delta.get("content"))
+        text = _content(delta.get("content"))
         if text:
             self._cancel._check()
             self._content.append(text)
-            self._on_text(text)
+            self._on_text(_clean(text))
         calls = delta.get("tool_calls")
         for part in calls if isinstance(calls, list) else ():
             self._tool_call(_dict(part))
@@ -396,8 +425,8 @@ class _Assembly:
         index, call_id, name = part.get("index"), _text(part.get("id")), _text(function.get("name"))
         if isinstance(index, int):
             call = self._by_index.get(index)
-            if call and call_id and call["id"] and call_id != call["id"]:  # another call
-                call = None
+            if call and name and call_id and call["id"] and call_id != call["id"]:
+                call = None  # another call; without a name it goes on with this one, under an id made for each part
         else:  # without an index a new id, or a name without an id, starts another call
             call = self._calls[-1] if self._calls else None
             if call and (call_id != call["id"] if call_id else name):
@@ -413,7 +442,10 @@ class _Assembly:
         call["name"] = call["name"] or name
         arguments = function.get("arguments")
         if isinstance(arguments, dict):
-            arguments = json.dumps(arguments)
+            arguments = json.dumps(arguments, ensure_ascii=False)
+        self._arguments += len(_text(arguments))
+        if self._arguments > MAX_ARGUMENTS:
+            raise _too_large(self._status)
         call["arguments"].append(_text(arguments))
 
 
@@ -445,9 +477,15 @@ class ApiClient:
                                                    "for a server on this computer (localhost)."))
         self._origin, self._path = origin, path.rstrip("/")
         self._headers = {**(headers or {}), "User-Agent": USER_AGENT, "Accept": "application/json"}
-        self._secrets = [key] if key else []
+        self._secrets = {}  # what ``shown`` removes, each with its ``_spellings``
         if key:
+            self._secrets[key] = _spellings(key)
             self._headers["Authorization"] = "Bearer " + key
+
+    @property
+    def server(self):
+        """The server as the user knows it: its name, with the port when it is not the usual one."""
+        return self._origin.partition("://")[2].removesuffix(":443" if self.scheme == "https" else ":80")
 
     def chat(self, body, on_text, cancel):
         """POST ``body`` (model, messages, tools...) as a stream. ``on_text(text)`` gets each piece of the answer's
@@ -566,22 +604,39 @@ class ApiClient:
                 return ApiError(translate("MaxFCAgent", "The server redirects to %s, which MaxFCAgent does not follow. "
                                                         "Correct the provider's address.") % self.shown(host),
                                 response.status)
-        body = exchange.read_error()
+        body, cut = exchange.read_error()
         error = _dict(_json(body)).get("error")
-        detail = self.shown(_error_text(error) if error else body.decode("utf-8", "replace"))
+        detail = self.shown(_error_text(error) if error else body.decode("utf-8", "replace"), cut)
         if not detail:
             return ApiError(translate("MaxFCAgent", "The server answered with error %d.") % response.status,
                             response.status)
         return ApiError(translate("MaxFCAgent", "The server answered with error %d: %s") % (response.status, detail),
                         response.status)
 
-    def shown(self, text):
-        """``text`` fit for the user: without the key, in one line and cut short."""
-        for secret in self._secrets:  # before the cut, which could leave a part of it
-            for form in (secret, json.dumps(secret)[1:-1], repr(secret)[1:-1], urllib.parse.quote(secret, safe="")):
-                text = text.replace(form, "***")
-        text = "".join(char for char in " ".join(text.split()) if char.isprintable())
+    def shown(self, text, cut=False):
+        """``text`` fit for the user: without the key in any spelling, in one line and cut short. ``cut``: more
+        followed it, so that it may end with the first part of the key."""
+        text = " ".join("".join(char for char in text if char.isprintable() or char.isspace()).split())
+        for patterns in self._secrets.values():  # after that, which could join its parts, and before the text is cut
+            if patterns:
+                text = re.sub("".join(patterns), "***", text, flags=re.IGNORECASE)
+                text = self._without_start(patterns, text) if cut else text
         return text if len(text) <= DETAIL_LENGTH else text[:DETAIL_LENGTH] + "…"
+
+    @staticmethod
+    def _without_start(patterns, text):
+        """``text`` without a last part that is the start of the secret of ``patterns``."""
+        patterns = [re.compile(pattern, re.IGNORECASE) for pattern in patterns]
+        for start in range(max(0, len(text) - 16 * len(patterns)), len(text)):  # no spelling takes more characters
+            end = start
+            for pattern in patterns:
+                found = pattern.match(text, end)
+                if not found:
+                    break
+                end = found.end()
+            if end > start and _HALF_ESCAPE.fullmatch(text, end):
+                return text[:start].rstrip()
+        return text
 
     def proxy(self):
         """The system's proxy for this https:// provider: (host, port, headers for the proxy alone), or None."""
@@ -605,8 +660,7 @@ class ApiClient:
                 raise ApiError(translate("MaxFCAgent", "MaxFCAgent cannot use the system's https:// proxy: its user "
                                                        "and password would be sent without encryption."))
             user, password = (urllib.parse.unquote(part or "") for part in (parts.username, parts.password))
-            if password and password not in self._secrets:
-                self._secrets.append(password)
-            headers["Proxy-Authorization"] = "Basic " + base64.b64encode(
-                ("%s:%s" % (user, password)).encode("utf-8")).decode("ascii")
+            encoded = base64.b64encode(("%s:%s" % (user, password)).encode("utf-8")).decode("ascii")
+            self._secrets.update((secret, _spellings(secret)) for secret in (encoded, password))
+            headers["Proxy-Authorization"] = "Basic " + encoded
         return host, port or (443 if parts.scheme == "https" else 80), headers

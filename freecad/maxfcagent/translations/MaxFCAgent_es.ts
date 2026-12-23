@@ -112,6 +112,10 @@
         <translation>Comando personalizado: sus propias herramientas no están limitadas y el sandbox está desactivado.</translation>
     </message>
     <message>
+        <source>Starting MaxFCAgent&apos;s own agent: %s at %s</source>
+        <translation>Iniciando el agente propio de MaxFCAgent: %s en %s</translation>
+    </message>
+    <message>
         <source>Cannot send: %s. Remove them to send.</source>
         <translation>No se puede enviar: %s. Hay que quitarlos para enviar.</translation>
     </message>
@@ -176,6 +180,10 @@
     <message>
         <source>The MCP server over HTTP could not start (%s); using the stdio MCP server, which needs python3.</source>
         <translation>El servidor MCP por HTTP no pudo iniciarse (%s); se usa el servidor MCP por stdio, que necesita python3.</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent&apos;s own agent does not accept %s</source>
+        <translation>el agente propio de MaxFCAgent no acepta %s</translation>
     </message>
     <message>
         <source>Cannot attach %s: %s.</source>
@@ -848,6 +856,14 @@
     <message>
         <source>The model was stopped after %d rounds of tool calls in one turn. Send a message to let it go on.</source>
         <translation>Se detuvo el modelo tras %d rondas de llamadas a herramientas en un turno. Enviar un mensaje para que continúe.</translation>
+    </message>
+    <message>
+        <source>The images were left out of the conversation, since the model may not take them. Send a message to go on.</source>
+        <translation>Las imágenes se quitaron de la conversación, porque es posible que el modelo no las acepte. Enviar un mensaje para continuar.</translation>
+    </message>
+    <message>
+        <source>The server ended the answer before it was whole: %s.</source>
+        <translation>El servidor terminó la respuesta antes de completarla: %s.</translation>
     </message>
 </context>
 <context>

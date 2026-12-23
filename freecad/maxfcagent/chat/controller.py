@@ -30,6 +30,12 @@ With a ``providers`` source (``chat/providers.py`` or a stand-in with ``availabl
 With a ``sandbox(argv, cwd, bridge_file, provider_id)`` decision (``chat/sandbox.py`` ``for_chat``) the agent runs
 the argv it returns, and its info line, if any, is shown; a ChatError it raises is shown and nothing starts. Its
 third value, a callable or None, is called once when that agent is dropped (after its process is terminated).
+
+A provider whose entry has ``kind: "api"`` (S7, odd/tasks/agent-config.md) has no ``argv``: MaxFCAgent's own agent
+answers, inside FreeCAD, without a process, the sandbox, the bridge or an MCP server.
+``make_api_agent(provider, listener)`` returns the ``ApiAgent`` of that entry, or raises (a ChatError, a KeyStoreError
+or an ApiError says why). ``make_api_transport(agent)`` returns what runs it: ``start()``, and ``terminate()``, which
+closes the agent. It must call the agent only on this thread, and never inside another tool call.
 """
 
 import base64
@@ -45,6 +51,8 @@ from ..acp.client import (MCP_SERVER_NAME, PROTOCOL_VERSION, AcpError, AcpListen
 from ..errors import ToolError
 from ..i18n import QT_TRANSLATE_NOOP, translate
 from .agent_env import agent_environment
+from .api_client import ApiError
+from .keyring_store import KeyStoreError
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
     ALLOWED_MODES, PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command,
     session_meta)
@@ -180,22 +188,20 @@ def _offers(option, value):
             and value in [v.get("value") for v in _flat_values(option.get("options"))])
 
 
-def _not_accepted(capability):
-    return translate("MaxFCAgent", "the agent does not accept %s (it did not advertise promptCapabilities.%s)") % (
-        translate("MaxFCAgent", CAPABILITY_NAMES[capability]), capability)  # values marked by QT_TRANSLATE_NOOP
-
-
 class ChatController(AcpListener):
     """One chat: at most one agent process and session at a time, and at most one running turn."""
 
     def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
-                 providers=None, new_session_folder=new_session_folder, sandbox=None):
+                 providers=None, new_session_folder=new_session_folder, sandbox=None, make_api_agent=None,
+                 make_api_transport=None):
         self._view = view
         self._sandbox = sandbox
+        self._make_api_agent, self._make_api_transport = make_api_agent, make_api_transport
+        self._api_provider = None  # the entry of the provider in use when it is an API, else None
         self._new_session_folder = new_session_folder
         self.session_folder = None  # the folder new_session_folder made for this session; None: the document's
         self._provider_source = providers
-        self.providers = []  # offered providers, {"id", "name", "argv"}, as of the last start
+        self.providers = []  # offered providers, {"id", "name", "argv"} or an API's, as of the last start
         self.provider = None  # the id of the provider in use
         self.config_options = []  # the session's config options, as the agent last sent them
         self.busy_since = None  # time.monotonic() when the running turn started
@@ -285,31 +291,44 @@ class ChatController(AcpListener):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()
         self.session_folder = None
-        folder = None
+        folder = api_agent = problem = None
         try:
-            bridge = self._start_bridge()
-            argv = self._resolve_agent()
+            try:
+                argv = self._resolve_agent()
+            except Exception as exc:  # told once the bridge runs: other programs use it too
+                problem = exc
+            bridge = None if self._api_provider else self._start_bridge()
+            if problem is not None:
+                raise problem
             cwd = self._session_cwd()
             folder = None if cwd else self._new_session_folder()
-            launch, sandbox_line, self._sandbox_stop = (argv, None, None) if self._sandbox is None else self._sandbox(
-                argv, cwd or folder, bridge.bridge_file, self.provider)
+            if self._api_provider:
+                api_agent = self._make_api_agent(self._api_provider, self)
+            else:
+                launch, sandbox_line, self._sandbox_stop = (
+                    (argv, None, None) if self._sandbox is None else
+                    self._sandbox(argv, cwd or folder, bridge.bridge_file, self.provider))
         except Exception as exc:
             if folder:  # made for this start, which did not happen: not left behind while still empty
                 try:
                     os.rmdir(folder)
                 except OSError:
                     pass
-            self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError)) else
+            self._add("error", str(exc) if isinstance(exc, (ChatError, AcpError, KeyStoreError, ApiError)) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._view.state_changed()
             return
         generation = self._generation
-        self._sandboxed = launch != argv
+        self._sandboxed = api_agent is None and launch != argv
         self._stderr = ""
         self.session_folder = folder
         cwd = cwd or folder
         path_policy.set_session_folder(cwd)  # the agent's folder stays allowed to the tools for this session (S3a)
-        self._cwd, self._bridge_file = cwd, bridge.bridge_file
+        self._cwd = cwd
+        if api_agent is not None:
+            self._start_api_agent(api_agent)
+            return
+        self._bridge_file = bridge.bridge_file
         self._transport = self._make_transport(
             lambda data: self._on_stdout(generation, data),
             lambda data: self._on_stderr(generation, data),
@@ -330,6 +349,15 @@ class ChatController(AcpListener):
             self._client.initialize()
         self._view.state_changed()
 
+    def _start_api_agent(self, agent):
+        self._client, self._transport = agent, self._make_api_transport(agent)
+        model = self._provider_picks().get("model")  # sent once the session is up, if it is still offered
+        self._add("info", translate("MaxFCAgent", "Starting MaxFCAgent's own agent: %s at %s") % (
+            model if model in agent.models else agent.model, agent.server))
+        self._transport.start()
+        agent.initialize()
+        self._view.state_changed()
+
     def send(self, text):
         """Send ``text`` as a prompt with the current selection and the pending attachments, which are then
         cleared. False if nothing was sent."""
@@ -341,7 +369,8 @@ class ChatController(AcpListener):
                 unaccepted.setdefault(attachment["capability"], []).append(attachment["name"])
         if unaccepted:
             self._add("error", translate("MaxFCAgent", "Cannot send: %s. Remove them to send.") % "; ".join(
-                "%s: %s" % (_not_accepted(capability), ", ".join(names)) for capability, names in unaccepted.items()))
+                "%s: %s" % (self._not_accepted(capability), ", ".join(names))
+                for capability, names in unaccepted.items()))
             return False
         selection = self._selection()
         blocks = selection_blocks(selection) + [attachment["block"] for attachment in self.attachments]
@@ -580,15 +609,16 @@ class ChatController(AcpListener):
         system_prompt = isinstance(session, dict) and isinstance(session.get("systemPrompt"), dict)
         self._context_pending = not system_prompt
         mcp = agent.get("mcpCapabilities") if isinstance(agent, dict) else None
-        try:
-            server = self._mcp_server(isinstance(mcp, dict) and mcp.get("http") is True)
+        try:  # an API's agent has its tools already
+            servers = [] if self._api_provider else [
+                self._mcp_server(isinstance(mcp, dict) and mcp.get("http") is True)]
         except Exception as exc:
             self._add("error", str(exc) if isinstance(exc, AcpError) else
                       translate("MaxFCAgent", "Cannot start the chat: %s: %s") % (type(exc).__name__, exc))
             self._drop_process()
             self._view.state_changed()
             return
-        self._client.new_session(self._cwd, [server], AGENT_CONTEXT if system_prompt else None,
+        self._client.new_session(self._cwd, servers, AGENT_CONTEXT if system_prompt else None,
                                  session_meta(self.provider))
 
     def on_version_mismatch(self, version):
@@ -686,7 +716,9 @@ class ChatController(AcpListener):
         self._view.transcript_changed()
 
     def _resolve_agent(self):
-        """The agent's argv: the chosen provider's (offered providers are resolved again), else ``agent_command``."""
+        """The agent's argv: the chosen provider's (offered providers are resolved again), else ``agent_command``.
+        None for an API, whose entry is then ``_api_provider``."""
+        self._api_provider = None
         if self._provider_source is None:
             return self._agent_command()
         current = self.provider
@@ -696,7 +728,18 @@ class ChatController(AcpListener):
         if current not in [p["id"] for p in offered]:
             current = choose_provider(offered, self._provider_source.saved())
         self.provider = current
-        return next(p["argv"] for p in offered if p["id"] == current)
+        chosen = next(p for p in offered if p["id"] == current)
+        if chosen.get("kind") == "api":
+            self._api_provider = chosen
+            return None
+        return chosen["argv"]
+
+    def _not_accepted(self, capability):
+        what = translate("MaxFCAgent", CAPABILITY_NAMES[capability])  # values marked by QT_TRANSLATE_NOOP
+        if self._api_provider:
+            return translate("MaxFCAgent", "MaxFCAgent's own agent does not accept %s") % what
+        return translate("MaxFCAgent", "the agent does not accept %s (it did not advertise promptCapabilities.%s)") % (
+            what, capability)
 
     def _refuse(self, name, reason):
         self._add("error", translate("MaxFCAgent", "Cannot attach %s: %s.") % (name, reason))
@@ -704,7 +747,7 @@ class ChatController(AcpListener):
 
     def _accepts(self, name, kind):
         capability = ATTACHMENT_KINDS[kind][0]
-        return self.prompt_capabilities.get(capability) is True or self._refuse(name, _not_accepted(capability))
+        return self.prompt_capabilities.get(capability) is True or self._refuse(name, self._not_accepted(capability))
 
     def _attach(self, name, kind, data, path=None):
         attachment = self._attachment(name, kind, data, path)

@@ -139,8 +139,6 @@ class PlainContext:
     """In place of the TLS context: no encryption, so that the loopback server can answer an https:// address."""
     verify_mode, check_hostname = ssl.CERT_REQUIRED, True  # Python 3.11's HTTPSConnection reads them
 
-    verify_mode, check_hostname = ssl.CERT_REQUIRED, True  # Python 3.11's HTTPSConnection reads them
-
     def __init__(self, error=None):
         self.names, self.error = [], error
 
@@ -257,6 +255,14 @@ class RequestTests(ApiTestCase):
                              "The API key has a character that cannot be sent. Save it again.")
 
 
+    def test_the_server_as_it_is_shown(self):
+        for url, shown in (("https://API.example.com/v1", "api.example.com"),
+                           ("https://api.example.com:443/v1", "api.example.com"),
+                           ("https://api.example.com:8443", "api.example.com:8443"),
+                           ("http://localhost:11434/v1", "localhost:11434"), ("http://[::1]:80/v1", "[::1]")):
+            self.assertEqual(ApiClient(url, KEY).server, shown)
+
+
 class StreamTests(ApiTestCase):
     def test_text_arrives_as_it_comes_and_whole_at_the_end(self):
         usage = {"prompt_tokens": 3, "completion_tokens": 2, "total_tokens": 5}
@@ -334,6 +340,14 @@ class StreamTests(ApiTestCase):
         self.assertEqual([(c["id"], c["function"]["name"], c["function"]["arguments"])
                           for c in answer.message["tool_calls"]], [("a", "f", '{"x": 1}'), ("b", "g", '{"y": 2}')])
 
+    def test_a_new_id_that_names_no_function_goes_on_with_the_call(self):
+        answer, _ = self.ask(chunked(
+            tool(index=0, id="a", function={"name": "f", "arguments": '{"x"'}),
+            tool(index=0, id="b", function={"arguments": ": "}), tool(index=0, id="c", function={"arguments": "1}"}),
+            delta("tool_calls"), DONE))
+        self.assertEqual(answer.message["tool_calls"], [
+            {"id": "a", "type": "function", "function": {"name": "f", "arguments": '{"x": 1}'}}])
+
     def test_tool_calls_without_an_index(self):
         def calls(*parts):
             answer = self.ask(chunked(*(tool(**part) for part in parts), delta("tool_calls"), DONE))[0]
@@ -348,6 +362,43 @@ class StreamTests(ApiTestCase):
         self.assertEqual(calls({"function": {"name": "f", "arguments": {"x": 1}}},
                                {"function": {"name": "g", "arguments": "{}"}}),
                          [("call_0", "f", '{"x": 1}'), ("call_1", "g", "{}")])
+
+    def test_the_arguments_of_an_answer_are_limited_in_all(self):
+        self.assertEqual(api_client.MAX_ARGUMENTS, 1024 * 1024)
+        parts = [tool(index=i % 2, id="c%d" % (i % 2), function={"name": "f", "arguments": "x" * 25}) for i in range(5)]
+        with mock.patch.object(api_client, "MAX_ARGUMENTS", 100):
+            answer, _ = self.ask(chunked(*parts[:4], delta("tool_calls"), DONE))
+            self.assertEqual([len(c["function"]["arguments"]) for c in answer.message["tool_calls"]], [50, 50])
+            self.assertEqual(self.fails(chunked(*parts, delta("tool_calls"), DONE)), (TOO_LARGE, 200))
+
+    def test_a_lone_surrogate_is_replaced(self):
+        answer, texts = self.ask(chunked(
+            delta(content="a\ud83d", reasoning_content="r\udc00"), delta(content="\ude00b\ud83d"),
+            tool(index=0, id="i\ud83d", function={"name": "n\ud83d", "arguments": '{"x": "\ud83d"}'}),
+            tool(index=1, id="j", function={"name": "n", "arguments": {"x": "\ud83d"}}),
+            delta("tool_calls"), DONE))
+        self.assertEqual(answer.message, {
+            "role": "assistant", "content": "a😀b\ufffd", "reasoning_content": "r\ufffd", "tool_calls": [
+                {"id": "i\ufffd", "type": "function", "function": {"name": "n\ufffd", "arguments": '{"x": "\ufffd"}'}},
+                {"id": "j", "type": "function", "function": {"name": "n", "arguments": '{"x": "\ufffd"}'}}]})
+        "".join(texts).encode("utf-8")
+
+    def test_content_as_a_list_of_parts_gives_its_text(self):
+        parts = [{"type": "text", "text": "Hel"}, {"type": "image_url"}, None, {"type": "text", "text": "lo"}]
+        for reply in (chunked(delta(content=parts), delta("stop"), DONE),
+                      full({"choices": [{"message": {"content": parts}, "finish_reason": "stop"}]})):
+            answer, texts = self.ask(reply)
+            self.assertEqual((answer.message["content"], texts), ("Hello", ["Hello"]))
+
+    def test_a_byte_order_mark_loses_nothing(self):
+        mark = b"\xef\xbb\xbf"
+        stream = mark + delta(content="a") + delta(content="b") + delta("stop") + DONE
+        plain = {"choices": [{"message": {"content": "ab"}, "finish_reason": "stop"}]}
+        for reply in (chunked(stream), chunked(stream[:1], stream[1:3], stream[3:]),
+                      full(mark + json.dumps(plain).encode())):
+            self.assertEqual(self.ask(reply)[0].message["content"], "ab")
+        self.assertEqual(self.fails(full(mark + b'{"error": {"message": "no"}}', "400 X"))[0],
+                         "The server answered with error 400: no")
 
     def test_other_text_of_the_delta_is_kept_and_bounded(self):
         many = {"field_%d" % i: "x" for i in range(100)}
@@ -403,6 +454,41 @@ class ErrorTests(ApiTestCase):
                              ("The server reported an error: Overloaded ***", 200))
             self.assertEqual(self.texts, ["a"])
         self.assertEqual(self.fails(full({"error": {"message": "no"}})), ("The server reported an error: no", 200))
+
+    def test_the_key_in_another_spelling_is_removed_too(self):
+        def message(text):
+            return json.dumps({"error": {"message": text}}).encode()
+
+        middle = len(KEY) - 5
+        spelled = {
+            "NUL": KEY[:middle].encode() + b"\0" + KEY[middle:].encode(),
+            "zero width": message(KEY[:middle] + "\u200b" + KEY[middle:]),
+            "line break": KEY[:middle].encode() + b" \0\r\n " + KEY[middle:].encode(),
+            "UTF-16": ("bad " + KEY).encode("utf-16"),
+            "slash": message(json.dumps({"k": KEY}).replace("/", "\\/")),
+            "u-escapes": b'{"detail": "' + "".join("\\u%04X" % ord(char) for char in KEY).encode() + b'"}',
+            "upper case": message(KEY.upper()), "percent": message("".join("%%%02x" % ord(char) for char in KEY)),
+        }
+        for name, body in spelled.items():
+            with self.subTest(name):
+                text = self.fails(full(body, "401 Unauthorized", "text/plain"))[0]
+                self.assertIn("***", text)
+                self.assertNotRegex(text.lower(), "sk-|quo|1234|7890|003[0-9]")
+
+    def test_the_host_of_a_redirect_does_not_show_the_key(self):
+        server = self.serve(head("302 Found", "text/plain", "Location: https://sk-AbCdEf123456.example.com/"))
+        text, _ = self.refused(self.client(server, "sk-AbCdEf123456").chat, BODY, print, Cancel())
+        self.assertTrue(text.startswith("The server redirects to ***.example.com"), text)
+
+    def test_the_first_part_of_a_key_at_the_end_of_a_cut_body_is_not_shown(self):
+        for shown in (KEY[:-1], KEY[:12], json.dumps(KEY)[1:-6], KEY[:8].replace("", "\0")):
+            with self.subTest(shown), mock.patch.object(api_client, "MAX_ERROR_BODY", 200):
+                body = b" " * (196 - len(shown)) + b"bad " + shown.encode() + KEY.encode()
+                self.assertEqual(self.fails(full(body, "401 Unauthorized"))[0],
+                                 "The server answered with error 401: bad")
+        broken = head("401 X", "text/plain", "Content-Length: 99") + b"bad " + KEY[:-1].encode()
+        self.assertEqual(self.fails(broken)[0], "The server answered with error 401: bad")
+        self.assertEqual(self.fails(full(b"no task", "401 X"))[0], "The server answered with error 401: no task")
 
     def test_an_answer_that_ends_early(self):
         partial = delta(content="a")
@@ -779,6 +865,11 @@ class ProxyTests(ApiTestCase):
         text, status = self.refused(self.through, proxy, reply)
         self.assertEqual((text, status), ("Could not connect to api.example.com (proxy proxy.example.com:3128) "
                                           "(Tunnel connection failed: 407 Who are you ***).", None))
+
+    def test_the_encoded_password_of_a_proxy_is_not_shown(self):
+        reply = b"HTTP/1.1 407 No: Basic dXNlcjpwQHNz\r\n\r\n"
+        text, _ = self.refused(self.through, "http://user:p%40ss@proxy.example.com:3128", reply)
+        self.assertIn("407 No: Basic ***)", text)
 
     def test_a_proxy_of_another_kind_is_refused(self):
         for proxy in ("socks5://proxy.example.com:3128", "http://", "http://proxy.example.com:port"):
