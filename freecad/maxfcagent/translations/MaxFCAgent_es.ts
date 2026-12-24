@@ -1287,15 +1287,15 @@
     </message>
     <message>
         <source>An agent wants to WRITE here:</source>
-        <translation>Un agente quiere ESCRIBIR acá:</translation>
+        <translation>Un agente quiere ESCRIBIR aquí:</translation>
     </message>
     <message>
         <source>An agent wants to READ this:</source>
         <translation>Un agente quiere LEER esto:</translation>
     </message>
     <message>
-        <source>You can also allow this whole folder, with its subfolders, until this chat ends:</source>
-        <translation>También podés permitir toda esta carpeta, con sus subcarpetas, hasta que termine este chat:</translation>
+        <source>You can also allow this whole folder, with its subfolders, until this chat ends or the agent bridge stops:</source>
+        <translation>También es posible permitir toda esta carpeta, con sus subcarpetas, hasta que termine este chat o se detenga el puente del agente:</translation>
     </message>
     <message>
         <source>Allow once</source>

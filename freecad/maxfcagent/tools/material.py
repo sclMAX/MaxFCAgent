@@ -368,6 +368,21 @@ def _target(manager, path, where="params.path", card=""):
     return root, current
 
 
+def _approve(target, where="params.path"):
+    """Let the user allow writing the card at target (a _target), named by the parameter where, unless its folder is
+    marked read-only. The User library itself is no allowed folder (path_policy)."""
+    final = target[1]
+
+    def place():
+        mark = path_policy.write_mark(final)
+        if mark:
+            raise path_policy.read_only_error(final, mark)
+        folder = os.path.realpath(os.path.dirname(final))
+        return os.path.join(folder, os.path.basename(final)), folder
+
+    path_policy.approve(final, place, True, where)
+
+
 def _quietly(action, *args):
     """Run a cleanup or refresh step whose failure must not hide the outcome of the write."""
     try:
@@ -381,11 +396,8 @@ def _write(manager, card, path, target, keep_uuid, replaced=None):
     os.replace, both folders opened from the library without following a link (safe_write.open_folder). On failure
     no new file or folder is left and the file at path is unchanged. replaced is the UUID of the card the file replaces: the new file takes it, because 26.3's refresh keeps a card it loaded once even when
     its file now holds another UUID, so a new UUID would leave the old card listed at the same path. Returns the
-    written card's UUID."""
+    written card's UUID. _approve comes first: manager.save writes the temporary card by its path."""
     root, final = target
-    mark = path_policy.write_mark(final)  # before manager.save, which writes the temporary card by its path
-    if mark:
-        raise path_policy.read_only_error(final, mark)
     created = []
     folder = os.path.dirname(final)
     while not os.path.isdir(folder):
@@ -527,6 +539,7 @@ def create(params):
     manager = Materials.MaterialManager()
     path = params["path"]
     target = _target(manager, path)
+    _approve(target)
     if os.path.lexists(target[1]) and not params.get("overwrite", False):
         raise _invalid("params.path", "the User library already has %s; give overwrite: true to replace it, or "
                        "material.edit to change its values" % path)  # fmt: skip
@@ -560,8 +573,10 @@ def edit(params):
     if "uuid" in params:  # the caller gave no path: the error names the card and its path
         target = _target(manager, path, "params.uuid", "the card %s (%s) is at %s in the User library, but "
                          % (card.Name, card.UUID, path))  # fmt: skip
+        _approve(target, "params.uuid")
     else:
         target = _target(manager, path)
+        _approve(target)
     card_uuid = card.UUID
     _apply(card, params)
     _write(manager, card, path, target, keep_uuid=True)

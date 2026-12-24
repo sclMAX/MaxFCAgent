@@ -22,6 +22,8 @@ from freecad.maxfcagent.registry import Registry  # noqa: E402
 
 REFUSED = "the user did not allow"
 ASK_THE_USER = "Do not try again: ask the user"
+NOBODY = "was not allowed: nobody answered in FreeCAD in time. Ask the user before you try again."
+INCOMPLETE = "was not allowed: the question in FreeCAD could not be completed. Ask the user before you try again."
 
 
 class AskingCase(test_path_policy.PolicyTestCase):
@@ -30,6 +32,8 @@ class AskingCase(test_path_policy.PolicyTestCase):
         self.app = sys.modules["FreeCAD"]
         self.app.GuiUp = True
         self.app.Console = mock.MagicMock()
+        self.app.ActiveDocument = types.SimpleNamespace(Name="Doc")
+        self.app.listDocuments = lambda: {"Doc": self.app.ActiveDocument}
         self.asked = []  # (path, folder, write) of each dialog
         self.answer = approval.ONCE  # what the user answers, or a function that gives it
 
@@ -47,12 +51,19 @@ class AskingCase(test_path_policy.PolicyTestCase):
     def write(self, path, **options):
         return path_policy.check(path, write=True, **options)
 
-    def assertNotAllowed(self, check, path, use):
+    def assertNotAllowed(self, check, path, *words):
+        """``check(path)`` is refused with ``words``, by default those of a user who said no: only the other two
+        refusals leave a line in the report view, and only that one speaks of the user's answer."""
+        console = self.app.Console = mock.MagicMock()
+        said_no = not words
         with self.assertRaises(ToolError) as cm:
             check(path)
         self.assertEqual((cm.exception.code, cm.exception.details), ("invalid_params", {"path": "params.path"}))
-        for words in (path, use, REFUSED, ASK_THE_USER):
-            self.assertIn(words, cm.exception.message)
+        for text in (path, *(words or (REFUSED, ASK_THE_USER))):
+            self.assertIn(text, cm.exception.message)
+        self.assertEqual(REFUSED in cm.exception.message, said_no)
+        self.assertEqual(len(console.method_calls), 0 if said_no else 1)
+        return "" if said_no else console.method_calls[0].args[0]
 
 
 class AskTest(AskingCase):
@@ -79,18 +90,47 @@ class AskTest(AskingCase):
     def test_a_refusal_tells_the_agent_to_ask_the_user(self):
         path = self.file(self.allowed, "a.step")
         self.answer = None
-        self.assertNotAllowed(self.read, path, "read")
-        self.assertNotAllowed(self.write, path, "write")
+        self.assertNotAllowed(self.read, path)
+        self.assertNotAllowed(self.write, path)
         self.assertEqual(len(self.asked), 2, "a refusal is not remembered as anything else")
+
+    def test_no_answer_in_time_is_told_apart_from_a_no(self):
+        path = self.file(self.allowed, "a.step")
+        self.answer = approval.LATE
+        self.assertIn(path, self.assertNotAllowed(self.read, path, NOBODY))
+        self.answer = approval.ENDED
+        self.assertIn(path, self.assertNotAllowed(self.read, path, INCOMPLETE))
 
     def test_an_error_while_asking_is_a_refusal(self):
         self.answer = mock.Mock(side_effect=RuntimeError("no dialog"))
-        self.assertNotAllowed(self.read, self.file(self.allowed, "a.step"), "read")
-        self.assertIn("RuntimeError: no dialog", self.app.Console.PrintError.call_args.args[0])
+        line = self.assertNotAllowed(self.read, self.file(self.allowed, "a.step"), INCOMPLETE)
+        self.assertIn("RuntimeError: no dialog", line)
 
     def test_an_answer_that_is_none_of_the_three_is_a_refusal(self):
         self.answer = True
-        self.assertNotAllowed(self.read, self.file(self.allowed, "a.step"), "read")
+        self.assertNotAllowed(self.read, self.file(self.allowed, "a.step"), INCOMPLETE)
+
+    def test_the_call_goes_on_with_the_active_document_it_had(self):
+        docs = {name: types.SimpleNamespace(Name=name) for name in ("Doc", "Other")}
+        self.app.listDocuments = lambda: docs
+        self.app.setActiveDocument = lambda name: setattr(self.app, "ActiveDocument", docs[name])
+        path = self.file(self.allowed, "a.step")
+
+        def switch():
+            self.app.ActiveDocument = docs["Other"]
+            return approval.ONCE
+
+        def close():
+            self.app.ActiveDocument = docs["Other"]
+            del docs["Doc"]
+            return approval.ONCE
+
+        self.app.ActiveDocument = docs["Doc"]
+        self.answer = switch
+        self.read(path)
+        self.assertEqual(self.app.ActiveDocument.Name, "Doc")
+        self.answer = close
+        self.assertNotAllowed(self.read, path, INCOMPLETE)
 
     def test_the_folder_rules_refuse_first_without_asking(self):
         self.read_only = [self.folder("allowed/library")]
@@ -131,9 +171,9 @@ class AskTest(AskingCase):
             return approval.CHAT
 
         self.answer = swap
-        self.assertNotAllowed(self.read, path, "read")
+        self.assertNotAllowed(self.read, path, INCOMPLETE)
         self.answer = None
-        self.assertNotAllowed(self.read, path, "read")  # nothing was approved
+        self.assertNotAllowed(self.read, path)  # nothing was approved
         self.assertEqual(self.asked[-1], (os.path.join(other, "a.step"), other, False))
 
     def test_a_file_freecad_may_write_later_is_asked_as_a_write(self):
@@ -227,7 +267,7 @@ class ChatTest(AskingCase):
 
     def test_a_chat_that_ends_while_the_user_is_asked_gets_nothing(self):
         path = os.path.join(self.allowed, "a.step")
-        for answer in (approval.ONCE, approval.CHAT):
+        for answer in (approval.ONCE, approval.CHAT, None):  # None: the dialog closed with the chat
             def end():
                 path_policy.set_session_folder(None)  # its agent exited: the next chat starts in the same folder
                 path_policy.set_session_folder(self.allowed)
@@ -235,9 +275,9 @@ class ChatTest(AskingCase):
 
             self.answer = end
             with context.registry_call():
-                self.assertNotAllowed(self.write, path, "write")
+                self.assertNotAllowed(self.write, path, INCOMPLETE)
         self.answer = None
-        self.assertNotAllowed(self.write, path, "write")
+        self.assertNotAllowed(self.write, path)
 
     def test_the_end_of_a_chat_closes_the_dialog(self):
         with mock.patch.object(approval, "close") as close:
@@ -280,15 +320,15 @@ class AskFunctionTest(unittest.TestCase):
         self.assertEqual(self.ask(), approval.ONCE)
         self.assertEqual(self.shown[0][:3], ("/a/b", "/a", False))
 
-    def test_it_ends_before_the_mcp_server_gives_the_call_up(self):
+    def test_it_ends_before_agents_and_the_mcp_server_give_the_call_up(self):
         sys.path.insert(0, os.path.join(REPO, "mcp"))
         self.addCleanup(sys.path.remove, os.path.join(REPO, "mcp"))
         import maxfcagent_mcp
 
-        self.assertLess(approval.ASK_SECONDS, maxfcagent_mcp.CALL_TIMEOUT)
+        self.assertLess(approval.ASK_SECONDS, min(60, maxfcagent_mcp.CALL_TIMEOUT))
 
     def test_the_time_counts_from_the_start_of_the_call(self):
-        self.assertIsNone(self.ask(started=1000.0 - approval.ASK_SECONDS))
+        self.assertEqual(self.ask(started=1000.0 - approval.ASK_SECONDS), approval.LATE)
         self.assertEqual(self.shown, [], "no time left: not even shown")
 
         def late():
@@ -296,11 +336,11 @@ class AskFunctionTest(unittest.TestCase):
             return approval.CHAT
 
         self.show = late
-        self.assertIsNone(self.ask())
+        self.assertEqual(self.ask(), approval.LATE)
 
     def test_a_client_that_left_is_not_asked_for(self):
         self.gone = True
-        self.assertIsNone(self.ask())
+        self.assertEqual(self.ask(), approval.ENDED)
         self.assertEqual(self.shown, [])
 
     def test_a_client_that_leaves_while_asking_gets_a_refusal(self):
@@ -309,6 +349,14 @@ class AskFunctionTest(unittest.TestCase):
             return approval.ONCE
 
         self.show = leave
+        self.assertEqual(self.ask(), approval.ENDED)
+
+    def test_a_no_stays_a_no_whenever_it_comes(self):
+        def no():
+            self.now += approval.ASK_SECONDS
+            return None
+
+        self.show = no
         self.assertIsNone(self.ask())
 
 
@@ -316,6 +364,10 @@ class VisibleTest(unittest.TestCase):
     def test_control_and_direction_characters_are_shown_as_their_code(self):
         self.assertEqual(approval.visible("/a\nb\x1b‮gpj. \ud800/ñ 日本"),
                          "/a\\x0ab\\x1b\\u202egpj.\\u2028\\ud800/ñ 日本")
+
+    def test_characters_that_look_blank_are_shown_as_their_code(self):
+        blanks = "\u00a0\u1680\u2000\u200a\u202f\u205f\u3000\u034f\u115f\u1160\u2800\u3164\uffa0\ufe00\ufe0f"
+        self.assertEqual(approval.visible("a b" + blanks), "a b\\xa0" + "".join("\\u%04x" % ord(c) for c in blanks[1:]))
 
 
 if __name__ == "__main__":

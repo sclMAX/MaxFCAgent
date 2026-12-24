@@ -331,8 +331,9 @@ def _approved(folder, write, once):
 
 def approve(path, place, write, field):
     """Ask the user to let the tools use ``path``, unless there is no window or it is already approved; raises when they
-    do not, when asking fails and when the chat ends meanwhile. ``place()`` applies the folder rules and gives the real
-    path and folder to use: it runs again after the answer, which is only for what the dialog showed."""
+    do not, when nobody answers in time and when the question is not completed (it fails, or its chat, its client or
+    the active document is gone). ``place()`` applies the folder rules and gives the real path and folder to use: it
+    runs again after the answer, which is only for what the dialog showed."""
     import FreeCAD as App
 
     real, folder = place()
@@ -340,12 +341,35 @@ def approve(path, place, write, field):
     if not getattr(App, "GuiUp", False) or _approved(folder, write, call["approvals"]):
         return
     chat = _session["approvals"]
+    active = App.ActiveDocument.Name if App.ActiveDocument else None
+    detail = ""
     try:
         answer = approval.ask(real, folder, write, call["started"])
     except Exception as exc:  # noqa: BLE001 - whatever failed, the user did not say yes
-        App.Console.PrintError("MaxFCAgent: could not ask about %r: %s: %s\n" % (real, type(exc).__name__, exc))
-        answer = None
-    if answer not in (approval.ONCE, approval.CHAT) or _session["approvals"] is not chat or place() != (real, folder):
+        answer, detail = approval.ENDED, " (%s: %s)" % (type(exc).__name__, exc)
+    if _session["approvals"] is not chat or not _activate(active):
+        answer = approval.ENDED
+    if answer is None:
         raise ToolError(INVALID_PARAMS, "%s: the user did not allow MaxFCAgent's tools to %s %s. Do not try again: ask "
                         "the user." % (field, "write" if write else "read", path), {"path": field})  # fmt: skip
+    if answer not in (approval.ONCE, approval.CHAT) or place() != (real, folder):
+        problem = ("nobody answered in FreeCAD in time" if answer == approval.LATE else
+                   "the question in FreeCAD could not be completed")
+        App.Console.PrintWarning("MaxFCAgent: %s %s was not allowed: %s%s\n"
+                                 % ("writing" if write else "reading", approval.visible(real), problem, detail))
+        raise ToolError(INVALID_PARAMS, "%s: %s was not allowed: %s. Ask the user before you try again."
+                        % (field, path, problem), {"path": field})  # fmt: skip
     (call["approvals"] if answer == approval.ONCE else chat).append((folder, write))
+
+
+def _activate(name):
+    """Make the document ``name`` (None: none) the active one again, for a tool that works on the active document after
+    a question during which another became active. False when that cannot be done."""
+    import FreeCAD as App
+
+    if (App.ActiveDocument.Name if App.ActiveDocument else None) == name:
+        return True
+    if name not in App.listDocuments():
+        return False
+    App.setActiveDocument(name)
+    return True

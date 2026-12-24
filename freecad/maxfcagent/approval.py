@@ -9,35 +9,43 @@ import unicodedata
 from .i18n import translate
 
 ONCE, CHAT = "once", "chat"  # the answers that allow; anything else does not
-# Seconds from the start of the tool call until its dialog closes as "do not allow": less than the MCP server's
-# CALL_TIMEOUT (120), so no tool runs after the agent was told that the call failed.
-ASK_SECONDS = 100
+LATE, ENDED = "late", "ended"  # why there is no answer: no time left, or nobody left to answer to
+# Seconds from the start of the tool call until its dialog closes without an answer: less than the 60 after which MCP
+# clients usually give a call up, and than the MCP server's own CALL_TIMEOUT (120), so that no tool runs after that.
+ASK_SECONDS = 50
 CHECK_MS = 250  # between two looks at the time and the client while the dialog is open
+
+# Characters that look blank although their category (Unicode's) does not say so: joiners, Hangul fillers, the empty
+# Braille pattern and the variation selectors.
+_BLANK = {"\u034f", "\u115f", "\u1160", "\u2800", "\u3164", "\uffa0", *map(chr, range(0xFE00, 0xFE10))}
 
 _open = {"dialog": None}
 
 
 def visible(text):
     """``text`` with the characters that do not show, or change how the rest shows (control and direction marks, line
-    separators, bytes that are not UTF-8), as their code."""
+    separators, bytes that are not UTF-8) or look blank without being a plain space, as their code."""
     return "".join(
-        char if unicodedata.category(char)[0] != "C" and unicodedata.category(char) not in ("Zl", "Zp")
+        char if char == " " or unicodedata.category(char)[0] not in "CZ" and char not in _BLANK
         else ("\\x%02x" if ord(char) < 256 else "\\u%04x" if ord(char) < 65536 else "\\U%08x") % ord(char)
         for char in text)
 
 
 def ask(path, folder, write, started):
-    """``ONCE``, ``CHAT`` or None: whether the user lets the tools read (``write`` false) or write ``path``, in the
-    folder ``folder`` (real paths). None also when the call, which began at ``started`` (``time.monotonic``), has no
-    time left or its client is gone, before or after the answer."""
+    """``ONCE``, ``CHAT`` or None (a no): whether the user lets the tools read (``write`` false) or write ``path``, in
+    the folder ``folder`` (real paths). ``LATE`` when the call, which began at ``started`` (``time.monotonic``), has no
+    time left, and ``ENDED`` when its client is gone, before the question or by the time it is allowed."""
 
-    def too_late():
-        return time.monotonic() - started >= ASK_SECONDS or _client_gone()
+    def over():
+        if time.monotonic() - started >= ASK_SECONDS:
+            return LATE
+        return ENDED if _client_gone() else None
 
-    if too_late():
-        return None
-    answer = _show(path, folder, write, too_late)
-    return None if too_late() else answer
+    reason = over()
+    if reason is not None:
+        return reason
+    answer = _show(path, folder, write, over)
+    return (over() or answer) if answer in (ONCE, CHAT) else answer
 
 
 def close():
@@ -52,9 +60,9 @@ def _client_gone():
     return gui_bridge.client_gone()
 
 
-def _show(path, folder, write, too_late):
-    """The answer of the modal dialog, None unless the user clicks one of the two that allow. It closes by itself once
-    ``too_late()``."""
+def _show(path, folder, write, over):
+    """The answer of the modal dialog: None unless the user clicks one of the two that allow. It closes by itself once
+    ``over()`` gives a reason, which is then the answer."""
     import FreeCADGui as Gui
     from PySide import QtCore, QtGui, QtWidgets
 
@@ -84,13 +92,20 @@ def _show(path, folder, write, too_late):
     label(translate("MaxFCAgent", "An agent wants to WRITE here:") if write else
           translate("MaxFCAgent", "An agent wants to READ this:"))
     path_box(path)
-    label(translate("MaxFCAgent", "You can also allow this whole folder, with its subfolders, until this chat ends:"))
+    label(translate("MaxFCAgent", "You can also allow this whole folder, with its subfolders, until this chat ends "
+                                  "or the agent bridge stops:"))
     path_box(folder)
     answers = []
 
     def allow(answer):
         answers.append(answer)
         dialog.accept()
+
+    def look():
+        reason = over()
+        if reason is not None:
+            answers.append(reason)
+            dialog.reject()
 
     buttons = QtWidgets.QDialogButtonBox()
     roles = QtWidgets.QDialogButtonBox.ButtonRole
@@ -101,13 +116,13 @@ def _show(path, folder, write, too_late):
     layout.addWidget(buttons)
     deny.setFocus()  # once it is in the dialog, or the first path box gets the focus
     timer = QtCore.QTimer(dialog)
-    timer.timeout.connect(lambda: too_late() and dialog.reject())
+    timer.timeout.connect(look)
     timer.start(CHECK_MS)
     _open["dialog"] = dialog
     try:
-        accepted = dialog.exec()
+        dialog.exec()
     finally:
         _open["dialog"] = None
         timer.stop()
         dialog.deleteLater()
-    return answers[0] if accepted and answers else None
+    return answers[0] if answers else None

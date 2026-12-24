@@ -193,7 +193,7 @@ Every message carries the current FreeCAD selection as context: each selected ob
 
 MaxFCAgent's own agent asks for none. When another agent asks permission for a tool call, the conversation shows a card, "<agent> asks permission", with the tool call's title and one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. Stopping the turn (Esc or the round button) answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its card disappears. The title is shown as plain text, exactly as the agent sent it.
 
-FreeCAD itself asks, whatever the agent, the first time one of MaxFCAgent's tools reads or writes in a folder: allow it once, allow the folder for this chat, or do not allow it. With no answer in 100 seconds it is not allowed. See [Security](security.md#folders-the-tools-may-use).
+FreeCAD itself asks, whatever the agent, the first time one of MaxFCAgent's tools reads or writes in a folder: allow it once, allow the folder for this chat, or do not allow it. The folder permission ends with the chat, or when the agent bridge stops. With no answer 50 seconds after the tool call began it is not allowed, and the agent is told that nobody answered. See [Security](security.md#folders-the-tools-may-use).
 
 ## Attachments
 

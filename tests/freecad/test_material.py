@@ -16,7 +16,7 @@ from unittest import mock
 import FreeCAD as App
 import Materials
 
-from freecad.maxfcagent import schema
+from freecad.maxfcagent import approval, path_policy, schema
 from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS
 from freecad.maxfcagent.tools import material as material_tool
 
@@ -380,6 +380,61 @@ class UserLibraryTestCase(MaterialTestCase):
 
     def density_of(self, obj):
         return self.call("material.object", {"object": obj})["material"]["density"]["value"]
+
+
+class AskTest(UserLibraryTestCase):
+    """S6 (odd/tasks/release-0.1.md): with the window, the user is asked before a card is written."""
+
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(path_policy.end_approvals)
+        self.uuid = self.create("Card.FCMat", models=["Density"], physical={"Density": 3})["uuid"]
+        self.ask = mock.Mock()
+        for patcher in (mock.patch.object(App, "GuiUp", 1), mock.patch.object(approval, "ask", self.ask)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def writes(self):
+        """(tool, params, the card's path) of a new card in a new folder, one replaced and one edited."""
+        density = {"physical": {"Density": 4}}
+        return (("material.create", dict(density, path="Dir/New.FCMat", models=["Density"]), "Dir/New.FCMat"),
+                ("material.create", dict(density, path="Card.FCMat", models=["Density"], overwrite=True), "Card.FCMat"),
+                ("material.edit", dict(density, uuid=self.uuid), "Card.FCMat"))
+
+    def asked(self):
+        found = [call.args[:3] for call in self.ask.call_args_list]
+        self.ask.reset_mock()
+        return found
+
+    def question(self, path):
+        real = os.path.join(os.path.realpath(self.user_dir), path)
+        return [(real, os.path.dirname(real), True)]
+
+    def test_a_refusal_writes_nothing(self):
+        self.ask.return_value = None
+        with open(self.card_file("Card.FCMat"), "rb") as handle:
+            before = handle.read()
+        for tool, params, path in self.writes():
+            with self.subTest(tool=tool, path=path):
+                cards, changed = self.user_cards(), os.stat(self.user_dir).st_mtime_ns
+                error = self.call_error(tool, params)
+                self.assertEqual(error.code, INVALID_PARAMS)
+                self.assertIn("the user did not allow", error.message)
+                self.assertEqual(self.asked(), self.question(path))
+                self.assertEqual((tree(self.user_dir), os.stat(self.user_dir).st_mtime_ns), (["Card.FCMat"], changed),
+                                 "not even a temporary file")
+                self.assertNoPhantom(cards)
+        with open(self.card_file("Card.FCMat"), "rb") as handle:
+            self.assertEqual(handle.read(), before)
+
+    def test_allowed_it_is_asked_once_and_written(self):
+        self.ask.return_value = approval.ONCE
+        for tool, params, path in self.writes():
+            with self.subTest(tool=tool, path=path):
+                result = self.call(tool, params)
+                self.assertEqual((result["path"], result["density"]["value"]), (path, 4.0))
+                self.assertEqual(self.asked(), self.question(path))
+        self.assertEqual(tree(self.user_dir), ["Card.FCMat", "Dir", "Dir/New.FCMat"])
 
 
 class CreateTest(UserLibraryTestCase):

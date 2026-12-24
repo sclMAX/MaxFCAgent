@@ -1294,8 +1294,8 @@
         <translation>Um agente quer LER isto:</translation>
     </message>
     <message>
-        <source>You can also allow this whole folder, with its subfolders, until this chat ends:</source>
-        <translation>Você também pode permitir toda esta pasta, com suas subpastas, até este chat terminar:</translation>
+        <source>You can also allow this whole folder, with its subfolders, until this chat ends or the agent bridge stops:</source>
+        <translation>Você também pode permitir toda esta pasta, com suas subpastas, até este chat terminar ou a ponte do agente parar:</translation>
     </message>
     <message>
         <source>Allow once</source>

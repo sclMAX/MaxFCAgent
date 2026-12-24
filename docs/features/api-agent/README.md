@@ -71,7 +71,7 @@ flowchart TB
 `ApiAgent` has the part of `AcpClient` that `ChatController` uses, and reports to the same listener. The controller sees one more agent, with these differences:
 
 - `ChatController.start` skips the bridge, the environment, the sandbox and the MCP server for a provider with `kind: "api"`.
-- It asks for no permissions. The tools write only in the [allowed folders](../../security.md#folders-the-tools-may-use).
+- It asks for no permissions. The tools write only in the [allowed folders](../../security.md#folders-the-tools-may-use), and FreeCAD asks the user before a tool uses one.
 - Its only session option is the model.
 
 ## Tools

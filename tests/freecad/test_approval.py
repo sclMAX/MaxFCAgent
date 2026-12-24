@@ -34,7 +34,7 @@ class AskingToolsTest(DocTestCase):
 
         def ask(path, folder, write, started):
             self.asked.append((path, folder, write))
-            return self.answer
+            return self.answer() if callable(self.answer) else self.answer
 
         for patcher in (mock.patch.object(App, "GuiUp", 1), mock.patch.object(approval, "ask", ask)):
             patcher.start()
@@ -61,6 +61,26 @@ class AskingToolsTest(DocTestCase):
         self.assertEqual(os.listdir(self.folder), ["net.brep"])
         self.assertEqual([(folder, write) for _, folder, write in self.asked],
                          [(self.folder, False), (self.folder, False), (self.folder, True)])
+
+    def test_the_call_goes_on_in_its_document_when_another_becomes_active_meanwhile(self):
+        other = App.newDocument("MaxFCAgentOther")
+        self.addCleanup(App.closeDocument, other.Name)
+        App.setActiveDocument(self.doc.Name)
+
+        def switch():
+            App.setActiveDocument(other.Name)
+            return approval.ONCE
+
+        self.answer = switch
+        net = {"path": self.brep()}
+        for tool, params in (("part.curve_net", net),
+                             ("batch", {"steps": [{"command": "part.curve_net", "params": net}]})):
+            with self.subTest(tool=tool):
+                objects, steps = len(self.doc.Objects), self.doc.UndoCount
+                self.call(tool, params)
+                self.assertEqual((len(self.doc.Objects), self.doc.UndoCount), (objects + 1, steps + 1))
+                self.assertEqual((other.Objects, other.UndoCount), ([], 0))
+                self.assertEqual(App.ActiveDocument.Name, self.doc.Name)
 
     def test_one_call_asks_once_for_a_folder_also_a_batch(self):
         self.answer = approval.ONCE
@@ -163,7 +183,7 @@ def main():
         "enter": run(key(keys.Key_Return)),
         "space": run(key(keys.Key_Space)),
         "escape": run(key(keys.Key_Escape)),
-        "ended": run(lambda dialog: approval.close()),
+        "closed by the end of the chat": run(lambda dialog: approval.close()),
         "time": run(lambda dialog: None, time.monotonic() - approval.ASK_SECONDS + 0.5),
         "gone": run(leave),
     }
@@ -189,9 +209,10 @@ class DialogTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         result = json.loads(done.stdout.splitlines()[-1])
         answers, seen = result["answers"], result["seen"]
+        self.assertNotIn(answers.pop("quit"), (approval.ONCE, approval.CHAT))
         self.assertEqual({name: answer for name, answer in answers.items() if answer},
-                         {"once": approval.ONCE, "chat": approval.CHAT})
-        self.assertEqual(len(answers), 11)
+                         {"once": approval.ONCE, "chat": approval.CHAT, "time": approval.LATE, "gone": approval.ENDED})
+        self.assertEqual(len(answers), 10)
         self.assertEqual(sorted(seen["buttons"]),
                          ["Allow once", "Allow this folder for this chat", "Do not allow"])
         self.assertEqual(seen["default"], ["Do not allow"])
@@ -199,6 +220,7 @@ class DialogTest(unittest.TestCase):
         self.assertEqual((seen["plain"], seen["modal"], seen["fits"], result["left"]), (True, True, True, True))
         self.assertIn("READ", result["reading"][0])
         self.assertIn("WRITE", seen["labels"][0])
+        self.assertIn("until this chat ends or the agent bridge stops:", seen["labels"][1])
 
 
 if __name__ == "__main__":

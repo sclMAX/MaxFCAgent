@@ -15,9 +15,9 @@ The look of the repository for the first release, and what the Addon Index asks 
   - The dialog shows the whole path, whether it is read or written, and three answers: allow once, allow this folder (with its subfolders) for this chat, do not allow. The default, Esc and closing it are "do not allow". The path is plain text, with control characters made visible.
   - "Once" lasts for the running registry call (a `batch` is one call), so one tool never asks twice for the same folder and use. "This chat" lasts until the session folder is set again or cleared, or the bridge stops. Allowing a write allows reading there too, not the other way round.
   - It never widens the folder rules: a path outside them, or a write under a read-only mark, is refused first, without asking.
-  - Not asked: FreeCAD's own resources (`also`), a folder the user gave with "Add folder…", and `document.save` without a path, which saves the document in its own file.
-  - The dialog closes by itself as "do not allow" before the MCP server's `CALL_TIMEOUT` (120 s), so no tool runs after the agent was told that it failed.
-  - A refusal is `invalid_params`, says that the user did not allow it and tells the agent not to try again but to ask the user. The tool leaves the document as it was. An error of the dialog itself is a refusal.
+  - Not asked: FreeCAD's own resources and the system's font folders (`also`), a folder the user gave with "Add folder…", and `document.save` without a path, which saves the document in its own file.
+  - The dialog closes by itself as "do not allow" 50 seconds after the call began (L6), below the usual 60 of MCP clients and the MCP server's `CALL_TIMEOUT` (120 s).
+  - A refusal is `invalid_params`, says that the user did not allow it and tells the agent not to try again but to ask the user. The tool leaves the document as it was. Without an answer (time, an error of the dialog, the chat or the client gone) it is refused too, and the agent is told that, not that the user said no.
 - S7 (G3): the user chose "Que pregunte por archivos y web (recomendado)": "También evita que un documento malicioso le haga leer un archivo y enviarlo por la web". Claude's `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch` are not approved by MaxFCAgent any more. MaxFCAgent's own tools still run without Claude asking: S6 covers their files.
 - S8 (G5): when the user starts the bridge from its command, a dialog says that any agent or program of this user that connects can inspect and change the open documents, and read and write files in the allowed folders, and asks whether to start it. The default is not to start. When the chat starts it, the report view says the same: the user already accepted the agent.
 
@@ -26,7 +26,7 @@ The look of the repository for the first release, and what the Addon Index asks 
 - [x] T1 (S2, S4): addon icon, `package.xml` metadata, `.github/FUNDING.yml`.
 - [x] T2 (S1, S3): real captures and GIF, banner, README.
 - [x] T4: 0.1.0: clean install, version, changelog, issue forms (see L2).
-- [ ] T3 (S5): the gaps below. L4 authorizes G3 and G5.
+- [x] T3 (S5): the gaps below. L4 authorizes G3 and G5.
 - [x] T5 (S6): FreeCAD asks before a tool uses a folder. Worker.
 - [x] T6 (S7): Claude asks before its own file and web tools. Inline.
 - [x] T7 (S8): the bridge warns when it starts. Worker, with T5.
@@ -41,9 +41,9 @@ Not met yet:
 
 - G1 (done, `chat/consent.py` and the Connect button): ask for consent inside FreeCAD before anything reaches a remote AI service, per service, naming the service and every kind of data sent; ask again when they change.
 - G2 (in part): no remote service selected by default. Nothing is connected until the user clicks Connect, but the selector shows the first agent found.
-- G3: "Tools that read or write files at paths the model chooses also need approval", and an addon that launches an agent must not approve its file tools automatically. `CLAUDE_PREAPPROVED` approves every MaxFCAgent tool and Claude's `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch`. Whether the allowed folders are enough has to be asked in the review.
+- G3 (done, L4 to L6; Claude still reads in the session's folder without asking, by its own default): "Tools that read or write files at paths the model chooses also need approval", and an addon that launches an agent must not approve its file tools automatically. `CLAUDE_PREAPPROVED` approves every MaxFCAgent tool and Claude's `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch`. Whether the allowed folders are enough has to be asked in the review.
 - G4 (kept on purpose, L4: the user wants the chat button in every workbench): commands, toolbars and menus confined to the addon's own workbench. The MaxFCAgent toolbar shows in every workbench.
-- G5: the bridge warns inside FreeCAD, when it starts, what connected agents can do.
+- G5 (done, S8): the bridge warns inside FreeCAD, when it starts, what connected agents can do.
 - G6: a repository at least 30 days old (this one is from 2026-12-13: 2027-01-12) and evidence of tests by users.
 - G7 (done, L3): a `release` branch for the index to track, with `<version>` and `<date>` raised at each release, and the `branch` of the repository URL naming it.
 - G8 (done): GitHub topics `freecad` and `addon`.
@@ -59,3 +59,5 @@ Then: an "Addon - Addition" issue at https://github.com/FreeCAD/Addons.
 - L3 (2026-12-24): the user: "publica la release en su rama". The branch `release` starts from `main`; only there `package.xml` names `release`. The tag `v0.1.0` and the GitHub release are on it.
 - L4 (2026-12-24): the user picked the gaps ("3") and answered: files "Preguntar por carpeta, en cada chat (recomendado)"; Claude "Que pregunte por archivos y web (recomendado)"; toolbar "Dejarlo en todos", told that it does not meet the requirement and that the addon will probably be refused for it.
 - L5 (2026-12-24): T6, tried with a real Claude (`claude-agent-acp` 0.100.0) and scratch files. Without the pre-approval, Claude reads and searches in the session's folder without asking, by its own default, and asks for a file outside it ("allow reading from other/ during this session") and for each web site. An `ask` rule for the five tools makes it ask at every single call, with no answer for the whole chat, against "por carpeta, en cada chat": not taken. "Don't ask again for <site>" writes `.claude/settings.local.json` in the session's folder; the chat does not load it, so the next chat asks again.
+- L6 (2026-12-24): T5 and T7 seen in a real FreeCAD window with a driver script: deny, once, this chat with subfolders, a refused batch rolled back, a client that leaves, a bridge restart, and the bridge's own question. The native review approved. An independent verification found that `material.create` and `material.edit` wrote without asking, that some clients give up after 60 s, and that a change could land in another document; all corrected. Known and left: a request of a client that left while it waited in the queue still runs (refusing it would break half-closed clients), and a refusal is not remembered, so an agent that insists asks again.
+- L7 (2026-12-24): the user, about the pull request: "si" (merge when CI passes), and "y release". It goes out as 0.2.0: it changes how the addon is used.

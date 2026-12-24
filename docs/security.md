@@ -34,9 +34,15 @@ MaxFCAgent's tools read and write files only inside these folders:
 
 - **Allow once**: this folder, without its subfolders, until the running tool call ends (a `batch` is one call);
 - **Allow this folder for this chat**: the folder and its subfolders, until the chat ends (as for **Add folder…** above) or the agent bridge stops. Clients of the same FreeCAD share it;
-- **Do not allow**: also what Esc, Enter and closing the dialog mean. The dialog closes by itself with this answer at most 100 seconds after the call began, when the chat ends, when the bridge stops or when the client that made the call leaves. The tool then changes nothing, and the agent is told not to try again but to ask you.
+- **Do not allow**: also what Esc, Enter and closing the dialog mean. The tool then changes nothing, and the agent is told not to try again but to ask you.
 
-Allowing a write allows reading there too, not the other way round. It never widens the rules above: a path outside the allowed folders, or a write in a read-only one, is refused without asking. FreeCAD does not ask for a folder you gave with **Add folder…**, for its own fonts and patterns and the system's fonts, or for `document.save` without a path, which saves the document in its own file. An agent outside FreeCAD that is not in a chat follows the same rules, but without a FreeCAD window (`--headless`) there is no dialog: there the agent's own program is what asks you.
+The dialog closes by itself, and nothing is allowed, 50 seconds after the call began, when the chat ends, when the bridge stops or when a client connected to the bridge itself leaves. The time is below the 60 seconds after which MCP clients usually give a call up, and the MCP server's own 120. A client may give up earlier, and FreeCAD does not notice when an agent of the chat leaves the chat's HTTP server: the dialog then stays open until its time ends, and a tool you allow meanwhile still runs. When nobody answered, the agent is told that, and not that you said no.
+
+Allowing a write allows reading there too, not the other way round. It never widens the rules above: a path outside the allowed folders, or a write in a read-only one, is refused without asking. FreeCAD does not ask for a folder you gave with **Add folder…**, for its own fonts and patterns, for the system's standard font folders (named below), or for `document.save` without a path, which saves the document in its own file. `material.create` and `material.edit` write in FreeCAD's User material library, which is not one of the folders above, and FreeCAD asks for them too.
+
+FreeCAD asks when a tool sets a file property, not each time the file is used: FreeCAD reads the file again (or writes it, for a property such as a mesh export's) in later recomputes without asking, also after **Allow once**.
+
+An agent outside FreeCAD that is not in a chat follows the same rules, but without a FreeCAD window (`--headless`) there is no dialog: there the agent's own program is what asks you.
 
 **Removing a folder.** The ✕ in the list of the top bar's folder button takes a folder away. One given to the chat goes at once; one of the settings goes for every chat, after asking. The tools then refuse it, unless another allowed folder holds it. The own tools of a sandboxed Gemini, Antigravity or custom agent keep the access they started with until the next **New chat**. A folder marked read-only loses its mark, so the tools may write in it if another allowed folder holds it.
 
