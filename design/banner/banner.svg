@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1600" height="640" viewBox="0 0 1600 640">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1022"/><stop offset=".6" stop-color="#10193a"/><stop offset="1" stop-color="#0a2140"/></linearGradient>
+<radialGradient id="glow" cx="1190" cy="330" r="470" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2f86ff" stop-opacity=".38"/><stop offset="1" stop-color="#2f86ff" stop-opacity="0"/></radialGradient>
+<pattern id="g1" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#6aa8ff" stroke-opacity=".06"/></pattern>
+<pattern id="g2" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0H0V100" fill="none" stroke="#6aa8ff" stroke-opacity=".13"/></pattern>
+<linearGradient id="fade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity=".15"/><stop offset=".5" stop-color="#fff"/></linearGradient>
+<mask id="m"><rect width="1600" height="640" fill="url(#fade)"/></mask>
+<linearGradient id="t" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#8fd4ff"/></linearGradient>
+<clipPath id="a"><path d="M800 0H1127L1052 640H800z"/></clipPath>
+<clipPath id="b"><path d="M1127 0H1340L1265 640H1052z"/></clipPath>
+<clipPath id="c"><path d="M1340 0H1600V640H1265z"/></clipPath>
+</defs>
+<rect width="1600" height="640" fill="url(#bg)"/>
+<g mask="url(#m)"><rect width="1600" height="640" fill="url(#g1)"/><rect width="1600" height="640" fill="url(#g2)"/></g>
+<rect width="1600" height="640" fill="url(#glow)"/>
+<g clip-path="url(#a)"><image xlink:href="c-wire.png" x="880" y="108" width="620" height="501"/><image xlink:href="c-wire.png" x="880.6" y="108.6" width="620" height="501"/></g>
+<g clip-path="url(#b)"><image xlink:href="c-solid.png" x="880" y="108" width="620" height="501"/></g>
+<g clip-path="url(#c)"><image xlink:href="c-disp.png" x="880" y="108" width="620" height="501"/></g>
+<g stroke="#bfe6ff" stroke-width="2" stroke-opacity=".85"><path d="M1115 104L1057 600"/><path d="M1328 104L1270 600"/></g>
+<g font-family="Noto Sans" font-size="17" font-weight="600" letter-spacing="3" fill="#a9c8ee" text-anchor="middle"><text x="960" y="616">DESIGN</text><text x="1160" y="626">SOLID</text><text x="1395" y="616">ANALYSIS</text></g>
+<g>
+<path d="M964 22h418a18 18 0 0 1 18 18v28a18 18 0 0 1-18 18H1090l-20 20 2-20H964a18 18 0 0 1-18-18V40a18 18 0 0 1 18-18z" fill="#1d6fe0"/>
+<text x="1173" y="61" font-family="Noto Sans" font-size="20" font-weight="500" fill="#fff" text-anchor="middle">“A bearing housing, six bolts, six ribs”</text>
+</g>
+<image xlink:href="icon.svg" x="78" y="102" width="128" height="128"/>
+<text x="78" y="330" font-family="Noto Sans" font-size="92" font-weight="800" letter-spacing="-2" fill="url(#t)">MaxFCAgent</text>
+<text x="82" y="394" font-family="Noto Sans" font-size="38" font-weight="600" fill="#ffd34d">Say it. Watch it get built.</text>
+<g font-family="Noto Sans" font-size="25" fill="#c7d6ee"><text x="82" y="450">An AI agent inside FreeCAD that builds real,</text><text x="82" y="484">editable, parametric models.</text></g>
+<text x="82" y="546" font-family="Noto Sans" font-size="19" font-weight="600" fill="#7fa6d8" letter-spacing=".5">Claude · Codex · Gemini · Antigravity · your own API key</text>
+</svg>

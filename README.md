@@ -1,51 +1,96 @@
 # MaxFCAgent
 
-[![CI](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml/badge.svg)](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml)
+![MaxFCAgent: design by chatting, in real parametric CAD](https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/docs/images/banner.png)
 
-AI agent for FreeCAD. Any agent (Claude Code, Codex, Gemini, ...) drives FreeCAD through one typed tool registry, exposed over MCP.
+[![CI](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml)
+[![FreeCAD](https://img.shields.io/badge/FreeCAD-%E2%89%A5%2026.3-blue)](https://www.freecad.org)
+[![Status: beta](https://img.shields.io/badge/status-beta-orange)](#status)
+[![License: LGPL-3.0](https://img.shields.io/badge/license-LGPL--3.0-green)](LICENSE)
+[![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/sclmax)
+[![Cafecito](https://img.shields.io/badge/Cafecito-invitame%20uno-00b5e2)](https://cafecito.app/sclmax)
 
-Status: Phases 0-4 (spike, core with AGENT_API v1, MaxProFrame pilot, chat inside FreeCAD over ACP, annotations, PDFs and markups) are done and merged. Phase 5's first pass, MCP over HTTP from inside FreeCAD and installing the agent from the panel, is merged; see `odd/tasks/phase5-install.md`. Workbench coverage: waves 1-10 are merged (PartDesign and Sketcher, Spreadsheet, Part, CAM, Measure, Material, Import/Export and Mesh, Assembly, Draft, Surface, BIM, FEM). See `odd/tasks/workbench-coverage.md`.
+**Say what you need, and watch it get built.** MaxFCAgent puts an AI agent in a panel inside FreeCAD. It builds with the same sketches, pads, holes and fillets you would use, so what you get is an editable model, not a frozen mesh.
 
-- Requires FreeCAD 26.3 or later.
+![A real session: the agent builds a bearing housing from one message](https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/docs/images/demo.gif)
 
-## Try it
+*A real session with Claude, sped up. One message, one parametric body.*
 
-To use MaxFCAgent from an agent you run outside FreeCAD (Claude Code, Codex, ...), register the MCP server `mcp/maxfcagent_mcp.py`. It needs host `python3` >= 3.10; the chat inside FreeCAD usually does not (see below). It talks to a bridge that runs inside FreeCAD on 127.0.0.1, found through a bridge file (`$XDG_RUNTIME_DIR/maxfcagent/bridge.json`, or `MAXFCAGENT_BRIDGE_FILE`).
+## What you can ask for
 
-With the FreeCAD GUI:
+- **Parts**: "a flanged housing for a 62 mm bearing, six bolts, with ribs". Sketches, features and patterns, driven by a VarSet or a spreadsheet.
+- **Changes**: select a face and say "make this 5 mm thicker". Your selection goes with the message.
+- **Checks**: "will it hold 40 kN?". It sets up the FEM analysis, solves it and tells you where it is weakest.
+- **Drawings**: "an A3 drawing with a section and the main dimensions".
+- **The rest of the job**: assemblies and joints, CAM operations and G-code, BIM, meshes, materials, measuring, STEP and other exports.
 
-1. Install the addon (or run `python3 tools/freecad-dev.py`, which starts FreeCAD 26.3 from `.freecad-test/26.3/` in an isolated profile with this checkout linked as an addon).
-2. Choose **MaxFCAgent > Start agent bridge** in the **MaxFCAgent** workbench. The bridge never starts on its own; the report view prints the bridge file path. **Stop agent bridge** stops it.
-3. Register the MCP server in Claude Code:
+Behind it are more than 380 typed tools. The agent calls them one by one; none of them runs code the model writes.
 
-   ```sh
-   claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py
-   ```
+![The housing under 40 kN, solved from the chat and coloured by deflection](https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/docs/images/fem.png)
 
-Without a GUI, the MCP server can start its own private headless FreeCAD (no screenshots or selection):
+![The technical drawing of the same part, made from the chat](https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/docs/images/drawing.png)
+
+## Why it feels safe to use
+
+- **Undo a whole request** with one click, however many steps it took.
+- **Only your folders**: the tools read and write in the document's folder, the chat's folder and the ones you allow. A folder can be read-only.
+- **A sandbox on Linux**: the agent's process can write only in those folders and its own settings.
+- **Nothing starts by itself**: no agent and no server runs until you open the chat or start the bridge.
+- **Your keys in the system keyring**, not in a file.
+
+What is protected, and what is not, is in [Security](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/security.md).
+
+## Pick your agent
+
+| | |
+| --- | --- |
+| **Claude, Codex, Gemini, Antigravity** | With the sign-in you already have. The ones missing can be installed from the settings. |
+| **Any other ACP agent** | Add it with a name and its command. |
+| **A model behind an API key** | DeepSeek, OpenRouter, Ollama on your computer, or any OpenAI-compatible server. |
+
+![The settings: agents, their state and their web switch](https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/docs/images/settings-agents.png)
+
+## Get started
+
+1. In FreeCAD 26.3 or later, open **Edit > Preferences > Addon Manager** and add the custom repository `https://github.com/sclMAX/MaxFCAgent` with the branch `main`.
+2. Install **MaxFCAgent** from **Tools > Addon manager** and restart FreeCAD.
+3. Click the chat button in the toolbar, or choose **MaxFCAgent > Agent chat**, and pick your agent. If none is found, **Add…** installs one.
+
+Save your document first, so the agent works in its folder. Then try:
+
+> Make a 100 x 60 x 8 mounting plate with four 6 mm holes, 10 mm from the edges, and rounded corners.
+
+More in [the chat's guide](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/chat.md): attachments, screenshots you can draw on, permissions, models and undo. The panel speaks English, Spanish and Portuguese.
+
+## Your data and your account
+
+The agents and models are third-party services. Your messages, your selection, what the tools read of your model and what you attach go to the provider you choose, under its terms. Check that they, and your account, allow this use: you are responsible for it and for its costs. MaxFCAgent is an independent project, not affiliated with those providers or with FreeCAD.
+
+## Use it from outside FreeCAD
+
+The same tools are an MCP server for the agent you already run in a terminal. Choose **MaxFCAgent > Start agent bridge** in the **MaxFCAgent** workbench, then, for example:
 
 ```sh
-claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <repo>/tools/freecadcmd-locked
+claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py
 ```
 
-`tools/freecadcmd-locked` runs `.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd` under the shared FreeCAD lock (`flock -w 1800 $XDG_RUNTIME_DIR/freecad-agents.lock nice -n 10 ...`; without `XDG_RUNTIME_DIR` the lock is `/tmp/freecad-agents-<uid>/freecad-agents.lock`); any other `FreeCADCmd` path works too.
+It needs Python 3.10 or later. It can also start its own FreeCAD without a window: see [Development](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/development.md).
 
-Tests: `python3 -m unittest discover -s tests/host` (host side, including an end-to-end MCP run against headless FreeCAD 26.3) and `tools/freecadcmd-locked tests/freecad/run_tests.py` (inside FreeCAD).
-- License: LGPL-3.0-only (see `LICENSE`).
+## Status
 
-## Chat inside FreeCAD
+Beta. It is developed and tested on **Linux** with FreeCAD 26.3. On **Windows and macOS** it has not been tried on real machines, and there is no sandbox there. An agent can misunderstand you: check dimensions, and check any FEM result, before you make a part.
 
-**MaxFCAgent > Agent chat** opens a dock where you talk to an ACP agent (Claude through `claude-agent-acp` by default) that drives this FreeCAD through the same tools. Its top bar picks the provider (Claude, Codex, Gemini, Antigravity or your own command) and the model and effort the agent offers. An agent that is not found can be installed from the panel through the official ACP registry (https://agentclientprotocol.com): the dialog shows what, from where, its size and where it goes, and downloads nothing until you click **Install**; Codex and Gemini need Node.js. For agents that advertise MCP over HTTP, the chat serves the tools from inside FreeCAD on 127.0.0.1 with a per-session secret, so it needs no host `python3`; that is only the fallback for other agents. It starts the bridge itself, attaches your selection to every message, asks for your click on each permission request, and can undo a whole agent turn, however long, with the **↶ undo** link under its last reply. You can attach screenshots, marked-up captures, PDFs and images to a message, also by pasting or dropping them. The chat and the commands are in English, Spanish and Portuguese, following FreeCAD's language. See [docs/chat.md](docs/chat.md).
+Found a problem or have an idea? [Open an issue](https://github.com/sclMAX/MaxFCAgent/issues) with your FreeCAD version, your system and the agent you used.
 
-Notes saved in the document, which you and the agent leave on objects and faces: see [docs/notes.md](docs/notes.md).
+## Documentation
 
-The tools read and write files only in the active document's folder, the chat session folder and the folders listed in **Edit > Preferences > MaxFCAgent**: see [docs/security.md](docs/security.md).
+- [The chat](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/chat.md) and [notes on objects and faces](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/notes.md)
+- [Security](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/security.md)
+- [Development, tests and CI](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/development.md)
 
-## CI
+## Support the project
 
-`.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets; it never runs Claude or the eval.
+If MaxFCAgent saves you time, you can buy me a coffee on [Ko-fi](https://ko-fi.com/sclmax) or, from Argentina, on [Cafecito](https://cafecito.app/sclmax).
 
-- **host**: `python3 -m unittest discover -s tests/host` on Python 3.11. The tests that need FreeCAD skip there.
-- **freecad**: downloads the official FreeCAD 26.3 Linux x86_64 AppImage pinned in `ci/targets.json` (cached by its sha256), checks the sha256 and extracts it to `.freecad-test/26.3/` with `--appimage-extract` (no FUSE). It then checks the FreeCAD and Python versions (`ci/check_runtime.py`), installs MaxProFrame at a pinned commit as a FreeCAD user Mod (so the MaxProFrame pilot and P4 checker tests run), runs `tests/freecad/run_tests.py` with the extracted `freecadcmd` with no skips allowed, and runs the host suite again with no skips allowed (end-to-end over MCP included).
+## License
 
-The pinned sha256 is the digest GitHub publishes for the release asset. To move to another FreeCAD, update all four fields of `ci/targets.json`.
+[LGPL-3.0-only](LICENSE).

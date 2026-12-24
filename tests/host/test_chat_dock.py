@@ -2183,6 +2183,7 @@ class GlobalToolbarTest(unittest.TestCase):
             "FreeCADGui": types.SimpleNamespace(
                 addCommand=lambda name, command: self.language_calls.append("command"),
                 addWorkbench=lambda workbench: None, Workbench=object,
+                addIconPath=lambda path: None,
                 addLanguagePath=lambda path: self.language_calls.append(("path", path)),
                 updateLocale=lambda: self.language_calls.append("locale"),
                 addPreferencePage=lambda page, group: self.preference_pages.append((page, group))),
