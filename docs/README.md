@@ -8,7 +8,7 @@ MaxFCAgent is a FreeCAD addon that lets an AI agent inspect and change CAD model
 |---|---|
 | Use the chat | [Chat inside FreeCAD](chat.md), [Notes in the document](notes.md) |
 | Know what is protected and what is not | [Security](security.md) |
-| Run the project from a checkout | [Local setup](operations/local-setup.md) |
+| Run the project from a checkout | [Local setup](operations/local-setup.md), then [Development](development.md) for tests and CI |
 | Understand how it is built | [System context](architecture/c4-context.md), then [Containers](architecture/c4-containers.md) |
 | Look up a word | [Glossary](glossary.md) |
 | Look up a tool | [Tool catalog](api/tools.md) (generated) |

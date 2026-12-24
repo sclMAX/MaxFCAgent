@@ -13,7 +13,7 @@ sources:
   - tests/host/test_e2e_headless.py
   - tests/host/test_headless_serve.py
   - tests/host/test_sandbox.py
-verified: e2ad000
+verified: ad6c96c
 status: current
 ---
 
@@ -110,7 +110,7 @@ Close the FreeCAD of step 4 first. It holds the shared lock while it is open, an
 
 Next:
 
-- To connect an agent from outside FreeCAD, see [Try it](../../README.md#try-it).
+- To connect an agent from outside FreeCAD, see [Use it from outside FreeCAD](../../README.md#use-it-from-outside-freecad).
 - To use the chat, see [Open the chat](../chat.md#open-the-chat).
 - After you add or change a tool, regenerate the [catalog](../api/tools.md) with `tools/freecadcmd-locked tools/dump_tools.py`.
 - After you change a text of the interface, see [Language](../chat.md#language).

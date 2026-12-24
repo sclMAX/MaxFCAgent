@@ -12,7 +12,7 @@ sources:
   - freecad/maxfcagent/chat/api_tools.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: e2ad000
+verified: ad6c96c
 status: current
 ---
 

@@ -18,7 +18,7 @@ sources:
   - freecad/maxfcagent/init_gui.py
   - freecad/maxfcagent/i18n.py
   - freecad/maxfcagent/tools/gui.py
-verified: e2ad000
+verified: ad6c96c
 status: current
 ---
 

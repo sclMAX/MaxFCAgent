@@ -7,7 +7,7 @@ sources:
   - package.xml
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
-verified: e2ad000
+verified: ad6c96c
 status: current
 ---
 
@@ -49,7 +49,7 @@ CI builds and publishes nothing.
 
 ## Distribution
 
-Decided by the project owner on 2026-12-24: the first release goes out both as a **GitHub Release** (tag and download) and through the **FreeCAD Addon Manager**. Neither exists yet: the repository has no tags and no release workflow. The steps are in [Deploy and rollback](../operations/deploy-and-rollback.md).
+Decided by the project owner on 2026-12-24: the first release goes out both as a **GitHub Release** (tag and download) and through the **FreeCAD Addon Manager**. Neither exists yet: the repository has no tags and no release workflow. Until then the README tells users to add the repository to FreeCAD's Addon Manager by hand, as a custom repository on the branch `main`, so each merge to `main` can reach them. The steps are in [Deploy and rollback](../operations/deploy-and-rollback.md).
 
 ## Open questions
 

@@ -23,7 +23,7 @@ Main uses:
 - **The same without a window:** with `--headless`, the stdio server starts its own private FreeCAD.
 - **An agent in the chat** connects to an MCP server over HTTP inside FreeCAD, so it needs no host `python3`.
 
-Setup commands are in the [project README](../../../README.md#try-it).
+Setup commands are in the [project README](../../../README.md#use-it-from-outside-freecad) and, for `--headless`, in [Development](../../development.md#without-a-gui).
 
 ## Components
 

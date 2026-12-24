@@ -19,7 +19,7 @@ sources:
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
   - tools/update-translations.sh
-verified: e2ad000
+verified: ad6c96c
 status: current
 ---
 
@@ -153,7 +153,7 @@ A solver gets FreeCAD's whole environment, plus `OMP_NUM_THREADS` for CalculiX a
 
 | Option | Default | Effect | Set by | Secret? |
 |---|---|---|---|---|
-| `--headless FREECADCMD` | Not used: it connects to a running FreeCAD | Starts a private FreeCAD without a window, with this `FreeCADCmd` program. It ignores `MAXFCAGENT_BRIDGE_FILE` and makes its own | Whoever registers the server in the agent: see [Try it](../../README.md#try-it) | No |
+| `--headless FREECADCMD` | Not used: it connects to a running FreeCAD | Starts a private FreeCAD without a window, with this `FreeCADCmd` program. It ignores `MAXFCAGENT_BRIDGE_FILE` and makes its own | Whoever registers the server in the agent: see [Without a GUI](../development.md#without-a-gui) | No |
 
 The time limits are constants, not settings: see [Timeouts](../features/bridge-mcp/flows.md#timeouts) and [Limits in the code](../architecture/nfr.md#limits-in-the-code).
 

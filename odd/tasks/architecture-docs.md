@@ -63,3 +63,5 @@ L6: 2026-12-24. T7 done by a worker and read back by the parent. It corrected L3
 L7: 2026-12-24. T8 done by a worker and T9 inline. `docs-check`: 53 documents, no findings. The 52 Mermaid diagrams parse with `mermaid.parse`; nobody has looked at them drawn. Host suite in the worktree: 1355 tests, 5 skipped, OK. `docs/chat.md` said that the agent asks for its sign-in; no code of the chat sends ACP's sign-in request, so that line was corrected.
 
 Commits: T1 `cd451d6`; T2 `3cc997e`; T3 `fae5f2d`; T4 `204a2b2`; T5 `0d85f3a`; T6 `839d10a`, `5adcb8f`; T7 `86131a5`; T8 and T9 in the two commits after it.
+
+L8: 2026-12-24. The native review of the whole branch could not start (`lens_context_budget_exceeded`): the candidate is too large and has to be reviewed in parts. No review was created. `main` then had PR #134 (`feat/release-look`), so it was merged here and the ten documents it affected were checked again.
