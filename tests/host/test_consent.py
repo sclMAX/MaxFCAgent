@@ -44,6 +44,13 @@ class ConsentTests(unittest.TestCase):
             with mock.patch.object(consent, "VERSION", consent.VERSION + 1):
                 self.assertTrue(consent.needed(CLAUDE))
 
+    def test_a_command_is_not_kept_as_it_is(self):
+        """It may hold a key."""
+        with FreeCADStub() as freecad:
+            consent.give(dict(CUSTOM, argv=["/a/goose", "--token", "s3cret"]))
+            self.assertNotIn("s3cret", freecad.params.values["Consents"])
+            self.assertNotIn("goose", freecad.params.values["Consents"])
+
     def test_a_server_on_this_computer_is_not_asked_for(self):
         with FreeCADStub() as freecad:
             self.assertFalse(consent.needed(api("http://localhost:11434/v1")))

@@ -5,6 +5,7 @@ when what is sent changes (``VERSION``). A model server on this computer sends n
 Qt-free.
 """
 
+import hashlib
 import json
 
 from ..i18n import translate
@@ -18,12 +19,12 @@ COMPANIES = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google", "anti
 
 def _key(provider):
     """What tells the service of ``provider``, one of ``providers.available()``, from the others; None on this computer.
-    An API is its server, and a command of the user's is the whole command."""
+    An API is its server, and a command of the user's is a digest of the whole command, which may hold a key."""
     if provider.get("kind") == "api":
         client = ApiClient(provider["url"])
         service = None if client.local else "api:" + client.server
     elif providers.is_custom(provider["id"]):
-        service = "custom:" + json.dumps(provider["argv"])
+        service = "custom:" + hashlib.sha256(json.dumps(provider["argv"]).encode("utf-8")).hexdigest()
     else:
         service = provider["id"]
     return service and "%d:%s" % (VERSION, service)

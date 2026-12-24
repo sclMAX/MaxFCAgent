@@ -305,6 +305,7 @@ class ChatDock(QtWidgets.QDockWidget):
     def _pick_provider(self, provider_id):
         """The provider to connect to; the chat that runs goes on until then."""
         self._picked = provider_id
+        self._send_when_ready = False  # it was for the one shown before
         self.state_changed()
         self.config_changed()
 
@@ -492,6 +493,7 @@ class ChatDock(QtWidgets.QDockWidget):
             self._disconnect()
         problem = remove()
         self.controller.look()
+        self.config_changed()  # the one shown may be another
         if problem is not None:
             QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", problem)
         return True

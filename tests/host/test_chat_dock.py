@@ -1604,6 +1604,29 @@ class ChatDockTest(unittest.TestCase):
                 run_event_loop()
                 dock.composer.send.assert_not_called()
 
+    def test_picking_another_agent_cancels_the_message_that_waits(self):
+        dock = self.dock_module.open_chat()
+        dock.composer.on_send("hola")
+        proc = QProcess.instances[-1]
+        dock.topbar.provider_combo.setCurrentIndex(1)
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        run_event_loop()
+        dock.composer.send.assert_not_called()
+
+    def test_taking_out_the_agent_picked_shows_the_options_of_the_one_in_use_again(self):
+        dock, proc = self.ready(config_options=CONFIG_OPTIONS)
+        dock.topbar.provider_combo.setCurrentIndex(1)
+        self.assertFalse(dock.topbar.model_combo.visible)
+        QMessageBox.answer = QMessageBox.StandardButton.Yes
+        hidden = []
+        with mock.patch.object(self.dock_module.providers, "set_hidden", lambda *args: hidden.append(args)), \
+                mock.patch.dict(ADAPTERS):
+            del ADAPTERS["codex-acp"]
+            dock._hide_agent("codex")
+        self.assertEqual((hidden, dock.topbar.provider_combo.current()), ([("codex", True)], "Custom"))
+        self.assertTrue(dock.topbar.model_combo.visible)
+
     def test_a_new_chat_with_an_accepted_agent_asks_nothing(self):
         dock, proc = self.ready()
         dock.topbar.new_button.clicked.emit()
