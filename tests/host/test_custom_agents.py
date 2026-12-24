@@ -105,6 +105,7 @@ class CustomDialogTests(unittest.TestCase):
     """On a chat dock, whose own tests are not run again here."""
 
     start_bridge, open, ready = stubs.ChatDockTest.start_bridge, stubs.ChatDockTest.open, stubs.ChatDockTest.ready
+    connect = stubs.ChatDockTest.connect
     COMMAND = sys.executable + " other-agent.py"
 
     def setUp(self):
@@ -182,8 +183,8 @@ class CustomDialogTests(unittest.TestCase):
         self.assertEqual((self.names(dock), dock.controller.provider),
                          (["Claude", "Codex", "Custom", "Add…"], "claude"))
 
-    def test_adding_back_with_no_chat_running_starts_one_only_if_the_program_is_still_there(self):
-        for found, provider in ((True, "codex"), (False, "claude")):
+    def test_adding_back_with_no_chat_running_shows_it_only_if_the_program_is_still_there(self):
+        for found, shown in ((True, "Codex"), (False, "Claude")):
             with self.subTest(found=found):
                 self.setUp()
                 self.saved_params["HiddenAgents"] = '["codex"]'
@@ -195,20 +196,20 @@ class CustomDialogTests(unittest.TestCase):
                 with mock.patch.object(stubs, "fake_which",
                                        lambda name: real(name) if found or name != "codex-acp" else None):
                     dock.config_dialog.restore_buttons["codex"].clicked.emit()
-                self.assertEqual((self.saved_params["Provider"], dock.controller.running), (provider, found))
+                self.assertEqual((dock.topbar.provider_combo.current(), dock.controller.running), (shown, False))
 
-    def test_taking_out_the_agent_in_use_starts_a_chat_with_the_next_one(self):
+    def test_taking_out_the_agent_in_use_ends_the_chat_and_shows_the_next_one(self):
         dock, proc = self.ready()
         dock._open_settings()
         stubs.QMessageBox.answer = YES
         dock.config_dialog.hide_buttons["claude"].clicked.emit()
         self.assertIn("terminate", proc.calls)
-        self.assertEqual((dock.controller.provider, dock.controller.running), ("custom", True))
+        self.assertEqual((dock.topbar.provider_combo.current(), dock.controller.running), ("Custom", False))
 
     def test_a_chat_with_an_added_agent_says_its_tools_are_not_limited(self):
         dock, _ = self.ready()
         self.add(dock)
-        dock._pick_provider(custom_agents.stored()[0]["id"])
+        self.connect(dock, custom_agents.stored()[0]["id"])
         self.assertEqual(stubs.QProcess.instances[-1].arguments, ["other-agent.py"])
         self.assertIn("Custom command: its own tools are not limited, and the sandbox is off.",
                       [item.get("text") for item in dock.controller.transcript])

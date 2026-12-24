@@ -670,6 +670,11 @@ class ChatDockTest(unittest.TestCase):
         self.addCleanup(self.key_store.open.set)
         providers, api_providers = self.dock_module.providers, self.dock_module.api_providers
         self.installed = {}  # what agents.installed() finds
+        self.consents = []  # what ConsentTest checks: here every service is accepted, and nothing is saved
+        for name, stand_in in (("needed", lambda provider: False), ("give", self.consents.append)):
+            patch = mock.patch.object(self.dock_module.consent, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
         for target, value in (
                 (api_providers, ("KEYS", api_providers.Keys(self.key_store))),
                 (self.dock_module.gui_bridge, ("start", self.start_bridge)),
@@ -688,8 +693,19 @@ class ChatDockTest(unittest.TestCase):
         return types.SimpleNamespace(bridge_file="/run/test/bridge.json")
 
     def open(self):
+        """The chat, connecting: its agent has started."""
         dock = self.dock_module.open_chat()
+        if not dock.controller.running:
+            self.connect(dock)
         return dock, QProcess.instances[-1]
+
+    def connect(self, dock, provider=None):
+        """Pick ``provider``, if any, and click Connect, saying yes to what it asks."""
+        combo = dock.topbar.provider_combo
+        if provider is not None:
+            combo.setCurrentIndex([data for _, data in combo.items].index(provider))
+        with mock.patch.object(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Yes):
+            dock.topbar.connect_button.clicked.emit()
 
     def ready(self, prompt_capabilities=None, config_options=None):
         dock, proc = self.open()
@@ -768,7 +784,11 @@ class ChatDockTest(unittest.TestCase):
         with mock.patch.object(sandbox, "sys", types.SimpleNamespace(platform="linux")), \
                 mock.patch.object(sandbox, "subprocess", passing), \
                 mock.patch.object(sandbox, "shutil", types.SimpleNamespace(which=lambda name: bwrap)):
-            return self.open() if bwrap else self.dock_module.open_chat()
+            if bwrap:
+                return self.open()
+            dock = self.dock_module.open_chat()
+            self.connect(dock)
+            return dock
 
     def test_by_default_the_agent_runs_in_bwrap_and_the_transcript_says_where_it_writes(self):
         """S1, S1a: the AgentSandbox preference is on unless set."""
@@ -832,7 +852,9 @@ class ChatDockTest(unittest.TestCase):
         self.assertFalse(proc.running)
         self.assertFalse(dock.controller.can_send)
         self.dock_module.open_chat()
-        self.assertEqual(len(QProcess.instances), 2, "reopening starts a fresh agent")
+        self.assertEqual(len(QProcess.instances), 1, "reopening starts nothing")
+        self.connect(dock)
+        self.assertEqual(len(QProcess.instances), 2, "connecting starts a fresh agent")
 
     # The native agent (S7 of odd/tasks/agent-config.md): polled by a timer, no process
 
@@ -849,6 +871,7 @@ class ChatDockTest(unittest.TestCase):
         make = mock.MagicMock(return_value=agent)
         dock = self.dock_module._state["dock"] = self.dock_module.ChatDock(self.main_window, make)
         self.dock_module.open_chat()
+        self.connect(dock)
         make.assert_called_once_with(api, dock.controller)
         [timer] = QTimer.instances
         return dock, agent, timer
@@ -1109,6 +1132,7 @@ class ChatDockTest(unittest.TestCase):
 
         with mock.patch.object(QProcess, "waitForStarted", fail):
             dock = self.dock_module.open_chat()
+            self.connect(dock)
         errors = [e["text"] for e in dock.controller.transcript if e["kind"] == "error"]
         self.assertEqual(errors[0], "could not start the agent %s: No such file or directory" % sys.executable)
         self.assertEqual(QProcess.instances[-1].written, [], "nothing is sent to a process that did not start")
@@ -1351,7 +1375,7 @@ class ChatDockTest(unittest.TestCase):
 
     # S7 provider, model and effort
 
-    def test_providers_fill_the_top_bar_and_a_pick_starts_a_new_chat_with_it(self):
+    def test_providers_fill_the_top_bar_and_connecting_to_another_starts_a_new_chat_with_it(self):
         dock, proc = self.ready()
         combo = dock.topbar.provider_combo
         self.assertEqual(combo.items, [("Claude", "claude"), ("Codex", "codex"), ("Custom", "custom"),
@@ -1360,6 +1384,9 @@ class ChatDockTest(unittest.TestCase):
         dock.transcript.set_agent_label.assert_called_with("Custom")
         self.assertEqual(len(QProcess.instances), 1, "showing the providers starts nothing")
         combo.setCurrentIndex(1)
+        self.assertEqual((combo.current(), dock.controller.provider, self.saved_params), ("Codex", "custom", {}))
+        self.assertNotIn("terminate", proc.calls, "picking one ends nothing")
+        self.connect(dock)
         self.assertEqual(self.saved_params, {"Provider": "codex"})
         self.assertIn("terminate", proc.calls)
         self.assertEqual(QProcess.instances[-1].program, "/opt/bin/codex-acp")
@@ -1508,6 +1535,126 @@ class ChatDockTest(unittest.TestCase):
         dock.topbar.folder_rows[1][1].clicked.emit()
         self.assertEqual(self.saved_params["AllowedFolders"], "")
 
+    # Connecting is the user's click (S6 of odd/tasks/release-0.1.md)
+
+    def connection(self, dock):
+        """What the top bar offers: (Disconnect, Connect, New chat)."""
+        bar = dock.topbar
+        return tuple(button.setVisible.call_args[0][0] for button in (bar.disconnect_button, bar.connect_button,
+                                                                      bar.new_button))
+
+    def test_opening_the_chat_connects_nothing_until_connect_is_clicked(self):
+        dock = self.dock_module.open_chat()
+        self.assertEqual((QProcess.instances, self.bridge_starts, self.saved_params), ([], 0, {}))
+        self.assertEqual(dock.topbar.provider_combo.current(), "Custom")
+        self.assertEqual(self.connection(dock), (False, True, False))
+        dock.topbar.connect_button.clicked.emit()
+        self.assertEqual((len(QProcess.instances), self.bridge_starts, QMessageBox.questions), (1, 1, []))
+        self.assertEqual(self.connection(dock), (True, False, True))
+
+    def test_disconnect_stops_the_agent_and_keeps_the_conversation(self):
+        dock, proc = self.ready()
+        before = list(dock.controller.transcript)
+        dock.topbar.disconnect_button.clicked.emit()
+        self.assertIn("terminate", proc.calls)
+        self.assertEqual((dock.controller.running, dock.controller.transcript), (False, before))
+        self.assertEqual(self.connection(dock), (False, True, False))
+
+    def test_connecting_to_another_agent_asks_before_ending_the_chat(self):
+        dock, proc = self.ready()
+        combo = dock.topbar.provider_combo
+        combo.setCurrentIndex(1)
+        self.assertEqual(self.connection(dock), (True, True, False))
+        dock.topbar.status.setToolTip.assert_called_with("Not connected")
+        dock.topbar.connect_button.clicked.emit()  # No
+        self.assertEqual(QMessageBox.questions[0][2], "The current chat ends.\n\nConnect to Codex?")
+        self.assertEqual((len(QProcess.instances), self.saved_params), (1, {}))
+        combo.setCurrentIndex(2)
+        self.assertEqual(self.connection(dock), (True, False, True), "back to the one in use")
+        self.assertNotIn("terminate", proc.calls)
+
+    def test_a_message_written_before_connecting_goes_once_the_session_is_up(self):
+        dock = self.dock_module.open_chat()
+        dock.composer.set_can_send.assert_called_with(True)
+        dock.composer.send.side_effect = lambda: dock.composer.on_send("hola")
+        self.assertFalse(dock.composer.on_send("hola"), "it stays in the composer")
+        [proc] = QProcess.instances
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        run_event_loop()
+        dock.composer.send.assert_not_called()
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        run_event_loop()
+        dock.composer.send.assert_called_once_with()
+        self.assertEqual(proc.messages()[-1]["method"], "session/prompt")
+
+    def test_that_message_is_not_sent_when_the_agent_fails_or_the_user_says_no(self):
+        for says_no in (False, True):
+            with self.subTest(says_no=says_no):
+                self.setUp()
+                dock = self.dock_module.open_chat()
+                with mock.patch.object(self.dock_module.consent, "needed", lambda provider: says_no):
+                    dock.composer.on_send("hola")
+                if not says_no:
+                    QProcess.instances[-1].finished.emit(1, QProcess.ExitStatus.NormalExit)
+                self.assertFalse(dock.controller.running)
+                self.connect(dock)
+                proc = QProcess.instances[-1]
+                proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+                proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+                run_event_loop()
+                dock.composer.send.assert_not_called()
+
+    def test_picking_another_agent_cancels_the_message_that_waits(self):
+        dock = self.dock_module.open_chat()
+        dock.composer.on_send("hola")
+        proc = QProcess.instances[-1]
+        dock.topbar.provider_combo.setCurrentIndex(1)
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        run_event_loop()
+        dock.composer.send.assert_not_called()
+
+    def test_taking_out_the_agent_picked_shows_the_options_of_the_one_in_use_again(self):
+        dock, proc = self.ready(config_options=CONFIG_OPTIONS)
+        dock.topbar.provider_combo.setCurrentIndex(1)
+        self.assertFalse(dock.topbar.model_combo.visible)
+        QMessageBox.answer = QMessageBox.StandardButton.Yes
+        hidden = []
+        with mock.patch.object(self.dock_module.providers, "set_hidden", lambda *args: hidden.append(args)), \
+                mock.patch.dict(ADAPTERS):
+            del ADAPTERS["codex-acp"]
+            dock._hide_agent("codex")
+        self.assertEqual((hidden, dock.topbar.provider_combo.current()), ([("codex", True)], "Custom"))
+        self.assertTrue(dock.topbar.model_combo.visible)
+
+    def test_a_new_chat_with_an_accepted_agent_asks_nothing(self):
+        dock, proc = self.ready()
+        dock.topbar.new_button.clicked.emit()
+        self.assertEqual((len(QProcess.instances), QMessageBox.questions), (2, []))
+
+    def test_connect_starts_only_the_agent_it_showed(self):
+        """Its program went away meanwhile: the next one is shown, not started."""
+        self.saved_params["Provider"] = "codex"
+        dock = self.dock_module.open_chat()
+        self.assertEqual(dock.topbar.provider_combo.current(), "Codex")
+        with mock.patch.dict(ADAPTERS):
+            del ADAPTERS["codex-acp"]
+            self.connect(dock)
+            self.assertEqual((QProcess.instances, dock.topbar.provider_combo.current()), ([], "Custom"))
+            self.connect(dock)
+        self.assertEqual(len(QProcess.instances), 1)
+
+    def test_nothing_starts_until_what_is_sent_is_accepted(self):
+        dock = self.dock_module.open_chat()
+        with mock.patch.object(self.dock_module.consent, "needed", lambda provider: provider not in self.consents):
+            dock.topbar.connect_button.clicked.emit()  # No
+            self.assertEqual((QProcess.instances, self.bridge_starts, self.consents), ([], 0, []))
+            text = QMessageBox.questions[0][2]
+            self.assertIn("your messages", text)
+            self.assertTrue(text.endswith("Connect to Custom?"))
+            self.connect(dock)
+        self.assertEqual((len(QProcess.instances), [provider["id"] for provider in self.consents]), (1, ["custom"]))
+
     def test_the_status_dot_follows_the_session(self):
         dock, proc = self.open()
         said = dock.topbar.status.setToolTip
@@ -1519,7 +1666,7 @@ class ChatDockTest(unittest.TestCase):
         said.assert_called_with("Working…")
         dock.controller.close()
         dock.state_changed()
-        said.assert_called_with("Stopped")
+        said.assert_called_with("Not connected")
 
     def test_the_gear_button_opens_the_settings(self):
         dock, proc = self.ready()
@@ -1689,7 +1836,7 @@ class ChatDockTest(unittest.TestCase):
         first.finished.connect.call_args[0][0](0)  # a late signal of the first never drops the second
         self.assertIs(dock.install_dialog, second)
 
-    def test_install_selects_the_agent_and_starts_a_new_chat_with_it(self):
+    def test_install_shows_the_agent_ready_to_connect(self):
         dock, proc, dialog, calls = self.pick_install()
         run_event_loop()
         since = len(Widget.instances)
@@ -1698,6 +1845,10 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(calls, [("plan", "gemini"), ("install", "gemini", "/home/u/.local/share/FreeCAD/MaxFCAgent")])
         dialog.progress.setValue.assert_any_call(500)
         dialog.accept.assert_called_once_with()
+        self.assertNotIn("terminate", proc.calls, "the chat goes on")
+        self.assertEqual(dock.topbar.provider_combo.current(), "Gemini")
+        dock.topbar.connect_button.setVisible.assert_called_with(True)
+        self.connect(dock)
         self.assertEqual(self.saved_params, {"Provider": "gemini"})
         self.assertIn("terminate", proc.calls)
         self.assertEqual((QProcess.instances[-1].program, QProcess.instances[-1].arguments),
@@ -1752,8 +1903,7 @@ class ChatDockTest(unittest.TestCase):
         run_event_loop()
         dialog.reject.assert_called_once_with()
         dialog.accept.assert_not_called()
-        self.assertEqual(self.saved_params, {"Provider": "gemini"})
-        self.assertEqual(dock.controller.provider, "gemini")
+        self.assertEqual(dock.topbar.provider_combo.current(), "Gemini")
 
     def test_a_failed_install_is_shown_plainly_and_can_be_tried_again(self):
         def install(progress, cancelled):
@@ -1910,11 +2060,10 @@ class ChatDockTest(unittest.TestCase):
                 self.assertNotIn("terminate", proc.calls)
                 self.assertEqual(list(dock.config_dialog.uninstall_buttons), ["gemini"])
 
-    def test_uninstalling_the_agent_in_use_stops_it_first_then_starts_the_next_provider(self):
+    def test_uninstalling_the_agent_in_use_stops_it_first_and_shows_the_next_provider(self):
         dock, proc, calls = self.pick_uninstall("gemini", QMessageBox.StandardButton.Yes)
         self.assertEqual(calls, [(self.ROOT, "gemini", True)], "its process was gone before the removal")
-        self.assertEqual((len(QProcess.instances), dock.controller.provider), (2, "custom"))
-        self.assertEqual(QProcess.instances[-1].program, sys.executable)
+        self.assertEqual((len(QProcess.instances), dock.controller.running), (1, False))
         self.assertEqual(dock.topbar.provider_combo.current(), "Custom")
         self.assertNotIn("gemini", [data for _, data in dock.topbar.provider_combo.items])
         self.assertEqual(list(dock.config_dialog.uninstall_buttons), [])
@@ -1964,7 +2113,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertIn("There is no agent to use", dock.controller.transcript[-1]["text"])
 
     def test_a_failed_removal_is_reported_and_the_rows_show_what_is_installed(self):
-        for provider, started in (("codex", 1), ("gemini", 2)):  # the agent in use was stopped: it starts again
+        for provider, running in (("codex", True), ("gemini", False)):  # the agent in use was stopped
             with self.subTest(provider=provider):
                 self.setUp()
                 dock, proc, calls = self.pick_uninstall(provider, QMessageBox.StandardButton.Yes,
@@ -1972,8 +2121,7 @@ class ChatDockTest(unittest.TestCase):
                 [(parent, _, text)] = QMessageBox.warnings
                 self.assertIs(parent, dock.config_dialog)
                 self.assertEqual(text, "Cannot remove /data/gemini: in use")
-                self.assertEqual((len(QProcess.instances), dock.controller.provider), (started, provider))
-                self.assertTrue(QProcess.instances[-1].running)
+                self.assertEqual((len(QProcess.instances), dock.controller.running), (1, running))
                 self.assertEqual(list(dock.config_dialog.uninstall_buttons), ["gemini"])
 
     # S4 markups
@@ -2149,8 +2297,8 @@ class ChatDockTest(unittest.TestCase):
         self.assertIsInstance(added["MaxFCAgent_StopBridge"], commands.StopBridge)
         self.assertIsInstance(added["MaxFCAgent_AddNote"], commands.AddNote)
         added["MaxFCAgent_OpenChat"].Activated()
-        self.assertEqual(len(QProcess.instances), 1, "the chat opened and started one agent")
-        self.assertEqual(self.bridge_starts, 1)
+        self.main_window.addDockWidget.assert_called_once()
+        self.assertEqual((QProcess.instances, self.bridge_starts), ([], 0), "opening the chat starts nothing")
 
 
 class ParamGroup:

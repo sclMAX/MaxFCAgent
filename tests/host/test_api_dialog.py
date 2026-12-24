@@ -32,6 +32,7 @@ class DialogCase(unittest.TestCase):
     """A chat dock on the stubs of ``ChatDockTest``, whose tests are not run again here."""
 
     start_bridge, open, ready = stubs.ChatDockTest.start_bridge, stubs.ChatDockTest.open, stubs.ChatDockTest.ready
+    connect = stubs.ChatDockTest.connect
     pick_add, send = stubs.ChatDockTest.pick_add, stubs.ChatDockTest.send
 
     def setUp(self):
@@ -197,7 +198,7 @@ class AddTests(DialogCase):
         self.assertEqual(dialog.key.text(), "")
         self.assertNotIn(KEY, repr(self.saved_params) + repr(dock.controller.transcript) + repr(vars(dialog)))
 
-    def test_the_first_provider_starts_the_chat(self):
+    def test_the_first_provider_is_shown_ready_to_connect(self):
         providers = self.dock_module.providers
         entries = self.dock_module.api_providers.entries
         with mock.patch.object(providers, "available", lambda: providers.available_providers(
@@ -208,9 +209,11 @@ class AddTests(DialogCase):
             dialog.preset.setCurrentIndex(4)  # Ollama
             self.fill(dialog, models="qwen3")
             dialog.save_button.clicked.emit()
+            self.assertFalse(dock.controller.running)
+            self.connect(dock)
         [entry] = self.entries()
         self.assertTrue(dock.controller.running)
-        self.assertEqual((dock.controller.provider, self.saved_params["Provider"]), (entry["id"],) * 2)
+        self.assertEqual(dock.controller.provider, entry["id"])
         self.assertEqual(self.names(dock), ["Ollama", "Add…"])
         self.assertEqual(self.key_store.calls, [], "none was typed")
 
@@ -510,10 +513,33 @@ class EditTests(DialogCase):
         self.assertEqual(self.key_store.saved, {"api:1": ("https://api.example.com:443", NEW_KEY)})
         self.assertEqual([entry["url"] for entry in self.entries()], ["https://api.example.com/v1"])
 
+    def test_a_new_chat_asks_again_when_the_one_in_use_moved_to_another_server(self):
+        """Its id is the same, but its data would go to a service the user never accepted."""
+        self.store(DEEPSEEK, key=KEY)
+        self.saved_params["Provider"] = "api:1"
+        dock = self.dock_module.open_chat()
+        self.connect(dock)
+        client = dock.controller._client
+        dialog = self.edit(dock)
+        self.fill(dialog, url="https://openrouter.ai/api/v1", key=NEW_KEY)
+        dialog.save_button.clicked.emit()
+        self.settle(dialog)
+        moved = lambda provider: "openrouter" in provider.get("url", "")  # noqa: E731
+        with mock.patch.object(self.dock_module.consent, "needed", moved):
+            stubs.QMessageBox.answer, stubs.QMessageBox.questions = stubs.QMessageBox.StandardButton.No, []
+            dock.topbar.new_button.clicked.emit()
+            self.assertIn("gets this at openrouter.ai:", stubs.QMessageBox.questions[0][2])
+            self.assertIs(dock.controller._client, client, "No keeps the chat")
+            dock.controller.start()  # whoever calls it
+            self.assertFalse(dock.controller.running)
+            self.assertEqual(dock.controller.transcript[-1]["text"],
+                             "DeepSeek is not accepted yet: click Connect to see what it gets.")
+
     def test_the_one_in_use_goes_on_until_the_next_new_chat(self):
         self.store(DEEPSEEK, key=KEY)
         self.saved_params["Provider"] = "api:1"
         dock = self.dock_module.open_chat()
+        self.connect(dock)
         client = dock.controller._client
         dialog = self.edit(dock)
         dialog.in_use_note.setText.assert_called_with(
@@ -560,6 +586,7 @@ class RemoveTests(DialogCase):
         if in_use:
             self.saved_params["Provider"] = "api:1"
         dock = self.dock_module.open_chat()
+        self.connect(dock)
         client = dock.controller._client
         stubs.QMessageBox.answer = answer
         self.key_store.fail = fail
@@ -582,12 +609,12 @@ class RemoveTests(DialogCase):
         self.assertNotIn("DeepSeek", self.names(dock))
         self.assertEqual(dock.config_dialog.remove_buttons, {})
 
-    def test_the_one_in_use_ends_the_chat_and_the_next_provider_starts(self):
+    def test_the_one_in_use_ends_the_chat_and_the_next_provider_is_shown(self):
         dock, client = self.remove(in_use=True)
         self.assertIn("It is the agent in use: the current chat ends.", stubs.QMessageBox.questions[0][2])
         self.assertTrue(client.closed)
         self.assertEqual((self.saved_params["Provider"], self.entries(), self.key_store.saved), ("", [], {}))
-        self.assertEqual((dock.controller.provider, dock.controller.running), ("custom", True))
+        self.assertEqual((dock.topbar.provider_combo.current(), dock.controller.running), ("Custom", False))
 
     def test_a_keyring_that_fails_does_not_stop_it_and_is_told(self):
         text = "The key could not be removed from the system keyring (it is locked)."
@@ -660,6 +687,7 @@ class WholePathTests(DialogCase):
         dialog.save_button.clicked.emit()
         self.settle(dialog)
         dock.topbar.provider_combo.setCurrentIndex(self.names(dock).index("Mine"))
+        self.connect(dock)
         self.assertIn("terminate", proc.calls)
         self.pump(lambda: dock.controller.can_send)
         self.assertTrue(self.send(dock, "hi"))
