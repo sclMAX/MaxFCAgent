@@ -1,3 +1,11 @@
+---
+title: Phase 2 evaluation
+owner: sclMAX
+sources:
+verified: 1f224b4
+status: current
+---
+
 # Phase 2 evaluation: MaxProFrame pilot (P4 welded frame)
 
 Claude Code built a welded frame with mitered corners and its BOM through MaxProFrame's `agent_tools.py`, and the strict checker passed every run. That meets the Phase 2 exit criterion in odd/tasks/phase2-maxproframe.md S1, pending the user's visual check.

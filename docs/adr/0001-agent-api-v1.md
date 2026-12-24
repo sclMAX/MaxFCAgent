@@ -1,3 +1,13 @@
+---
+title: 0001 — AGENT_API v1, the workbench adapter contract
+owner: sclMAX
+sources:
+  - freecad/maxfcagent/adapters.py
+  - freecad/maxfcagent/schema.py
+verified: e2ad000
+status: current
+---
+
 # ADR 0001: AGENT_API v1, the workbench adapter contract
 
 Status: accepted (Phase 1, S11). Applies to MaxFCAgent 0.0.x and FreeCAD 26.3+.

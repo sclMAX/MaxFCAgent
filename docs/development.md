@@ -1,6 +1,18 @@
+---
+title: Development
+owner: sclMAX
+sources:
+  - tools/freecad-dev.py
+  - tools/freecadcmd-locked
+  - ci/**
+  - .github/workflows/ci.yml
+verified: ad6c96c
+status: current
+---
+
 # Development
 
-How to run MaxFCAgent from a checkout, its tests and its CI. To use it, see the [README](../README.md) and [the chat](chat.md).
+How to run MaxFCAgent from a checkout, its tests and its CI. The steps from a fresh clone are in [Local setup](operations/local-setup.md). To use it, see the [README](../README.md) and [the chat](chat.md).
 
 ## Run a checkout
 
