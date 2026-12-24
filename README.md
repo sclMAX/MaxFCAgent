@@ -32,7 +32,7 @@ Behind it are more than 380 typed tools. The agent calls them one by one; none o
 ## Why it feels safe to use
 
 - **Undo a whole request** with one click, however many steps it took.
-- **Only your folders**: the tools read and write in the document's folder, the chat's folder and the ones you allow. A folder can be read-only.
+- **Only your folders, and only if you say so**: the tools read and write in the document's folder, the chat's folder and the ones you allow, and FreeCAD asks before the first use of each. A folder can be read-only.
 - **A sandbox on Linux**: the agent's process can write only in those folders and its own settings.
 - **Nothing starts by itself**: no agent and no server runs until you click **Connect** or start the bridge.
 - **You know what is sent**: before the first connection to each service, the chat names it, lists the data it gets and asks.
