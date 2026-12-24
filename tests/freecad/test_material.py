@@ -395,11 +395,12 @@ class AskTest(UserLibraryTestCase):
             self.addCleanup(patcher.stop)
 
     def writes(self):
-        """(tool, params, the card's path) of a new card in a new folder, one replaced and one edited."""
+        """(tool, params, the card's path) of a new card in a new folder, one replaced, and one edited by its UUID and by its path."""
         density = {"physical": {"Density": 4}}
         return (("material.create", dict(density, path="Dir/New.FCMat", models=["Density"]), "Dir/New.FCMat"),
                 ("material.create", dict(density, path="Card.FCMat", models=["Density"], overwrite=True), "Card.FCMat"),
-                ("material.edit", dict(density, uuid=self.uuid), "Card.FCMat"))
+                ("material.edit", dict(density, uuid=self.uuid), "Card.FCMat"),
+                ("material.edit", dict(density, path="Card.FCMat"), "Card.FCMat"))
 
     def asked(self):
         found = [call.args[:3] for call in self.ask.call_args_list]
