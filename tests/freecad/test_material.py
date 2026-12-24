@@ -400,7 +400,7 @@ class AskTest(UserLibraryTestCase):
         return (("material.create", dict(density, path="Dir/New.FCMat", models=["Density"]), "Dir/New.FCMat"),
                 ("material.create", dict(density, path="Card.FCMat", models=["Density"], overwrite=True), "Card.FCMat"),
                 ("material.edit", dict(density, uuid=self.uuid), "Card.FCMat"),
-                ("material.edit", dict(density, path="Card.FCMat"), "Card.FCMat"))
+                ("material.edit", dict(density, library="User", path="Card.FCMat"), "Card.FCMat"))
 
     def asked(self):
         found = [call.args[:3] for call in self.ask.call_args_list]
