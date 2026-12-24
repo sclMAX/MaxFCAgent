@@ -14,9 +14,10 @@ The analyzer behind the public Addon Report gives 0.2.0 a score of 28.8 of 100: 
 ## Tasks
 
 - [x] T1 (S1-S5): findings, configuration, CI and docs. Worker.
-- [ ] T2 (S6): official analyzer on the branch, pull request. Inline.
+- [x] T2 (S6): official analyzer on the branch, pull request. Inline.
 
 ## Log
 
 - L1 (2026-12-24): the user, asked "¿Los corro sobre la rama `release`? Así corregimos lo que salga antes de que lo miren ellos.": "si". Told the result and the plan (fix the high one and what has a real fix, mark the false positives with their reason, Bandit in CI, tests stay in `release`), and asked "¿Armo el PR? El merge y la release los aprobás vos.": "dale".
 - L2 (2026-12-24): T1. Of the 152 findings, 8 fixed (the bidirectional character, and seven permissions of test files that were wider than needed) and 144 marked, each with its reason: 26 in `freecad/`, 2 in `mcp/`, 100 in `tests/`, 16 in `tools/`. No security problem was found. The code of the addon is the same but for comments and line breaks: its syntax trees are equal to those of `main`. Host suite: 1419 passed. FreeCAD suite: 1833 run, 5 skipped (no MaxProFrame in the empty profile). Left: without `XDG_RUNTIME_DIR` the developer tools do not check who owns the folder of their lock in `/tmp`.
+- L3 (2026-12-24): T2, PR #143. The official analyzer gives the branch 97: its only finding is that `package.xml` names `main` and not the test branch, which cannot happen on `release`. The user chose "Merge y publicar la 0.2.1 (recomendado)".
