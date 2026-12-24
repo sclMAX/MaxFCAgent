@@ -3,11 +3,13 @@
 
 The last class runs the real bwrap, when it is installed, on a temporary home, project and runtime folder only."""
 
+# Audited: runs bwrap, xdg-dbus-proxy and this Python with argument lists, no shell; the /tmp and /var/tmp paths are
+# expected arguments, or the parent of a new private folder made by mkdtemp (added nosec B108 B404 B603)
 import os
 import shutil
 import signal
 import socket
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -27,7 +29,7 @@ AGENT = ["/usr/bin/claude-agent-acp"]
 NO_SANDBOX = "The agent runs without a sandbox: there is none on this system. It can write wherever your user can."
 BWRAP = "/usr/bin/bwrap"
 HEAD = [BWRAP, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
-        "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+        "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # nosec B108
 GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 OFF = "The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in " \
       "Edit > Preferences > MaxFCAgent."
@@ -144,13 +146,14 @@ class SandboxArgvTests(unittest.TestCase):
     def test_a_marked_folder_is_never_writable_nor_uncovers_a_private_mount(self):
         argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/p", "/x"], marked=["/p", "/x"], bwrap=BWRAP)
         self.assertEqual(argv, HEAD + ["--ro-bind", "/p", "/p", "--ro-bind", "/x", "/x", "--chdir", "/p", "--", *AGENT])
-        for marked in ("/", "/tmp", "/run", "/run/user/1"):  # they hold /tmp or the runtime folder: left as they are
+        # They hold /tmp or the runtime folder: left as they are.
+        for marked in ("/", "/tmp", "/run", "/run/user/1"):  # nosec B108
             with self.subTest(marked):
                 argv = sandbox.sandbox_argv(AGENT, cwd="/p", marked=[marked], runtime_dir="/run/user/1", bwrap=BWRAP)
                 self.assertEqual(argv, HEAD + ["--tmpfs", "/run/user/1", "--bind", "/p", "/p", "--chdir", "/p", "--",
                                                *AGENT])
-        argv = sandbox.sandbox_argv(AGENT, cwd="/tmp", marked=["/tmp"], bwrap=BWRAP)
-        self.assertEqual(argv, HEAD + ["--chdir", "/tmp", "--", *AGENT])
+        argv = sandbox.sandbox_argv(AGENT, cwd="/tmp", marked=["/tmp"], bwrap=BWRAP)  # nosec B108
+        self.assertEqual(argv, HEAD + ["--chdir", "/tmp", "--", *AGENT])  # nosec B108
         argv = sandbox.sandbox_argv(AGENT, cwd="/p", writable=["/run"], marked=["/run/user"],
                                     runtime_dir="/run/user/1", bwrap=BWRAP)
         self.assertIn(["--ro-bind", "/run/user", "/run/user"], [argv[i:i + 3] for i in range(len(argv))])
@@ -701,7 +704,7 @@ class KeyringProxyTests(HomeFixture):
     def test_unix_path_unescapes_a_percent_escaped_path_and_leaves_a_list_of_addresses_alone(self):
         """R3-005: a %-escaped path is the socket's real path; a list of addresses has no single path (None), so the
         address is passed through unchecked."""
-        self.assertEqual(sandbox._unix_path("unix:path=/tmp/a%20b/bus"), "/tmp/a b/bus")
+        self.assertEqual(sandbox._unix_path("unix:path=/tmp/a%20b/bus"), "/tmp/a b/bus")  # nosec B108
         self.assertIsNone(sandbox._unix_path("unix:path=/a;unix:path=/b"))
         self.environ["DBUS_SESSION_BUS_ADDRESS"] = "unix:path=/a;unix:path=/b"
         self.start()
@@ -825,7 +828,7 @@ class RealBwrapTests(HomeFixture):
     """The argv prepare builds, run by the real bwrap on temporary folders only. They live in /var/tmp: the sandbox
     gives /tmp a private tmpfs, where writes would succeed and vanish."""
 
-    TEMP = "/var/tmp"
+    TEMP = "/var/tmp"  # nosec B108
 
     def run_inside(self, script, allowed=(), cwd=None, provider_id="claude", popen=None, **kwargs):
         """``script`` (or an argv) run in the sandbox with the chat's environment (no DBUS_SESSION_BUS_ADDRESS);
@@ -843,7 +846,7 @@ class RealBwrapTests(HomeFixture):
         if self.stop is not None:
             self.addCleanup(self.stop)
         env = {key: value for key, value in self.environ.items() if key != "DBUS_SESSION_BUS_ADDRESS"}
-        result = subprocess.run(self.argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)
+        result = subprocess.run(self.argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=30)  # nosec B603
         if result.returncode != 0 and ("setting up uid map" in result.stderr or "No permissions" in result.stderr):
             self.skipTest("bwrap cannot create a user namespace here: %s" % result.stderr.strip())
         return result
@@ -907,7 +910,7 @@ class RealBwrapTests(HomeFixture):
 
     def test_a_marked_folder_under_tmp_is_seen_read_only(self):
         """S6: the sandbox's /tmp is private; a folder listed under the real one is still there, read-only."""
-        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-sandbox-", dir="/tmp"))
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-sandbox-", dir="/tmp"))  # nosec B108
         self.addCleanup(shutil.rmtree, folder, True)
         with open(os.path.join(folder, "bolt.txt"), "w") as fh:
             fh.write("bolt")
@@ -1007,7 +1010,7 @@ class RealBwrapTests(HomeFixture):
         procs = []
 
         def popen(argv, **kwargs):
-            procs.append(subprocess.Popen(argv, **kwargs))
+            procs.append(subprocess.Popen(argv, **kwargs))  # nosec B603
             return procs[-1]
 
         result = self.run_inside(script, provider_id="antigravity", popen=popen)
@@ -1062,7 +1065,7 @@ class RealBwrapTests(HomeFixture):
     def test_the_proxy_exits_when_the_process_holding_its_fd_is_killed(self):
         """S2: --fd ends the proxy when FreeCAD dies without its stop (SIGKILL)."""
         address = self.session_bus()
-        holder = subprocess.Popen(
+        holder = subprocess.Popen(  # nosec B603
             [sys.executable, "-c", "import shutil, subprocess, sys, time; sys.path.insert(0, sys.argv[1]); "
              "from freecad.maxfcagent.chat import sandbox; "
              "_, stop = sandbox._start_keyring_proxy(shutil.which('xdg-dbus-proxy'), sys.argv[2], sys.argv[3], "
@@ -1098,7 +1101,8 @@ class RealBwrapTests(HomeFixture):
         """S9: Gemini says nothing of a policy file it does not find, so its web tools would stay on."""
         with open(web_switch.GEMINI_POLICY, encoding="utf-8") as policy:
             text = policy.read()
-        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-addon-", dir="/tmp"))  # private inside
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-addon-",  # private inside
+                                                   dir="/tmp"))  # nosec B108
         self.addCleanup(shutil.rmtree, folder, True)
         for path in (web_switch.GEMINI_POLICY, shutil.copy(web_switch.GEMINI_POLICY, folder)):
             with self.subTest(path), mock.patch.object(web_switch, "GEMINI_POLICY", path):

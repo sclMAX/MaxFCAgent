@@ -6,6 +6,7 @@ sources:
   - tools/freecadcmd-locked
   - ci/**
   - .github/workflows/ci.yml
+  - bandit.yaml
 verified: ad6c96c
 status: current
 ---
@@ -32,11 +33,14 @@ claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <re
 
 `python3 -m unittest discover -s tests/host` (host side, including an end-to-end MCP run against headless FreeCAD 26.3) and `tools/freecadcmd-locked tests/freecad/run_tests.py` (inside FreeCAD).
 
+`uvx bandit==1.9.4 -c bandit.yaml -r .` is the security check of the public FreeCAD Addon Report, with its version and settings; it must give no findings. Fix a real problem. Mark a false positive or a safe use with `# nosec <IDs>` on the reported line, never without the IDs, and say why in a comment, `# Audited: <reason> (added nosec <IDs>)`, as the [FreeCAD security guide](https://www.freecad.org/dev/academy/guides/security/) asks. In a test file one such comment near the top may cover them all.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets; it never runs Claude or the eval.
 
 - **host**: `python3 -m unittest discover -s tests/host` on Python 3.11. The tests that need FreeCAD skip there.
+- **bandit**: the Bandit check above, on Python 3.11.
 - **freecad**: downloads the official FreeCAD 26.3 Linux x86_64 AppImage pinned in `ci/targets.json` (cached by its sha256), checks the sha256 and extracts it to `.freecad-test/26.3/` with `--appimage-extract` (no FUSE). It then checks the FreeCAD and Python versions (`ci/check_runtime.py`), installs MaxProFrame at a pinned commit as a FreeCAD user Mod (so the MaxProFrame pilot and P4 checker tests run), runs `tests/freecad/run_tests.py` with the extracted `freecadcmd` with no skips allowed, and runs the host suite again with no skips allowed (end-to-end over MCP included).
 
 The pinned sha256 is the digest GitHub publishes for the release asset. To move to another FreeCAD, update all four fields of `ci/targets.json`.

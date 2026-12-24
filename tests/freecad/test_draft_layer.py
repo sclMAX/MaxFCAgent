@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """draft.* layers, groups, plane, styles and SVG export (wave 7 T6, S8, S9, S10)."""
 
+# Audited: the only XML parsed is the SVG the test has just exported (added nosec B314 B405)
 import json
 import os
 import tempfile
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 
 from freecad.maxfcagent import schema
 from freecad.maxfcagent.errors import GUI_REQUIRED
@@ -162,16 +163,16 @@ class SvgTest(DraftLayerTestCase):
         self.assertEqual(self.snapshot(), before)
         self.assertEqual((result["path"], result["objects"], result["bytes"]), (path, [self.wire, self.circle],
                                                                                 os.path.getsize(path)))  # fmt: skip
-        root = ET.parse(path).getroot()
+        root = ET.parse(path).getroot()  # nosec B314
         self.assertEqual(root.tag, _SVG + "svg")
         self.assertGreaterEqual(len(list(root.iter(_SVG + "path"))) + len(list(root.iter(_SVG + "circle"))), 2)
         styles = [p.get("style") or "" for p in root.iter(_SVG + "path")]
         self.assertTrue(styles and all("fill:none" in s for s in styles), styles)  # fill applies headless too
         self.call("draft.export_svg", {"objects": [self.wire], "path": path, "overwrite": True, "fill": "#ff0000"})
-        self.assertIn("fill:#ff0000", next(ET.parse(path).getroot().iter(_SVG + "path")).get("style"))
+        self.assertIn("fill:#ff0000", next(ET.parse(path).getroot().iter(_SVG + "path")).get("style"))  # nosec B314
         self.call("draft.export_svg", {"objects": [self.wire], "path": path, "overwrite": True,
                                        "direction": [0, -1, 0]})  # fmt: skip
-        self.assertEqual(len(list(ET.parse(path).getroot().iter(_SVG + "circle"))), 0)
+        self.assertEqual(len(list(ET.parse(path).getroot().iter(_SVG + "circle"))), 0)  # nosec B314
 
     def test_safe_write_refusals_leave_files_unchanged(self):
         existing = os.path.join(self.dir, "keep.svg")

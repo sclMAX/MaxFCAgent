@@ -1,6 +1,7 @@
 """S8 bridge I/O: bridge file (lookup, permissions, atomic write, removal) and the loopback JSON-lines
 server, driven from host python with fake methods (no FreeCAD)."""
 
+# Audited: invented tokens for bridge files in a temporary folder (added nosec B105)
 import io
 import json
 import os
@@ -42,7 +43,7 @@ class BridgeFileTest(unittest.TestCase):
 
     def test_write_creates_private_dir_and_file_atomically(self):
         path = os.path.join(self.tmp, "maxfcagent", "bridge.json")
-        info = {"port": 1234, "token": "t", "pid": 1, "version": "v"}
+        info = {"port": 1234, "token": "t", "pid": 1, "version": "v"}  # nosec B105
         bridge.write_bridge_file(path, info)
         self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
@@ -58,7 +59,7 @@ class BridgeFileTest(unittest.TestCase):
         """Windows has no os.getuid; %LOCALAPPDATA% is the user's own, so no owner has to be checked there."""
         local = os.path.join(self.tmp, "Local")
         path = os.path.join(local, "maxfcagent", "bridge.json")
-        info = {"port": 1, "token": "t", "pid": 1, "version": "v"}
+        info = {"port": 1, "token": "t", "pid": 1, "version": "v"}  # nosec B105
         with mock.patch.object(os, "getuid"):
             del os.getuid
             self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local}), path)
@@ -76,7 +77,7 @@ class BridgeFileTest(unittest.TestCase):
 
     def test_remove_only_removes_own_file(self):
         path = os.path.join(self.tmp, "bridge.json")
-        bridge.write_bridge_file(path, {"port": 1, "token": "other", "pid": 1, "version": "v"})
+        bridge.write_bridge_file(path, {"port": 1, "token": "other", "pid": 1, "version": "v"})  # nosec B105
         bridge.remove_bridge_file(path, "mine")
         self.assertTrue(os.path.exists(path), "a newer bridge's file must survive")
         bridge.remove_bridge_file(path, "other")

@@ -4,11 +4,13 @@ settings, Elmer equations, the solver programs found, and each solver's input wr
 the system temp dir, without running it. A missing program is the S2 error with the document unchanged; a present
 one is run (L4: tests never skip)."""
 
+# Audited: runs the solver commands the tool prepared, no shell; "/tmp" is a setting the tool refuses, nothing is
+# written there (added nosec B108 B404 B603)
 import glob
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import tempfile
 
 import FreeCAD as App
@@ -135,7 +137,8 @@ class SolverTest(SolverTestCase):
             ({"kind": "calculix", "analysis_type": "modal"}, "params.analysis_type"),
             ({"kind": "elmer", "analysis_type": "static"}, "params.analysis_type"),
             ({"kind": "calculix", "settings": {"Eigenmodes": 3}}, "params.settings.Eigenmodes"),
-            ({"kind": "calculix", "settings": {"WorkingDirectory": "/tmp"}}, "params.settings.WorkingDirectory"),
+            ({"kind": "calculix", "settings": {"WorkingDirectory": "/tmp"}},  # nosec B108
+             "params.settings.WorkingDirectory"),
             ({"kind": "calculix", "settings": {"Label": "x"}}, "params.settings.Label"),
             ({"kind": "calculix", "settings": {"AnalysisType": "static"}}, "params.settings.AnalysisType"),
             ({"kind": "calculix", "settings": {"MatrixSolverType": "mumps"}}, "params.settings.MatrixSolverType"),
@@ -218,7 +221,7 @@ class SolversTest(SolverTestCase):
         elmer = os.path.join(folder, "ElmerSolver")
         with open(elmer, "w", encoding="utf-8") as script:
             script.write("#!/bin/sh\necho 'ELMER SOLVER (v 9.0) STARTED'\necho 'Version: 9.0 (Rev: abc123)'\n")
-        os.chmod(elmer, 0o755)
+        os.chmod(elmer, 0o700)
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = folder  # only this test's programs are on PATH
@@ -248,7 +251,7 @@ class SolversTest(SolverTestCase):
         elmer = os.path.join(folder, "ElmerSolver")
         with open(elmer, "w", encoding="utf-8") as script:  # reports its directory and its entry count as version
             script.write('#!/bin/sh\necho "Version: $(pwd -P) $(ls -A | wc -l)"\ntouch stray\n')
-        os.chmod(elmer, 0o755)
+        os.chmod(elmer, 0o700)
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = folder + os.pathsep + path  # the fake first; the shell's ls, wc and touch after it
@@ -308,7 +311,7 @@ class WriteInputTest(SolverTestCase):
         self.assertEqual((prepared.kind, solver.WorkingDirectory), ("calculix", prepared.working_dir))
         self.assertEqual(set(prepared.env), {"OMP_NUM_THREADS", "PASTIX_MIXED_PRECISION"})
         for command in prepared.commands:
-            done = subprocess.run(command, cwd=prepared.working_dir, env=dict(os.environ, **prepared.env),
+            done = subprocess.run(command, cwd=prepared.working_dir, env=dict(os.environ, **prepared.env),  # nosec B603
                                   capture_output=True, timeout=RUN_TIMEOUT)  # fmt: skip
             self.assertEqual(done.returncode, 0, done.stdout[-2000:])
         prepared.tools.update_properties()  # FreeCAD's own result loading (L2)
@@ -438,7 +441,7 @@ class WriteInputTest(SolverTestCase):
         prepared = fem_solver.prepare("fem.solve", solver, programs=True)
         self.addCleanup(shutil.rmtree, prepared.working_dir, True)
         for command in prepared.commands:
-            done = subprocess.run(command, cwd=prepared.working_dir, env=dict(os.environ, **prepared.env),
+            done = subprocess.run(command, cwd=prepared.working_dir, env=dict(os.environ, **prepared.env),  # nosec B603
                                   capture_output=True, timeout=RUN_TIMEOUT)  # fmt: skip
             self.assertEqual(done.returncode, 0, done.stdout[-2000:])
 

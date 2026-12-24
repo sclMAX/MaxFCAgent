@@ -20,7 +20,8 @@ Values in existing groups are read, never written."""
 import contextlib
 import os
 import shutil
-import subprocess
+# Audited: only runs gmsh or a Python with netgen, with argument lists and no shell (added nosec B404)
+import subprocess  # nosec B404
 
 import FreeCAD as App
 
@@ -130,7 +131,9 @@ def _no_new_fem_preferences():
 def _run(tool, what, command, folder, timeout):
     """Run ``command`` in ``folder``; a timeout or a failed start is an execution error."""
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, text=True, errors="replace",
+        # Audited: the program is one fem_common.require_binary found, the file is FEM's own in a new folder, no shell
+        # (added nosec B603)
+        return subprocess.run(command, cwd=folder, capture_output=True, text=True, errors="replace",  # nosec B603
                               timeout=timeout)  # fmt: skip
     except subprocess.TimeoutExpired:
         raise ToolError(EXECUTION_ERROR, "%s: %s timed out after %s s; give a larger timeout or a coarser mesh. "

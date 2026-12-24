@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """spreadsheet.create/set/get/clear: cells, units, formulas, ranges and aliases (wave 2, T2, S2, S3)."""
 
+# Audited: FreeCAD writes the XML from the test's own sheet (added nosec B314 B405)
 import json
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 
 from freecad.maxfcagent import schema
 
@@ -197,7 +198,7 @@ class ClearTest(SheetTestCase):
                                   "params.cells[1]")  # fmt: skip
 
     def merges(self):
-        root = ET.fromstring(self.obj.Content.strip())
+        root = ET.fromstring(self.obj.Content.strip())  # nosec B314
         return [(c.get("address"), c.get("rowSpan"), c.get("colSpan")) for c in root.iter("Cell") if c.get("rowSpan")]
 
     def test_clear_contents_keeps_a_merge(self):

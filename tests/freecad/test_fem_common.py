@@ -33,7 +33,7 @@ def program(folder, name, code=0, body=""):
     path = os.path.join(folder, name)
     with open(path, "w", encoding="utf-8") as script:
         script.write("#!/bin/sh\n%sexit %d\n" % (body, code))
-    os.chmod(path, 0o755)
+    os.chmod(path, 0o700)
     return os.path.realpath(path)
 
 

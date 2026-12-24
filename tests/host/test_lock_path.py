@@ -1,5 +1,7 @@
 """S6: the shared FreeCAD lock path (S10) and the launchers' feedback, with a fake ``flock`` (no FreeCAD)."""
 
+# Audited: runs this repository's launcher with a fake flock, no shell; the /tmp folder is the one the launcher must
+# use, and the test checks its owner and mode (added nosec B108 B404 B603)
 import contextlib
 import fcntl
 import importlib.util
@@ -7,7 +9,7 @@ import io
 import os
 import shutil
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -20,7 +22,7 @@ TOOLS = os.path.join(REPO, "tools")
 LOCKED = os.path.join(TOOLS, "freecadcmd-locked")
 FREECADCMD = os.path.join(REPO, ".freecad-test", "26.3", "squashfs-root", "usr", "bin", "freecadcmd")
 UID = os.getuid()
-FALLBACK_DIR = "/tmp/freecad-agents-%d" % UID
+FALLBACK_DIR = "/tmp/freecad-agents-%d" % UID  # nosec B108
 FALLBACK = FALLBACK_DIR + "/freecad-agents.lock"
 # Records its arguments; a leading ``-n`` (a probe) exits $FAKE_PROBE_CODE, anything else $FAKE_CODE.
 # With $FAKE_FLOCK_RUN it records the lock state file instead and runs the command after ``-w <s> <lock>``;
@@ -78,8 +80,8 @@ class FakeFlockTest(unittest.TestCase):
 
 class FreecadcmdLockedTest(FakeFlockTest):
     def run_locked(self, **env):
-        proc = subprocess.run([LOCKED, "script.py", "--flag"], env=dict(self.env, **env), capture_output=True,
-                              text=True, timeout=30)
+        proc = subprocess.run([LOCKED, "script.py", "--flag"], env=dict(self.env, **env),  # nosec B603
+                              capture_output=True, text=True, timeout=30)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         (call,) = self.flock_calls()
         return call
@@ -118,7 +120,7 @@ class FreecadcmdLockedTest(FakeFlockTest):
         self.assertEqual((st.st_uid, stat.S_IMODE(st.st_mode)), (UID, 0o700))
 
     def test_exit_code_is_passed_through(self):
-        proc = subprocess.run([LOCKED, "x.py"], env=dict(self.env, FAKE_CODE="5"), timeout=30)
+        proc = subprocess.run([LOCKED, "x.py"], env=dict(self.env, FAKE_CODE="5"), timeout=30)  # nosec B603
         self.assertEqual(proc.returncode, 5)
 
     def run_with_state(self, state, **env):
@@ -126,7 +128,7 @@ class FreecadcmdLockedTest(FakeFlockTest):
         with open(nice, "w") as fh:
             fh.write(FAKE_NICE)
         os.chmod(nice, 0o700)
-        return subprocess.run([LOCKED, "script.py", "--flag"], capture_output=True, text=True, timeout=30,
+        return subprocess.run([LOCKED, "script.py", "--flag"], capture_output=True, text=True, timeout=30,  # nosec B603
                               env=dict(self.env, XDG_RUNTIME_DIR="/run/user/4242", FAKE_FLOCK_RUN="1",
                                        MAXFCAGENT_LOCK_STATE_FILE=state, FAKE_STATE=state, **env))
 

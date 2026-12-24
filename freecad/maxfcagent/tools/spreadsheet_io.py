@@ -186,7 +186,9 @@ def _reads_as_value(text):
     for parse in (float, lambda t: int(t, 0), quantity):
         try:
             parse(text)
-        except Exception:  # each parser has its own error type; any of them means "not this kind of value"
+        # Each parser has its own error type; any of them means "not this kind of value".
+        # Audited: the failure is the answer and the next parser is tried (added nosec B112)
+        except Exception:  # nosec B112
             continue
         return True
     return False

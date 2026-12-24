@@ -22,7 +22,8 @@ import platform
 import re
 import shutil
 import stat
-import subprocess
+# Audited: only runs ``node --version``, as an argument list and without a shell (added nosec B404)
+import subprocess  # nosec B404
 import sys
 import tarfile
 import tempfile
@@ -180,7 +181,9 @@ def fetch_registry(url=REGISTRY_URL, allow_loopback_http=False, timeout=TIMEOUT,
 def node_version(node):
     """``node --version`` (the user's own Node.js), or None if it does not answer."""
     try:
-        done = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=10, check=False)
+        # Audited: node is the path shutil.which found, the other argument is fixed, no shell (added nosec B603)
+        done = subprocess.run([node, "--version"], capture_output=True, text=True, timeout=10,  # nosec B603
+                              check=False)
     except (OSError, subprocess.SubprocessError):
         return None
     out = done.stdout.strip()

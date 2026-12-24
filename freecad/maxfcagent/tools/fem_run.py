@@ -32,7 +32,8 @@ import importlib.util
 import os
 import shutil
 import signal
-import subprocess
+# Audited: only runs the solver commands of fem_solver.prepare, argument lists without a shell (added nosec B404)
+import subprocess  # nosec B404
 import time
 import uuid
 
@@ -76,8 +77,11 @@ class _Run:
         with open(self.log, "ab") as log:
             log.write(("$ %s\n" % subprocess.list2cmdline(command)).encode())
             log.flush()
-            self.process = subprocess.Popen(command, cwd=self.prepared.working_dir, stdin=subprocess.DEVNULL,
-                                            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+            # Audited: fem_solver.prepare requires each program found and builds the arguments itself, no shell
+            # (added nosec B603)
+            self.process = subprocess.Popen(command, cwd=self.prepared.working_dir,  # nosec B603
+                                            stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                            start_new_session=True,
                                             env=dict(os.environ, **self.prepared.env))  # fmt: skip
 
     def kill(self):

@@ -351,7 +351,8 @@ class SessionTests(Base):
     def test_a_refused_attachment_says_what_to_do(self):
         self.start()
         self.assertFalse(self.ctl.add_image("Screenshot", acp.PNG))
-        self.assertFalse(self.ctl.add_file("/tmp/plan.pdf"))
+        # Audited: the file is refused before it is opened (added nosec B108)
+        self.assertFalse(self.ctl.add_file("/tmp/plan.pdf"))  # nosec B108
         self.assertEqual(self.texts("error"), ["Cannot attach Screenshot: %s." % IMAGES_OFF,
                                                "Cannot attach plan.pdf: %s." % NO_PDFS])
         self.assertEqual(self.ctl.attachments, [])

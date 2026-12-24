@@ -940,7 +940,8 @@ class ProxyTests(ApiTestCase):
 
     def test_a_proxy_password_with_spaces_or_accents_is_not_shown(self):
         """R3-redaction-loses-quoted-proxy-password-forms"""
-        password = "mi clave ñandú 9😀z"
+        # Audited: an invented password, the test checks that it is not shown (added nosec B105)
+        password = "mi clave ñandú 9😀z"  # nosec B105
         quoted = urllib.parse.quote(password)
         for shown in (quoted, quoted.lower(), urllib.parse.quote_plus(password), json.dumps(password)[1:-1],
                       password.encode().decode("latin-1"), json.dumps(json.dumps(password))):

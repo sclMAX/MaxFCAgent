@@ -11,9 +11,10 @@ ResolvedLocaleTests run that file lookup and that install headless: the same glo
 i18n.translate (FreeCAD.Qt.translate). Not proven here: the language-name -> locale table and the GUI start-up
 that calls installQMFiles; the GUI check in odd/tasks/i18n-es-pt.md L5 covered those."""
 
+# Audited: the XML parsed is this repository's own catalogs (added nosec B314 B405)
 import os
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 
 import FreeCAD as App
 from PySide import QtCore
@@ -27,7 +28,7 @@ LOCALES = {"es-ES": "es", "es-AR": "es", "pt-PT": "pt", "pt-BR": "pt"}
 
 
 def messages(language):
-    tree = ET.parse(os.path.join(TRANSLATIONS, "MaxFCAgent_%s.ts" % language))
+    tree = ET.parse(os.path.join(TRANSLATIONS, "MaxFCAgent_%s.ts" % language))  # nosec B314
     for context in tree.getroot().iter("context"):
         for message in context.iter("message"):
             yield context.findtext("name"), message.findtext("source"), message.findtext("translation")

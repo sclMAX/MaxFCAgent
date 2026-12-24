@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.1 (2026-12-24), beta
+
+The addon works the same as 0.2.0.
+
+- **Checked against the FreeCAD Addon Report**: every finding of its security analyzer was read, and fixed or marked with the reason why it is safe. None was a security problem.
+- The same check now runs on every change.
+
 ## 0.2.0 (2026-12-24), beta
 
 - **FreeCAD asks before a tool uses a folder**: the first time an agent reads or writes in one, you allow it once, for the whole chat, or not at all. It applies to every agent, on top of the allowed folders. Material cards are asked for too.

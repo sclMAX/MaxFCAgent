@@ -17,7 +17,8 @@ Output goes to the profile's FreeCAD.log. Start the bridge from the MaxFCAgent w
 
 import argparse
 import os
-import subprocess
+# Audited: a developer's tool; runs flock and the extracted FreeCAD with argument lists and no shell (added nosec B404)
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -31,7 +32,8 @@ def lock_path(environ):
     """The shared FreeCAD lock (S10), as in tools/freecadcmd-locked."""
     if environ.get("XDG_RUNTIME_DIR"):
         return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
-    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()
+    # Audited: a lock file, no data is read from it or written to it; its folder is made 0700 (added nosec B108)
+    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()  # nosec B108
 
 
 def check_link(parser, link, target):
@@ -111,7 +113,8 @@ def main():
     print(f"FreeCAD 26.3: {log}", flush=True)
     lock = lock_path(os.environ)
     os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
-    if subprocess.run(["flock", "-n", "-E", str(LOCK_BUSY), lock, "true"]).returncode == LOCK_BUSY:
+    # Audited: flock comes from the developer's own PATH, no shell and no outside input (added nosec B603 B607)
+    if subprocess.run(["flock", "-n", "-E", str(LOCK_BUSY), lock, "true"]).returncode == LOCK_BUSY:  # nosec B603 B607
         print(f"Waiting for the shared FreeCAD lock {lock} (another FreeCAD session holds it; up to 1800 s)...",
               flush=True)
     command = [
@@ -124,7 +127,8 @@ def main():
         *args.files,
     ]
     with log.open("a") as output:
-        code = subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT).returncode
+        # Audited: fixed command, plus the files the developer gives in the command line, no shell (added nosec B603)
+        code = subprocess.run(command, env=env, stdout=output, stderr=subprocess.STDOUT).returncode  # nosec B603
     if code:
         print(f"FreeCAD exited with code {code}; see the log: {log}", file=sys.stderr, flush=True)
     return code

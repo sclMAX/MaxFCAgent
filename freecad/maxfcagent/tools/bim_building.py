@@ -23,7 +23,8 @@ def _tool(tool, make, extra, shape=True):
 
     def call(params):
         result = bc.run(tool, make, _HINT, shape(params) if callable(shape) else shape)(params)
-        return dict(result, **extra(refs.find_document(params.get("document")).getObject(result["name"])))
+        # Audited: ``extra`` is this function's argument, not Django's QuerySet.extra; no SQL here (added nosec B610)
+        return dict(result, **extra(refs.find_document(params.get("document")).getObject(result["name"])))  # nosec B610
 
     return call
 

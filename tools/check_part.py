@@ -498,7 +498,8 @@ def check(part, path):
         doc, opened = _open(path)
     except Exception as exc:  # FreeCAD raises plain Exception/OSError for unreadable files
         checks = [_check("file", "readable .FCStd", "%s: %s" % (type(exc).__name__, exc), False)]
-        return {"part": part, "pass": False, "checks": checks}
+        # Audited: "pass" is the key of a verdict, not a password (added nosec B105)
+        return {"part": part, "pass": False, "checks": checks}  # nosec B105
     try:
         doc.recompute()
         if "frame" in spec:

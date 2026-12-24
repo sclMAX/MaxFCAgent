@@ -99,7 +99,7 @@ CI runs these tests on Linux only.
 ## Findings
 
 - The MCP `screenshot` tool offers the view `back`, but `view.screenshot` accepts `rear`. An agent that asks for `back` gets `invalid_params`. The tool also declares a minimum size of 1 pixel, and the registry needs at least 16.
-- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `0.2.0` today, and no test compares them.
+- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `0.2.1` today, and no test compares them.
 - Two FreeCAD processes that use the same bridge file path do not stop each other. The last one to start replaces the file, so new clients reach only that one.
 - `Mcp-Session-Id` is only sent. The HTTP server does not check it, and `DELETE` answers 200 without ending anything. The secret is what controls access.
 

@@ -20,7 +20,8 @@ import os
 import shutil
 import socket
 import stat
-import subprocess
+# Audited: only runs bwrap and xdg-dbus-proxy, found on PATH, with argument lists and no shell (added nosec B404)
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -149,7 +150,10 @@ def sandbox_argv(argv, *, cwd, writable=(), marked=(), readonly=(), hidden_dirs=
     writable uncovers them. A socket bound read-only still connects. A ``marked`` folder that holds /tmp or
     ``runtime_dir`` is not bound, unless it is inside a writable one: it would uncover the real one, and the root is
     read-only already."""
-    args = [bwrap, *NAMESPACE_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
+    # Audited: not a shared temporary file: this /tmp is the empty private one bwrap mounts in the sandbox
+    # (added nosec B108)
+    args = [bwrap, *NAMESPACE_FLAGS, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
+            "--tmpfs", "/tmp"]  # nosec B108
     if runtime_dir:
         args += ["--tmpfs", runtime_dir]
     if bridge_dir:
@@ -158,7 +162,8 @@ def sandbox_argv(argv, *, cwd, writable=(), marked=(), readonly=(), hidden_dirs=
         args += ["--ro-bind", bus_socket, os.path.join(runtime_dir, "bus")]
     binds = _folder_binds([cwd, *writable], marked)
     binds.update(_pins(binds))
-    covered = [path for path in ("/dev", "/proc", "/tmp", runtime_dir) if path]
+    # Audited: a mount point of the sandbox to compare with, no file is made there (added nosec B108)
+    covered = [path for path in ("/dev", "/proc", "/tmp", runtime_dir) if path]  # nosec B108
     for path in _parent_first(binds):
         if binds[path] == "--ro-bind" and any(_inside(mount, path) for mount in covered) and not any(
                 option == "--bind" and _inside(path, folder) for folder, option in binds.items()):

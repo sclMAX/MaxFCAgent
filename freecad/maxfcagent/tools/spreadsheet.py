@@ -7,7 +7,8 @@ the later spreadsheet tasks.
 """
 
 import re
-import xml.etree.ElementTree as ET
+# Audited: only parses XML that FreeCAD itself writes (added nosec B405)
+import xml.etree.ElementTree as ET  # nosec B405
 
 from .. import refs
 from ..errors import INVALID_PARAMS, ToolError
@@ -122,7 +123,8 @@ def merged_ranges(sheet):
     Content XML stores it as rowSpan and colSpan on the anchor cell of the ``cells`` property.
     """
     found = {}
-    for prop in ET.fromstring(sheet.Content.strip()).iter("Property"):
+    # Audited: FreeCAD writes this XML from the open sheet, it is not a file's text (added nosec B314)
+    for prop in ET.fromstring(sheet.Content.strip()).iter("Property"):  # nosec B314
         if prop.get("name") != "cells":
             continue
         for node in prop.iter("Cell"):
