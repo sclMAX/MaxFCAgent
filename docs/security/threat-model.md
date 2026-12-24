@@ -23,7 +23,7 @@ sources:
   - freecad/maxfcagent/tools/limits.py
   - freecad/maxfcagent/skills/partdesign.md
   - mcp/maxfcagent_mcp.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

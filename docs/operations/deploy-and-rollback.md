@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/__init__.py
   - freecad/maxfcagent/chat/providers.py
   - mcp/maxfcagent_mcp.py
-verified: 176e049
+verified: 578f314
 status: draft
 ---
 

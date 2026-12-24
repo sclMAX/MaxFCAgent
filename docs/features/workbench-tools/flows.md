@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/tools/safe_write.py
   - freecad/maxfcagent/tools/model_io.py
   - freecad/maxfcagent/path_policy.py
-verified: e2ad000
+verified: 578f314
 status: current
 ---
 

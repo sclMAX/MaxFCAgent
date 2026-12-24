@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/adapters.py
   - freecad/maxfcagent/bridge.py
   - freecad/maxfcagent/chat/providers.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

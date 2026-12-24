@@ -11,7 +11,7 @@ sources:
   - freecad/maxfcagent/chat/install_dialog.py
   - freecad/maxfcagent/chat/config_dialog.py
   - freecad/maxfcagent/chat/sandbox.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

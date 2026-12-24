@@ -13,7 +13,7 @@ sources:
   - tests/host/test_e2e_headless.py
   - tests/host/test_headless_serve.py
   - tests/host/test_sandbox.py
-verified: 10550bf
+verified: 578f314
 status: current
 ---
 

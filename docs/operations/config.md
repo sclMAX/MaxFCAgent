@@ -20,7 +20,7 @@ sources:
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
   - tools/update-translations.sh
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

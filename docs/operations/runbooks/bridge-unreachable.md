@@ -8,7 +8,7 @@ sources:
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
   - tools/freecad-dev.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 
