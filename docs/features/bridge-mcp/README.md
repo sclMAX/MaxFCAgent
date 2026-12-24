@@ -66,7 +66,8 @@ flowchart LR
 - **The HTTP server never touches FreeCAD.** Its threads send each tool call through the bridge socket, as the stdio server does.
 - **One MCP implementation.** `mcp_http.mcp_module()` loads `mcp/maxfcagent_mcp.py` as a module, so both transports share tools, schemas and version negotiation.
 - **Loopback and a token.** Both servers bind only 127.0.0.1 on a port the system picks. The bridge needs a new token per start; the HTTP server, a secret per server.
-- **The bridge does not start on its own.** The user runs **Start agent bridge**, or connects the chat to an agent (`ChatController.start`).
+- **The bridge does not start on its own.** The user runs **Start agent bridge**, or connects the chat to an agent (`ChatController.start`). The command first says what a program that connects can do and asks whether to start it (No by default). The report view says the same at every start.
+- **A dialog holds the queue.** While FreeCAD asks the user about a [folder](../../security.md#folders-the-tools-may-use), no other request runs. The dialog closes as a refusal 100 seconds after its call began, before the MCP server gives up (120 seconds), or as soon as the client leaves (`Bridge.client_gone`).
 
 ## MCP tools
 

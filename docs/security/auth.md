@@ -7,6 +7,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - freecad/maxfcagent/acp/client.py
   - freecad/maxfcagent/path_policy.py
+  - freecad/maxfcagent/approval.py
   - freecad/maxfcagent/adapters.py
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/controller.py
@@ -87,19 +88,19 @@ The secret is given to the agent in ACP `session/new` (`acp/client.py:maxfcagent
 
 An ACP agent may ask before a tool call. The chat shows its question, and only the user's click approves it (`controller.py:ChatController.choose_permission`). A request outside a turn is cancelled at once (`ChatController.on_permission_request`).
 
-**MaxFCAgent never asks on its own.** The agent decides when to ask:
+**MaxFCAgent asks on its own only about folders.** With the FreeCAD window, the user is asked before a tool reads or writes in a folder, whichever agent calls it (`path_policy.py:check`; see [Security](../security.md#folders-the-tools-may-use)). For everything else the agent decides when to ask:
 
 | Agent | What runs without asking |
 |---|---|
-| Claude | `providers.CLAUDE_PREAPPROVED`: every MaxFCAgent tool, `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch`. Anything else asks |
+| Claude | `providers.CLAUDE_PREAPPROVED`: every MaxFCAgent tool. By its own default, reading and searching in the session's folder. A file outside it, each web site and anything else asks |
 | Codex | Codex decides. In the [spike](../../odd/spikes/phase5-http-mcp.md) it approved the MCP call by itself |
 | Gemini, Antigravity, custom command | The agent decides. In the same spike Antigravity did not ask |
 | Own API agent | Everything it can do: it has only MaxFCAgent's tools |
-| MCP client outside FreeCAD | That client decides. The bridge has no permission request |
+| MCP client outside FreeCAD | That client decides. Before **Start agent bridge** starts the bridge, the user is told what a client can do (`commands.py:StartBridge`) |
 
 `providers.ALLOWED_MODES` keeps an agent from being switched to a mode that approves more: Codex only `read-only`; Claude only `default`, `plan` and `dontAsk`. It is enforced in `controller.py:ChatController._mode_allowed`.
 
-The decisions are L8 of [security-followups.md](../../odd/tasks/security-followups.md) for Claude and L23 of [agent-config.md](../../odd/tasks/agent-config.md) for the API agent.
+The decisions are L4 and L5 of [release-0.1.md](../../odd/tasks/release-0.1.md) for Claude and the folders and L23 of [agent-config.md](../../odd/tasks/agent-config.md) for the API agent.
 
 ## Actor and capability
 
@@ -129,6 +130,7 @@ Where each limit is enforced:
 | What an agent program may write and see | `sandbox.py:prepare` |
 | The environment of an agent program | `agent_env.py:agent_environment` |
 | Files a tool may read or write | `path_policy.py:check` |
+| The question before a tool uses a folder | `path_policy.py:approve`, `approval.py:ask` |
 | Folders for one chat | `path_policy.py:grant_session_folder`, called only from `ChatController.grant_folder` |
 | Tools and pictures of the own API agent | `api_tools.py:agent_tools` |
 | No file or terminal access through ACP | `acp/client.py:CLIENT_CAPABILITIES` |

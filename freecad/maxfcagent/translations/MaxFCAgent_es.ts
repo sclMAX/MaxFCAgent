@@ -866,6 +866,10 @@
         <translation>El agente</translation>
     </message>
     <message>
+        <source>Start the agent bridge?</source>
+        <translation>¿Iniciar el puente del agente?</translation>
+    </message>
+    <message>
         <source>Note text:</source>
         <translation>Texto de la nota:</translation>
     </message>
@@ -1280,6 +1284,34 @@
     <message>
         <source>Check that its terms and your account allow this use. This is asked once for each service.</source>
         <translation>Conviene revisar que sus términos y la cuenta permitan este uso. Se pregunta una vez por cada servicio.</translation>
+    </message>
+    <message>
+        <source>An agent wants to WRITE here:</source>
+        <translation>Un agente quiere ESCRIBIR acá:</translation>
+    </message>
+    <message>
+        <source>An agent wants to READ this:</source>
+        <translation>Un agente quiere LEER esto:</translation>
+    </message>
+    <message>
+        <source>You can also allow this whole folder, with its subfolders, until this chat ends:</source>
+        <translation>También podés permitir toda esta carpeta, con sus subcarpetas, hasta que termine este chat:</translation>
+    </message>
+    <message>
+        <source>Allow once</source>
+        <translation>Permitir una vez</translation>
+    </message>
+    <message>
+        <source>Allow this folder for this chat</source>
+        <translation>Permitir esta carpeta en este chat</translation>
+    </message>
+    <message>
+        <source>Do not allow</source>
+        <translation>No permitir</translation>
+    </message>
+    <message>
+        <source>Any agent or program of your user that connects to the MaxFCAgent bridge can inspect and change the open documents, and read and write files in the allowed folders.</source>
+        <translation>Cualquier agente o programa de tu usuario que se conecte al puente de MaxFCAgent puede inspeccionar y cambiar los documentos abiertos, y leer y escribir archivos en las carpetas permitidas.</translation>
     </message>
 </context>
 <context>

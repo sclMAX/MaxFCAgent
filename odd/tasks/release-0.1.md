@@ -27,9 +27,9 @@ The look of the repository for the first release, and what the Addon Index asks 
 - [x] T2 (S1, S3): real captures and GIF, banner, README.
 - [x] T4: 0.1.0: clean install, version, changelog, issue forms (see L2).
 - [ ] T3 (S5): the gaps below. L4 authorizes G3 and G5.
-- [ ] T5 (S6): FreeCAD asks before a tool uses a folder. Worker.
+- [x] T5 (S6): FreeCAD asks before a tool uses a folder. Worker.
 - [x] T6 (S7): Claude asks before its own file and web tools. Inline.
-- [ ] T7 (S8): the bridge warns when it starts. Worker, with T5.
+- [x] T7 (S8): the bridge warns when it starts. Worker, with T5.
 
 ## Addon Index: what it asks for
 

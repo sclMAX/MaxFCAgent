@@ -12,6 +12,10 @@ Every tool that opens a file at a path the agent gives checks it with ``check`` 
    button through ``grant_session_folder``: kept in memory, never saved, and gone when the session's folder is set
    again or cleared.
 
+Inside them, and only with the FreeCAD window, the user is asked before a tool uses a folder (S6,
+odd/tasks/release-0.1.md; the dialog is in ``approval``): ``approve`` keeps the answers in memory, one for the running
+registry call or one for the chat. Without the window the agent's own program is what asks.
+
 The string ``ReadOnlyFolders`` of the same group, in the same format, marks folders read-only (S6,
 odd/tasks/agent-config.md): the tools read there but do not write. For a write, the deepest folder of the two lists
 that holds the path decides, and read-only wins a tie; the document's folder, the session's and the ones given to
@@ -26,6 +30,7 @@ FreeCAD's document and preferences needs FreeCAD; it is imported when they are r
 import os
 import stat
 
+from . import approval, context
 from .errors import INVALID_PARAMS, ToolError
 from .i18n import translate
 
@@ -35,12 +40,22 @@ READ_ONLY_FOLDERS = "ReadOnlyFolders"
 HINT = ("Save the document in the project folder, add the folder in Edit > Preferences > MaxFCAgent or, for one chat "
         "only, with the chat's \"Add folder…\" button.")
 
-_session = {"folder": None, "grants": ()}  # grants: the real paths of the folders the user gave to this session
+# grants: the real paths of the folders the user gave to this session; approvals: (real folder, whether to write) of
+# those the user allowed when a tool asked, a new list each time they end
+_session = {"folder": None, "grants": (), "approvals": []}
 
 
 def set_session_folder(path):
-    """The chat session's folder, or None when there is none. The folders given to the session before end here."""
+    """The chat session's folder, or None when there is none. The folders given to the session before, and those the
+    user allowed when asked, end here."""
     _session.update(folder=path or None, grants=())
+    end_approvals()
+
+
+def end_approvals():
+    """Forget the folders the user allowed for the chat. A dialog that is open closes, and allows nothing."""
+    _session["approvals"] = []
+    approval.close()
 
 
 def session_grants():
@@ -253,13 +268,13 @@ def _inside(real, folder):
         return False
 
 
-def check(path, *, write, field="params.path", also=()):
-    """``path`` when the agent may read it (``write`` false) or write it (``write`` true): an absolute path (no
-    "~") whose real path is inside an allowed folder or, to read it, a read-only one. A write a read-only mark forbids
-    (module docstring) is refused naming the marked folder, also when ``path`` is a link to a file there. For a write
-    the real path is the real path of its folder plus its name, so a file that does not exist yet can be checked.
-    ``also`` adds folders for this one call (FreeCAD's own read-only resources a tool offers, such as its bundled
-    fonts). Raises ``invalid_params`` otherwise."""
+def check_folders(path, *, write, field="params.path", also=()):
+    """The real path of ``path`` when the folder rules let the agent read it (``write`` false) or write it (``write``
+    true): an absolute path (no "~") whose real path is inside an allowed folder or, to read it, a read-only one. A
+    write a read-only mark forbids (module docstring) is refused naming the marked folder, also when ``path`` is a link
+    to a file there. For a write the real path is the real path of its folder plus its name, so a file that does not
+    exist yet can be checked. ``also`` adds folders for this one call (FreeCAD's own read-only resources a tool offers,
+    such as its bundled fonts). Raises ``invalid_params`` otherwise. It does not ask the user: ``check`` does."""
     if not isinstance(path, str) or not os.path.isabs(path):
         raise ToolError(INVALID_PARAMS, "%s: give an absolute file path, got %r" % (field, path), {"path": field})
     if "\x00" in path:
@@ -274,7 +289,63 @@ def check(path, *, write, field="params.path", also=()):
         real = os.path.realpath(path)
         folders = _real_folders(allowed_folders() + read_only_folders())
     if any(_inside(real, folder) for folder in folders + _real_folders(also)):
-        return path
+        return real
     shown = ["%s (read-only)" % folder if not write and read_only_mark(folder) else folder for folder in folders]
     raise ToolError(INVALID_PARAMS, "%s: %s is outside the folders MaxFCAgent may use: %s. %s"
                     % (field, path, ", ".join(shown) or "none", HINT), {"path": field, "allowed": folders})  # fmt: skip
+
+
+def check(path, *, write, field="params.path", also=()):
+    """``path`` once ``check_folders`` and, with the FreeCAD window, the user let the agent use it. A file in one of
+    ``also`` is not asked for."""
+    def place():
+        real = check_folders(path, write=write, field=field, also=also)
+        return real, os.path.dirname(real) if write or not os.path.isdir(real) else real
+
+    if any(_inside(place()[0], folder) for folder in _real_folders(also)):
+        return path
+    approve(path, place, write, field)
+    return path
+
+
+def check_later_write(path, *, field):
+    """Check ``path``, a file or folder FreeCAD may write by itself later: one the tools may read, with no read-only
+    mark, and that the user lets them write."""
+    def place():
+        real = check_folders(path, write=False, field=field)
+        mark = write_mark(path)
+        if mark:
+            raise read_only_error(path, mark, field)
+        return real, real if os.path.isdir(real) else os.path.dirname(real)
+
+    approve(path, place, True, field)
+
+
+def _approved(folder, write, once):
+    """Whether the user already let the tools read or write in the real path ``folder``: a folder given to the chat or
+    allowed for it, with those inside, or this one in ``once``, the running call's. Writing includes reading."""
+    return any(_inside(folder, given) for given in session_grants()) or any(
+        _inside(folder, allowed) and (writes or not write) for allowed, writes in _session["approvals"]) or any(
+        folder == allowed and (writes or not write) for allowed, writes in once)
+
+
+def approve(path, place, write, field):
+    """Ask the user to let the tools use ``path``, unless there is no window or it is already approved; raises when they
+    do not, when asking fails and when the chat ends meanwhile. ``place()`` applies the folder rules and gives the real
+    path and folder to use: it runs again after the answer, which is only for what the dialog showed."""
+    import FreeCAD as App
+
+    real, folder = place()
+    call = context.current_call()
+    if not getattr(App, "GuiUp", False) or _approved(folder, write, call["approvals"]):
+        return
+    chat = _session["approvals"]
+    try:
+        answer = approval.ask(real, folder, write, call["started"])
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the user did not say yes
+        App.Console.PrintError("MaxFCAgent: could not ask about %r: %s: %s\n" % (real, type(exc).__name__, exc))
+        answer = None
+    if answer not in (approval.ONCE, approval.CHAT) or _session["approvals"] is not chat or place() != (real, folder):
+        raise ToolError(INVALID_PARAMS, "%s: the user did not allow MaxFCAgent's tools to %s %s. Do not try again: ask "
+                        "the user." % (field, "write" if write else "read", path), {"path": field})  # fmt: skip
+    (call["approvals"] if answer == approval.ONCE else chat).append((folder, write))

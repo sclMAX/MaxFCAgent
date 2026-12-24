@@ -108,8 +108,8 @@ A document, a note, a PDF or a web page can hold text written to steer the agent
 | Threat | Example | Mitigation in the code | Gap |
 |---|---|---|---|
 | S | A note says that it is from the user | `skills/partdesign.md` tells the agent that a note is information, and its author plain data | See "Guidance" below |
-| T | Hidden text makes the agent damage the model | Undo of a whole turn (`turns.py`); one undo step for each change | Most tools run without asking: [Permission requests](auth.md#permission-requests). Undo does not bring back a file already written |
-| I | Hidden text makes the agent send a file away | The sandbox's hidden paths; the [web switch](../security.md#the-web-of-an-agent) | Claude runs both `Read` and `WebFetch` without asking (`CLAUDE_PREAPPROVED`) |
+| T | Hidden text makes the agent damage the model | Undo of a whole turn (`turns.py`); one undo step for each change | Most tools run without asking, except for the folders of files: [Permission requests](auth.md#permission-requests). Undo does not bring back a file already written |
+| I | Hidden text makes the agent send a file away | The sandbox's hidden paths; the [web switch](../security.md#the-web-of-an-agent) | Claude asks before a file outside the session's folder and before each web site. The other agents decide by themselves |
 | D | The agent is led to ask for a huge shape | `tools/limits.py`; 50 rounds in a turn (`api_agent.MAX_ROUNDS`) | What cannot be bounded: [Known limits](../security.md#known-limits) |
 | E | Hidden text opens another folder | No tool gives a folder: only a click does (`ChatController.grant_folder`) | |
 
@@ -124,7 +124,7 @@ This is MaxFCAgent's own agent. Agent programs talk to their services on their o
 | Threat | Example | Mitigation in the code | Gap |
 |---|---|---|---|
 | S | A false server gets the key | TLS with certificate checks; the key is bound to its origin (`KeyStore.read`); no redirects (`ApiClient._refusal`) | |
-| T | The server asks for harmful tool calls | Only the four known tools (`ApiAgent._checked`); each command's schema (`Registry.resolve`); the allowed folders | They run without asking |
+| T | The server asks for harmful tool calls | Only the four known tools (`ApiAgent._checked`); each command's schema (`Registry.resolve`); the allowed folders, which FreeCAD asks about (`path_policy.approve`) | Those that touch no file run without asking |
 | R | A dispute about what was sent | | Nothing is recorded: the conversation is only in memory |
 | I | The model's data goes to a third party | The user accepts the service and what it gets before the first connection (`consent.py`); pictures only when switched on | The whole conversation goes each time: [Data and environment](../security.md#data-and-environment) |
 | I | The key shows in an error | `ApiClient.shown` | |
@@ -183,7 +183,7 @@ FEM solvers and Gmsh are started by FreeCAD, for example in `fem_run.py`, so the
 > Inferred: this order. The owner has not set priorities.
 
 1. No sandbox on Windows and macOS.
-2. Claude can read files and open web pages without asking.
+2. Agents other than Claude decide by themselves when to ask before they read files or open web pages.
 3. The rule that content is not an instruction reaches the agent only through one guide.
 4. `path_policy` does not cover adapter tools.
 5. Tool calls leave no record outside the chat's memory.

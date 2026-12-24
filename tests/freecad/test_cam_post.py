@@ -18,6 +18,7 @@ from unittest import mock
 
 import FreeCAD as App
 
+from freecad.maxfcagent import approval
 from freecad.maxfcagent.tools import cam_common, cam_post
 
 from _cam_support import CamTestCase
@@ -227,11 +228,14 @@ class PostTest(CamPostCase):
         dialog, editor = mock.MagicMock(), mock.MagicMock(side_effect=lambda gcode: gcode)
         posts = [p["name"] for p in self.call("cam.post_list", {})["posts"] if p["status"] == "allowed"]
         with mock.patch.object(App, "GuiUp", 1), mock.patch.object(utils, "GCodeEditorDialog", dialog, create=True), \
-                mock.patch.object(utils, "editor", editor):  # fmt: skip
+                mock.patch.object(utils, "editor", editor), \
+                mock.patch.object(approval, "ask", return_value=approval.ONCE) as ask:  # fmt: skip
             for name in posts:
                 with self.subTest(post=name):
                     self.post(name, name + (".svg" if name == "svg" else ".nc"))
         self.assertEqual((dialog.call_count, editor.call_count), (0, 0))
+        self.assertEqual([call.args[1:3] for call in ask.call_args_list],
+                         [(os.path.realpath(self.out), True)] * len(posts))
 
     def test_allowed_args_change_the_output_and_the_editor_stays_closed(self):
         plain = self.post("linuxcnc_legacy", "plain.nc")

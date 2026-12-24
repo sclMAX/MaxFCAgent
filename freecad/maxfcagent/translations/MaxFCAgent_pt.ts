@@ -866,6 +866,10 @@
         <translation>O agente</translation>
     </message>
     <message>
+        <source>Start the agent bridge?</source>
+        <translation>Iniciar a ponte do agente?</translation>
+    </message>
+    <message>
         <source>Note text:</source>
         <translation>Texto da nota:</translation>
     </message>
@@ -1280,6 +1284,34 @@
     <message>
         <source>Check that its terms and your account allow this use. This is asked once for each service.</source>
         <translation>Verifique se os termos dele e a sua conta permitem este uso. Pergunta-se uma vez por cada serviço.</translation>
+    </message>
+    <message>
+        <source>An agent wants to WRITE here:</source>
+        <translation>Um agente quer ESCREVER aqui:</translation>
+    </message>
+    <message>
+        <source>An agent wants to READ this:</source>
+        <translation>Um agente quer LER isto:</translation>
+    </message>
+    <message>
+        <source>You can also allow this whole folder, with its subfolders, until this chat ends:</source>
+        <translation>Você também pode permitir toda esta pasta, com suas subpastas, até este chat terminar:</translation>
+    </message>
+    <message>
+        <source>Allow once</source>
+        <translation>Permitir uma vez</translation>
+    </message>
+    <message>
+        <source>Allow this folder for this chat</source>
+        <translation>Permitir esta pasta neste chat</translation>
+    </message>
+    <message>
+        <source>Do not allow</source>
+        <translation>Não permitir</translation>
+    </message>
+    <message>
+        <source>Any agent or program of your user that connects to the MaxFCAgent bridge can inspect and change the open documents, and read and write files in the allowed folders.</source>
+        <translation>Qualquer agente ou programa do seu usuário que se conecte à ponte do MaxFCAgent pode inspecionar e alterar os documentos abertos, e ler e escrever arquivos nas pastas permitidas.</translation>
     </message>
 </context>
 <context>

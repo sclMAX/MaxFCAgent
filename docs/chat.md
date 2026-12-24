@@ -151,7 +151,7 @@ The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Pref
 ### What this agent can do
 
 - It uses MaxFCAgent's tools, all of them except `screenshot` when images are off. It has no shell, no files of its own and no web search.
-- It works without permission prompts. **↶ undo** undoes a turn as with the other agents, and the tools write only in the [allowed folders](security.md#folders-the-tools-may-use).
+- It works without permission prompts of its own; FreeCAD still asks before a tool uses a folder (see [Permissions](#permissions)). **↶ undo** undoes a turn as with the other agents, and the tools write only in the [allowed folders](security.md#folders-the-tools-may-use).
 - It takes the chat's [attachments](#attachments): PNG and JPEG images when **This model accepts images** is checked for the provider, and PDFs only with OpenRouter (`openrouter.ai`) and OpenAI (`api.openai.com`), whose documentation says how to send them. Anything else is refused before it is attached, with a message that says what to do. MaxFCAgent sends the PDF whole and does not read or convert it.
 - It has no effort selector.
 
@@ -179,7 +179,7 @@ Keys and actions:
 - **Esc**, anywhere in the dock, or the round button while a turn runs, asks the agent to cancel the turn (`session/cancel`).
 - **Connect** starts the agent shown in the selector, and **Disconnect** (the crossed-out plug) stops it and keeps the conversation on screen. See [Connect](#connect).
 - **New chat** stops the current agent and starts a fresh agent and session.
-- **Add folder…**, enabled while a session is up, picks a folder that MaxFCAgent's tools may read and write until this chat ends (**New chat**, another provider, closing the panel or the agent's exit). It works at once, keeps the conversation and is not saved: to give a folder for good, use the **Folders** tab of the settings. The chat says "For this chat, MaxFCAgent's tools may also read and write in <folder>. It ends with the chat.", or why the folder was not given: a read-only folder holds it, or the tools may already write there. For Gemini, Antigravity and a custom command in the sandbox it adds "The agent's own tools get no new access: the running sandbox stays as it started." Your next message tells the agent which folders you gave. The tooltip of the line with the document and the folder lists them. See [Security](security.md#folders-the-tools-may-use).
+- **Add folder…**, enabled while a session is up, picks a folder that MaxFCAgent's tools may read and write until this chat ends (**New chat**, another provider, closing the panel or the agent's exit). It works at once, keeps the conversation and is not saved: to give a folder for good, use the **Folders** tab of the settings. The chat says "For this chat, MaxFCAgent's tools may also read and write in <folder>. It ends with the chat.", or why the folder was not given: a read-only folder holds it, or the tools may already write there. For Gemini, Antigravity and a custom command in the sandbox it adds "The agent's own tools get no new access: the running sandbox stays as it started." FreeCAD does not ask again before a tool uses it (see [Permissions](#permissions)). Your next message tells the agent which folders you gave. The tooltip of the line with the document and the folder lists them. See [Security](security.md#folders-the-tools-may-use).
 - **↶ undo**, under the last reply, undoes the last finished turn (see below).
 - **Add note** runs the MaxFCAgent **Add note** command on the current selection.
 
@@ -192,6 +192,8 @@ Every message carries the current FreeCAD selection as context: each selected ob
 ### Permissions
 
 MaxFCAgent's own agent asks for none. When another agent asks permission for a tool call, the conversation shows a card, "<agent> asks permission", with the tool call's title and one button for each option the agent offers (for example allow once, always allow, reject). Only your click answers the request; nothing is approved for you. Stopping the turn (Esc or the round button) answers every pending request as cancelled. A request still pending when the turn ends is answered as cancelled too, and a request that arrives while no turn is running is cancelled at once, with a note in the chat. If the agent withdraws a request, its card disappears. The title is shown as plain text, exactly as the agent sent it.
+
+FreeCAD itself asks, whatever the agent, the first time one of MaxFCAgent's tools reads or writes in a folder: allow it once, allow the folder for this chat, or do not allow it. With no answer in 100 seconds it is not allowed. See [Security](security.md#folders-the-tools-may-use).
 
 ## Attachments
 

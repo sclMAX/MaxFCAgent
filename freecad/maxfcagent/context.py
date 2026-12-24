@@ -14,23 +14,39 @@ FreeCAD 26.3 headless fires every slot used here (pinned by tests/freecad/test_c
 """
 
 import contextlib
+import time
 
 _revisions = {}  # document name -> revision
 _changes = {}  # document name -> {object name: change entry}, in order of first change
 _user_edits = {}  # document name -> user changes, undo and redo included; never cleared by report()
 _registry_depth = 0
+_call = None  # current_call() of the running registry call
 _observer = None
 
 
 @contextlib.contextmanager
 def registry_call():
     """Changes made inside this block are the registry's, not the user's."""
-    global _registry_depth
+    global _registry_depth, _call
+    if not _registry_depth:
+        _call = _new_call()
     _registry_depth += 1
     try:
         yield
     finally:
         _registry_depth -= 1
+        if not _registry_depth:
+            _call = None
+
+
+def _new_call():
+    return {"started": time.monotonic(), "approvals": []}
+
+
+def current_call():
+    """What lasts as long as the outermost registry call that runs now: when it ``started`` (``time.monotonic``) and
+    the ``approvals`` the user gave for it (path_policy). Outside a call, a new one each time."""
+    return _new_call() if _call is None else _call
 
 
 def in_registry_call():

@@ -152,6 +152,7 @@ class Bridge:
         self._selector = None
         self._conns = {}
         self._refused = {}  # refused socket -> when to close it
+        self._serving = None  # the connection whose request is running
 
     @property
     def running(self):
@@ -197,6 +198,19 @@ class Bridge:
         for key, events in ready:
             if self.running:
                 key.data(key, events)
+
+    def client_gone(self):
+        """Whether the client whose request is running closed its connection, as the MCP server does when it gives a
+        call up; False with no request running. A client that only ended its sending side looks the same, though it
+        still gets its answer. It reads and closes nothing: a close behind requests not read yet is not seen."""
+        if self._serving is None:
+            return False
+        try:
+            return not self._serving.recv(1, socket.MSG_PEEK)
+        except BlockingIOError:  # nothing to read: it waits
+            return False
+        except OSError:
+            return True
 
     def stop(self):
         if not self.running:
@@ -338,7 +352,12 @@ class Bridge:
             if state.auth_deadline is not None and self._protocol.has_token(line[:small]):
                 state.auth_deadline = None
             if line.strip():
-                self._queue(conn, self._protocol.handle_line(line))
+                self._serving = conn
+                try:
+                    response = self._protocol.handle_line(line)
+                finally:
+                    self._serving = None
+                self._queue(conn, response)
                 if conn not in self._conns:
                     return
         if start:
