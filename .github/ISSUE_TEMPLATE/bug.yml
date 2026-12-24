@@ -1,0 +1,46 @@
+name: Something does not work
+description: The chat, an agent or a tool did something wrong.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you asked for, what you expected and what you got. Screenshots help. Check that they show nothing private.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MaxFCAgent version
+      description: In Tools > Addon manager.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: freecad
+    attributes:
+      label: FreeCAD version and how it is installed
+      placeholder: 26.3.0, AppImage
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Ubuntu 26.04, KDE, Wayland
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and model
+      placeholder: Claude, Opus
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Messages
+      description: The lines of the chat in the error color, and those of FreeCAD's report view. Take out any key, name or path you do not want to publish.
+      render: text

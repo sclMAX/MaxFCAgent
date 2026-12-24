@@ -351,6 +351,13 @@ class InstallDialog(QtWidgets.QDialog):
         self._stop_job()
         self.reject()
 
+    # Qt events
+
+    def event(self, event):
+        handled = super().event(event)
+        fit_height(self, event)
+        return handled
+
     # Theme
 
     def _apply_theme(self):

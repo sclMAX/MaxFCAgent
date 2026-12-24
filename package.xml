@@ -8,8 +8,8 @@
   <tag>mcp</tag>
   <tag>parametric</tag>
   <tag>automation</tag>
-  <version>0.0.1</version>
-  <date>2026-12-12</date>
+  <version>0.1.0</version>
+  <date>2026-12-24</date>
   <maintainer email="maxi.indumatics@gmail.com">sclMAX</maintainer>
   <author email="maxi.indumatics@gmail.com">sclMAX</author>
   <license file="LICENSE">LGPL-3.0-only</license>

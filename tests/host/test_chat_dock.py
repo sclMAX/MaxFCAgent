@@ -344,6 +344,9 @@ class QDialog(Widget):
         self.accept = mock.MagicMock(side_effect=lambda: self._tell(self.finished, 1))
         self.reject = mock.MagicMock(side_effect=lambda: (self._tell(self.finished, 0), self._tell(self.rejected))[2:])
 
+    def event(self, event):
+        return False
+
     @staticmethod
     def _tell(signal, *args):
         for connected in signal.connect.call_args_list:
@@ -1939,6 +1942,16 @@ class ChatDockTest(unittest.TestCase):
                          ("Codex", ["claude", "codex", "custom", "settings:add"]))
         self.assertEqual(list(dock.config_dialog.install_buttons), ["gemini", "antigravity"])
 
+    def test_the_install_dialog_grows_to_show_the_whole_plan(self):
+        """Its texts wrap: without this the checksum and the folder were cut."""
+        dock, _ = self.ready()
+        dock._open_settings()
+        dock.config_dialog.install_buttons["gemini"].clicked.emit()
+        dialog = dock.install_dialog
+        dialog.layout.return_value.minimumHeightForWidth.return_value = 236
+        dialog.event(mock.MagicMock(type=lambda: sys.modules["PySide.QtCore"].QEvent.Type.LayoutRequest))
+        dialog.setMinimumHeight.assert_called_with(236)
+
     def test_uninstalling_the_only_agent_shows_that_none_is_found(self):
         providers = self.dock_module.providers
         with mock.patch.object(providers, "available", lambda: providers.available_providers(
@@ -1948,7 +1961,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual((dock.topbar.provider_combo.items, dock.topbar.provider_combo.current()),
                          ([("Add…", "settings:add")], None))
         self.assertEqual(dock.controller.transcript[-1]["kind"], "error")
-        self.assertIn("Cannot find the agent", dock.controller.transcript[-1]["text"])
+        self.assertIn("There is no agent to use", dock.controller.transcript[-1]["text"])
 
     def test_a_failed_removal_is_reported_and_the_rows_show_what_is_installed(self):
         for provider, started in (("codex", 1), ("gemini", 2)):  # the agent in use was stopped: it starts again

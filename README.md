@@ -85,6 +85,7 @@ Found a problem or have an idea? [Open an issue](https://github.com/sclMAX/MaxFC
 
 - [The chat](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/chat.md) and [notes on objects and faces](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/notes.md)
 - [Security](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/security.md)
+- [Changes in each version](https://github.com/sclMAX/MaxFCAgent/blob/main/CHANGELOG.md)
 - [Development, tests and CI](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/development.md)
 
 ## Support the project

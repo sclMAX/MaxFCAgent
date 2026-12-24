@@ -778,6 +778,10 @@
         <translation>Carpetas dadas a este chat:</translation>
     </message>
     <message>
+        <source>No agent</source>
+        <translation>Sin agente</translation>
+    </message>
+    <message>
         <source>Folders this chat may use</source>
         <translation>Carpetas que puede usar este chat</translation>
     </message>

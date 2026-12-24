@@ -130,7 +130,7 @@ class Combo(QtWidgets.QComboBox):
 
     def _fitted(self, room):
         """The current text in ``room`` pixels: a model's name goes first without its maker ("deepseek/")."""
-        text, metrics = self.currentText(), self.fontMetrics()
+        text, metrics = self.currentText() or self.placeholderText(), self.fontMetrics()
         if metrics.horizontalAdvance(text) > room:
             text = text.rsplit("/", 1)[-1]
         return metrics.elidedText(text, QtCore.Qt.TextElideMode.ElideRight, room)
