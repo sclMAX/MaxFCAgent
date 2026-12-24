@@ -1,12 +1,23 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <package format="1" xmlns="https://wiki.freecad.org/Package_Metadata">
   <name>MaxFCAgent</name>
-  <description>AI agent bridge for FreeCAD: a typed tool registry exposed over MCP for any agent.</description>
+  <description>Design by chatting with an AI agent in a side panel. Claude, Codex, Gemini, Antigravity, any other ACP agent or a model behind an API key builds real, editable features with typed tools: PartDesign, Sketcher, Part, Assembly, TechDraw, CAM, FEM, BIM and more. Every step can be undone. Your messages and data of your model go to the provider you choose.</description>
+  <tag>ai</tag>
+  <tag>agent</tag>
+  <tag>chat</tag>
+  <tag>mcp</tag>
+  <tag>parametric</tag>
+  <tag>automation</tag>
   <version>0.0.1</version>
   <date>2026-12-12</date>
   <maintainer email="maxi.indumatics@gmail.com">sclMAX</maintainer>
   <author email="maxi.indumatics@gmail.com">sclMAX</author>
   <license file="LICENSE">LGPL-3.0-only</license>
+  <url type="repository" branch="main">https://github.com/sclMAX/MaxFCAgent</url>
+  <url type="bugtracker">https://github.com/sclMAX/MaxFCAgent/issues</url>
+  <url type="readme">https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/README.md</url>
+  <url type="documentation">https://github.com/sclMAX/MaxFCAgent/blob/main/docs/chat.md</url>
+  <icon>freecad/maxfcagent/icons/maxfcagent.svg</icon>
   <freecadmin>26.3.0</freecadmin>
   <content>
     <workbench>
