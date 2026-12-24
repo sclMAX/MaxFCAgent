@@ -346,7 +346,7 @@ class SafeWriteTest(ModelIOTestCase):
         box, _ = self.models()
         locked = self.path("locked")
         os.mkdir(locked)
-        os.chmod(locked, 0o555)
+        os.chmod(locked, 0o500)
         self.addCleanup(os.chmod, locked, 0o755)
         path = os.path.join(locked, "box.step")
         err = self.assertRefused("model.export", {"objects": [box], "path": path}, EXECUTION_ERROR, None,

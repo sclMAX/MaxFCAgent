@@ -2,12 +2,13 @@
 translate(...) or QT_TRANSLATE_NOOP(...) has a finished Spanish and Portuguese translation with the same
 placeholders, and each FreeCAD locale of the two languages has its compiled .qm."""
 
+# Audited: the XML parsed is this repository's own catalogs (added nosec B314 B405)
 import ast
 import os
 import re
 import sys
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 PACKAGE = os.path.join(REPO, "freecad", "maxfcagent")
@@ -46,7 +47,7 @@ def marked_strings():
 
 def catalog(language):
     """{(context, source): (translation text, its type attribute)} of MaxFCAgent_<language>.ts."""
-    tree = ET.parse(os.path.join(TRANSLATIONS, "MaxFCAgent_%s.ts" % language))
+    tree = ET.parse(os.path.join(TRANSLATIONS, "MaxFCAgent_%s.ts" % language))  # nosec B314
     messages = {}
     for context in tree.getroot().iter("context"):
         name = context.findtext("name")

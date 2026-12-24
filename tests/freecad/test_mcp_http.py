@@ -4,6 +4,8 @@
 The HTTP client runs in a worker thread; the bridge is polled on the main thread, as the GUI's Qt timer does.
 """
 
+# Audited: the only URL is that of the test's own server on the loopback; the secret is a wrong one on purpose
+# (added nosec B106 B310)
 import json
 import os
 import shutil
@@ -46,7 +48,7 @@ class McpHttpOverBridgeTest(unittest.TestCase):
                         headers={"Authorization": "Bearer " + (secret or self.server.secret),
                                  "Content-Type": "application/json"})
                     try:
-                        with urllib.request.urlopen(request, timeout=timeout) as resp:
+                        with urllib.request.urlopen(request, timeout=timeout) as resp:  # nosec B310
                             out.append((resp.status, json.loads(resp.read() or b"null")))
                     except urllib.error.HTTPError as exc:
                         out.append((exc.code, None))
@@ -85,6 +87,7 @@ class McpHttpOverBridgeTest(unittest.TestCase):
 
     def test_wrong_secret_runs_nothing(self):
         [(status, _)] = self.post([self.call(1, "call_command", {"command": "document.create",
-                                                                 "params": {"name": "Nope"}})], secret="wrong")
+                                                                 "params": {"name": "Nope"}})],
+                                  secret="wrong")  # nosec B106
         self.assertEqual(status, 401)
         self.assertEqual(set(App.listDocuments()), self.docs_before)

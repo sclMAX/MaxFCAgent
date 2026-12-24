@@ -7,10 +7,11 @@ fem_common looks for it after the FEM preferences and FreeCAD's bin (neither has
 is the one found). No code seam: ccx takes 0.1 s on the test beam, too short to act on reliably. The real Elmer,
 Z88 and Mystran are missing here, so their test asserts the S2 error, an unchanged document and no process (L4)."""
 
+# Audited: runs this Python on a script the test writes in its own temporary folder, no shell (added nosec B404 B603)
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -119,7 +120,7 @@ class RunTestCase(SolverTestCase):
         for name, body in (("ElmerGrid", grid), ("ElmerSolver", solver)):
             with open(os.path.join(folder, name), "w", encoding="utf-8") as script:
                 script.write(("#!/bin/sh\n" if shebang else "") + body)
-            os.chmod(os.path.join(folder, name), 0o755)
+            os.chmod(os.path.join(folder, name), 0o700)
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = folder + os.pathsep + path
@@ -434,7 +435,8 @@ class CancelTest(RunTestCase):
                       "time.sleep(0.2)\n"
                       % (root, os.path.join(root, "freecad"), os.path.join(folder, "Beam.FCStd"), name,
                          os.path.join(folder, "work")))  # fmt: skip
-        done = subprocess.run([sys.executable, script], capture_output=True, timeout=RUN_TIMEOUT, cwd=folder)
+        done = subprocess.run([sys.executable, script], capture_output=True, timeout=RUN_TIMEOUT,  # nosec B603
+                              cwd=folder)
         self.assertEqual(done.returncode, 0, done.stdout[-2000:] + done.stderr[-2000:])
         self.assertTrue(os.path.exists(os.path.join(folder, "work")), done.stdout[-2000:] + done.stderr[-2000:])
         with open(os.path.join(folder, "work"), encoding="utf-8") as found:

@@ -3,6 +3,7 @@
 Skipped when the extracted 26.3 binary is missing.
 """
 
+# Audited: runs this repository's launcher and script, no shell (added nosec B404 B603)
 import contextlib
 import importlib.util
 import io
@@ -12,7 +13,7 @@ import shutil
 import signal
 import socket
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import time
@@ -52,10 +53,10 @@ class HeadlessServeTest(unittest.TestCase):
         for name, body in FAKE_ELMER.items():
             with open(os.path.join(fake, name), "w", encoding="utf-8") as script:
                 script.write("#!/bin/sh\n" + body)
-            os.chmod(os.path.join(fake, name), 0o755)
+            os.chmod(os.path.join(fake, name), 0o700)
         env = dict(os.environ, MAXFCAGENT_BRIDGE_FILE=self.bridge_file,
                    PATH=fake + os.pathsep + os.environ.get("PATH", ""))
-        self.proc = subprocess.Popen([LOCKED, SERVE], stdin=subprocess.PIPE, stdout=self.log,
+        self.proc = subprocess.Popen([LOCKED, SERVE], stdin=subprocess.PIPE, stdout=self.log,  # nosec B603
                                      stderr=subprocess.STDOUT, env=env)
         self.info = self.wait_for_file()
 

@@ -3,13 +3,15 @@
 The real TopBar runs on the stubs; Composer, FileDropFilter and Transcript are recording fakes that expose the
 callbacks the dock passes them (their widgets have their own tests and a real-Qt check)."""
 
+# Audited: subprocess is only imported for the fakes, it runs nothing; the environment values are invented and QProcess
+# is a fake, so "/tmp" is never used (added nosec B105 B108 B404)
 import base64
 import gc
 import importlib
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -765,7 +767,7 @@ class ChatDockTest(unittest.TestCase):
 
     def test_the_agent_process_gets_only_the_allowlisted_environment(self):
         environ = {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8", "ANTHROPIC_API_KEY": "a",
-                   "OPENAI_API_KEY": "o", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}
+                   "OPENAI_API_KEY": "o", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}  # nosec B105 B108
         self.saved_params["Provider"] = "claude"
         with mock.patch.dict(os.environ, environ, clear=True):
             dock, proc = self.open()
@@ -839,9 +841,9 @@ class ChatDockTest(unittest.TestCase):
 
     def test_the_transport_sets_exactly_the_given_environment_before_starting(self):
         transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
-        transport.start("/usr/bin/agent", ["--acp"], "/tmp", {"PATH": "/usr/bin", "HOME": "/home/u"})
+        transport.start("/usr/bin/agent", ["--acp"], "/tmp", {"PATH": "/usr/bin", "HOME": "/home/u"})  # nosec B108
         proc = QProcess.instances[-1]
-        self.assertEqual((proc.program, proc.arguments, proc.cwd), ("/usr/bin/agent", ["--acp"], "/tmp"))
+        self.assertEqual((proc.program, proc.arguments, proc.cwd), ("/usr/bin/agent", ["--acp"], "/tmp"))  # nosec B108
         self.assertEqual(proc.started_with, {"PATH": "/usr/bin", "HOME": "/home/u"})
         self.assertEqual(proc.calls, ["start"])
 
@@ -1000,7 +1002,7 @@ class ChatDockTest(unittest.TestCase):
 
     def test_second_terminate_does_nothing(self):
         transport = self.dock_module.QProcessTransport(lambda data: None, lambda data: None, lambda reason: None)
-        transport.start("/usr/bin/agent", [], "/tmp", {})
+        transport.start("/usr/bin/agent", [], "/tmp", {})  # nosec B108
         proc = QProcess.instances[-1]
         transport.terminate()
         transport.terminate()

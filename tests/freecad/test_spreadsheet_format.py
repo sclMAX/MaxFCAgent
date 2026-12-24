@@ -5,8 +5,9 @@
 below reads them the same way.
 """
 
+# Audited: FreeCAD writes the XML from the test's own sheet (added nosec B314 B405)
 import json
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 
 from freecad.maxfcagent import schema
 
@@ -29,7 +30,7 @@ class FormatTestCase(DocTestCase):
         return self.call("spreadsheet.format", params)
 
     def merges(self):
-        root = ET.fromstring(self.obj.Content.strip())
+        root = ET.fromstring(self.obj.Content.strip())  # nosec B314
         return sorted(
             (c.get("address"), int(c.get("rowSpan")), int(c.get("colSpan")))
             for c in root.iter("Cell")

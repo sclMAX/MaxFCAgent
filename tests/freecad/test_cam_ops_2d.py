@@ -58,8 +58,9 @@ class Ops2dTest(CamTestCase):
             ("cam.pocket", {"base": floor, "clearing_pattern": "Offset", "angle": 30}, "params.angle",
              ["clearing_pattern"]),
             ("cam.pocket", {"base": floor, "start_at": "Edge"}, "params.start_at", ["Offset"]),
-            ("cam.mill_facing", {"clearing_pattern": "Spiral Circular", "pass_extension": 2}, "params.pass_extension",
-             ["Spiral"]),
+            # Audited: "pass_extension" is a CAM setting, not a password (added nosec B105)
+            ("cam.mill_facing", {"clearing_pattern": "Spiral Circular", "pass_extension": 2},  # nosec B105
+             "params.pass_extension", ["Spiral"]),
         ):  # fmt: skip
             with self.subTest(tool=tool, params=params):
                 self.assertUnchanged(tool, params, "invalid_params", path, words)

@@ -177,7 +177,9 @@ class VcarveTest(HoleOpsTestCase):
                    if w.startswith("Z")]  # fmt: skip
         self.assertAlmostEqual(min(heights), 4)
         finished = self.call("cam.vcarve", {"faces": pocket, "tool_controller": vbit, "final_depth": 4,
-                                            "finishing_pass": True})  # fmt: skip
+                                            # Audited: "finishing_pass" is a CAM setting, not a password
+                                            # (added nosec B105)
+                                            "finishing_pass": True})  # nosec B105  # fmt: skip
         self.assertGreater(finished["path"]["moves"], result["path"]["moves"])
 
     def test_final_depth_is_required_and_never_below_the_part_under_the_faces(self):

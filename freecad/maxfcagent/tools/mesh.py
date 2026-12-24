@@ -17,7 +17,8 @@ import functools
 import math
 import os
 import shutil
-import subprocess
+# Audited: only runs gmsh, with an argument list and no shell (added nosec B404)
+import subprocess  # nosec B404
 import tempfile
 
 import FreeCAD as App
@@ -1135,8 +1136,11 @@ def _run_gmsh(executable, folder, source, settings):
         geo.write("\n".join(script) + "\n")
     output = os.path.join(folder, "output.stl")
     try:
-        run = subprocess.run([executable, "-", "-bin", "-2", "remesh.geo", "-o", "output.stl"], cwd=folder,
-                             capture_output=True, text=True, errors="replace", timeout=_GMSH_TIMEOUT)  # fmt: skip
+        # Audited: the executable is the one _gmsh_executable found, the arguments are fixed, no shell
+        # (added nosec B603)
+        run = subprocess.run([executable, "-", "-bin", "-2", "remesh.geo", "-o", "output.stl"],  # nosec B603
+                             cwd=folder, capture_output=True, text=True, errors="replace",
+                             timeout=_GMSH_TIMEOUT)  # fmt: skip
     except subprocess.TimeoutExpired as exc:
         raise ToolError(EXECUTION_ERROR, "mesh.remesh_gmsh: gmsh timed out after %s s; give a larger max_size"
                         % _GMSH_TIMEOUT) from exc  # fmt: skip

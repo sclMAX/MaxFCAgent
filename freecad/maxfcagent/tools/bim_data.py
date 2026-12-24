@@ -375,7 +375,10 @@ def _select(doc, query, path):
         try:
             return ArchSql.select(query)
         except ArchSql.SqlEngineError as err:
-            raise bc.invalid(path, "%s (Arch SQL: SELECT columns FROM document WHERE ...)" % err) from None
+            # Audited: an error message, not a query; Arch SQL only reads the open document, there is no database
+            # (added nosec B608)
+            raise bc.invalid(
+                path, "%s (Arch SQL: SELECT columns FROM document WHERE ...)" % err) from None  # nosec B608
 
 
 def _report(params):

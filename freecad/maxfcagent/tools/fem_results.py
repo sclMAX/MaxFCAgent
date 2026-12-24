@@ -503,7 +503,9 @@ _TOOLS = (
     ("fem.result_export", result_export, False,
      ("Export one frame of a FEM result (pipeline or filter) to CSV (a row per point: point, x, y, z, then each "
       "field, vectors and tensors as _x.. columns) or legacy VTK (.vtk, binary, every field). Absolute path; an "
-      "existing file is replaced only with overwrite.", {"path": "/tmp/beam.csv", "fields": ["Displacement"]}),
+      "existing file is replaced only with overwrite.", {
+          # Audited: an example path in the tool's description, nothing is written there (added nosec B108)
+          "path": "/tmp/beam.csv", "fields": ["Displacement"]}),  # nosec B108
      fc.schema(["path"], {"result": _RESULT, "frame": _FRAME, "fields": _FIELD_LIST,
                           "path": {"type": "string", "description": "Absolute .csv or .vtk path."},
                           "overwrite": {"type": "boolean", "description": "Replace an existing file; default "

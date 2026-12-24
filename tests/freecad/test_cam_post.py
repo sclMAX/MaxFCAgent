@@ -9,7 +9,8 @@ import os
 import re
 import shutil
 import socket
-import subprocess
+# Audited: imported to replace Popen with one that fails, it runs nothing (added nosec B404)
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest

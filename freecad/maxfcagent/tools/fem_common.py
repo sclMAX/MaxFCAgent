@@ -17,7 +17,8 @@ import importlib.util
 import os
 import re
 import shutil
-import subprocess
+# Audited: only runs a Python interpreter with a fixed argument list and no shell (added nosec B404)
+import subprocess  # nosec B404
 import tempfile
 import time
 
@@ -178,7 +179,8 @@ def run(tool, make):
         doc.recompute()
         if "Invalid" in obj.State or "Error" in obj.State:
             raise ToolError(EXECUTION_ERROR, "%s: %s has an error: %s" % (tool, obj.Name, obj.getStatusString()))
-        return dict(report(obj), **extra(obj))
+        # Audited: ``extra`` is what ``make`` returned, not Django's QuerySet.extra; no SQL here (added nosec B610)
+        return dict(report(obj), **extra(obj))  # nosec B610
 
     return call
 
@@ -221,8 +223,10 @@ def _imports_netgen(python):
         return "timeout"
     try:  # an unusable temp dir is a miss, like an interpreter that cannot start
         with tempfile.TemporaryDirectory(prefix="maxfcagent-netgen-probe-") as empty:
-            found = subprocess.run([python, "-E", "-c", "import netgen"], cwd=empty, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            # Audited: an existing executable from the user's preferences, FreeCAD's bin or PATH, fixed arguments, no
+            # shell (added nosec B603)
+            found = subprocess.run([python, "-E", "-c", "import netgen"], cwd=empty,  # nosec B603
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    timeout=_PROBE_TIMEOUT).returncode == 0  # fmt: skip
     except subprocess.TimeoutExpired:
         _NETGEN_PROBES[key] = time.monotonic()

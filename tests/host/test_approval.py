@@ -362,7 +362,7 @@ class AskFunctionTest(unittest.TestCase):
 
 class VisibleTest(unittest.TestCase):
     def test_control_and_direction_characters_are_shown_as_their_code(self):
-        self.assertEqual(approval.visible("/a\nb\x1b‮gpj. \ud800/ñ 日本"),
+        self.assertEqual(approval.visible("/a\nb\x1b\u202egpj.\u2028\ud800/ñ 日本"),
                          "/a\\x0ab\\x1b\\u202egpj.\\u2028\\ud800/ñ 日本")
 
     def test_characters_that_look_blank_are_shown_as_their_code(self):

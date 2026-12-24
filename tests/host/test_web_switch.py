@@ -3,6 +3,7 @@
 ChatController starts with it: the exact argv, environment and _meta, and what the chat says. Host python, no
 FreeCAD, no Qt."""
 
+# Audited: the XML parsed is this repository's own package.xml (added nosec B314 B405)
 import json
 import os
 import shutil
@@ -10,7 +11,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -44,7 +45,7 @@ class PolicyFileTests(unittest.TestCase):
     def test_it_is_the_file_given_to_gemini_and_inside_what_the_addon_installs(self):
         """The addon manager installs the repository, whose workbench is the folder package.xml names."""
         self.assertEqual(web_switch.GEMINI_POLICY, os.path.realpath(POLICY))
-        folder = ET.parse(os.path.join(REPO, "package.xml")).find(".//{*}workbench/{*}subdirectory").text
+        folder = ET.parse(os.path.join(REPO, "package.xml")).find(".//{*}workbench/{*}subdirectory").text  # nosec B314
         installed = os.path.realpath(os.path.join(REPO, folder))
         self.assertEqual(os.path.commonpath([installed, web_switch.GEMINI_POLICY]), installed)
 

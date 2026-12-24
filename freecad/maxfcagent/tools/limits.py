@@ -88,7 +88,9 @@ def _bending(face):
             u, v = low_u + (high_u - low_u) * (i + 0.5) / _POINTS, low_v + (high_v - low_v) * (j + 0.5) / _POINTS
             try:
                 a, b = face.curvatureAt(u, v)
-            except Exception:  # none there: a corner of the surface
+            # Audited: a sample point without a curvature is left out of an estimate, nothing is hidden
+            # (added nosec B112)
+            except Exception:  # none there: a corner of the surface  # nosec B112
                 continue
             found.append(math.sqrt(abs(a * b)) if both else max(abs(a), abs(b)))
     return sum(found) / len(found) if found else 0

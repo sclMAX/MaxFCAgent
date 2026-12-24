@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """S4b agent environment allowlist (freecad/maxfcagent/chat/agent_env.py): host python, no FreeCAD, no Qt."""
 
+# Audited: invented environment values, no real secret and no path that is opened (added nosec B105 B108)
 import os
 import sys
 import unittest
@@ -17,8 +18,8 @@ COMMON = {"PATH": "/usr/bin", "HOME": "/home/u", "LANG": "es_AR.UTF-8", "LANGUAG
           "TERM": "xterm-256color", "HTTPS_PROXY": "http://p:3128", "https_proxy": "http://p:3128",
           "HTTP_PROXY": "http://p:3128", "http_proxy": "http://p:3128", "NO_PROXY": "localhost",
           "no_proxy": "localhost", "ALL_PROXY": "socks5://p:1080", "all_proxy": "socks5://p:1080"}
-DROPPED = {"AWS_SECRET_ACCESS_KEY": "aws", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr",
-           "LD_LIBRARY_PATH": "/tmp/.mount/usr/lib", "PYTHONPATH": "/x", "SSH_AUTH_SOCK": "/run/ssh"}
+DROPPED = {"AWS_SECRET_ACCESS_KEY": "aws", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr",  # nosec B105 B108
+           "LD_LIBRARY_PATH": "/tmp/.mount/usr/lib", "PYTHONPATH": "/x", "SSH_AUTH_SOCK": "/run/ssh"}  # nosec B108
 PROVIDER_VARS = {"ANTHROPIC_API_KEY": "a", "CLAUDE_CONFIG_DIR": "c", "OPENAI_API_KEY": "o", "CODEX_HOME": "x",
                  "GEMINI_API_KEY": "g", "GOOGLE_CLOUD_PROJECT": "p", "ANTIGRAVITY_HOME": "y"}
 ENVIRON = {**COMMON, **DROPPED, **PROVIDER_VARS}
@@ -82,7 +83,7 @@ class AgentEnvironmentTests(unittest.TestCase):
                    "APPDATA": "a", "LOCALAPPDATA": "l", "TEMP": "t", "TMP": "t", "ComSpec": "cmd.exe",
                    "PATHEXT": ".EXE", "windir": "C:\\Windows", "ProgramData": "p", "ProgramFiles": "f",
                    "ProgramFiles(x86)": "f86", "CommonProgramFiles": "c", "SystemDrive": "C:",
-                   "Anthropic_Api_Key": "k", "SECRET_TOKEN": "s", "PYTHONPATH": "x"}
+                   "Anthropic_Api_Key": "k", "SECRET_TOKEN": "s", "PYTHONPATH": "x"}  # nosec B105
         env = agent_environment(environ, "claude", windows=True)
         self.assertEqual(env, {name: value for name, value in environ.items()
                                if name not in ("SECRET_TOKEN", "PYTHONPATH", "CommonProgramFiles")})

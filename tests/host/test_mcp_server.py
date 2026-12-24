@@ -1,5 +1,7 @@
 """Tests for mcp/maxfcagent_mcp.py, run against a fake bridge (no FreeCAD)."""
 
+# Audited: runs this repository's MCP server with this Python, no shell; the token is invented
+# (added nosec B105 B404 B603)
 import importlib.util
 import json
 import os
@@ -7,7 +9,7 @@ import queue
 import shutil
 import socket
 import stat
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -41,7 +43,7 @@ class McpProcess:
     """The real MCP server as a subprocess, spoken to over stdio."""
 
     def __init__(self, env, args=(), server=SERVER):
-        self.proc = subprocess.Popen(
+        self.proc = subprocess.Popen(  # nosec B603
             [sys.executable, server, *args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -350,7 +352,7 @@ class BridgeDownTests(Base):
         port = sock.getsockname()[1]
         sock.close()
         with open(self.bridge_file, "w") as fh:
-            json.dump({"port": port, "token": "ab", "pid": 1, "version": "x"}, fh)
+            json.dump({"port": port, "token": "ab", "pid": 1, "version": "x"}, fh)  # nosec B105
         mcp = self.start(with_bridge=False)
         self.assert_actionable(mcp.call_tool("find_commands", {"query": "pad"}))
 
@@ -504,7 +506,8 @@ class HeadlessTests(Base):
         os.mkdir(tmpdir)
         env = dict(os.environ, TMPDIR=tmpdir)
         env.pop("MAXFCAGENT_BRIDGE_FILE", None)
-        proc = subprocess.run([sys.executable, SERVER, "--headless", os.path.join(self.tmp, "missing-FreeCADCmd")],
+        proc = subprocess.run([sys.executable, SERVER, "--headless",  # nosec B603
+                               os.path.join(self.tmp, "missing-FreeCADCmd")],
                               stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=30)
         self.assertEqual(proc.returncode, 2)
         self.assertEqual(proc.stdout, b"")

@@ -514,7 +514,8 @@ class CreateTest(UserLibraryTestCase):
         os.symlink(target, os.path.join(self.user_dir, "linked.FCMat"))
         beside = os.path.join(os.path.dirname(self.user_dir), "escape.FCMat")
         beside_before = checksum(beside) if os.path.exists(beside) else None
-        for path in ("../escape.FCMat", "a/../../escape.FCMat", "/tmp/escape.FCMat", "Mine.txt", "Mine",
+        # Audited: a path the tool must refuse, nothing is written there (added nosec B108)
+        for path in ("../escape.FCMat", "a/../../escape.FCMat", "/tmp/escape.FCMat", "Mine.txt", "Mine",  # nosec B108
                      ".hidden/Mine.FCMat", "a//Mine.FCMat", "a\\Mine.FCMat", ".FCMat", "link/Mine.FCMat",
                      "linked.FCMat"):  # fmt: skip
             with self.subTest(path=path):

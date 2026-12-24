@@ -214,7 +214,8 @@ def _reported(tool, make, hint, extra):
 
     def call(params):
         result = run(params)
-        return dict(result, **extra(refs.find_document(params.get("document")).getObject(result["name"])))
+        # Audited: ``extra`` is this function's argument, not Django's QuerySet.extra; no SQL here (added nosec B610)
+        return dict(result, **extra(refs.find_document(params.get("document")).getObject(result["name"])))  # nosec B610
 
     return call
 
