@@ -13,7 +13,7 @@
   <maintainer email="maxi.indumatics@gmail.com">sclMAX</maintainer>
   <author email="maxi.indumatics@gmail.com">sclMAX</author>
   <license file="LICENSE">LGPL-3.0-only</license>
-  <url type="repository" branch="main">https://github.com/sclMAX/MaxFCAgent</url>
+  <url type="repository" branch="release">https://github.com/sclMAX/MaxFCAgent</url>
   <url type="bugtracker">https://github.com/sclMAX/MaxFCAgent/issues</url>
   <url type="readme">https://raw.githubusercontent.com/sclMAX/MaxFCAgent/main/README.md</url>
   <url type="documentation">https://github.com/sclMAX/MaxFCAgent/blob/main/docs/chat.md</url>
