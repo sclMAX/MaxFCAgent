@@ -55,7 +55,8 @@ def give(provider):
 
 
 def question(provider):
-    """What the user is asked to accept, as plain text, and that the agent will run without a sandbox if it will."""
+    """What the user is asked to accept, as plain text. On a system without a sandbox it says so; one turned off in the
+    preferences is told at the start of each chat (``sandbox.prepare``)."""
     name = provider["name"]
     if provider.get("kind") == "api":
         who = translate("MaxFCAgent", "%s gets this at %s:") % (name, ApiClient(provider["url"]).server)
