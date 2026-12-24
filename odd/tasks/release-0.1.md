@@ -31,7 +31,7 @@ Not met yet:
 - G4: commands, toolbars and menus confined to the addon's own workbench. The MaxFCAgent toolbar shows in every workbench.
 - G5: the bridge warns inside FreeCAD, when it starts, what connected agents can do.
 - G6: a repository at least 30 days old (this one is from 2026-12-13: 2027-01-12) and evidence of tests by users.
-- G7: a `release` branch for the index to track, with `<version>` and `<date>` raised at each release, and the `branch` of the repository URL naming it.
+- G7 (done, L3): a `release` branch for the index to track, with `<version>` and `<date>` raised at each release, and the `branch` of the repository URL naming it.
 - G8: GitHub topics `freecad` and `addon`.
 
 Found while recording the demo: no tool sets which field a FEM result shows in the 3D view (it stays on displacement), so the agent has to ask the user to change it.
@@ -42,3 +42,4 @@ Then: an "Addon - Addition" issue at https://github.com/FreeCAD/Addons.
 
 - L1 (2026-12-24): the user, verbatim: S1-S4 in one message, then S5.
 - L2 (2026-12-24): clean install on Linux, FreeCAD 26.3, a new profile, no agent and no Node.js on `PATH`. The Addon Manager's own installer took the addon from the GitHub zip; the chat installed Claude (session ready in 34 s) and made the README's plate (47 s; 100 x 60 x 8, four Ø6 holes, 46,408.5 mm³), and one undo emptied the document. Corrected on the way: the first message without an agent spoke of npm and a preference, the empty selector said nothing, and the Install dialog cut the checksum and the folder. An agent under `/tmp` does not start in the sandbox, which has its own `/tmp`; FreeCAD's data folder is not there.
+- L3 (2026-12-24): the user: "publica la release en su rama". The branch `release` starts from `main`; only there `package.xml` names `release`. The tag `v0.1.0` and the GitHub release are on it.
