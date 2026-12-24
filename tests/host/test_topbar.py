@@ -139,6 +139,9 @@ class FolderEntriesTest(unittest.TestCase):
         self.assertEqual(topbar.folder_entries("/p", [("/p", False)], [], "/home/max"),
                          [("/p (the chat's folder)", "/p", False)])
 
+    def test_a_given_folder_that_is_in_the_settings_too_is_not_repeated(self):
+        self.assertEqual(topbar.folder_entries("", [("/x", False)], ["/x"], "/home/max"), [("/x", "/x", True)])
+
     def test_only_the_given_ones_without_a_folder_in_the_context_line(self):
         self.assertEqual(topbar.folder_entries("a.FCStd", [], ["/x"], "/home/max"),
                          [("/x (this chat only)", "/x", True)])

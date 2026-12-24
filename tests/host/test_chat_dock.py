@@ -1463,6 +1463,28 @@ class ChatDockTest(unittest.TestCase):
                          "%s was removed from the folders of MaxFCAgent's tools." % folder)
         dock.topbar.folder_button.setText.assert_called_with("")
 
+    def test_a_folder_of_the_settings_given_to_the_chat_too_is_removed_from_both(self):
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        self.addCleanup(path_policy.set_session_folder, None)
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-dock-given-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        dock, proc = self.ready()
+        QFileDialog.folder = folder
+        dock.topbar.folder_button.clicked.emit()
+        self.saved_params["AllowedFolders"] = folder
+        self.assertEqual(self.folder_rows(dock)[1:], [folder, "Add folder…"])
+        dock.topbar.folder_button.setText.assert_called_with("1")
+        QMessageBox.answer = QMessageBox.StandardButton.Yes
+        dock.topbar.folder_rows[1][1].clicked.emit()
+        self.assertEqual((len(QMessageBox.questions), self.saved_params["AllowedFolders"],
+                          path_policy.session_grants()), (1, "", []))
+
+    def test_the_chats_own_folder_in_the_settings_is_not_counted(self):
+        dock, proc = self.ready()
+        self.saved_params["AllowedFolders"] = proc.cwd
+        self.assertEqual((self.folder_rows(dock), len(QFileDialog.calls)), ([], 1))
+        dock.topbar.folder_button.setText.assert_called_with("")
+
     def test_the_folders_of_the_settings_are_listed_and_removed_after_asking(self):
         dock, proc = self.ready()
         self.saved_params.update(AllowedFolders="/data/images", ReadOnlyFolders="/data/library")

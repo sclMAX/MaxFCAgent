@@ -95,7 +95,8 @@ def folder_entries(context, listed, granted, home):
     found = [(own, translate("MaxFCAgent", "(the chat's folder)"))] if os.path.isabs(own) else []
     found += [(path, translate("MaxFCAgent", "(read only)") if read_only else "") for path, read_only in listed
               if read_only or path != own]
-    found += [(path, translate("MaxFCAgent", "(this chat only)")) for path in granted]
+    found += [(path, translate("MaxFCAgent", "(this chat only)")) for path in granted
+              if path not in [folder for folder, _ in listed]]
     return [((_path_text(path, home) + " " + kind).rstrip(), path, not (path == own and index == 0))
             for index, (path, kind) in enumerate(found)]
 
@@ -288,15 +289,15 @@ class TopBar(QtWidgets.QWidget):
     # Internals
 
     def _count_folders(self):
-        """Show how many folders the chat may use besides its own; returns those of the settings."""
-        listed = self._listed_folders()
-        self.folder_button.setText(str(len(listed) + len(self._granted) or ""))
-        return listed
+        """Show how many folders the chat may use besides its own; returns the ``folder_entries``."""
+        entries = folder_entries(self._context, self._listed_folders(), self._granted, os.path.expanduser("~"))
+        self.folder_button.setText(str(sum(removable for _, _, removable in entries) or ""))
+        return entries
 
     def _folder_clicked(self):
         """Pick a folder or, when the chat may use more than its own, list them first."""
-        listed = self._count_folders()
-        if not listed and not self._granted:
+        entries = self._count_folders()
+        if not any(removable for _, _, removable in entries):
             self._on_add_folder()
             return
         popup = QtWidgets.QFrame(self._body, QtCore.Qt.WindowType.Popup)  # there it takes the bar's stylesheet
@@ -314,7 +315,6 @@ class TopBar(QtWidgets.QWidget):
             made.setIcon(settings_widgets.pixmap(icon, self._tokens["text"], 16, self.devicePixelRatioF()))
             return made
 
-        entries = folder_entries(self._context, listed, self._granted, os.path.expanduser("~"))
         for line, (text, path, removable) in enumerate(entries, 1):
             row = button("folder", "folder", text, translate("MaxFCAgent", "Open %s") % path,
                          lambda path=path: open_folder(path))

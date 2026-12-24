@@ -310,7 +310,7 @@ class ChatDock(QtWidgets.QDockWidget):
     def _remove_folder(self, folder):
         """The ✕ of a folder in the top bar's list: one given to this chat goes at once, one of the settings after
         asking."""
-        if folder not in self.controller.granted_folders:
+        if folder in [path for path, _ in self._listed_folders()]:
             text = translate("MaxFCAgent", "Take %s off the folders of the settings, for every chat?") % folder
             if folder in path_policy.read_only_folders():
                 text += "\n\n" + translate("MaxFCAgent", "It is read only: without that mark, MaxFCAgent's tools may "
