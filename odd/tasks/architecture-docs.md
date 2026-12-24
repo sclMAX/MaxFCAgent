@@ -59,3 +59,7 @@ L4: 2026-12-24. Another session switched the shared checkout to `feat/release-lo
 L5: 2026-12-24. T1-T4 done by four workers, documentation only. Their findings about the code are in the documents (`Findings`, `Known gaps`, `Open questions`). The findings 1-5 of `docs/features/chat/states.md` were reproduced with the host tests' fake agent; the rest come from reading the code.
 
 L6: 2026-12-24. T7 done by a worker and read back by the parent. It corrected L3: on Windows `fallback_bridge_file` in `mcp/maxfcagent_mcp.py` runs on every read of the bridge file, so setting `MAXFCAGENT_BRIDGE_FILE` does not help. `docs/security.md` said that only Claude had been checked in the sandbox; the records show Codex (security-followups L7) and Antigravity (antigravity-keyring L5) too, so that sentence was corrected.
+
+L7: 2026-12-24. T8 done by a worker and T9 inline. `docs-check`: 53 documents, no findings. The 52 Mermaid diagrams parse with `mermaid.parse`; nobody has looked at them drawn. Host suite in the worktree: 1355 tests, 5 skipped, OK. `docs/chat.md` said that the agent asks for its sign-in; no code of the chat sends ACP's sign-in request, so that line was corrected.
+
+Commits: T1 `cd451d6`; T2 `3cc997e`; T3 `fae5f2d`; T4 `204a2b2`; T5 `0d85f3a`; T6 `839d10a`, `5adcb8f`; T7 `86131a5`; T8 and T9 in the two commits after it.

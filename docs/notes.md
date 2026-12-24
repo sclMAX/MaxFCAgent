@@ -1,3 +1,13 @@
+---
+title: Notes in the document
+owner: sclMAX
+sources:
+  - freecad/maxfcagent/annotations.py
+  - freecad/maxfcagent/tools/annotations.py
+verified: e2ad000
+status: current
+---
+
 # Notes in the document
 
 A note is a short text saved in the FreeCAD document (the FCStd file), optionally anchored to an object or to some of its faces, edges or vertices. You leave notes for the agent ("this hole must take an M10 bolt"), and the agent can leave notes for you explaining its decisions. Notes survive a save and reopen.

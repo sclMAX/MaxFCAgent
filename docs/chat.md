@@ -1,3 +1,15 @@
+---
+title: Chat inside FreeCAD
+owner: sclMAX
+sources:
+  - freecad/maxfcagent/chat/**
+  - freecad/maxfcagent/acp/**
+  - freecad/maxfcagent/turns.py
+  - freecad/maxfcagent/translations/**
+verified: e2ad000
+status: current
+---
+
 # Chat inside FreeCAD
 
 The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agent over the Agent Client Protocol (ACP) and the agent drives this FreeCAD through the MaxFCAgent tools. By default the agent is Claude, through `claude-agent-acp`. MaxFCAgent also has an agent of its own, for any model behind an OpenAI-compatible API: see [Use a model through an API key](#use-a-model-through-an-api-key).
@@ -6,7 +18,7 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 
 - FreeCAD 26.3 or later, with the MaxFCAgent addon installed (or `python3 tools/freecad-dev.py`, see the README).
 - An ACP agent, or a provider with an API key, which needs nothing installed (see [Use a model through an API key](#use-a-model-through-an-api-key)). The panel can install Claude, Codex, Gemini and Antigravity for you (see [Install an agent](#install-an-agent)), or you install one yourself, for example `npm install -g @agentclientprotocol/claude-agent-acp`.
-- The agent signed in to its service. The agent itself asks for this on first use.
+- The agent signed in to its service. The chat has no sign-in window: run the agent's own program in a terminal and sign in there first.
 - Host `python3` >= 3.10 on `PATH`, **only as a fallback**. The chat gives the agent the MaxFCAgent MCP tools. For agents that advertise MCP over HTTP (ACP `mcpCapabilities.http`; Claude, Codex and Antigravity do), MaxFCAgent serves them from inside FreeCAD on 127.0.0.1, an ephemeral port, with a secret made for that session, and no host Python is needed. Otherwise, or if that server cannot start, the chat registers the stdio MCP server (`mcp/maxfcagent_mcp.py`), which runs on the host `python3`, not on FreeCAD's interpreter; an info line in the chat says so: "The MCP server over HTTP could not start (...); using the stdio MCP server, which needs python3."
 
 ## Open the chat
@@ -137,7 +149,7 @@ The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Pref
 
 - **Rounds**: after 50 rounds of tool calls in one turn it stops and says so; send a message to let it go on.
 - **Long conversations**: the whole conversation goes with each request. When it no longer fits the model, the server refuses it and the chat suggests a new one. A tool result over 50,000 characters is cut, and the model is told.
-- **A busy server** (errors 429, 500, 502 and 503) is asked again twice, after 1 and 3 seconds or the time it asks for. If it asks for more than 30 seconds, its error is shown at once. A server that sends nothing for 300 seconds is given up.
+- **A busy server** (errors 429, 500, 502 and 503), or one that refuses the connection, is asked again twice, after 1 and 3 seconds or the time it asks for. If it asks for more than 30 seconds, its error is shown at once. A server that sends nothing for 300 seconds is given up.
 - **Key**: it is read from the keyring at the first message. Without one, the chat says "There is no API key for <name>. Enter it in the chat's settings (⚙), on the API tab." A chat asks the keyring once, and remembers that it has no key until you save the provider again in the settings or start a **New chat**. If the keyring fails or stays locked (for example, you closed its unlock prompt), your next message asks it again. A server on this computer simply gets no key in both cases, and the keyring is not asked again. If you moved the provider to another server before the chat's first message, the chat says "<name> was edited and now uses another server. Start a New chat to use it." After the server refuses a key (error 401) it is read again with the next message.
 - **Images and PDFs** that the server refuses, or that the model picked next may not take, are left out of the conversation: all of them, since servers rarely say which one it was. After a refusal the chat says so; send a message to go on, and attach again what you still need.
 - **The cost of attachments**: they stay in the conversation, so they go again with each request, each round of tool calls included. For a model that does not read PDFs by itself, OpenRouter reads the PDF first and by default charges for each page ([its prices](https://openrouter.ai/docs/guides/overview/multimodal/pdfs)); MaxFCAgent sends its reading back, so that it is not read again in the same chat. Start a **New chat** when you no longer need a large one.
@@ -247,6 +259,7 @@ Some text stays in English in every language:
 - what MaxFCAgent sends to the agent;
 - the tools' messages, which the agent reads;
 - error details from the agent process and its protocol;
+- the reasons why a turn cannot be undone;
 - the names of FreeCAD's undo steps.
 
 The translations are in `freecad/maxfcagent/translations`:

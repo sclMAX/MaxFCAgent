@@ -1,3 +1,11 @@
+---
+title: Phase 0 evaluation
+owner: sclMAX
+sources:
+verified: 443fd17
+status: current
+---
+
 # Phase 0 evaluation: Claude Code builds the S9 reference parts over MCP
 
 Task T5 of `odd/tasks/phase0-spike.md` (S2, S9, S10). Run on 2026-12-12 on branch `feat/phase0-spike`.
