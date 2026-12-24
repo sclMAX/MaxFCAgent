@@ -4,9 +4,10 @@ owner: sclMAX
 sources:
   - freecad/maxfcagent/chat/controller.py
   - freecad/maxfcagent/chat/dock.py
+  - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/acp/client.py
   - freecad/maxfcagent/turns.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -25,6 +26,13 @@ sequenceDiagram
     participant A as Agent process
     participant T as turns
     U->>D: Agent chat command
+    D->>C: look()
+    Note over D: shows the last agent, nothing starts
+    U->>D: Connect
+    opt service not accepted yet
+        D-->>U: what it gets, and whether to connect
+        U->>D: Yes
+    end
     D->>C: start()
     C->>C: choose the provider, start the bridge
     C->>C: session folder, environment, sandbox
@@ -42,6 +50,8 @@ sequenceDiagram
     C->>A: session/prompt (text, selection, attachments)
 ```
 
+- **Consent.** `consent.question` names the service and every kind of data it gets. It is asked once per service, again when `consent.VERSION` rises, and not for a model server on this computer. No answer, or No, starts nothing.
+- **A message before connecting** stays in the composer, connects, and is sent once the session is ready (`_send_when_ready`).
 - **Order.** `start` drops the old agent first. The bridge starts even when no provider is found, because other programs use it too.
 - **Folder.** The session works in the folder of the saved active document, else in a new session folder (see [Data](data.md#what-is-written-to-disk)).
 - **Context for the agent.** `AGENT_CONTEXT` tells the agent where it runs and which tools to use. It goes as the system prompt when the agent advertises `sessionCapabilities.systemPrompt`, else before the first message.
@@ -103,7 +113,7 @@ sequenceDiagram
     C-->>U: "Turn ended: cancelled"
 ```
 
-- The chat keeps showing "working…" until the agent answers; there is no time limit. New chat ends the turn at once.
+- The chat keeps showing "working…" until the agent answers; there is no time limit. New chat or Disconnect ends the turn at once.
 - What the agent did before the cancel stays in the document. **↶ undo** then undoes it.
 - A second Stop sends `session/cancel` again and cancels any request that arrived in between.
 - If the write fails, the connection closes and the turn ends with an error.
@@ -165,7 +175,7 @@ sequenceDiagram
     C-->>U: state stopped
 ```
 
-- The chat does not restart the agent. The user clicks **New chat**, or runs the **Agent chat** command again, which starts one because none is running.
+- The chat does not restart the agent. The user clicks **Connect**, or sends a message, which connects first.
 - The conversation stays on screen, but the new agent starts without it.
 - The finished steps of the interrupted turn stay in the document and can be undone with **↶ undo**.
 - The folders given to the chat are taken back, and the HTTP MCP server stops and frees its port.

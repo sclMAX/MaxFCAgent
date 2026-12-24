@@ -11,7 +11,7 @@ sources:
   - freecad/maxfcagent/chat/agents.py
   - mcp/maxfcagent_mcp.py
   - package.xml
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 

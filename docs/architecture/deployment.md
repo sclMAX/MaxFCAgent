@@ -7,7 +7,7 @@ sources:
   - package.xml
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -53,6 +53,5 @@ Decided by the project owner on 2026-12-24: the first release goes out both as a
 
 ## Open questions
 
-- What version number does the first release get? `package.xml` says `0.0.1`, and the MCP server reports its own `SERVER_VERSION`, `0.1.0`. (owner: sclMAX)
 - Which files go into the download? The repository also holds `tests/`, `odd/`, `design/` and `ci/`. (owner: sclMAX)
 - Will there be CI for Windows and macOS before they are announced as supported? See [Supported platforms](c4-context.md#supported-platforms). (owner: sclMAX)

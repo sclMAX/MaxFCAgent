@@ -9,6 +9,7 @@ sources:
   - freecad/maxfcagent/path_policy.py
   - freecad/maxfcagent/acp/client.py
   - freecad/maxfcagent/chat/controller.py
+  - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/agents.py
   - freecad/maxfcagent/chat/agent_env.py
@@ -22,7 +23,7 @@ sources:
   - freecad/maxfcagent/tools/limits.py
   - freecad/maxfcagent/skills/partdesign.md
   - mcp/maxfcagent_mcp.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -96,9 +97,9 @@ What the sandbox shows, hides and leaves open is in [The agent's sandbox](../sec
 | D | The agent floods the chat | | `AcpClient.feed` puts no limit on a line without an end |
 | E | The agent leaves the sandbox | Own namespaces (`NAMESPACE_FLAGS`); system sockets hidden (`SYSTEM_SOCKET_DIRS`); D-Bus only for the keyring | Abstract sockets: [Known limits](../security.md#known-limits) |
 
-**No sandbox on Windows and macOS.** `sandbox.prepare` returns the command unchanged and no line for the chat. The user is not told, except with a custom command, whose notice says "the sandbox is off".
+**No sandbox on Windows and macOS.** `sandbox.prepare` returns the command unchanged. The user is told before the first connection to each agent (`consent.question`) and at the start of every chat.
 
-The bridge now works on Windows in the simulated tests, so agent programs with MCP over HTTP are expected to start there, without a sandbox and without a notice.
+The bridge now works on Windows in the simulated tests, so agent programs with MCP over HTTP are expected to start there, without a sandbox.
 
 ## Model and document content to the agent
 
@@ -125,7 +126,7 @@ This is MaxFCAgent's own agent. Agent programs talk to their services on their o
 | S | A false server gets the key | TLS with certificate checks; the key is bound to its origin (`KeyStore.read`); no redirects (`ApiClient._refusal`) | |
 | T | The server asks for harmful tool calls | Only the four known tools (`ApiAgent._checked`); each command's schema (`Registry.resolve`); the allowed folders | They run without asking |
 | R | A dispute about what was sent | | Nothing is recorded: the conversation is only in memory |
-| I | The model's data goes to a third party | The user picks the provider; pictures only when switched on | The whole conversation goes each time: [Data and environment](../security.md#data-and-environment) |
+| I | The model's data goes to a third party | The user accepts the service and what it gets before the first connection (`consent.py`); pictures only when switched on | The whole conversation goes each time: [Data and environment](../security.md#data-and-environment) |
 | I | The key shows in an error | `ApiClient.shown` | |
 | D | The server sends endless data | `MAX_ANSWER`, `MAX_EVENT`, `MAX_ARGUMENTS`, `READ_TIMEOUT` | |
 | E | A model gets out of its tools | It has no shell, files or process (`api_tools.py:agent_tools`) | |
@@ -143,7 +144,7 @@ This is MaxFCAgent's own agent. Agent programs talk to their services on their o
 | D | A huge or endless download | `DOWNLOAD_MAX`, `EXTRACT_MAX`, a deadline (`_download`) | |
 | E | An archive writes outside its folder | `agents.py:_Unpacker` checks every entry and link | On the first start the agent runs with the rights of the [section above](#agent-process-to-the-users-system) |
 
-**Without the Install dialog.** If Claude is not installed but `npx` is on `PATH`, `providers.py:resolve_command` offers it through `npx -y` with a pinned version. The first chat then downloads it, with no dialog before.
+**Without the Install dialog.** If Claude is not installed but `npx` is on `PATH`, `providers.py:resolve_command` offers it through `npx -y` with a pinned version. The first connection then downloads it. The user accepted the service, but the question does not speak of a download.
 
 ## Workbench adapters
 
@@ -181,7 +182,7 @@ FEM solvers and Gmsh are started by FreeCAD, for example in `fem_run.py`, so the
 
 > Inferred: this order. The owner has not set priorities.
 
-1. No sandbox and no notice on Windows and macOS.
+1. No sandbox on Windows and macOS.
 2. Claude can read files and open web pages without asking.
 3. The rule that content is not an instruction reaches the agent only through one guide.
 4. `path_policy` does not cover adapter tools.
@@ -190,7 +191,6 @@ FEM solvers and Gmsh are started by FreeCAD, for example in `fem_run.py`, so the
 ## Open questions
 
 - Which of these gaps must be closed before the first release? TBD (owner: sclMAX)
-- Should the chat say on Windows and macOS that there is no sandbox? TBD (owner: sclMAX)
 - Is there an address to report a security problem? The repository has no `SECURITY.md`. TBD (owner: sclMAX)
 
 ## See also

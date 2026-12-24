@@ -4,6 +4,7 @@ owner: sclMAX
 sources:
   - freecad/maxfcagent/chat/controller.py
   - freecad/maxfcagent/chat/dock.py
+  - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/chat/composer.py
   - freecad/maxfcagent/chat/topbar.py
   - freecad/maxfcagent/chat/transcript.py
@@ -18,7 +19,7 @@ sources:
   - freecad/maxfcagent/init_gui.py
   - freecad/maxfcagent/i18n.py
   - freecad/maxfcagent/tools/gui.py
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -30,6 +31,7 @@ This page is for developers. The user guide is [docs/chat.md](../../chat.md).
 
 Main use cases:
 
+- Connect to an agent, after accepting what its service gets. Nothing starts before that.
 - Talk to an agent, with the current FreeCAD selection sent as context.
 - Attach a capture of the view, a marked-up capture, an image or a PDF.
 - Answer the agent's permission requests.
@@ -47,6 +49,7 @@ flowchart TB
         views["TopBar, Transcript, Composer"]
         markup["MarkupEditor and Markup"]
         settings["ConfigDialog"]
+        consent["consent"]
         ctl["ChatController"]
         acp["AcpClient"]
         proc["QProcessTransport"]
@@ -62,6 +65,7 @@ flowchart TB
     dock --> views
     dock --> markup
     dock --> settings
+    dock --> consent
     dock <-->|"actions, view interface"| ctl
     ctl --> acp -->|"JSON-RPC lines"| proc <-->|"stdin, stdout"| agent
     ctl --> own
@@ -78,12 +82,13 @@ flowchart TB
 | `OpenChat` | The **Agent chat** command. Imports the dock only when it runs, so PySide widgets load late | `freecad/maxfcagent/commands.py` |
 | `init_gui` | Loads the translations, registers the commands, the preferences page, the workbench and, once, the global toolbar | `freecad/maxfcagent/init_gui.py` |
 | `open_chat`, `ChatDock` | One dock per FreeCAD. Wires widget callbacks to the controller and implements the view interface; opens the dialogs | `freecad/maxfcagent/chat/dock.py` |
+| `consent` | What the user accepts before the first connection to each service, and the memory of it (`Consents`), without Qt | `freecad/maxfcagent/chat/consent.py` |
 | `QProcessTransport` | Runs one agent process, with exactly the environment it is given | `freecad/maxfcagent/chat/dock.py` |
 | `PollTransport` | Polls MaxFCAgent's own agent from a timer: every 40 ms while it works, 250 ms while idle | `freecad/maxfcagent/chat/dock.py` |
 | `ChatController` | All the logic, without Qt: session, turn, permissions, attachments, config picks and transcript | `freecad/maxfcagent/chat/controller.py` |
 | `AcpClient`, `AcpListener` | ACP v1 over newline-delimited JSON-RPC 2.0, without I/O, threads or Qt | `freecad/maxfcagent/acp/client.py` |
 | `turns` | Counts the undo steps of a turn and undoes them together | `freecad/maxfcagent/turns.py` |
-| `TopBar` | Provider, model and effort selectors, state dot, folders and New chat | `freecad/maxfcagent/chat/topbar.py` |
+| `TopBar` | Provider, model and effort selectors, state dot, folders, Connect, Disconnect and New chat | `freecad/maxfcagent/chat/topbar.py` |
 | `Transcript` | Message bubbles, tool groups, permission cards and the working indicator | `freecad/maxfcagent/chat/transcript.py` |
 | `Composer` | Command bar, selection chip, pending attachments, input and the Send/Stop button | `freecad/maxfcagent/chat/composer.py` |
 | `Markup` | The marks on a capture and their undo history, without Qt | `freecad/maxfcagent/chat/markup.py` |
@@ -95,6 +100,7 @@ flowchart TB
 
 ## Design rules in the code
 
+- **Connect starts it.** `ChatDock._connect` is behind Connect, New chat and a message sent without a connection. `ChatController.start` also asks `may_start`, so no path reaches a service the user has not accepted.
 - **One thread.** The controller, the client and the widgets run on the Qt main thread. The transport calls back on that thread (`controller.py`, module docstring).
 - **Logic without Qt.** `ChatController`, `AcpClient` and `Markup` import no Qt. The widget modules keep their decisions in plain functions, so the host tests cover them without FreeCAD.
 - **The view interface.** The controller only says what changed: `transcript_changed`, `permissions_changed`, `attachments_changed`, `config_changed` and `state_changed`. The dock then reads the controller again. Transcript redraws are grouped, at most one every 50 ms (`REDRAW_DELAY_MS`).
@@ -119,6 +125,7 @@ flowchart TB
 |---|---|
 | Controller and an end-to-end run against a fake agent | `tests/host/test_chat_controller.py` |
 | Dock and transports, with Qt stand-ins | `tests/host/test_chat_dock.py` |
+| Consent | `tests/host/test_consent.py` |
 | ACP client | `tests/host/test_acp_client.py` |
 | Widgets' decisions | `tests/host/test_composer.py`, `tests/host/test_topbar.py`, `tests/host/test_transcript.py`, `tests/host/test_markup.py`, `tests/host/test_markup_editor.py`, `tests/host/test_theme.py` |
 | Undo per turn and captures, inside FreeCAD | `tests/freecad/test_turns.py`, `tests/freecad/test_gui_capture.py` |

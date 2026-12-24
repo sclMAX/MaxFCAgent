@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/adapters.py
   - mcp/maxfcagent_mcp.py
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -62,7 +62,7 @@ Linux, Windows and macOS are supported platforms (decision of the project owner,
 | | Linux | Windows | macOS |
 |---|---|---|---|
 | Tested in CI | x86_64 only (`ci/targets.json`) | no | no |
-| Sandbox for chat agents | yes, bubblewrap | no | no |
+| Sandbox for chat agents | yes, bubblewrap | no, and the chat says so | no, and the chat says so |
 | Bridge with default settings | yes | simulated on Linux only | not tested |
 
 **Windows.** The bridge keeps its file in the user's own `%LOCALAPPDATA%`, because Windows has no `os.getuid()` to check an owner with. Host tests check this by removing `os.getuid` from Python on Linux; nobody has run it on a real Windows.

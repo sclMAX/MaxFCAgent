@@ -7,6 +7,7 @@ sources:
   - freecad/maxfcagent/bridge.py
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/custom_agents.py
+  - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/chat/api_providers.py
   - freecad/maxfcagent/chat/api_client.py
   - freecad/maxfcagent/chat/keyring_store.py
@@ -19,7 +20,7 @@ sources:
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
   - tools/update-translations.sh
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -47,9 +48,10 @@ The tools follow a change in the folders at once. The sandbox takes it from the 
 
 | Preference | Type | Default | Effect | Set by | Read in |
 |---|---|---|---|---|---|
-| `Provider` | String: a provider id | Empty: `custom` if offered, else the first one offered | The agent the chat starts with | The chat, when the user picks one | `chat/providers.py` |
+| `Provider` | String: a provider id | Empty: `custom` if offered, else the first one offered | The agent the chat shows when it opens | The chat, when the user connects | `chat/providers.py` |
 | `ConfigPicks` | JSON object: provider id → option → value | None | The model and effort sent to a new session | The chat, once the agent confirms a pick | `chat/providers.py` |
 | `WebClaude`, `WebCodex`, `WebGemini` | Bool | `true` | Keeps that agent's own web tools on | The user: the **Web** switch in the chat's settings | `chat/providers.py` |
+| `Consents` | JSON list of strings | None | The services the user accepted. Empty it to be asked again | The chat, on **Connect** | `chat/consent.py` |
 | `HiddenAgents` | JSON list of provider ids | None | Agents of the list that the user took out of the chat | The user: **Remove** and **Add back** in the settings | `chat/providers.py` |
 | `CustomAgents` | JSON list of `{"id", "name", "command"}` | None | The agents the user added | The user: **Add agent…** in the settings | `chat/custom_agents.py` |
 | `AgentCommand` | String: a command line | Empty | One custom agent, from before `CustomAgents` | The user, by hand. MaxFCAgent empties it when that agent is edited or removed | `chat/providers.py` |

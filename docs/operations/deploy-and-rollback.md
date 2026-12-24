@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/__init__.py
   - freecad/maxfcagent/chat/providers.py
   - mcp/maxfcagent_mcp.py
-verified: ad6c96c
+verified: 176e049
 status: draft
 ---
 
@@ -25,9 +25,9 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 
 | Piece | State |
 |---|---|
-| Version | `package.xml` has `<version>` 0.0.1 and `<date>` 2026-12-12 |
-| The same version in the code | `__version__` 0.0.1 in `freecad/maxfcagent/__init__.py`. Nothing keeps the two equal |
-| Another version | The MCP server reports its own `SERVER_VERSION`, 0.1.0, in `mcp/maxfcagent_mcp.py` |
+| Version | `package.xml` has `<version>` 0.1.0 and `<date>` 2026-12-24 |
+| The same version in the code | `__version__` 0.1.0 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
+| Another version | The MCP server reports its own `SERVER_VERSION`, also 0.1.0 today, in `mcp/maxfcagent_mcp.py` |
 | Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
 | Repository address | `package.xml` names the branch `main`, and the README tells users to install from it as a custom repository |
 | Tags and GitHub releases | No tags. No workflow makes a release |
@@ -38,12 +38,12 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 
 This is a summary of `odd/tasks/release-0.1.md`. That file names the pages of the index it was taken from, read on 2026-12-24, and what the addon already meets.
 
-Not met yet, according to that file:
+Not met yet when it was read, with what has changed since:
 
 | Gap | What is asked |
 |---|---|
-| G1 | Consent inside FreeCAD, for each remote AI service, before anything is sent to it |
-| G2 | No remote service selected by default |
+| G1 | Done: consent inside FreeCAD, for each remote AI service, before anything is sent to it |
+| G2 | In part: no remote service selected by default. Nothing connects by itself, but the selector shows the first agent found |
 | G3 | Approval for tools that read or write files at paths the model chooses. Whether the allowed folders are enough has to be asked in the review |
 | G4 | Commands, toolbars and menus only in the addon's own workbench |
 | G5 | A warning inside FreeCAD, when the bridge starts, about what connected agents can do |
@@ -92,9 +92,8 @@ How to withdraw a bad release (a new version, moving the `release` branch back, 
 
 ## Open questions
 
-- What number does the first release get? `odd/tasks/release-0.1.md` is titled "First release (0.1.0 beta)", and `package.xml` says 0.0.1. TBD (owner: sclMAX)
 - Which of G1 to G8 will be done, and does the GitHub release wait for them? TBD (owner: sclMAX)
 - Who makes a release, and with which steps? Will a workflow do it? TBD (owner: sclMAX)
 - What does the GitHub release contain: only Git's source archive, or a package without `tests/`, `odd/` and `design/`? TBD (owner: sclMAX)
-- Should one place hold the version? TBD (owner: sclMAX)
+- Should the MCP server report the version of the addon? TBD (owner: sclMAX)
 - How does a user of the Addon Manager, or of the GitHub release, go back to an earlier version? TBD (owner: sclMAX)

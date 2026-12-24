@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/chat/sandbox.py
   - freecad/maxfcagent/chat/controller.py
   - freecad/maxfcagent/chat/dock.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -39,7 +39,7 @@ sequenceDiagram
         A->>A: unpack, check each entry
         A->>A: write the manifest, rename into place
         A-->>D: done
-        D-->>U: the agent is selected, a new chat starts
+        D-->>U: the agent is shown, ready to connect
     else wrong sha256, error or cancel
         A->>A: delete .partial-*
         A-->>D: failed or cancelled
@@ -79,7 +79,7 @@ Nothing is retried by itself: **Try again** repeats the install with the same pl
 
 ### Cancel, repeat and concurrency
 
-- `install` checks the cancel between pieces of the download, between archive entries, and just before the final rename. After that rename the agent is installed. If the cancel came in that instant, `_finish_after_cancel` treats the install as done: the agent is selected and a new chat starts.
+- `install` checks the cancel between pieces of the download, between archive entries, and just before the final rename. After that rename the agent is installed. If the cancel came in that instant, `_finish_after_cancel` treats the install as done: the agent is shown, ready to connect.
 - Installing a version that is already there and valid returns at once and downloads nothing.
 - Two installs of the same version use separate staging folders. The second to finish uses the first one's result.
 
@@ -162,4 +162,4 @@ For Antigravity alone, step 6 first starts `xdg-dbus-proxy` outside the sandbox.
 
 ### Sandbox, on Windows and macOS
 
-There is none. `prepare` returns the command as it is, with no line for the chat, whatever the preference says. See [Known gaps](README.md#known-gaps).
+There is none (`sandbox.exists`). `prepare` returns the command as it is, with a line for the chat: "The agent runs without a sandbox: there is none on this system. It can write wherever your user can." `consent.question` says it too, before the first connection. See [Known gaps](README.md#known-gaps).

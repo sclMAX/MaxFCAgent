@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/acp/**
   - freecad/maxfcagent/turns.py
   - freecad/maxfcagent/translations/**
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 

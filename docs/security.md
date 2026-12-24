@@ -12,7 +12,7 @@ sources:
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/chat/gemini-no-web.toml
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 

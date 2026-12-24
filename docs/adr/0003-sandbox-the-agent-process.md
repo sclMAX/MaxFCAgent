@@ -5,7 +5,7 @@ sources:
   - freecad/maxfcagent/chat/sandbox.py
   - freecad/maxfcagent/chat/agent_env.py
   - freecad/maxfcagent/chat/providers.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -52,7 +52,7 @@ The records discuss no sandbox for Windows or macOS.
 - **Bad:** Linux users need `bwrap`, and Antigravity's users also `xdg-dbus-proxy`.
 - **Bad:** a document saved directly in the home folder cannot be used with the sandbox (L12).
 - **Bad:** Antigravity can ask the unlocked keyring for any secret. The owner accepted it: "el agente podría leer cualquier secreto del keyring desbloqueado, no solo el suyo" (antigravity-keyring S2).
-- **Bad:** Windows and macOS, both supported platforms, have no sandbox, and the chat does not say so. See the [threat model](../security/threat-model.md#agent-process-to-the-users-system).
+- **Bad:** Windows and macOS, both supported platforms, have no sandbox. The chat says so. See the [threat model](../security/threat-model.md#agent-process-to-the-users-system).
 - **Not covered:** reading and the network. See [Known limits](../security.md#known-limits).
 
 ## Open questions

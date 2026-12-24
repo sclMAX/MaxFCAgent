@@ -16,7 +16,7 @@ sources:
   - freecad/maxfcagent/chat/api_tools.py
   - freecad/maxfcagent/chat/keyring_store.py
   - mcp/maxfcagent_mcp.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
