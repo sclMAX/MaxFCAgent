@@ -15,7 +15,7 @@ from unittest import mock
 import FreeCAD as App
 import Part
 
-from freecad.maxfcagent import schema
+from freecad.maxfcagent import approval, schema
 from freecad.maxfcagent.errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError
 from freecad.maxfcagent.tools import model_io, safe_write
 
@@ -811,7 +811,9 @@ class GltfTest(ModelIOTestCase):
             feature.Shape = Part.makeBox(1, 2, 3)
 
         gui = mock.Mock(export=export, insert=insert)
-        for patch in (mock.patch.object(App, "GuiUp", 1), mock.patch.dict("sys.modules", {"ImportGui": gui})):
+        self.ask = mock.Mock(return_value=approval.ONCE)
+        for patch in (mock.patch.object(App, "GuiUp", 1), mock.patch.dict("sys.modules", {"ImportGui": gui}),
+                      mock.patch.object(approval, "ask", self.ask)):
             patch.start()
             self.addCleanup(patch.stop)
         return calls
@@ -822,6 +824,8 @@ class GltfTest(ModelIOTestCase):
         path = self.path("asm.glb")
         result = self.call("model.export", {"objects": [body], "path": path})
         self.assertEqual((result["format"], result["bytes"]), ("gltf", 4))
+        self.assertEqual([call.args[:3] for call in self.ask.call_args_list],
+                         [(os.path.realpath(path), os.path.realpath(self.dir), True)])
         [(kind, objects, temp)] = calls
         self.assertEqual(kind, "export")
         self.assertNotEqual(temp, path)

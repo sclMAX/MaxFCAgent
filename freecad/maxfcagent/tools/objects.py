@@ -38,12 +38,12 @@ def _only_read(obj, name):
 
 
 def check_file_value(obj, name, value, field):
-    """Check the path ``value`` for the file property ``name`` of ``obj``: in a folder the tools may read, and not in
-    one marked read-only unless FreeCAD only reads the property's file."""
-    path_policy.check(value, write=False, field=field)
-    mark = None if _only_read(obj, name) else path_policy.write_mark(value)
-    if mark:
-        raise path_policy.read_only_error(value, mark, field)
+    """Check the path ``value`` for the file property ``name`` of ``obj``: in a folder the tools may read and, unless
+    FreeCAD only reads the property's file, write."""
+    if _only_read(obj, name):
+        path_policy.check(value, write=False, field=field)
+    else:
+        path_policy.check_later_write(value, field=field)
 
 
 def set_property(params):

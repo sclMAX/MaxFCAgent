@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/headless_serve.py
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

@@ -120,6 +120,41 @@ class GuiBridgeTest(unittest.TestCase):
         self.assertEqual(self.about_to_quit.slots, [self.gui.stop], "quit hook connected once")
         self.assertTrue(self.gui.is_running())
 
+    def test_starting_it_says_what_a_program_that_connects_can_do(self):
+        """S8 (odd/tasks/release-0.1.md): the chat starts it without a dialog, so the report view says it."""
+        self.start()
+        self.gui.start()  # it runs already: not said again
+        self.assertEqual(self.console.messages.count(self.gui.notice() + "\n"), 1)
+        for words in ("Any agent or program of your user", "inspect and change the open documents",
+                      "read and write files in the allowed folders"):
+            self.assertIn(words, self.gui.notice())
+
+    def test_stopping_it_ends_the_approvals_also_during_a_request(self):
+        """S6 (odd/tasks/release-0.1.md): that closes a dialog that is open, and what it answers is not kept."""
+        bridge, timer = self.start()
+        with mock.patch.object(self.gui.path_policy, "end_approvals") as end:
+            self.gui.stop()
+            end.assert_called_once_with()
+            bridge, timer = self.start()
+            end.reset_mock()
+            seen = []
+
+            def stop_inside():
+                self.gui.stop()
+                seen.append(end.call_count)
+
+            bridge.on_poll = stop_inside
+            timer.fire()
+        self.assertEqual(seen, [1], "at once, although the stop itself waits for the request")
+        self.assertFalse(self.gui.is_running())
+
+    def test_client_gone_is_the_running_bridges(self):
+        self.assertFalse(self.gui.client_gone())
+        bridge, _timer = self.start()
+        for gone in (True, False):
+            bridge.client_gone = lambda gone=gone: gone
+            self.assertEqual(self.gui.client_gone(), gone)
+
     def test_stop_when_not_running_is_a_noop(self):
         self.gui.stop()
         self.assertFalse(self.gui.is_running())
@@ -223,7 +258,8 @@ class GuiBridgeTest(unittest.TestCase):
         self.assertEqual((bridge.stops, timer.active), (1, False))
         self.assertEqual(self.console.errors[-1],
                          "MaxFCAgent bridge stopped after %d consecutive poll failures (last: OSError: socket "
-                         "trouble). Start it again from the MaxFCAgent toolbar.\n" % self.gui.MAX_CONSECUTIVE_FAILURES)
+                         "trouble). Start it again with MaxFCAgent > Start agent bridge, in the MaxFCAgent "
+                         "workbench.\n" % self.gui.MAX_CONSECUTIVE_FAILURES)
 
 
 if __name__ == "__main__":

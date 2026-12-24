@@ -11,12 +11,13 @@ sources:
   - freecad/maxfcagent/fmt.py
   - freecad/maxfcagent/skill_index.py
   - freecad/maxfcagent/path_policy.py
+  - freecad/maxfcagent/approval.py
   - freecad/maxfcagent/tools/__init__.py
   - freecad/maxfcagent/tools/batch.py
   - freecad/maxfcagent/tools/document.py
   - freecad/maxfcagent/tools/limits.py
   - freecad/maxfcagent/tools/safe_write.py
-verified: e2ad000
+verified: 578f314
 status: current
 ---
 
@@ -72,12 +73,13 @@ flowchart TB
 | `validate` | Checks params against a subset of JSON schema, standard library only | `freecad/maxfcagent/schema.py` |
 | `run_mutating`, `run_transaction`, `verify` | Transaction, recompute, rollback and verification | `freecad/maxfcagent/executor.py` |
 | `ToolError`, `closest` | Structured errors and suggestions of similar names | `freecad/maxfcagent/errors.py` |
-| `registry_call`, `report` | Tell the registry's changes from the user's, and count revisions | `freecad/maxfcagent/context.py` |
+| `registry_call`, `report`, `current_call` | Tell the registry's changes from the user's, count revisions, and keep what lasts for one call | `freecad/maxfcagent/context.py` |
 | `find_document`, `find_object`, `subelement` | Resolve names, labels and `Face6`-style references | `freecad/maxfcagent/refs.py` |
 | `num`, `vec`, `placement`, `bbox` | Turn FreeCAD values into JSON, in mm and degrees, rounded to 6 decimals | `freecad/maxfcagent/fmt.py` |
 | `batch` | Several calls as one transaction | `freecad/maxfcagent/tools/batch.py` |
 | `document.*` tools | Create, inspect, save and undo | `freecad/maxfcagent/tools/document.py` |
 | `within` and the limit constants | Refuse counts that would freeze FreeCAD | `freecad/maxfcagent/tools/limits.py` |
+| `check`, `ask` | The folder rules, and the dialog that asks the user before a tool uses a folder | `freecad/maxfcagent/path_policy.py`, `freecad/maxfcagent/approval.py` |
 | `check_target`, `write_atomic`, `open_folder` | Shared rules for writing files | `freecad/maxfcagent/tools/safe_write.py` |
 | `index_text`, `summary` | The index of modelling guides told to agents | `freecad/maxfcagent/skill_index.py` |
 
@@ -106,7 +108,7 @@ Tools that match more words come first, then those with more points, then by id.
 
 ## How tools use files and limits
 
-- **Paths.** Before a tool opens a file at a path the agent gave, it calls `path_policy.check(path, write=...)`. The allowed folders and read-only marks are described in [Security](../../security.md#folders-the-tools-may-use).
+- **Paths.** Before a tool opens a file at a path the agent gave, it calls `path_policy.check(path, write=...)`. It applies the allowed folders and read-only marks and then, with the FreeCAD window, asks the user unless they already allowed the folder. A path that FreeCAD may write later, such as a file property, goes through `check_later_write`. See [Security](../../security.md#folders-the-tools-may-use).
 - **Writes.** Exporters call `check_target` first: absolute path, right extension, allowed folder, no symbolic link, and no existing file without `overwrite`. Then `write_atomic` writes the whole file in a private temporary folder, copies it to a hidden file beside the target, and puts it in place. A failure leaves the target as it was.
 - **`document.save` is different.** FreeCAD writes the `.FCStd` file itself, so only the checks before the write apply.
 - **Limits.** A limit on one number is the `maximum` in the schema. A limit on a product or ratio is checked by `limits.within`, which raises `invalid_params` with the limit and what to change. What stays unbounded is in [Security, known limits](../../security.md#known-limits).

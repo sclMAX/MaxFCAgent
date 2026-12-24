@@ -7,7 +7,7 @@ sources:
   - package.xml
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

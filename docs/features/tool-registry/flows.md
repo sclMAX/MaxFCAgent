@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/executor.py
   - freecad/maxfcagent/context.py
   - freecad/maxfcagent/tools/batch.py
-verified: e2ad000
+verified: 578f314
 status: current
 ---
 

@@ -5,6 +5,7 @@ sources:
   - freecad/maxfcagent/errors.py
   - freecad/maxfcagent/registry.py
   - freecad/maxfcagent/refs.py
+  - freecad/maxfcagent/path_policy.py
   - freecad/maxfcagent/bridge.py
   - freecad/maxfcagent/bridge_core.py
   - freecad/maxfcagent/gui_bridge.py
@@ -23,7 +24,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: 176e049
+verified: 578f314
 status: current
 ---
 
@@ -51,6 +52,7 @@ A failed call gives `{code, message, details?}`. Over MCP it is a result with `i
 | `gui_required` | The tool needs the FreeCAD window, or a 3D view that is active | For example "view.screenshot needs the FreeCAD GUI; headless FreeCADCmd has no 3D view" | Without a window, no. With one, yes after opening a 3D view | `tools/gui.py` |
 | `execution_error` | Any other failure: FreeCAD's own error, an external program, a file | `<tool> failed: <type>: <text>`, or the tool's own text | Only after changing something | `registry.failure`, `bridge_core.py`, `adapters.py`, the tools |
 
+- **A folder the user did not allow** is `invalid_params`: `<field>: the user did not allow MaxFCAgent's tools to read|write <path>. Do not try again: ask the user.` Without an answer it is `<field>: <path> was not allowed: <reason>. Ask the user before you try again.`, where the reason is "nobody answered in FreeCAD in time" (also when the call had no time left to ask) or "the question in FreeCAD could not be completed" (the dialog failed, or its chat or client ended). All three come from `path_policy.approve`. See [Security](../security.md#folders-the-tools-may-use).
 - **A failed tool leaves the document as it was**: its transaction is aborted. In a `batch` nothing of the batch stays.
 - **A bad recompute is not an error.** The call succeeds and its `verification` says `"recompute": "failed"`. See [the registry's rules](../features/tool-registry/README.md#rules-every-call-follows).
 
@@ -77,7 +79,9 @@ Errors sent before a request is parsed have a null `id`. For them the MCP server
 |---|---|
 | `MaxFCAgent bridge: closing the connection from <peer>: <reason>` | A client was dropped by one of the time limits above |
 | `MaxFCAgent bridge: <error>` | Serving failed once. The bridge goes on |
-| `MaxFCAgent bridge stopped after 100 consecutive poll failures (last: ...)` | The bridge stopped. Start it again |
+| `MaxFCAgent bridge stopped after 100 consecutive poll failures (last: ...)` | The bridge stopped. Start it again with **MaxFCAgent > Start agent bridge** |
+| `MaxFCAgent: reading <path> was not allowed: <reason>` (or `writing`) | A tool was refused because the question about its folder got no answer: nobody answered in time, or the question could not be completed |
+| `Any agent or program of your user that connects to the MaxFCAgent bridge can ...` | Not an error: said each time the bridge starts |
 | `MaxFCAgent bridge: stop deferred until the current request ends` | A tool is still running |
 
 ## MCP server errors

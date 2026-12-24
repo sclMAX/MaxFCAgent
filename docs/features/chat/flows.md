@@ -89,7 +89,7 @@ sequenceDiagram
 ```
 
 - **Two channels.** What the user sees comes over ACP. The change in FreeCAD comes over MCP. The controller does not link them: a permission answer goes to the agent, and the agent decides whether to call the tool.
-- **No approval in the bridge.** Asking permission is up to the agent. The bridge runs any call it receives.
+- **The bridge approves no calls.** Asking permission for a call is up to the agent, and the bridge runs any call it receives. While a tool runs, FreeCAD itself asks the user before it uses a [folder](../../security.md#folders-the-tools-may-use) (`path_policy.approve`).
 - **Undo steps.** `turns` listens to FreeCAD's transactions. A failed call is aborted and leaves no step; a batch leaves one.
 - **Undo limit.** Before each step `turns` raises the document's undo limit, so a long turn can be undone whole. `end` puts it back.
 - **Double click.** `choose_permission` removes the request before it answers, so a second click does nothing. If the write fails, the chat does not say that the option was chosen.

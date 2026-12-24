@@ -7,7 +7,6 @@ import FreeCAD as App
 
 from .. import context, executor, fmt, path_policy, refs
 from ..errors import EXECUTION_ERROR, INVALID_PARAMS, ToolError
-from ..path_policy import check
 from .safe_write import check_target
 
 DOCUMENT_PARAM = {"type": "string", "description": "Document name or label; default: the active document."}
@@ -95,7 +94,8 @@ def save(params):
         _check_ifc_files(doc, path)
         doc.saveAs(path)
     elif doc.FileName:
-        check(doc.FileName, write=True)  # its folder is allowed when it is the active document's (S3a)
+        # its folder is allowed when it is the active document's (S3a); its own file, so the user is not asked (S6)
+        path_policy.check_folders(doc.FileName, write=True)
         _check_ifc_files(doc, doc.FileName)
         doc.save()
     else:

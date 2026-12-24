@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.0 (2026-12-24), beta
+
+- **FreeCAD asks before a tool uses a folder**: the first time an agent reads or writes in one, you allow it once, for the whole chat, or not at all. It applies to every agent, on top of the allowed folders. Material cards are asked for too.
+- **Claude asks** before it reads a file outside the project's folder and before it opens each web site.
+- **The bridge warns** what a program that connects can do before you start it by hand.
+- If another document becomes active while FreeCAD asks, the change goes to the one the call began with.
+
+Known limits:
+
+- An agent that insists after a "no" makes FreeCAD ask again.
+- Not tried on real Windows or macOS machines yet.
+
 ## 0.1.0 (2026-12-24), beta
 
 The first release. Developed and tested on Linux with FreeCAD 26.3; not tried on real Windows or macOS machines, where there is no sandbox.

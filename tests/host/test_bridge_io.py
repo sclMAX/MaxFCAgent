@@ -8,6 +8,7 @@ import select
 import shutil
 import socket
 import stat
+import struct
 import sys
 import tempfile
 import threading
@@ -222,6 +223,64 @@ class ServerTest(unittest.TestCase):
         for i in range(3):
             self.assertTrue(self.exchange([{"id": i, "method": "ping", "params": {}}])[0]["ok"])
         self.assertEqual(len(self.calls), 3)
+
+    def ask(self, during, after=lambda sock, reader: None):
+        """What ``client_gone()`` said before and after ``during(sock)`` ran inside a request of a client, and what
+        ``after(sock, reader)`` gave once the request ended (S6, odd/tasks/release-0.1.md)."""
+        box, seen, running, go_on = {}, [], threading.Event(), threading.Event()
+
+        def asking(params):
+            seen.append(self.bridge.client_gone())
+            running.set()
+            go_on.wait(5)
+            deadline = time.monotonic() + 0.5  # what the client did takes a moment to arrive
+            while not self.bridge.client_gone() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            seen.append(self.bridge.client_gone())
+            return {}
+
+        self.bridge.methods["ask"] = asking
+
+        def client():
+            sock, reader = self.connect()
+            with sock, reader:
+                sock.sendall(self.line("ask"))
+                running.wait(5)
+                during(sock)
+                go_on.set()
+                box["after"] = after(sock, reader)
+
+        self.run_client(client)
+        return seen, box["after"]
+
+    def test_client_gone_is_false_while_the_client_waits_and_without_a_request(self):
+        self.assertFalse(self.bridge.client_gone())
+        seen, answer = self.ask(lambda sock: None, lambda sock, reader: json.loads(reader.readline()))
+        self.assertEqual((seen, answer), ([False, False], {"id": 1, "ok": True, "result": {}}))
+        self.assertFalse(self.bridge.client_gone())
+
+    def test_client_gone_once_it_closes_or_resets_the_connection(self):
+        def close(sock):
+            sock.shutdown(socket.SHUT_RDWR)
+
+        def reset(sock):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            os.close(sock.detach())
+
+        for leave in (close, reset):
+            with self.subTest(leave.__name__):
+                self.assertEqual(self.ask(leave)[0], [False, True])
+                self.assertTrue(self.exchange([{"id": 1, "method": "ping", "params": {}}])[0]["ok"], "still serving")
+
+    def test_client_gone_with_a_half_closed_client_which_still_gets_its_answer(self):
+        seen, answer = self.ask(lambda sock: sock.shutdown(socket.SHUT_WR),
+                                lambda sock, reader: json.loads(reader.readline()))
+        self.assertEqual((seen, answer), ([False, True], {"id": 1, "ok": True, "result": {}}))
+
+    def test_client_gone_leaves_the_requests_already_sent(self):
+        seen, answers = self.ask(lambda sock: sock.sendall(self.line("ping", rid=2) + self.line("ping", rid=3)),
+                                 lambda sock, reader: [json.loads(reader.readline())["id"] for _ in range(3)])
+        self.assertEqual((seen, answers), ([False, False], [1, 2, 3]))
 
     def test_wrong_token_runs_nothing(self):
         out = self.exchange([{"id": 1, "method": "call", "params": {}}], token="0" * 64)

@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/tools/safe_write.py
   - freecad/maxfcagent/tools/model_io.py
   - freecad/maxfcagent/path_policy.py
-verified: e2ad000
+verified: 578f314
 status: current
 ---
 
@@ -73,7 +73,10 @@ sequenceDiagram
     A->>T: model.export with objects and path
     T->>W: check_target
     W->>P: check(path, write=True)
-    alt path refused
+    opt with the window, folder not allowed yet
+        P-->>P: ask the user
+    end
+    alt path refused, or the user says no
         W-->>A: invalid_params, nothing written
     end
     T->>W: write_atomic
@@ -88,7 +91,7 @@ sequenceDiagram
 ```
 
 1. `check_target` wants an absolute path with an allowed extension, inside a writable folder, in a directory that exists, and not a symbolic link. An existing file needs `overwrite: true`. The folder rules are in [security](../../security.md).
-2. `open_folder` opens the directory one component at a time from its allowed folder, so a folder swapped for a link after the check makes the write fail. It checks the read-only mark again.
+2. `open_folder` opens the directory one component at a time from its allowed folder, so a folder swapped for a link after the check makes the write fail. It checks the read-only mark again, and that the folder is one the user allowed.
 3. The exporter never writes at the target path. It fills a file in a new folder under the system's temporary folder.
 4. With `overwrite`, `os.replace` puts the file in place and it keeps the old file's mode. Without it, `Folder.place_new` never replaces a file, even one created during the export.
 
@@ -97,6 +100,6 @@ sequenceDiagram
 **Not covered by `write_atomic`:**
 
 - `cam.post` can write several files, so `cam_post.py` places them itself through `open_folder` (`_write_all`). `cam.export_template` uses the same function.
-- `material.py` places material cards through `open_folder`.
+- `material.py` places material cards through `open_folder`, after asking the user itself (`_approve`).
 - `document.save` lets FreeCAD write the `.FCStd` at its path, after `check_target` (module docstring of `safe_write.py`).
 - Where Python cannot open files relative to a folder (Windows), files are placed by path (`safe_write._AT`), so step 2 checks the read-only mark but not links.

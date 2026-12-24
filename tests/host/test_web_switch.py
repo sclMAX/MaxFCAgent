@@ -91,9 +91,9 @@ class ClaudeTests(SwitchCase):
         return {"claudeCode": {"options": {
             "tools": ["Read", "Glob", "Grep", *web], "settingSources": [], "allowDangerouslySkipPermissions": False,
             "strictMcpConfig": True, "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", *web]}}}
+            "allowedTools": ["mcp__maxfcagent"]}}}
 
-    def test_off_takes_the_web_tools_out_of_both_lists(self):
+    def test_off_takes_the_web_tools_out_of_the_list(self):
         t = self.start(acp.CLAUDE)
         self.assertEqual((self.argv(t), t.env), (acp.CLAUDE["argv"], ENVIRON))
         self.assertEqual(self.said(), [("info", OFF)])
