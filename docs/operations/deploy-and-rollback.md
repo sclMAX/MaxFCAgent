@@ -25,12 +25,12 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 
 | Piece | State |
 |---|---|
-| Version | `package.xml` has `<version>` 0.2.0 and `<date>` 2026-12-24 |
-| The same version in the code | `__version__` 0.2.0 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
-| Another version | The MCP server reports its own `SERVER_VERSION`, also 0.2.0 today, in `mcp/maxfcagent_mcp.py` |
+| Version | `package.xml` has `<version>` 0.2.1 and `<date>` 2026-12-24 |
+| The same version in the code | `__version__` 0.2.1 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
+| Another version | The MCP server reports its own `SERVER_VERSION`, also 0.2.1 today, in `mcp/maxfcagent_mcp.py` |
 | Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
 | Repository address | On `release`, `package.xml` names the branch `release`; on `main`, `main`. The index asks that it names the branch the file is on. The README tells users to install from `release` as a custom repository |
-| Tags and GitHub releases | `v0.1.0` and `v0.2.0`, betas, on `release`. No workflow makes a release |
+| Tags and GitHub releases | `v0.1.0`, `v0.2.0` and `v0.2.1`, betas, on `release`. No workflow makes a release |
 | CI | `.github/workflows/ci.yml` tests every push and pull request on Linux x86_64. It publishes nothing |
 | Build step | None. The compiled translations are in the repository, because the Addon Manager installs from Git (`odd/tasks/i18n-es-pt.md`) |
 
@@ -61,7 +61,7 @@ The steps of `v0.1.0`, the first one:
 
 1. On `main`: raise `<version>` and `<date>` in `package.xml`, `__version__`, and add the version to `CHANGELOG.md`. A test keeps them equal. Raise `SERVER_VERSION` too, which no test checks.
 2. Merge `main` into the branch `release`. There, `package.xml` keeps `branch="release"`: it is the only difference between the two.
-3. Push `release`, and wait for both CI jobs.
+3. Push `release`, and wait for the CI jobs.
 4. Make the tag `v<version>` on that commit, and publish the GitHub release from it.
 
 Nothing goes to `release` before it is a new version: users get each push to it.
@@ -70,7 +70,7 @@ Nothing goes to `release` before it is a new version: users get each push to it.
 
 There is no verification procedure for a release. These checks exist today:
 
-1. **Before:** both CI jobs pass on the commit. The `freecad` job fails if any test skips.
+1. **Before:** the CI jobs pass on the commit. The `freecad` job fails if any test skips.
 2. **After installing it:** choose **MaxFCAgent > Start agent bridge**. The report view prints the path of the bridge file, and the `version` field of that file is the installed `__version__`. The file also holds a secret token: do not share it.
 
 What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI covers Linux x86_64 only, and nobody has tried the addon on a real Windows or macOS.
