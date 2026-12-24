@@ -104,7 +104,7 @@ What the sandbox does **not** cover:
 
 When the sandbox refuses to start, the new, still empty chat session folder made for that start is removed again.
 
-On Windows and macOS there is no sandbox: the agent runs as your user, limited only by its own tools above.
+On Windows and macOS there is no sandbox: the agent runs as your user, limited only by its own tools above. The chat says so before the first connection to each agent, and at the start of every chat: "The agent runs without a sandbox: there is none on this system. It can write wherever your user can."
 
 ## API keys
 

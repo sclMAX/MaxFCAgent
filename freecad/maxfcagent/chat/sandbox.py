@@ -327,6 +327,11 @@ def _start_keyring_proxy(proxy, address, runtime_dir, popen):
                                             "Edit > Preferences > MaxFCAgent.") % detail)
 
 
+def exists(platform=None):
+    """Whether this system has a sandbox for the agent: only Linux."""
+    return (sys.platform if platform is None else platform).startswith("linux")
+
+
 def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), read_only=(), platform=None, which=None,
             environ=None, run=None, popen=None):
     """How the chat starts the agent ``argv`` of ``provider_id`` in ``cwd``: ``(argv, line, stop)``, the argv to run,
@@ -344,8 +349,9 @@ def prepare(argv, cwd, bridge_file, provider_id, *, enabled, allowed=(), read_on
     environ = os.environ if environ is None else environ
     run = subprocess.run if run is None else run
     popen = subprocess.Popen if popen is None else popen
-    if not platform.startswith("linux"):
-        return list(argv), None, None
+    if not exists(platform):
+        return list(argv), translate("MaxFCAgent", "The agent runs without a sandbox: there is none on this system. It "
+                                                   "can write wherever your user can."), None
     if not enabled:
         return list(argv), translate(
             "MaxFCAgent", "The agent runs without a sandbox: it can write wherever your user can. The sandbox is "
