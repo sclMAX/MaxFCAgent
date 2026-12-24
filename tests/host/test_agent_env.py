@@ -108,7 +108,7 @@ class ProviderRestrictionTests(unittest.TestCase):
             "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
             "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
             "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
+            "allowedTools": ["mcp__maxfcagent"]}}})
         for pid in ("codex", "gemini", "antigravity", "custom", None):
             self.assertIsNone(providers.session_meta(pid))
         env = {"INITIAL_AGENT_MODE": "agent-full-access"}

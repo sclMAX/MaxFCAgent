@@ -28,7 +28,7 @@ The look of the repository for the first release, and what the Addon Index asks 
 - [x] T4: 0.1.0: clean install, version, changelog, issue forms (see L2).
 - [ ] T3 (S5): the gaps below. L4 authorizes G3 and G5.
 - [ ] T5 (S6): FreeCAD asks before a tool uses a folder. Worker.
-- [ ] T6 (S7): Claude asks before its own file and web tools. Inline.
+- [x] T6 (S7): Claude asks before its own file and web tools. Inline.
 - [ ] T7 (S8): the bridge warns when it starts. Worker, with T5.
 
 ## Addon Index: what it asks for
@@ -58,3 +58,4 @@ Then: an "Addon - Addition" issue at https://github.com/FreeCAD/Addons.
 - L2 (2026-12-24): clean install on Linux, FreeCAD 26.3, a new profile, no agent and no Node.js on `PATH`. The Addon Manager's own installer took the addon from the GitHub zip; the chat installed Claude (session ready in 34 s) and made the README's plate (47 s; 100 x 60 x 8, four Ø6 holes, 46,408.5 mm³), and one undo emptied the document. Corrected on the way: the first message without an agent spoke of npm and a preference, the empty selector said nothing, and the Install dialog cut the checksum and the folder. An agent under `/tmp` does not start in the sandbox, which has its own `/tmp`; FreeCAD's data folder is not there.
 - L3 (2026-12-24): the user: "publica la release en su rama". The branch `release` starts from `main`; only there `package.xml` names `release`. The tag `v0.1.0` and the GitHub release are on it.
 - L4 (2026-12-24): the user picked the gaps ("3") and answered: files "Preguntar por carpeta, en cada chat (recomendado)"; Claude "Que pregunte por archivos y web (recomendado)"; toolbar "Dejarlo en todos", told that it does not meet the requirement and that the addon will probably be refused for it.
+- L5 (2026-12-24): T6, tried with a real Claude (`claude-agent-acp` 0.100.0) and scratch files. Without the pre-approval, Claude reads and searches in the session's folder without asking, by its own default, and asks for a file outside it ("allow reading from other/ during this session") and for each web site. An `ask` rule for the five tools makes it ask at every single call, with no answer for the whole chat, against "por carpeta, en cada chat": not taken. "Don't ask again for <site>" writes `.claude/settings.local.json` in the session's folder; the chat does not load it, so the next chat asks again.

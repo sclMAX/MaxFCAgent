@@ -35,8 +35,9 @@ CODEX_ADAPTER = "codex-acp"
 # The MCP tools come on top: claude-agent-acp merges the session's mcpServers apart from this list.
 CLAUDE_TOOLS = ("Read", "Glob", "Grep", "WebSearch", "WebFetch")
 CLAUDE_WEB_TOOLS = ("WebSearch", "WebFetch")  # left out when Claude's web switch is off
-# S10: approved without asking in the chat: the MaxFCAgent MCP server's tools and the tools above. Anything else asks.
-CLAUDE_PREAPPROVED = ("mcp__maxfcagent",) + CLAUDE_TOOLS
+# S10: approved without asking in the chat: only the MaxFCAgent MCP server's tools, whose files path_policy asks for. For
+# its own tools (S7, odd/tasks/release-0.1.md) Claude decides: it reads in the session's folder and asks for the rest.
+CLAUDE_PREAPPROVED = ("mcp__maxfcagent",)
 ANTIGRAVITY_CLI = "agy"  # Antigravity's CLI; `agy acp` is its ACP stdio server
 
 
@@ -290,16 +291,16 @@ def session_meta(provider_id, web=True):
     any back. S10: claude-agent-acp reads the user's ``permissions.defaultMode`` itself, so
     ``allowDangerouslySkipPermissions`` false keeps a ``bypassPermissions`` there from approving every call;
     ``strictMcpConfig`` and ``disableClaudeAiConnectors`` load only the session's MCP servers (no claude.ai
-    connectors); ``allowedTools`` pre-approves ``CLAUDE_PREAPPROVED``. S9: without ``web`` the web tools are in neither
-    list. No other provider takes anything here: Codex starts read-only through its environment (agent_env), the web
-    of Codex and Gemini is switched off in web_switch, and the rest rely on the sandbox."""
+    connectors); ``allowedTools`` pre-approves ``CLAUDE_PREAPPROVED``. S9: without ``web`` the web tools are not
+    in ``tools``. No other provider takes anything here: Codex starts read-only through its environment (agent_env),
+    the web of Codex and Gemini is switched off in web_switch, and the rest rely on the sandbox."""
     if provider_id == "claude":
         left_out = () if web else CLAUDE_WEB_TOOLS
         return {"claudeCode": {"options": {
             "tools": [tool for tool in CLAUDE_TOOLS if tool not in left_out], "settingSources": [],
             "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
             "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": [tool for tool in CLAUDE_PREAPPROVED if tool not in left_out]}}}
+            "allowedTools": list(CLAUDE_PREAPPROVED)}}}
     return None
 
 

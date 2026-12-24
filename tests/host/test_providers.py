@@ -268,12 +268,13 @@ class PreferenceTests(unittest.TestCase):
     def test_claude_sessions_get_only_read_search_and_web_tools_and_no_user_settings(self):
         """S2, S2a: Claude keeps the MCP tools plus Read, Glob, Grep, WebSearch and WebFetch; no shell, no writes.
         S10: the user's defaultMode cannot turn on bypassPermissions, only the session's MCP servers load (no claude.ai
-        connectors), and the MaxFCAgent tools, reading and the web are pre-approved; anything else asks."""
+        connectors), and only the MaxFCAgent tools are pre-approved: for its own file and web tools Claude asks
+        (S7 of odd/tasks/release-0.1.md)."""
         self.assertEqual(providers.session_meta("claude"), {"claudeCode": {"options": {
             "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
             "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
             "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
+            "allowedTools": ["mcp__maxfcagent"]}}})
 
     def test_the_web_switch_is_a_bool_for_each_of_three_agents_on_by_default(self):
         """S9 (odd/tasks/agent-config.md)."""
