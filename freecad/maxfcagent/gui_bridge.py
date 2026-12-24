@@ -2,7 +2,7 @@
 """The bridge inside the FreeCAD GUI (S8): served by a Qt timer on the main thread.
 
 Every request, and so every registry call, runs on the Qt main thread, one at a time, in arrival order.
-The bridge starts only when the user runs MaxFCAgent_StartBridge.
+The bridge starts only when the user runs MaxFCAgent_StartBridge, which asks first, or connects the chat to an agent.
 """
 
 import time
@@ -10,7 +10,9 @@ import time
 import FreeCAD as App
 from PySide import QtCore
 
+from . import path_policy
 from .bridge import Bridge
+from .i18n import translate
 
 POLL_MS = 50
 ERROR_LOG_INTERVAL = 10.0  # seconds between two reports of the same poll error
@@ -24,8 +26,20 @@ def is_running():
     return _state["bridge"] is not None
 
 
+def client_gone():
+    """Whether the client of the request the bridge is running has left (``Bridge.client_gone``)."""
+    return is_running() and _state["bridge"].client_gone()
+
+
+def notice():
+    """What the user is told when the bridge starts (S8, odd/tasks/release-0.1.md)."""
+    return translate("MaxFCAgent", "Any agent or program of your user that connects to the MaxFCAgent bridge can "
+                                   "inspect and change the open documents, and read and write files in the allowed "
+                                   "folders.")
+
+
 def start():
-    """Start the bridge (if not running) and print where its bridge file is."""
+    """Start the bridge (if not running), say what a client can do, and print where its bridge file is."""
     bridge = _state["bridge"]
     if bridge is None:
         bridge = Bridge().start()
@@ -38,6 +52,7 @@ def start():
         if not _state["quit_hooked"]:
             QtCore.QCoreApplication.instance().aboutToQuit.connect(stop)
             _state["quit_hooked"] = True
+        App.Console.PrintMessage(notice() + "\n")
     App.Console.PrintMessage(
         "MaxFCAgent bridge listening on 127.0.0.1:%d. Bridge file: %s\n" % (bridge.port, bridge.bridge_file)
     )
@@ -45,10 +60,12 @@ def start():
 
 
 def stop():
-    """Stop the bridge and remove its bridge file; during a request, once that request ends."""
+    """Stop the bridge and remove its bridge file; during a request, once that request ends. The folders the user
+    allowed end at once, and so does a dialog that asks for one."""
     bridge, timer = _state["bridge"], _state["timer"]
     if bridge is None:
         return
+    path_policy.end_approvals()
     if _state["busy"]:  # called from a nested event loop: closing the sockets now would break the request
         if not _state["stop_requested"]:
             App.Console.PrintMessage("MaxFCAgent bridge: stop deferred until the current request ends\n")
@@ -92,7 +109,8 @@ def _poll_failed(error):
     if _errors["failures"] >= MAX_CONSECUTIVE_FAILURES:
         App.Console.PrintError(
             "MaxFCAgent bridge stopped after %d consecutive poll failures (last: %s). "
-            "Start it again from the MaxFCAgent toolbar.\n" % (_errors["failures"], error)
+            "Start it again with MaxFCAgent > Start agent bridge, in the MaxFCAgent workbench.\n"
+            % (_errors["failures"], error)
         )
         _state["stop_requested"] = True
         return

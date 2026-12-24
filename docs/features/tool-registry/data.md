@@ -11,7 +11,7 @@ sources:
   - freecad/maxfcagent/tools/batch.py
   - freecad/maxfcagent/tools/limits.py
   - freecad/maxfcagent/path_policy.py
-verified: e2ad000
+verified: 578f314
 status: current
 ---
 

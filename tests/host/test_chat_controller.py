@@ -2253,7 +2253,7 @@ class SessionMetaTests(Base):
             "tools": ["Read", "Glob", "Grep", "WebSearch", "WebFetch"], "settingSources": [],
             "allowDangerouslySkipPermissions": False, "strictMcpConfig": True,
             "settings": {"disableClaudeAiConnectors": True},
-            "allowedTools": ["mcp__maxfcagent", "Read", "Glob", "Grep", "WebSearch", "WebFetch"]}}})
+            "allowedTools": ["mcp__maxfcagent"]}}})
 
     def test_other_providers_and_the_agent_command_send_no_meta(self):
         for offered in ([CODEX], [CUSTOM], None):

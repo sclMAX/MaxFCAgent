@@ -173,15 +173,22 @@ def open_folder(path, tool, root=None):
     """The ``Folder`` of ``path``'s directory, opened from ``root`` (default: the writable folder that holds it) one
     component at a time with ``O_NOFOLLOW``, so a component that is (or became) a symbolic link is refused. A
     directory outside every writable folder is refused as ``path_policy.check`` refuses it, and so is one that turns
-    out to be marked read-only once open, whatever the ``root``."""
+    out to be marked read-only once open, whatever the ``root``. Without a ``root`` the path is the agent's, and
+    the folder it leads to now has to be one the user allowed: a link put in since the check may lead to another."""
     directory = os.path.dirname(path)
+    real, asks = os.path.realpath(directory), root is None
+
+    def approve():
+        if asks:
+            path_policy.approve(path, lambda: (os.path.join(real, os.path.basename(path)), real), True, "params.path")
+
     if not _AT:
-        mark = path_policy.read_only_mark(os.path.realpath(directory))
+        mark = path_policy.read_only_mark(real)
         if mark:
             raise path_policy.read_only_error(path, mark)
+        approve()
         yield Folder(None, directory)
         return
-    real = os.path.realpath(directory)
     if root is None:
         root = _root(real)
         if root is None:
@@ -189,6 +196,7 @@ def open_folder(path, tool, root=None):
     if root is None or not path_policy._inside(real, root):
         raise ToolError(EXECUTION_ERROR, "%s: %s now leads out of %s, through a symbolic link put in after the path "
                         "was checked; no file was written" % (tool, directory, root or "the allowed folders"))  # fmt: skip
+    approve()
     try:
         fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     except OSError as exc:

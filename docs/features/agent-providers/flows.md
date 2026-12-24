@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/chat/sandbox.py
   - freecad/maxfcagent/chat/controller.py
   - freecad/maxfcagent/chat/dock.py
-verified: 176e049
+verified: 578f314
 status: current
 ---
 

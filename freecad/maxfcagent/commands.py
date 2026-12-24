@@ -52,7 +52,13 @@ class StartBridge:
         return not gui_bridge.is_running()
 
     def Activated(self):
-        gui_bridge.start()
+        from PySide import QtWidgets
+
+        buttons = QtWidgets.QMessageBox.StandardButton
+        text = gui_bridge.notice() + "\n\n" + translate("MaxFCAgent", "Start the agent bridge?")
+        if QtWidgets.QMessageBox.warning(Gui.getMainWindow(), "MaxFCAgent", text, buttons.Yes | buttons.No,
+                                         buttons.No) == buttons.Yes:
+            gui_bridge.start()
 
 
 class StopBridge:

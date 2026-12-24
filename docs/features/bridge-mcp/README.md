@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: 176e049
+verified: 578f314
 status: current
 ---
 
@@ -66,7 +66,8 @@ flowchart LR
 - **The HTTP server never touches FreeCAD.** Its threads send each tool call through the bridge socket, as the stdio server does.
 - **One MCP implementation.** `mcp_http.mcp_module()` loads `mcp/maxfcagent_mcp.py` as a module, so both transports share tools, schemas and version negotiation.
 - **Loopback and a token.** Both servers bind only 127.0.0.1 on a port the system picks. The bridge needs a new token per start; the HTTP server, a secret per server.
-- **The bridge does not start on its own.** The user runs **Start agent bridge**, or connects the chat to an agent (`ChatController.start`).
+- **The bridge does not start on its own.** The user runs **Start agent bridge**, or connects the chat to an agent (`ChatController.start`). The command first says what a program that connects can do and asks whether to start it (No by default). The report view says the same at every start.
+- **A dialog holds the queue.** While FreeCAD asks the user about a [folder](../../security.md#folders-the-tools-may-use), no other request runs. The dialog closes as a refusal 50 seconds after its call began: below the usual 60 seconds of MCP clients and the MCP server's own 120. It also closes when the client connected to the bridge leaves (`Bridge.client_gone`). For an agent of the chat that client is the HTTP server inside FreeCAD, so the agent's own leaving is not seen.
 
 ## MCP tools
 
@@ -98,7 +99,7 @@ CI runs these tests on Linux only.
 ## Findings
 
 - The MCP `screenshot` tool offers the view `back`, but `view.screenshot` accepts `rear`. An agent that asks for `back` gets `invalid_params`. The tool also declares a minimum size of 1 pixel, and the registry needs at least 16.
-- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `0.1.0` today, and no test compares them.
+- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `0.2.0` today, and no test compares them.
 - Two FreeCAD processes that use the same bridge file path do not stop each other. The last one to start replaces the file, so new clients reach only that one.
 - `Mcp-Session-Id` is only sent. The HTTP server does not check it, and `DELETE` answers 200 without ending anything. The secret is what controls access.
 

@@ -4,4 +4,4 @@
 ``freecad.maxfcagent.tools.build_registry()`` returns the registry with the core tools.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
