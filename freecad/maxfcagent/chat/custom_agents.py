@@ -85,6 +85,10 @@ def save(entry, which=shutil.which):
     """Keep ``entry``, in the place of the one with its id if there is one. ChatError, with the text for the user, when
     something in it is not valid; nothing is saved then."""
     name, command = _line(entry["name"])[:NAME_LENGTH].strip(), _line(entry["command"])
+    if entry["name"].strip() and not name:
+        raise providers.ChatError(translate("MaxFCAgent", "The name has a character that cannot be shown."))
+    if entry["command"].strip() and not command:
+        raise providers.ChatError(translate("MaxFCAgent", "The command has a character that cannot be shown."))
     if not name:
         raise providers.ChatError(translate("MaxFCAgent", "Enter a name."))
     if not command:

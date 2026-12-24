@@ -37,6 +37,9 @@ class CustomAgentsTests(unittest.TestCase):
             for change, reason in (({"name": " "}, "Enter a name."), ({"command": " "}, "Enter the command."),
                                    ({"command": "missing --x"}, "The program missing was not found."),
                                    ({"command": "my-agent 'open"}, "The command cannot be read: No closing quotation"),
+                                   ({"name": "a\tb"}, "The name has a character that cannot be shown."),
+                                   ({"command": "my-agent\u00a0--acp"},
+                                    "The command has a character that cannot be shown."),
                                    ({"name": "goose"}, "There is already an agent called goose."),
                                    ({"name": "Claude"}, "There is already an agent called Claude.")):
                 with self.subTest(change), self.assertRaises(providers.ChatError) as caught:
@@ -178,6 +181,21 @@ class CustomDialogTests(unittest.TestCase):
         dock.config_dialog.restore_buttons["codex"].clicked.emit()
         self.assertEqual((self.names(dock), dock.controller.provider),
                          (["Claude", "Codex", "Custom", "Add…"], "claude"))
+
+    def test_adding_back_with_no_chat_running_starts_one_only_if_the_program_is_still_there(self):
+        for found, provider in ((True, "codex"), (False, "claude")):
+            with self.subTest(found=found):
+                self.setUp()
+                self.saved_params["HiddenAgents"] = '["codex"]'
+                dock, _ = self.ready()
+                dock.controller.close()
+                dock._open_settings()
+                self.assertFalse(dock.controller.running)
+                real = stubs.fake_which
+                with mock.patch.object(stubs, "fake_which",
+                                       lambda name: real(name) if found or name != "codex-acp" else None):
+                    dock.config_dialog.restore_buttons["codex"].clicked.emit()
+                self.assertEqual((self.saved_params["Provider"], dock.controller.running), (provider, found))
 
     def test_taking_out_the_agent_in_use_starts_a_chat_with_the_next_one(self):
         dock, proc = self.ready()

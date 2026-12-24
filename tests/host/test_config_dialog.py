@@ -367,6 +367,17 @@ class ConfigDialogTest(ConfigDialogCase):
         self.dialog.set_apis([])
         self.assertEqual(self.texts("empty"), ["No providers yet"])
 
+    def test_a_web_switch_not_saved_yet_outlives_taking_the_agent_out(self):
+        self.dialog.set_agents(self.WEB_ROWS)
+        self.dialog.web_boxes["codex"].setChecked(False)
+        self.dialog.set_agents([dict(row, hidden=row["id"] == "codex") for row in self.WEB_ROWS])
+        self.assertNotIn("codex", self.dialog.web_boxes)
+        self.dialog.set_agents(self.WEB_ROWS)
+        self.assertIs(self.dialog.web_boxes["codex"].isChecked(), False)
+        self.dialog.set_agents([dict(row, hidden=row["id"] == "codex") for row in self.WEB_ROWS])
+        self.dialog.ok_button.clicked.emit()
+        self.assertEqual(self.params.bools, {"WebCodex": False, "AgentSandbox": True})
+
     def test_the_agents_and_api_tabs_say_who_answers_for_the_use_of_a_provider(self):
         notes = [text for text in self.texts() if "terms of its provider and of your account" in text]
         self.assertEqual(len(notes), 2)

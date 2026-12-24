@@ -802,6 +802,14 @@
         <translation>Personalizado</translation>
     </message>
     <message>
+        <source>The name has a character that cannot be shown.</source>
+        <translation>El nombre tiene un carácter que no se puede mostrar.</translation>
+    </message>
+    <message>
+        <source>The command has a character that cannot be shown.</source>
+        <translation>El comando tiene un carácter que no se puede mostrar.</translation>
+    </message>
+    <message>
         <source>Enter the command.</source>
         <translation>Escribir el comando.</translation>
     </message>

@@ -445,8 +445,11 @@ class ChatDock(QtWidgets.QDockWidget):
             lambda: providers.set_hidden(provider_id, True))
 
     def _restore_agent(self, provider_id):
+        """Offer it again. With no chat running it starts one, unless its program is not found any more."""
         providers.set_hidden(provider_id, False)
-        self._provider_saved({"id": provider_id}, True)
+        self._refresh_providers()
+        if not self.controller.running and provider_id in [item["id"] for item in self.controller.providers]:
+            self._agent_installed(provider_id)
 
     def _provider_saved(self, entry, new):
         """Offer what was added or edited. A chat that runs goes on; a new provider starts one only when none does."""

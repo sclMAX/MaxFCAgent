@@ -146,6 +146,7 @@ class ConfigDialog(QtWidgets.QDialog):
         self._on_hide, self._on_restore = on_hide, on_restore
         self._rows = self._api_rows = None  # the rows shown
         self.web_boxes = {}  # provider id -> its Web switch
+        self._webs = {}  # provider id -> the state of the one it had before its row was replaced
         self._agents = self._apis = None  # the widgets holding them, replaced by set_agents and set_apis
         self._icons = []  # (its widget's setter, icon, size); a theme's accent can be too dark to draw them
         self.setWindowTitle(translate("MaxFCAgent", "MaxFCAgent settings"))
@@ -171,9 +172,9 @@ class ConfigDialog(QtWidgets.QDialog):
 
         terms = translate(
             "MaxFCAgent",
-            "Agents and models are third-party services. Before using one here, check that the terms of its provider and "
-            "of your account allow it. You are responsible for that use, its costs and any limit or suspension of your "
-            "account; MaxFCAgent accepts no liability for them.",
+            "Agents and models are third-party services. Before using one here, check that the terms of its provider "
+            "and of your account allow it. You are responsible for that use, its costs and any limit or suspension of "
+            "your account; MaxFCAgent accepts no liability for them.",
         )  # fmt: skip
         agents_tab, self._agents_layout = self._page()
         self._agents_layout.addWidget(self._callout(translate(
@@ -333,13 +334,16 @@ class ConfigDialog(QtWidgets.QDialog):
 
     # The rows
 
+    def _keep_webs(self):
+        self._webs.update((provider_id, box.isChecked()) for provider_id, box in self.web_boxes.items())
+
     def set_agents(self, rows):
         """Show ``rows`` in the Agents tab instead of the ones there. The same rows keep their widgets: new ones would
         lose the keyboard focus and could drop a click. The Web switches keep their state, saved or not."""
         if rows == self._rows:
             return
         self._rows = rows
-        ticks = {provider_id: box.isChecked() for provider_id, box in self.web_boxes.items()}
+        self._keep_webs()
         self.web_boxes = {}
         if self._agents is not None:
             self._agents.hide()
@@ -366,7 +370,7 @@ class ConfigDialog(QtWidgets.QDialog):
             elif provider_id in providers.PREF_WEB:
                 box = self.web_boxes[provider_id] = settings_widgets.Switch(translate("MaxFCAgent", "Web"))
                 box.setAccessibleName("%s: %s" % (row["name"], translate("MaxFCAgent", "Web")))
-                box.setChecked(ticks.get(provider_id, providers.web_enabled(provider_id)))
+                box.setChecked(self._webs.get(provider_id, providers.web_enabled(provider_id)))
                 top.addWidget(box)
             elif not row.get("custom"):  # the note below says it of those
                 details.addWidget(self._label(translate("MaxFCAgent", "The web cannot be turned off here"), "detail"))
@@ -437,7 +441,8 @@ class ConfigDialog(QtWidgets.QDialog):
 
     def _save(self):
         self.folders_page.saveSettings()
-        for provider_id, box in self.web_boxes.items():
-            if box.isChecked() != providers.web_enabled(provider_id):
-                providers.save_web(provider_id, box.isChecked())
+        self._keep_webs()
+        for provider_id, enabled in self._webs.items():
+            if enabled != providers.web_enabled(provider_id):
+                providers.save_web(provider_id, enabled)
         self.accept()
