@@ -25,7 +25,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
     if path not in sys.path:
         sys.path.insert(0, path)
 
-from chat_test_support import FakeKeyStore, FakeTurns  # noqa: E402
+from chat_test_support import FakeKeyStore, FakeTurns, fake_settings_widgets  # noqa: E402
 from freecad.maxfcagent.chat import api_providers, controller, theme  # noqa: E402,F401 (for good, not under the stubs)
 
 
@@ -617,7 +617,7 @@ class ChatDockTest(unittest.TestCase):
             QListWidget=QListWidget,
             QSizePolicy=mock.MagicMock(name="QSizePolicy"), **{name: widget_class(name) for name in (
                 "QDockWidget", "QWidget", "QVBoxLayout", "QHBoxLayout", "QGridLayout", "QLabel", "QProgressBar",
-                "QTabWidget", "QAbstractItemView")})
+                "QFrame", "QScrollArea", "QStackedWidget", "QAbstractItemView")})
         qtwidgets.QAbstractItemView.SelectionMode = mock.MagicMock(name="SelectionMode")
         self.main_window = mock.MagicMock(name="main_window")
         self.selection = []
@@ -654,10 +654,12 @@ class ChatDockTest(unittest.TestCase):
         for name in ("freecad.maxfcagent.chat.dock", "freecad.maxfcagent.chat.markup_editor",
                      "freecad.maxfcagent.chat.topbar", "freecad.maxfcagent.chat.install_dialog",
                      "freecad.maxfcagent.chat.config_dialog", "freecad.maxfcagent.chat.api_dialog",
+                     "freecad.maxfcagent.chat.custom_dialog",
                      "freecad.maxfcagent.preferences", "freecad.maxfcagent.commands",
                      "freecad.maxfcagent.gui_bridge", "freecad.maxfcagent.turns"):
             forget(name)
             self.addCleanup(forget, name)
+        fake_settings_widgets(self, QCheckBox, Widget)
         self.dock_module = importlib.import_module("freecad.maxfcagent.chat.dock")
         self.bridge_starts = 0
         self.turns = FakeTurns()
@@ -1428,7 +1430,8 @@ class ChatDockTest(unittest.TestCase):
         labels = self.row_labels(since)
         self.assertIn("On PATH: /opt/bin/claude-agent-acp", labels)
         self.assertEqual([text for text in labels if text.startswith("Not installed")],
-                         ["Not installed", "Not installed\nThe web cannot be turned off here"], "Gemini, Antigravity")
+                         ["Not installed", "Not installed"], "Gemini, Antigravity")
+        self.assertEqual(labels.count("The web cannot be turned off here"), 1, "Antigravity")
         self.assertEqual(list(dialog.install_buttons), ["gemini", "antigravity"])
 
     def test_the_gear_button_opens_the_settings(self):
@@ -2104,6 +2107,7 @@ class GlobalToolbarTest(unittest.TestCase):
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        fake_settings_widgets(self)
         package = vars(importlib.import_module("freecad.maxfcagent"))
         for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
                      "freecad.maxfcagent.preferences"):

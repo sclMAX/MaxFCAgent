@@ -16,7 +16,8 @@ from PySide import QtCore, QtWidgets
 from .. import gui_bridge, turns
 from ..commands import NOTE_COMMAND
 from ..i18n import translate
-from . import agents, api_dialog, api_providers, config_dialog, install_dialog, providers, sandbox
+from . import agents, api_dialog, api_providers, config_dialog, custom_agents, custom_dialog, install_dialog
+from . import providers, sandbox
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
@@ -237,6 +238,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self.config_dialog = None
         self.install_dialog = None
         self.api_dialog = None
+        self.custom_dialog = None
         self.transcript = Transcript(lambda: self.controller.undo_turn(),
                                      lambda request_id, option_id: self.controller.choose_permission(
                                          request_id, option_id))
@@ -300,7 +302,8 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _agent_rows(self):
         programs = [provider for provider in self.controller.providers if "argv" in provider]  # not the APIs
-        return config_dialog.agent_rows(programs, agents.installed(providers.install_root()))
+        return config_dialog.agent_rows(programs, agents.installed(providers.install_root()),
+                                        customs=custom_agents.entries(), hidden=providers.hidden())
 
     def _api_rows(self):
         return config_dialog.api_rows(api_providers.entries())
@@ -309,7 +312,9 @@ class ChatDock(QtWidgets.QDockWidget):
         """The top bar's ⚙ or "Add…": the settings dialog, on its Agents tab."""
         dialog = self.config_dialog = config_dialog.ConfigDialog(
             self._agent_rows(), self._install_agent, self._update_agent, self._uninstall_agent, self._api_rows(),
-            lambda: self._open_api_dialog(None), self._edit_api, self._remove_api, self)
+            lambda: self._open_api_dialog(None), self._edit_api, self._remove_api,
+            lambda: self._open_custom_dialog(None), self._edit_custom, self._remove_custom,
+            self._hide_agent, self._restore_agent, self)
         dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.finished.connect(lambda *_: self._config_dialog_closed(dialog))
         dialog.open()  # window-modal; the dock is its parent
@@ -406,6 +411,51 @@ class ChatDock(QtWidgets.QDockWidget):
             QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", problem)
         return True
 
+    # The agents with a command of the user's
+
+    def _edit_custom(self, provider_id):
+        for entry in custom_agents.entries():
+            if entry["id"] == provider_id:
+                self._open_custom_dialog(entry)
+
+    def _open_custom_dialog(self, entry):
+        """Add an agent, or edit ``entry``."""
+        in_use = entry is not None and self.controller.running and entry["id"] == self.controller.provider
+        dialog = self.custom_dialog = custom_dialog.CustomDialog(
+            entry, self._provider_saved, self._settings_parent(), in_use)
+        dialog.setAttribute(QtCore.Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.finished.connect(lambda *_: self._custom_dialog_closed(dialog))
+        dialog.open()  # window-modal
+
+    def _custom_dialog_closed(self, dialog):
+        if self.custom_dialog is dialog:
+            self.custom_dialog = None
+
+    def _remove_custom(self, provider_id):
+        name = next((entry["name"] for entry in custom_agents.entries() if entry["id"] == provider_id), "")
+        self._remove_provider(provider_id, translate(
+            "MaxFCAgent", "Remove %s? MaxFCAgent forgets its command; the program stays installed.") % name,
+            lambda: custom_agents.remove(provider_id))
+
+    def _hide_agent(self, provider_id):
+        """A Remove button of an agent MaxFCAgent did not install was clicked: ask, then take it out of the chat."""
+        self._remove_provider(provider_id, translate(
+            "MaxFCAgent", "Remove %s from the chat? The program stays installed, and you can add it back in the "
+                          "settings.") % agents.curated(provider_id)["name"],
+            lambda: providers.set_hidden(provider_id, True))
+
+    def _restore_agent(self, provider_id):
+        providers.set_hidden(provider_id, False)
+        self._provider_saved({"id": provider_id}, True)
+
+    def _provider_saved(self, entry, new):
+        """Offer what was added or edited. A chat that runs goes on; a new provider starts one only when none does."""
+        if new and not self.controller.running:
+            providers.save(entry["id"])
+            self._restart()
+        else:
+            self._refresh_providers()
+
     # The providers reached through an API key (the API tab of the settings)
 
     def _edit_api(self, provider_id):
@@ -427,17 +477,12 @@ class ChatDock(QtWidgets.QDockWidget):
             self.api_dialog = None
 
     def _api_saved(self, entry, new):
-        """Keep the provider, whose key is saved, and offer it. A chat that runs goes on; a new provider starts one
-        only when none does."""
+        """Keep the provider, whose key is saved, and offer it."""
         if not api_providers.put(entry, new):  # removed while its key was being saved
             self._delete_key(entry["id"])
             return
         api_providers.KEYS.edited(entry["id"])  # the chat may ask the keyring again
-        if new and not self.controller.running:
-            providers.save(entry["id"])
-            self._restart()
-        else:
-            self._refresh_providers()
+        self._provider_saved(entry, new)
 
     def _remove_api(self, provider_id):
         """A Remove button of the API tab was clicked: ask, then remove the provider, and its key also when the chat

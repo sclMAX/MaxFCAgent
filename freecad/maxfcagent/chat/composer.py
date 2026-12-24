@@ -149,6 +149,20 @@ def icon_svg(name, color):
         return recolor_svg(icon.read(), color)
 
 
+def icon_pixmap(name, color, size, ratio):
+    """icons/<name>.svg drawn in ``color``, ``size`` pixels wide on a screen of that pixel ``ratio``."""
+    renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(icon_svg(name, color).encode("utf-8")))
+    pixmap = QtGui.QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(pixmap)
+    try:
+        renderer.render(painter)
+    finally:  # an active painter left behind floods Qt with endPaint warnings
+        painter.end()
+    pixmap.setDevicePixelRatio(ratio)
+    return pixmap
+
+
 def stylesheet(t):
     """The composer's QSS from theme tokens ``t``, set on its inner body and styling widgets by object name."""
     return """
@@ -632,17 +646,7 @@ class Composer(QtWidgets.QWidget):
         return remove
 
     def _icon_pixmap(self, name, color, size):
-        renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(icon_svg(name, color).encode("utf-8")))
-        ratio = self.devicePixelRatioF()
-        pixmap = QtGui.QPixmap(round(size * ratio), round(size * ratio))
-        pixmap.fill(QtCore.Qt.GlobalColor.transparent)
-        painter = QtGui.QPainter(pixmap)
-        try:
-            renderer.render(painter)
-        finally:  # an active painter left behind floods Qt with endPaint warnings
-            painter.end()
-        pixmap.setDevicePixelRatio(ratio)
-        return pixmap
+        return icon_pixmap(name, color, size, self.devicePixelRatioF())
 
     def _icon(self, name, color, size):
         return QtGui.QIcon(self._icon_pixmap(name, color, size))

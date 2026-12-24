@@ -56,8 +56,8 @@ from .agent_env import agent_environment, codex_config
 from .api_client import ApiError
 from .keyring_store import KeyStoreError
 from .providers import (  # noqa: F401 (re-exported: dock.py and the tests import them from here)
-    ALLOWED_MODES, PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, read_agent_preference, resolve_command,
-    session_meta)
+    ALLOWED_MODES, PREF_AGENT_COMMAND, PREF_GROUP, ChatError, choose_provider, is_custom, read_agent_preference,
+    resolve_command, session_meta)
 
 STDERR_TAIL_LINES = 20
 # The option categories whose picks are saved in the preferences (S8 of followups-3): the model and the effort.
@@ -354,7 +354,7 @@ class ChatController(AcpListener):
         if web_line:
             self._add(web_kind, web_line)
             self._await_policy_warning = self.provider == "gemini" and web_kind == "info"
-        if self.provider == "custom":  # S9c: no session restrictions reach a custom command
+        if is_custom(self.provider):  # S9c: no session restrictions reach a custom command
             if self._sandboxed:
                 notice = translate("MaxFCAgent", "Custom command: its own tools are not limited, only the sandbox "
                                                 "limits it.")

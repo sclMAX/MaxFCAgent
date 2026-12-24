@@ -234,6 +234,14 @@
         <translation>Es el agente en uso: el chat actual termina.</translation>
     </message>
     <message>
+        <source>Remove %s? MaxFCAgent forgets its command; the program stays installed.</source>
+        <translation>¿Quitar %s? MaxFCAgent olvida su comando; el programa sigue instalado.</translation>
+    </message>
+    <message>
+        <source>Remove %s from the chat? The program stays installed, and you can add it back in the settings.</source>
+        <translation>¿Quitar %s del chat? El programa sigue instalado y se puede volver a agregar en la configuración.</translation>
+    </message>
+    <message>
         <source>Remove %s? Its API key is removed from the system keyring too.</source>
         <translation>¿Quitar %s? También se quita su clave de API del keyring del sistema.</translation>
     </message>
@@ -330,6 +338,14 @@
         <translation>Instalado por MaxFCAgent, versión %s</translation>
     </message>
     <message>
+        <source>Removed from the chat</source>
+        <translation>Quitado del chat</translation>
+    </message>
+    <message>
+        <source>Command: %s</source>
+        <translation>Comando: %s</translation>
+    </message>
+    <message>
         <source>Installed by MaxFCAgent, version %s; needs npx (Node.js) on PATH</source>
         <translation>Instalado por MaxFCAgent, versión %s; necesita npx (Node.js) en el PATH</translation>
     </message>
@@ -346,8 +362,16 @@
         <translation>Configuración de MaxFCAgent</translation>
     </message>
     <message>
+        <source>Add agent…</source>
+        <translation>Agregar agente…</translation>
+    </message>
+    <message>
         <source>Web: the agent&apos;s own search and page tools. A change applies from the next New chat. It does not cut the network: the agent&apos;s service, the programs it runs and its MCP servers still have it. The web of a custom command cannot be turned off here.</source>
         <translation>Web: las herramientas propias del agente para buscar y leer páginas. Un cambio se aplica desde el próximo Nuevo chat. No corta la red: el servicio del agente, los programas que ejecuta y sus servidores MCP la siguen teniendo. La web de un comando personalizado no se puede desactivar aquí.</translation>
+    </message>
+    <message>
+        <source>Agents and models are third-party services. Before using one here, check that the terms of its provider and of your account allow it. You are responsible for that use, its costs and any limit or suspension of your account; MaxFCAgent accepts no liability for them.</source>
+        <translation>Los agentes y los modelos son servicios de terceros. Antes de usar uno aquí, conviene revisar que los términos y condiciones de su proveedor y de la cuenta lo permitan. Ese uso, sus costos y cualquier límite o suspensión de la cuenta son responsabilidad de cada usuario; MaxFCAgent no se hace responsable.</translation>
     </message>
     <message>
         <source>Agents</source>
@@ -370,6 +394,14 @@
         <translation>Carpetas</translation>
     </message>
     <message>
+        <source>Ready</source>
+        <translation>Listo</translation>
+    </message>
+    <message>
+        <source>Add back</source>
+        <translation>Volver a agregar</translation>
+    </message>
+    <message>
         <source>Web</source>
         <translation>Web</translation>
     </message>
@@ -380,6 +412,10 @@
     <message>
         <source>Edit…</source>
         <translation>Editar…</translation>
+    </message>
+    <message>
+        <source>No providers yet</source>
+        <translation>Todavía no hay proveedores</translation>
     </message>
     <message>
         <source>Other</source>
@@ -766,6 +802,14 @@
         <translation>Personalizado</translation>
     </message>
     <message>
+        <source>Enter the command.</source>
+        <translation>Escribir el comando.</translation>
+    </message>
+    <message>
+        <source>There is already an agent called %s.</source>
+        <translation>Ya hay un agente llamado %s.</translation>
+    </message>
+    <message>
         <source>Allowed folders</source>
         <translation>Carpetas permitidas</translation>
     </message>
@@ -778,12 +822,16 @@
         <translation>Agregar…</translation>
     </message>
     <message>
-        <source>A checked folder is read-only: files in it can be read but not written, also when it holds the active document. A folder listed inside another one follows its own check box.</source>
-        <translation>Una carpeta marcada es de solo lectura: sus archivos se pueden leer pero no escribir, también cuando contiene el documento activo. Una carpeta de la lista que está dentro de otra sigue su propia casilla.</translation>
-    </message>
-    <message>
         <source>Remove</source>
         <translation>Quitar</translation>
+    </message>
+    <message>
+        <source>No folders in the list yet</source>
+        <translation>Todavía no hay carpetas en la lista</translation>
+    </message>
+    <message>
+        <source>Files in a read-only folder can be read but not written, also when it holds the active document. A folder listed inside another one follows its own switch.</source>
+        <translation>Los archivos de una carpeta de solo lectura se pueden leer pero no escribir, también cuando contiene el documento activo. Una carpeta de la lista que está dentro de otra sigue su propio interruptor.</translation>
     </message>
     <message>
         <source>Run the agent in a sandbox (bwrap, Linux)</source>
@@ -1072,6 +1120,42 @@
     <message>
         <source>Gemini cannot use the file %s.</source>
         <translation>Gemini no puede usar el archivo %s.</translation>
+    </message>
+    <message>
+        <source>Read only</source>
+        <translation>Solo lectura</translation>
+    </message>
+    <message>
+        <source>Add agent</source>
+        <translation>Agregar agente</translation>
+    </message>
+    <message>
+        <source>&amp;Command:</source>
+        <translation>&amp;Comando:</translation>
+    </message>
+    <message>
+        <source>A program that speaks ACP over its standard input and output, with its arguments. It must be on PATH, or be written with its full path.</source>
+        <translation>Un programa que habla ACP por su entrada y salida estándar, con sus argumentos. Tiene que estar en el PATH, o escribirse con su ruta completa.</translation>
+    </message>
+    <message>
+        <source>MaxFCAgent cannot limit the agent&apos;s own tools: only the sandbox, when it is on, limits where it can write. Add only programs you trust.</source>
+        <translation>MaxFCAgent no puede limitar las herramientas propias del agente: solo el sandbox, cuando está encendido, limita dónde puede escribir. Agregar solo programas de confianza.</translation>
+    </message>
+    <message>
+        <source>The chat is using this agent: the changes apply from the next New chat.</source>
+        <translation>El chat está usando este agente: los cambios se aplican desde el próximo Nuevo chat.</translation>
+    </message>
+    <message>
+        <source>The command cannot be read: %s</source>
+        <translation>No se puede leer el comando: %s</translation>
+    </message>
+    <message>
+        <source>The program %s was not found.</source>
+        <translation>No se encontró el programa %s.</translation>
+    </message>
+    <message>
+        <source>There is no agent to use. Add one in the chat&apos;s settings (⚙).</source>
+        <translation>No hay ningún agente para usar. Se agrega uno en la configuración del chat (⚙).</translation>
     </message>
 </context>
 <context>

@@ -13,15 +13,18 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from chat_test_support import fake_settings_widgets  # noqa: E402
 
 import freecad.maxfcagent  # noqa: E402,F401
 
 GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
 
 CHECK = types.SimpleNamespace(Unchecked="unchecked", Checked="checked")
-QTCORE = types.SimpleNamespace(Qt=types.SimpleNamespace(CheckState=CHECK))
+QTCORE = types.SimpleNamespace(Qt=types.SimpleNamespace(CheckState=CHECK, AlignmentFlag=mock.MagicMock()))
 
 
 class Signal:
@@ -37,11 +40,21 @@ class Signal:
 
 
 class Widget:
-    """Any widget or layout the page builds and does not read back."""
+    """Any widget or layout the page builds; only whether it is shown and enabled is read back."""
 
     def __init__(self, *args):
         self.args = args
         self.clicked = Signal()
+        self.visible = self.enabled = True
+
+    def setVisible(self, visible):  # noqa: N802
+        self.visible = visible
+
+    def setEnabled(self, enabled):  # noqa: N802
+        self.enabled = enabled
+
+    def layout(self):
+        return Widget()
 
     def __getattr__(self, name):
         return lambda *args, **kwargs: None
@@ -67,9 +80,14 @@ class ListWidget(Widget):
         super().__init__(*args)
         self.items = []
         self.selected = []
+        self.itemSelectionChanged = Signal()
 
     def clear(self):
-        self.items = []
+        self.items, self.selected = [], []
+
+    def select(self, *rows):
+        self.selected = [self.items[row] for row in rows]
+        self.itemSelectionChanged.emit()
 
     def addItem(self, text):  # noqa: N802
         self.items.append(Item(text))
@@ -91,7 +109,9 @@ class ListWidget(Widget):
         return self.items.index(item)
 
     def takeItem(self, row):  # noqa: N802
-        return self.items.pop(row)
+        item = self.items.pop(row)
+        self.selected = [other for other in self.selected if other is not item]
+        return item
 
 
 class CheckBox(Widget):
@@ -145,7 +165,7 @@ class AllowedFoldersPageTests(unittest.TestCase):
 
         widgets = types.SimpleNamespace(
             QWidget=Widget, QVBoxLayout=Widget, QHBoxLayout=Widget, QLabel=Label, QPushButton=Button,
-            QListWidget=ListWidget, QCheckBox=CheckBox, QFileDialog=dialog, QMessageBox=message_box,
+            QListWidget=ListWidget, QFrame=Widget, QFileDialog=dialog, QMessageBox=message_box,
             QAbstractItemView=types.SimpleNamespace(SelectionMode=types.SimpleNamespace(ExtendedSelection=3)))
         groups = []
         self.groups = groups
@@ -154,6 +174,7 @@ class AllowedFoldersPageTests(unittest.TestCase):
             QtWidgets=widgets, QtCore=QTCORE), "PySide.QtWidgets": widgets, "PySide.QtCore": QTCORE})
         patch.start()
         self.addCleanup(patch.stop)
+        fake_settings_widgets(self, CheckBox, Widget)
         package = vars(sys.modules["freecad.maxfcagent"])
         sys.modules.pop("freecad.maxfcagent.preferences", None)
         self.addCleanup(sys.modules.pop, "freecad.maxfcagent.preferences", None)
@@ -195,8 +216,8 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.assertEqual(self.listed(), [real])
 
     def test_every_folder_is_in_one_list_and_the_read_only_ones_are_checked(self):
-        """S6 (odd/tasks/agent-config.md): one list, a check box per folder; a folder in both preferences shows once,
-        read-only."""
+        """S6 (odd/tasks/agent-config.md): one list, a read-only switch per folder; a folder in both preferences shows
+        once, read-only."""
         self.params.strings.update(AllowedFolders=os.pathsep.join(["/data/a", "/data/b"]),
                                    ReadOnlyFolders=os.pathsep.join(["/data/b", "/data/c"]))
         self.page.loadSettings()
@@ -219,6 +240,35 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.page.saveSettings()
         self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join(["/data/b", "/data/a"]),
                                                "ReadOnlyFolders": ""})
+
+    def test_an_empty_list_says_so(self):
+        def shown():
+            return self.page.empty.visible, self.page.folders.visible
+
+        self.assertEqual(self.page.empty.args, ("No folders in the list yet",))
+        self.page.loadSettings()
+        self.assertEqual(shown(), (True, False))
+        self.picked = "/data/a"
+        self.add.clicked.emit()
+        self.assertEqual(shown(), (False, True))
+        self.page.folders.select(0)
+        self.remove.clicked.emit()
+        self.assertEqual(shown(), (True, False))
+        self.params.strings["AllowedFolders"] = "/data/a"
+        self.page.loadSettings()
+        self.assertEqual(shown(), (False, True))
+
+    def test_remove_is_enabled_only_with_a_folder_selected(self):
+        self.params.strings["AllowedFolders"] = os.pathsep.join(["/data/a", "/data/b"])
+        self.page.loadSettings()
+        self.assertFalse(self.remove.enabled)
+        self.page.folders.select(0)
+        self.assertTrue(self.remove.enabled)
+        self.page.folders.select()
+        self.assertFalse(self.remove.enabled)
+        self.page.folders.select(1)
+        self.remove.clicked.emit()
+        self.assertEqual((self.listed(), self.remove.enabled), (["/data/a"], False))
 
     def test_load_shows_the_saved_folders_and_the_sandbox_switch(self):
         self.params.strings["AllowedFolders"] = os.pathsep.join(["/data/a", "/data/b"])
