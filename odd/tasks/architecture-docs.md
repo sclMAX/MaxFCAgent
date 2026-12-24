@@ -53,3 +53,7 @@ L1: 2026-12-24. The user ran `/skill:architecture-docs init`. The parent propose
 L2: 2026-12-24. T5 and T6 done inline. `tools/dump_tools.py` writes `docs/api/tools.md` (385 core tools; adapters are left out because they depend on what is installed).
 
 L3: Finding, not fixed here (documentation only): `os.getuid()` in `freecad/maxfcagent/bridge.py` (`bridge_file_path`, `write_bridge_file`) and `mcp/maxfcagent_mcp.py` does not exist on Windows, so by reading the code the bridge cannot start there with default settings. It contradicts S8 and is recorded in `docs/architecture/c4-context.md`.
+
+L4: 2026-12-24. Another session switched the shared checkout to `feat/release-look`, and the commits of T5 and T6 landed there. They were moved to `docs/architecture`, that branch was put back at `e2ad000`, and the work goes on in the worktree `.worktrees/architecture-docs`. That session then committed `b95a6d9`, which rewrites `README.md`, adds `docs/development.md` and `odd/tasks/release-0.1.md`, and changes `package.xml` and `init_gui.py`. After both branches are merged, run `/skill:architecture-docs update`.
+
+L5: 2026-12-24. T1-T4 done by four workers, documentation only. Their findings about the code are in the documents (`Findings`, `Known gaps`, `Open questions`). The findings 1-5 of `docs/features/chat/states.md` were reproduced with the host tests' fake agent; the rest come from reading the code.

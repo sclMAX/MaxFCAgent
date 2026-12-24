@@ -43,7 +43,7 @@ Dotted lines are decided but not built yet.
 | `host` | The code outside FreeCAD works on Python 3.11 | Tests that need FreeCAD skip here |
 | `freecad` | The FreeCAD suite, then the host suite against a real FreeCAD, with MaxProFrame at a pinned commit | Any skip fails the job |
 
-The `freecad` job stops after 30 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. The README's [CI section](../../README.md#ci) explains how to move to another FreeCAD version.
+The `freecad` job stops after 30 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.
 
 CI builds and publishes nothing.
 
