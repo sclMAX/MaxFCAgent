@@ -291,6 +291,15 @@ class ChatController(AcpListener):
 
     # Actions
 
+    def look(self):
+        """Re-read the offered providers without starting anything. With none, the transcript says why."""
+        try:
+            self.providers = self._provider_source.available()
+        except ChatError as exc:
+            self.providers = []
+            self._add("error", str(exc))
+        self._view.state_changed()
+
     def start(self):
         """Start a fresh agent process and session (New chat), dropping the current one."""
         self._drop_process()

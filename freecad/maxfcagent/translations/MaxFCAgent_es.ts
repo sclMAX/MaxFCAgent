@@ -230,6 +230,14 @@
         <translation>Chat de MaxFCAgent</translation>
     </message>
     <message>
+        <source>The current chat ends.</source>
+        <translation>El chat actual termina.</translation>
+    </message>
+    <message>
+        <source>Connect to %s?</source>
+        <translation>¿Conectar con %s?</translation>
+    </message>
+    <message>
         <source>Choose a folder for this chat</source>
         <translation>Elegir una carpeta para este chat</translation>
     </message>
@@ -722,10 +730,6 @@
         <translation>Nuevo chat</translation>
     </message>
     <message>
-        <source>The agent provider. Changing the provider starts a new chat.</source>
-        <translation>El proveedor del agente. Cambiar de proveedor inicia un nuevo chat.</translation>
-    </message>
-    <message>
         <source>The model the agent offers</source>
         <translation>El modelo que ofrece el agente</translation>
     </message>
@@ -750,8 +754,24 @@
         <translation>Configuración: agentes, proveedores por API y carpetas</translation>
     </message>
     <message>
-        <source>Stopped</source>
-        <translation>Detenido</translation>
+        <source>Connect</source>
+        <translation>Conectar</translation>
+    </message>
+    <message>
+        <source>The agent provider. Picking one connects nothing: click Connect.</source>
+        <translation>El proveedor del agente. Elegir uno no conecta nada: para eso está Conectar.</translation>
+    </message>
+    <message>
+        <source>Start this agent and a new chat with it</source>
+        <translation>Iniciar este agente y un chat nuevo con él</translation>
+    </message>
+    <message>
+        <source>Disconnect: stop the agent and end this chat</source>
+        <translation>Desconectar: detener el agente y terminar este chat</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Sin conectar</translation>
     </message>
     <message>
         <source>Starting…</source>
@@ -1216,6 +1236,38 @@
     <message>
         <source>There is no agent to use. Add one in the chat&apos;s settings (⚙).</source>
         <translation>No hay ningún agente para usar. Se agrega uno en la configuración del chat (⚙).</translation>
+    </message>
+    <message>
+        <source>%s gets this at %s:</source>
+        <translation>%s recibe esto en %s:</translation>
+    </message>
+    <message>
+        <source>%s, the program you added, gets this and may send it to its own service:</source>
+        <translation>%s, un programa agregado por el usuario, recibe esto y puede enviarlo a su propio servicio:</translation>
+    </message>
+    <message>
+        <source>%s, a service of %s, gets this:</source>
+        <translation>%s, un servicio de %s, recibe esto:</translation>
+    </message>
+    <message>
+        <source>your messages, and the files and images you attach;</source>
+        <translation>los mensajes, y los archivos e imágenes que se adjunten;</translation>
+    </message>
+    <message>
+        <source>your selection, and the names, sizes and other data the tools read from your documents;</source>
+        <translation>la selección, y los nombres, medidas y otros datos que las herramientas leen de los documentos;</translation>
+    </message>
+    <message>
+        <source>pictures of the 3D view or of a drawing, when the agent asks for one;</source>
+        <translation>imágenes de la vista 3D o de un plano, cuando el agente pide una;</translation>
+    </message>
+    <message>
+        <source>the paths of your document and of the folders the chat may use, the files the agent reads, and the errors of the tools.</source>
+        <translation>las rutas del documento y de las carpetas que puede usar el chat, los archivos que lee el agente y los errores de las herramientas.</translation>
+    </message>
+    <message>
+        <source>Check that its terms and your account allow this use. This is asked once for each service.</source>
+        <translation>Conviene revisar que sus términos y la cuenta permitan este uso. Se pregunta una vez por cada servicio.</translation>
     </message>
 </context>
 <context>

@@ -34,7 +34,8 @@ Behind it are more than 380 typed tools. The agent calls them one by one; none o
 - **Undo a whole request** with one click, however many steps it took.
 - **Only your folders**: the tools read and write in the document's folder, the chat's folder and the ones you allow. A folder can be read-only.
 - **A sandbox on Linux**: the agent's process can write only in those folders and its own settings.
-- **Nothing starts by itself**: no agent and no server runs until you open the chat or start the bridge.
+- **Nothing starts by itself**: no agent and no server runs until you click **Connect** or start the bridge.
+- **You know what is sent**: before the first connection to each service, the chat names it, lists the data it gets and asks.
 - **Your keys in the system keyring**, not in a file.
 
 What is protected, and what is not, is in [Security](https://github.com/sclMAX/MaxFCAgent/blob/main/docs/security.md).
@@ -53,7 +54,7 @@ What is protected, and what is not, is in [Security](https://github.com/sclMAX/M
 
 1. In FreeCAD 26.3 or later, open **Edit > Preferences > Addon Manager** and add the custom repository `https://github.com/sclMAX/MaxFCAgent` with the branch `main`.
 2. Install **MaxFCAgent** from **Tools > Addon manager** and restart FreeCAD.
-3. Click the chat button in the toolbar, or choose **MaxFCAgent > Agent chat**, and pick your agent. If none is found, **Add…** installs one.
+3. Click the chat button in the toolbar, or choose **MaxFCAgent > Agent chat**, pick your agent and click **Connect**. If none is found, **Add…** installs one.
 
 Save your document first, so the agent works in its folder. Then try:
 

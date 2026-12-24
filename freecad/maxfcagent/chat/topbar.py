@@ -17,17 +17,21 @@ from ..i18n import translate
 from . import settings_widgets, theme
 
 NEW_CHAT = translate("MaxFCAgent", "New chat")
-PROVIDER_TOOLTIP = translate("MaxFCAgent", "The agent provider. Changing the provider starts a new chat.")
+CONNECT = translate("MaxFCAgent", "Connect")
+PROVIDER_TOOLTIP = translate("MaxFCAgent", "The agent provider. Picking one connects nothing: click Connect.")
 MODEL_TOOLTIP = translate("MaxFCAgent", "The model the agent offers")
 EFFORT_TOOLTIP = translate("MaxFCAgent", "The reasoning effort the agent offers")
 NEW_CHAT_TOOLTIP = translate("MaxFCAgent", "Stop this agent and start a fresh agent and session")
+CONNECT_TOOLTIP = translate("MaxFCAgent", "Start this agent and a new chat with it")
+DISCONNECT_TOOLTIP = translate("MaxFCAgent", "Disconnect: stop the agent and end this chat")
 ADD_FOLDER = translate("MaxFCAgent", "Add folder…")
 ADD_FOLDER_TOOLTIP = translate("MaxFCAgent", "Let MaxFCAgent's tools read and write in another folder, for this chat "
                                              "only")
 ADD_ITEM = translate("MaxFCAgent", "Add…")
 ADD_DATA = "settings:add"  # the "Add…" entry's data: opens the settings, is no provider id
 SETTINGS_TOOLTIP = translate("MaxFCAgent", "Settings: agents, API providers and folders")
-STATES = {"stopped": (translate("MaxFCAgent", "Stopped"), "error"),  # what the dot says, and the token of its color
+# What the dot says, and the token of its color
+STATES = {"stopped": (translate("MaxFCAgent", "Not connected"), "muted"),
           "starting": (translate("MaxFCAgent", "Starting…"), "warning"),
           "ready": (translate("MaxFCAgent", "Ready"), "success"),
           "working": (translate("MaxFCAgent", "Working…"), "warning")}
@@ -141,6 +145,10 @@ QPushButton#iconButton:hover {{ background: {code_bg}; }}
 QPushButton#iconButton:focus {{ border-color: {muted}; }}
 QPushButton#newChat {{ background: {user_bubble}; color: {text}; border: 1px solid {accent}; padding: 3px 10px;
     font-weight: bold; }}
+QPushButton#connect {{ background: {accent}; color: {accent_text}; border: 1px solid {accent}; padding: 3px 10px;
+    font-weight: bold; }}
+QPushButton#connect:hover, QPushButton#connect:focus {{ border-color: {text}; }}
+QPushButton#connect:disabled {{ background: transparent; color: {muted}; border-color: {border}; }}
 QPushButton#newChat:hover, QPushButton#newChat:focus {{ border-color: {text}; }}
 QLabel#context {{ background: transparent; }}
 QFrame#folders {{ background: {base}; border: 1px solid {border}; }}
@@ -161,18 +169,20 @@ def open_folder(path):
 
 
 class TopBar(QtWidgets.QWidget):
-    """Provider, model and effort combos and the settings button; status dot, context line, Add folder… and New chat.
+    """Provider, model and effort combos and the settings button; status dot, context line, Add folder…, Disconnect,
+    and New chat or Connect.
 
     Callbacks in: on_provider(provider_id), on_config(config_id, value), on_new_chat(),
+    on_connect(), on_disconnect(),
     on_settings() for the settings button and the "Add…" entry (the combo then shows the current provider again),
     on_add_folder() for the folder button and, once there are folders to list, for "Add folder…" in that list;
     listed_folders() returns those of the settings, as (path, read_only), and on_remove_folder(path)
     takes one of them, or one given to the chat, away.
-    Setters out: set_providers, set_options, set_context, set_grants, set_state. Refills block the combos' signals, so
-    showing the controller's state never calls back into it."""
+    Setters out: set_providers, set_options, set_context, set_grants, set_state, set_connection. Refills block the
+    combos' signals, so showing the controller's state never calls back into it."""
 
     def __init__(self, on_provider, on_config, on_new_chat, on_settings, on_add_folder, listed_folders,
-                 on_remove_folder, parent=None):
+                 on_remove_folder, on_connect, on_disconnect, parent=None):
         super().__init__(parent)
         self._on_provider, self._on_config, self._on_settings = on_provider, on_config, on_settings
         self._on_add_folder, self._listed_folders = on_add_folder, listed_folders
@@ -237,6 +247,11 @@ class TopBar(QtWidgets.QWidget):
             "iconButton", "", "%s\n%s" % (ADD_FOLDER, ADD_FOLDER_TOOLTIP), self._folder_clicked)
         self.folder_button.setAccessibleName(ADD_FOLDER)
         actions.addWidget(self.folder_button)
+        self.disconnect_button = self._button("iconButton", "", DISCONNECT_TOOLTIP, on_disconnect)
+        self.disconnect_button.setAccessibleName(DISCONNECT_TOOLTIP)
+        actions.addWidget(self.disconnect_button)
+        self.connect_button = self._button("connect", CONNECT, CONNECT_TOOLTIP, on_connect)
+        actions.addWidget(self.connect_button)
         self.new_button = self._button("newChat", NEW_CHAT, NEW_CHAT_TOOLTIP, on_new_chat)
         actions.addWidget(self.new_button)
         layout.addLayout(actions)
@@ -286,6 +301,14 @@ class TopBar(QtWidgets.QWidget):
         self.status.setToolTip(STATES[state][0])
         self.status.setAccessibleName(STATES[state][0])
         self._paint_state()
+
+    def set_connection(self, running, waiting, possible):
+        """Offer Disconnect while an agent is ``running``, and Connect instead of New chat while the agent picked is
+        ``waiting`` for it; there has to be one (``possible``)."""
+        self.disconnect_button.setVisible(running)
+        self.connect_button.setVisible(waiting)
+        self.connect_button.setEnabled(possible)
+        self.new_button.setVisible(not waiting)
 
     # Internals
 
@@ -394,8 +417,10 @@ class TopBar(QtWidgets.QWidget):
         self._tokens = tokens
         self._body.setStyleSheet(qss)
         for button, icon in ((self.settings_button, "settings"), (self.folder_button, "folder_add"),
-                             (self.new_button, "new_chat")):
+                             (self.new_button, "new_chat"), (self.disconnect_button, "unplug")):
             button.setIcon(settings_widgets.pixmap(icon, tokens["text"], 18, self.devicePixelRatioF()))
+        self.connect_button.setIcon(settings_widgets.pixmap("plug", tokens["accent_text"], 18,
+                                                            self.devicePixelRatioF()))
         self._paint_state()
 
     def changeEvent(self, event):

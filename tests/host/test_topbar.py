@@ -163,7 +163,7 @@ class TextsTest(unittest.TestCase):
     def test_buttons_and_the_provider_tooltip(self):
         self.assertEqual(topbar.NEW_CHAT, "New chat")
         self.assertFalse(hasattr(topbar, "UNDO_TURN"), "a turn is undone from the transcript's ↶ undo link")
-        self.assertIn("Changing the provider starts a new chat", topbar.PROVIDER_TOOLTIP)
+        self.assertIn("Picking one connects nothing", topbar.PROVIDER_TOOLTIP)
 
 
 class StylesheetTest(unittest.TestCase):

@@ -16,7 +16,7 @@ from PySide import QtCore, QtWidgets
 from .. import gui_bridge, path_policy, turns
 from ..commands import NOTE_COMMAND
 from ..i18n import translate
-from . import agents, api_dialog, api_providers, config_dialog, custom_agents, custom_dialog, install_dialog
+from . import agents, api_dialog, api_providers, config_dialog, consent, custom_agents, custom_dialog, install_dialog
 from . import providers, sandbox
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
@@ -235,7 +235,8 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
                              on_settings=self._open_settings, on_add_folder=self._add_folder,
-                             listed_folders=self._listed_folders, on_remove_folder=self._remove_folder)
+                             listed_folders=self._listed_folders, on_remove_folder=self._remove_folder,
+                             on_connect=self._connect, on_disconnect=self._disconnect)
         self.config_dialog = None
         self.install_dialog = None
         self.api_dialog = None
@@ -260,6 +261,8 @@ class ChatDock(QtWidgets.QDockWidget):
         self.drop_filter.install(self)
         self._selection_observer = None
         self._redraw_pending = False
+        self._picked = None  # the provider picked in the top bar, to connect to
+        self._send_when_ready = False  # the user sent a message before connecting: it is still in the composer
         self._markups = 0  # markups attached so far: names them markup-1.png, markup-2.png, ...
         self._shown_folder = None  # the new session folder the context line shows, until a refused start removes it
         self.controller = ChatController(
@@ -286,12 +289,75 @@ class ChatDock(QtWidgets.QDockWidget):
         return folder
 
     def _send(self, text):
+        """Send ``text``. Without a connection to the agent picked, connect first: the text stays in the composer until
+        the session is up."""
+        if self._waiting():
+            if text.strip():
+                self._connect(then_send=True)
+            return False
         sent = self.controller.send(text)
         self._show_selection()
         return sent
 
+    # The connection: nothing starts until the user asks for it
+
     def _pick_provider(self, provider_id):
-        self.controller.set_provider(provider_id)
+        """The provider to connect to; the chat that runs goes on until then."""
+        self._picked = provider_id
+        self.state_changed()
+        self.config_changed()
+
+    def _pick(self):
+        """The id of the provider the top bar shows: the one picked, the one in use, or the last one used. None without
+        any."""
+        controller = self.controller
+        ids = [provider["id"] for provider in controller.providers]
+        if self._picked in ids:
+            return self._picked
+        if controller.running and controller.provider in ids:
+            return controller.provider
+        return providers.choose_provider(controller.providers, providers.saved()) if ids else None
+
+    def _waiting(self):
+        """Whether the provider shown is still to be connected."""
+        return not self.controller.running or self._pick() != self.controller.provider
+
+    def _connect(self, then_send=False):
+        """Connect or a message was sent: ask what has to be asked, then start a chat with the provider picked."""
+        controller = self.controller
+        self._send_when_ready = False
+        self._refresh_providers()  # a program or a folder may have changed since
+        picked = self._pick()
+        if picked is None:
+            controller.look()  # says why
+            return
+        provider = next(item for item in controller.providers if item["id"] == picked)
+        texts = [consent.question(provider)] if consent.needed(provider) else []
+        if controller.running:
+            texts.append(translate("MaxFCAgent", "The current chat ends."))
+        if texts:
+            texts.append(translate("MaxFCAgent", "Connect to %s?") % provider["name"])
+            buttons = QtWidgets.QMessageBox.StandardButton
+            if QtWidgets.QMessageBox.question(self, "MaxFCAgent", "\n\n".join(texts), buttons.Yes | buttons.No,
+                                              buttons.No) != buttons.Yes:
+                return
+        consent.give(provider)
+        if picked != providers.choose_provider(controller.providers, providers.saved()):
+            providers.save(picked)
+        self._picked = None
+        self._restart()
+        self._send_when_ready = then_send and controller.running  # else the transcript says why
+        self._send_waiting()
+
+    def _disconnect(self):
+        self._send_when_ready = False
+        self.controller.close()
+
+    def _send_waiting(self):
+        """The session is up: send the message the user wrote before connecting."""
+        if self._send_when_ready and self.controller.can_send:
+            self._send_when_ready = False
+            self.composer.send()
 
     def _add_folder(self):
         """The top bar's Add folder…: the user picks a folder for this chat only."""
@@ -372,9 +438,12 @@ class ChatDock(QtWidgets.QDockWidget):
             self.install_dialog = None
 
     def _agent_installed(self, provider_id):
-        """Use the agent just installed: save it as the choice and start a new chat, which offers it."""
-        providers.save(provider_id)
-        self._restart()
+        """Show the agent just installed, ready to connect. A chat that already uses it starts again with it."""
+        if self.controller.running and provider_id == self.controller.provider:
+            self._restart()
+            return
+        self._picked = provider_id
+        self._refresh_providers()
 
     def _restart(self):
         """A new chat with the saved provider or, when it is not found any more, the next one."""
@@ -391,8 +460,8 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _agent_updated(self, provider_id):
         """Use the new version, in a new chat only when this agent is the one in use, then remove the older ones."""
-        if provider_id == self.controller.provider:
-            self._agent_installed(provider_id)
+        if self.controller.running and provider_id == self.controller.provider:
+            self._restart()
         else:
             self._refresh_providers()
         root, agent_id = providers.install_root(), agents.curated(provider_id)["id"]
@@ -415,21 +484,17 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _remove_provider(self, provider_id, text, remove):
         """Ask ``text``, then ``remove()``, which returns what went wrong or None. The chat of the provider in use is
-        stopped first, and a new one starts with the next provider found. Whether the user said yes."""
-        if provider_id == self.controller.provider:
+        stopped first. Whether the user said yes."""
+        if self.controller.running and provider_id == self.controller.provider:
             text += "\n\n" + translate("MaxFCAgent", "It is the agent in use: the current chat ends.")
         buttons = QtWidgets.QMessageBox.StandardButton
         if QtWidgets.QMessageBox.question(self._settings_parent(), "MaxFCAgent", text, buttons.Yes | buttons.No,
                                           buttons.No) != buttons.Yes:
             return False
-        in_use = provider_id == self.controller.provider  # an install finishing meanwhile may have changed it
-        if in_use:
-            self.controller.close()
+        if self.controller.running and provider_id == self.controller.provider:
+            self._disconnect()
         problem = remove()
-        if in_use:
-            self._restart()
-        else:
-            self._refresh_providers()
+        self.controller.look()
         if problem is not None:
             QtWidgets.QMessageBox.warning(self._settings_parent(), "MaxFCAgent", problem)
         return True
@@ -468,19 +533,15 @@ class ChatDock(QtWidgets.QDockWidget):
             lambda: providers.set_hidden(provider_id, True))
 
     def _restore_agent(self, provider_id):
-        """Offer it again. With no chat running it starts one, unless its program is not found any more."""
+        """Offer it again, and show it unless a chat runs."""
         providers.set_hidden(provider_id, False)
-        self._refresh_providers()
-        if not self.controller.running and provider_id in [item["id"] for item in self.controller.providers]:
-            self._agent_installed(provider_id)
+        self._provider_saved({"id": provider_id}, True)
 
     def _provider_saved(self, entry, new):
-        """Offer what was added or edited. A chat that runs goes on; a new provider starts one only when none does."""
+        """Offer what was added or edited, and show a new one unless a chat runs, which goes on."""
         if new and not self.controller.running:
-            providers.save(entry["id"])
-            self._restart()
-        else:
-            self._refresh_providers()
+            self._picked = entry["id"]
+        self._refresh_providers()
 
     # The providers reached through an API key (the API tab of the settings)
 
@@ -614,7 +675,9 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def config_changed(self):
         controller = self.controller
-        self.topbar.set_options(controller.config_option("model"), controller.config_option("thought_level"))
+        options = [None, None] if self._waiting() else [controller.config_option(category)
+                                                        for category in ("model", "thought_level")]
+        self.topbar.set_options(*options)
         self._show_agent()
 
     def state_changed(self):
@@ -623,17 +686,24 @@ class ChatDock(QtWidgets.QDockWidget):
             self._shown_folder = None
             self.topbar.set_context(context_line(document_name(), None))
         self.composer.set_busy(controller.can_stop)
-        self.composer.set_can_send(controller.can_send)
+        waiting = self._waiting()
+        self.composer.set_can_send(controller.can_send or (waiting and not controller.can_stop))
         self.composer.set_can_attach(controller.can_attach)
         self.transcript.set_busy_since(controller.busy_since)
-        self.topbar.set_providers(controller.providers, controller.provider)
+        self.topbar.set_providers(controller.providers, self._pick())
+        self.topbar.set_connection(controller.running, waiting, bool(controller.providers))
         self.topbar.set_grants(controller.can_attach, controller.granted_folders)
-        self.topbar.set_state(session_state(controller.running, controller.can_attach, controller.can_stop))
+        # of the agent shown, which may not be the one in use
+        self.topbar.set_state(session_state(not waiting, controller.can_attach, controller.can_stop))
         if self.config_dialog is not None:  # an agent installed or removed from it shows so
             self.config_dialog.set_agents(self._agent_rows())
             self.config_dialog.set_apis(self._api_rows())
         self._show_agent()
         self.transcript_changed()  # the transcript's "↶ undo" follows can_undo
+        if self._send_when_ready and not controller.running:
+            self._send_when_ready = False
+        elif self._send_when_ready and controller.can_send:
+            QtCore.QTimer.singleShot(0, self._send_waiting)  # after what the controller is doing
 
     # Qt events
 
@@ -652,7 +722,7 @@ class ChatDock(QtWidgets.QDockWidget):
 
 
 def open_chat():
-    """Show the chat dock; start the bridge and an agent session unless one is already running."""
+    """Show the chat dock. It starts no agent and no bridge: the user connects."""
     dock = _state["dock"]
     if dock is None:
         dock = ChatDock(Gui.getMainWindow(), api_providers.make_agent)
@@ -666,7 +736,8 @@ def open_chat():
     dock.raise_()
     dock.observe_selection()
     if not dock.controller.running:
-        dock.controller.start()
+        dock.topbar.set_context(context_line(document_name(), session_cwd()))  # where a chat would work
+        dock.controller.look()
     return dock
 
 

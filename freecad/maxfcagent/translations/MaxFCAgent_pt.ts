@@ -230,6 +230,14 @@
         <translation>Chat do MaxFCAgent</translation>
     </message>
     <message>
+        <source>The current chat ends.</source>
+        <translation>O chat atual termina.</translation>
+    </message>
+    <message>
+        <source>Connect to %s?</source>
+        <translation>Conectar a %s?</translation>
+    </message>
+    <message>
         <source>Choose a folder for this chat</source>
         <translation>Escolher uma pasta para este chat</translation>
     </message>
@@ -722,10 +730,6 @@
         <translation>Novo chat</translation>
     </message>
     <message>
-        <source>The agent provider. Changing the provider starts a new chat.</source>
-        <translation>O provedor do agente. Trocar o provedor inicia um novo chat.</translation>
-    </message>
-    <message>
         <source>The model the agent offers</source>
         <translation>O modelo que o agente oferece</translation>
     </message>
@@ -750,8 +754,24 @@
         <translation>Configurações: agentes, provedores por API e pastas</translation>
     </message>
     <message>
-        <source>Stopped</source>
-        <translation>Parado</translation>
+        <source>Connect</source>
+        <translation>Conectar</translation>
+    </message>
+    <message>
+        <source>The agent provider. Picking one connects nothing: click Connect.</source>
+        <translation>O provedor do agente. Escolher um não conecta nada: clique em Conectar.</translation>
+    </message>
+    <message>
+        <source>Start this agent and a new chat with it</source>
+        <translation>Iniciar este agente e um novo chat com ele</translation>
+    </message>
+    <message>
+        <source>Disconnect: stop the agent and end this chat</source>
+        <translation>Desconectar: parar o agente e terminar este chat</translation>
+    </message>
+    <message>
+        <source>Not connected</source>
+        <translation>Não conectado</translation>
     </message>
     <message>
         <source>Starting…</source>
@@ -1216,6 +1236,38 @@
     <message>
         <source>There is no agent to use. Add one in the chat&apos;s settings (⚙).</source>
         <translation>Não há nenhum agente para usar. Adicione um nas configurações do chat (⚙).</translation>
+    </message>
+    <message>
+        <source>%s gets this at %s:</source>
+        <translation>%s recebe isto em %s:</translation>
+    </message>
+    <message>
+        <source>%s, the program you added, gets this and may send it to its own service:</source>
+        <translation>%s, um programa adicionado pelo usuário, recebe isto e pode enviá-lo ao seu próprio serviço:</translation>
+    </message>
+    <message>
+        <source>%s, a service of %s, gets this:</source>
+        <translation>%s, um serviço da %s, recebe isto:</translation>
+    </message>
+    <message>
+        <source>your messages, and the files and images you attach;</source>
+        <translation>as mensagens, e os arquivos e imagens anexados;</translation>
+    </message>
+    <message>
+        <source>your selection, and the names, sizes and other data the tools read from your documents;</source>
+        <translation>a seleção, e os nomes, medidas e outros dados que as ferramentas leem dos documentos;</translation>
+    </message>
+    <message>
+        <source>pictures of the 3D view or of a drawing, when the agent asks for one;</source>
+        <translation>imagens da vista 3D ou de um desenho, quando o agente pede uma;</translation>
+    </message>
+    <message>
+        <source>the paths of your document and of the folders the chat may use, the files the agent reads, and the errors of the tools.</source>
+        <translation>os caminhos do documento e das pastas que o chat pode usar, os arquivos que o agente lê e os erros das ferramentas.</translation>
+    </message>
+    <message>
+        <source>Check that its terms and your account allow this use. This is asked once for each service.</source>
+        <translation>Verifique se os termos dele e a sua conta permitem este uso. Pergunta-se uma vez por cada serviço.</translation>
     </message>
 </context>
 <context>
