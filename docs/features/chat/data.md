@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/turns.py
   - freecad/maxfcagent/tools/gui.py
   - freecad/maxfcagent/init_gui.py
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -141,6 +141,7 @@ These fields of `ChatController` last as long as one agent, except where noted.
 | Session folder | `~/MaxFCAgent/<YYYY-MM-DD_HH-MM-SS>` in local time, with `-2`, `-3`... when taken; only when the active document has no saved file | `new_session_folder` |
 | Capture of a 3D view | A `maxfcagent-*.png` file in the system's temporary folder | `_save_png` in `tools/gui.py` |
 | Toolbar set-up mark | `ToolbarSetUp` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent` | `_ensure_global_toolbar` |
+| Accepted services | `Consents`, a JSON list in the same preference group. A custom command is kept as a digest, since it may hold a key | `consent.give` |
 | Provider choice, model and effort picks | The same preference group; see [agent-providers](../agent-providers/README.md) | `providers.save`, `providers.save_pick` |
 
 The transcript, the attachments and the permission answers are never written to disk by the chat. The session folder is empty when it is made: what appears in it comes from the agent or from the tools.
@@ -149,7 +150,7 @@ The transcript, the attachments and the permission answers are never written to 
 
 | Data | Kept until |
 |---|---|
-| Transcript | FreeCAD quits. New chat, another provider and closing the dock keep it: no code clears the list |
+| Transcript | FreeCAD quits. New chat, Disconnect, another provider and closing the dock keep it: no code clears the list |
 | Pending attachments | They are sent or removed. They survive New chat and closing the dock |
 | Permission requests | They are answered, or the turn or the agent ends |
 | Last finished turn | It is undone, another turn begins and ends, or FreeCAD quits |

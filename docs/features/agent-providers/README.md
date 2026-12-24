@@ -11,7 +11,7 @@ sources:
   - freecad/maxfcagent/chat/sandbox.py
   - freecad/maxfcagent/chat/web_switch.py
   - freecad/maxfcagent/chat/gemini-no-web.toml
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -92,7 +92,8 @@ The settings dialog that lists the agents (`config_dialog.py`) and the code that
 - An id in `HiddenAgents` is not offered.
 - The API providers come last.
 - `choose_provider` takes the saved choice when it is offered, else `custom`, else the first one offered.
-- With nothing to offer, `available_providers` raises a `ChatError` whose text says what to do.
+- Picking one starts nothing: the [chat](../chat/README.md) starts it on **Connect**, once the user accepted its service.
+- With nothing to offer, `available_providers` raises a `ChatError`: the problem of the `AgentCommand` command if there is one, else that an agent can be added in the settings.
 
 ## What limits each agent
 
@@ -113,7 +114,7 @@ Linux, Windows and macOS are supported. The protection is not the same on the th
 | | Linux | macOS | Windows |
 |---|---|---|---|
 | Sandbox | `bwrap`, on by default. The agent does not start when it is on and cannot work | **None** | **None** |
-| Message about the sandbox | The chat says what the agent may write, or that the sandbox is off | None for the four agents of the list. A custom command says "the sandbox is off" | As on macOS |
+| Message about the sandbox | The chat says what the agent may write, or that the sandbox is off | Before the first connection and at the start of every chat, the chat says that there is none | As on macOS |
 | `AgentSandbox` preference | Decides | Shown in the settings, no effect | Shown in the settings, no effect |
 | Environment | Common variables and the provider's, names match exactly | As on Linux | The system's own variables pass too (`WINDOWS_NAMES`, `WINDOWS_PREFIXES`), names match in any case |
 | Registry build (`platform_key`) | `linux-x86_64` or `linux-aarch64`, with `-musl` on a musl system | `darwin-x86_64` or `darwin-aarch64` | `windows-x86_64` or `windows-aarch64` |
@@ -123,8 +124,7 @@ Linux, Windows and macOS are supported. The protection is not the same on the th
 ## Known gaps
 
 - **No sandbox on Windows and macOS.** `sandbox.prepare` returns the command unchanged when the platform is not Linux. The agent runs with all the permissions of the user, limited only by its own tools. For Gemini, Antigravity and a custom command that means MaxFCAgent sets no limit on what they read, write or run.
-- **The chat does not say so there.** `prepare` returns no line outside Linux, so Claude, Codex, Gemini and Antigravity start without any notice.
-- **No CI on Windows and macOS.** Their branches are tested only by simulation on Linux, for example `test_off_linux_the_agent_starts_as_it_is_without_a_line` in `tests/host/test_sandbox.py`.
+- **No CI on Windows and macOS.** Their branches are tested only by simulation on Linux, for example `test_off_linux_the_agent_starts_as_it_is_and_the_line_says_there_is_no_sandbox` in `tests/host/test_sandbox.py`.
 
 The other limits are in [Security](../../security.md#known-limits).
 
@@ -138,7 +138,7 @@ The other limits are in [Security](../../security.md#known-limits).
 
 ## Open questions
 
-- Is a sandbox planned for Windows and macOS, and should the chat say there that there is none? TBD (owner: sclMAX)
+- Is a sandbox planned for Windows and macOS? TBD (owner: sclMAX)
 - Who updates the pinned version in `providers.DEFAULT_PACKAGE`, and when? TBD (owner: sclMAX)
 
 ## See also

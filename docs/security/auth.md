@@ -16,7 +16,7 @@ sources:
   - freecad/maxfcagent/chat/api_tools.py
   - freecad/maxfcagent/chat/keyring_store.py
   - mcp/maxfcagent_mcp.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -152,11 +152,13 @@ MaxFCAgent never gives an API key to an agent program. An agent does get the var
 
 ## Windows
 
-> Inferred: the bridge cannot start on Windows, so there only the own API agent works. `bridge.py:bridge_file_path` and `write_bridge_file` call `os.getuid()`, which Python has only on Unix, and so does `maxfcagent_mcp.py:fallback_bridge_file`. Not run on Windows.
+Windows has no `os.getuid()`, so there the bridge file's owner is not checked. The file is in `%LOCALAPPDATA%` instead of a shared temporary folder (`bridge.py:bridge_file_path`, `maxfcagent_mcp.py:fallback_bridge_file`).
+
+> Inferred: other users cannot write there, because Windows gives that folder only to its user and the administrators. Not checked on a real Windows. `XDG_RUNTIME_DIR` is ignored there. With `MAXFCAGENT_BRIDGE_FILE` the user picks the folder and answers for it: in a shared one, another user could read the token.
 
 ## Open questions
 
-- How should the bridge prove who owns its file on Windows? TBD (owner: sclMAX)
+- Who will check the permissions of the bridge file on a real Windows? TBD (owner: sclMAX)
 
 ## See also
 

@@ -12,7 +12,7 @@ sources:
   - freecad/maxfcagent/chat/api_tools.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -74,7 +74,7 @@ With `--headless <FreeCADCmd>` the MCP server starts a private FreeCAD that runs
 | MCP over HTTP | `http.server`, standard library | Serves the MCP tools to the chat's agent | `freecad/maxfcagent/mcp_http.py` | A chat session starts with an agent that supports it |
 | MCP server over stdio | Host `python3` 3.10 or later, standard library | Serves the MCP tools to any MCP client | `mcp/maxfcagent_mcp.py` | An MCP client starts it |
 | Headless FreeCAD | `FreeCADCmd` | Bridge and tools without a GUI: no screenshots, no selection | `freecad/maxfcagent/headless_serve.py` | The MCP server runs with `--headless` |
-| Agent process | Third-party program | Holds the conversation with its model and asks for tools | started from `freecad/maxfcagent/chat/` | The user opens the chat |
+| Agent process | Third-party program | Holds the conversation with its model and asks for tools | started from `freecad/maxfcagent/chat/` | The user connects the chat |
 
 ## Where data lives
 

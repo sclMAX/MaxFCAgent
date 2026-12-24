@@ -8,7 +8,7 @@ sources:
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
   - tools/freecad-dev.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -64,7 +64,7 @@ EOF
 ### Fix
 
 1. **Start the bridge**, or stop it and start it again: **MaxFCAgent > Stop agent bridge**, then **Start agent bridge**. This writes a new file. The MCP server reads the file on every call, so it does not need a restart. After a stop, a chat that is open also needs the bridge started again.
-2. **Make both sides use the same path.** The path comes from `MAXFCAGENT_BRIDGE_FILE`, else `XDG_RUNTIME_DIR`, else the temporary folder ([the order](../../features/bridge-mcp/data.md#bridge-file)). The usual difference is an agent started without `XDG_RUNTIME_DIR`. Give the agent's MCP server the variable `MAXFCAGENT_BRIDGE_FILE` with the path of the report view.
+2. **Make both sides use the same path.** The path comes from `MAXFCAGENT_BRIDGE_FILE`, else `XDG_RUNTIME_DIR`, else the temporary folder. On Windows it is `MAXFCAGENT_BRIDGE_FILE`, else `%LOCALAPPDATA%`, and `XDG_RUNTIME_DIR` does nothing ([the order](../../features/bridge-mcp/data.md#bridge-file)). The usual difference is an agent started without `XDG_RUNTIME_DIR`. Give the agent's MCP server the variable `MAXFCAGENT_BRIDGE_FILE` with the path of the report view.
 3. **Do not trust a file that another user could have written.** Give both sides an `XDG_RUNTIME_DIR` of your own. If the reason is only `has mode ..., not 0700` and the folder is yours, `chmod 700 <folder>` is enough.
 
 With two FreeCAD windows, the last bridge to start owns the file, and the tools act on that FreeCAD. Restart the bridge in the one you want.
@@ -122,15 +122,9 @@ If it is busy, close the FreeCAD window opened with `tools/freecad-dev.py`, whic
 
 ## On Windows
 
-The bridge cannot start on Windows with its default settings, and there is no complete workaround. The code calls `os.getuid()`, which Python does not have there:
+A copy of the addon from before the first release fails with the `getuid` error. Update the addon, then restart FreeCAD and the agent.
 
-- `bridge_file_path` in `freecad/maxfcagent/bridge.py`, to choose the default path;
-- `write_bridge_file` in the same file, when the folder already exists;
-- `fallback_bridge_file` in `mcp/maxfcagent_mcp.py`, on every call. So the MCP server fails also when `MAXFCAGENT_BRIDGE_FILE` lets the bridge start.
-
-This affects the agents outside FreeCAD and those the chat starts as a program. It was checked by removing `os.getuid` from Python on Linux, not on a real Windows.
-
-> Inferred: a [model through an API key](../../chat.md#use-a-model-through-an-api-key) is the way left, since that agent uses no bridge. Nobody has tried it on Windows.
+The bridge file is now `%LOCALAPPDATA%\maxfcagent\bridge.json`. This was checked by removing `os.getuid` from Python on Linux, not on a real Windows: if it fails there, [escalate](#escalate).
 
 ## Escalate
 
@@ -141,7 +135,3 @@ Open an issue at https://github.com/sclMAX/MaxFCAgent/issues with:
 - the FreeCAD version, the system and the agent.
 
 Leave out the contents of the bridge file.
-
-## Open questions
-
-- When will Windows, a supported platform, get a bridge that starts? TBD (owner: sclMAX)

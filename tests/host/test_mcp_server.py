@@ -19,8 +19,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SERVER = os.path.join(REPO, "mcp", "maxfcagent_mcp.py")
 sys.path.insert(0, HERE)
+if REPO not in sys.path:
+    sys.path.insert(0, REPO)
 
 from fake_bridge import PNG_B64, FakeBridge  # noqa: E402
+
+from freecad.maxfcagent import bridge  # noqa: E402
 
 TOOL_NAMES = {"find_commands", "call_command", "inspect_document", "screenshot"}
 
@@ -404,6 +408,25 @@ class FallbackBridgeFileTests(Base):
         self.assertIn("its directory %s belongs to uid %d, not %d" % (other_dir, os.getuid(), other),
                       result["content"][0]["text"])
         self.assertEqual(self.bridge.requests, [])
+
+    def test_windows_finds_and_uses_the_bridge_without_getuid(self):
+        """Windows has no os.getuid: the server looks where the bridge writes, %LOCALAPPDATA%, and calls it."""
+        env = dict(self.env, LOCALAPPDATA=os.path.join(self.tmp, "Local"))
+        server = load_server_module()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(os, "getuid"):
+            del os.getuid
+            path = server.bridge_file_path()
+            self.assertEqual(path, os.path.join(self.tmp, "Local", "maxfcagent", "bridge.json"))
+            self.assertEqual(path, bridge.bridge_file_path(), "the bridge writes it there")
+            os.makedirs(os.path.dirname(path))
+            self.bridge = FakeBridge(path).start()
+            result = server.run_tool(server.BridgeClient(path), "inspect_document", {})
+            os.environ["XDG_RUNTIME_DIR"] = self.tmp
+            self.assertEqual(server.bridge_file_path(), path)
+            del os.environ["LOCALAPPDATA"]
+            self.assertEqual(server.bridge_file_path(), bridge.bridge_file_path())
+        self.assertFalse(result.get("isError", False), result)
+        self.assertEqual([r["method"] for r in self.bridge.requests], ["inspect"])
 
 
 class CallTimeoutTests(Base):

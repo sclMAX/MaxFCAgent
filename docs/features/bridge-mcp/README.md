@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -66,7 +66,7 @@ flowchart LR
 - **The HTTP server never touches FreeCAD.** Its threads send each tool call through the bridge socket, as the stdio server does.
 - **One MCP implementation.** `mcp_http.mcp_module()` loads `mcp/maxfcagent_mcp.py` as a module, so both transports share tools, schemas and version negotiation.
 - **Loopback and a token.** Both servers bind only 127.0.0.1 on a port the system picks. The bridge needs a new token per start; the HTTP server, a secret per server.
-- **The bridge does not start on its own.** The user runs **Start agent bridge**, or opens the chat with an agent that needs it (`ChatController.start`).
+- **The bridge does not start on its own.** The user runs **Start agent bridge**, or connects the chat to an agent (`ChatController.start`).
 
 ## MCP tools
 
@@ -91,21 +91,19 @@ The `initialize` answer also carries instructions: how to use these tools, and t
 
 CI runs these tests on Linux only.
 
-- **Windows.**
-  > Inferred: the bridge and both MCP servers do not work there. `bridge_file_path`, `write_bridge_file` and `fallback_bridge_file` call `os.getuid()`, which Python has only on Unix. `BridgeClient._read_file` calls `fallback_bridge_file()` on every request, so setting `MAXFCAGENT_BRIDGE_FILE` does not avoid it. Not run on Windows.
+- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked, so `XDG_RUNTIME_DIR` is ignored. A headless bridge does not stop on the end of a piped stdin there, because `select` takes only sockets: started by hand with one, it exits. Ending the MCP server ends its headless FreeCAD at once, and FEM solvers it started go on. The host tests simulate it on Linux; not run on a real Windows.
 - **macOS and other systems without Linux's `prctl`.** A headless bridge does not get the signal sent when its launcher dies. `SIGTERM` and the end of a piped stdin still stop it (`_term_on_parent_death`).
 - **`tools/freecadcmd-locked`** needs `flock` and an extracted Linux copy of FreeCAD in `.freecad-test/26.3/`. `--headless` accepts any other `FreeCADCmd` path.
 
 ## Findings
 
 - The MCP `screenshot` tool offers the view `back`, but `view.screenshot` accepts `rear`. An agent that asks for `back` gets `invalid_params`. The tool also declares a minimum size of 1 pixel, and the registry needs at least 16.
-- The MCP server reports version `0.1.0` (`SERVER_VERSION`), while the addon and the bridge report `0.0.1` (`__version__`).
+- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `0.1.0` today, and no test compares them.
 - Two FreeCAD processes that use the same bridge file path do not stop each other. The last one to start replaces the file, so new clients reach only that one.
 - `Mcp-Session-Id` is only sent. The HTTP server does not check it, and `DELETE` answers 200 without ending anything. The secret is what controls access.
 
 ## Open questions
 
-- How should the bridge check file ownership on Windows, which is an officially supported platform? TBD (owner: sclMAX)
 - Which version should the MCP server report? TBD (owner: sclMAX)
 
 ## See also

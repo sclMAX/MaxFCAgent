@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -48,8 +48,8 @@ classDiagram
 A JSON file that tells clients where the bridge is. Its path is the first of these that applies (`bridge_file_path`, the same in both programs):
 
 1. `MAXFCAGENT_BRIDGE_FILE`
-2. `$XDG_RUNTIME_DIR/maxfcagent/bridge.json`
-3. `maxfcagent-<uid>/bridge.json` in the system's temporary folder
+2. `$XDG_RUNTIME_DIR/maxfcagent/bridge.json`, except on Windows
+3. `maxfcagent-<uid>/bridge.json` in the system's temporary folder; on Windows, `maxfcagent\bridge.json` in `%LOCALAPPDATA%`
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -58,8 +58,8 @@ A JSON file that tells clients where the bridge is. Its path is the first of the
 | `pid` | integer | The FreeCAD process |
 | `version` | string | The addon's `__version__` |
 
-- **Permissions.** The file is 0600 and replaced atomically. A missing folder is created 0700. An existing one must be a real folder owned by the user.
-- **Trust.** For path 3, which other users could create, the client also checks the owner of the folder and the file, and that the folder is 0700 (`_check_private`).
+- **Permissions.** The file is 0600 and replaced atomically. A missing folder is created 0700. An existing one must be a real folder owned by the user. On Windows these modes and the owner say nothing: the file gets the permissions of its folder.
+- **Trust.** For path 3, which other users could create, the client also checks the owner of the folder and the file, and that the folder is 0700 (`_check_private`). Not on Windows, where path 3 is a folder of the user.
 - **Removal.** `stop()` deletes the file only if it still holds its own token. A crash leaves a stale file behind.
 
 ## Bridge request and response

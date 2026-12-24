@@ -11,13 +11,13 @@ sources:
   - freecad/maxfcagent/chat/install_dialog.py
   - freecad/maxfcagent/chat/config_dialog.py
   - freecad/maxfcagent/chat/sandbox.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
 # The agent does not start
 
-The chat opens, but it never says "Session ready." and messages cannot be sent. The documents are not affected, and agents outside FreeCAD can go on using the bridge.
+After **Connect**, the chat never says "Session ready." and messages cannot be sent. The documents are not affected, and agents outside FreeCAD can go on using the bridge.
 
 The messages below are in English. Most appear in FreeCAD's language when it is Spanish or Portuguese.
 
@@ -27,7 +27,8 @@ The messages below are in English. Most appear in FreeCAD's language when it is 
 
 | Text in the chat | Go to |
 |---|---|
-| `Cannot find the agent: ...`, `Cannot find the agent command ...`, `There is no agent to use. ...` | [Agent not found](#agent-not-found) |
+| `Cannot find the agent command ...`, `There is no agent to use. ...` | [Agent not found](#agent-not-found) |
+| `<name> is not accepted yet: click Connect to see what it gets.` | Click **Connect**, read what its service gets, and accept it if you agree |
 | `Cannot start the agent in its sandbox: ...` | [The sandbox refuses to start](#the-sandbox-refuses-to-start) |
 | `Antigravity cannot reach your keyring in the sandbox ...` | [Antigravity and its keyring](#antigravity-and-its-keyring) |
 | `The agent speaks ACP protocol version ...` | [Another protocol version](#another-protocol-version) |
@@ -39,7 +40,7 @@ The messages below are in English. Most appear in FreeCAD's language when it is 
 2. If there is no error, look at the dot in the top bar and its tooltip. While it says "Starting…", the agent has not answered. Nothing limits that wait. An `npx` agent downloads its package on the first start, so give it some minutes.
 3. In the chat's settings (**⚙**), the **Agents** tab says where each agent comes from and whether it is ready.
 
-After any fix, click **New chat**. An error can leave the dot on "Starting…": opening the panel again does not start another agent then, but **New chat** does.
+After any fix, click **Connect**, or **New chat** if the agent still runs: only one of the two is shown. An error can leave the dot on "Starting…"; **New chat** starts another agent then. Opening the panel never starts one.
 
 ## Agent not found
 
@@ -70,7 +71,6 @@ Codex and Gemini, when MaxFCAgent installs them, and Claude without its own prog
 
 | Where | Text |
 |---|---|
-| The chat, for Claude | `Cannot find the agent: neither claude-agent-acp nor npx is on PATH. ...` |
 | The Install dialog | `Node.js is not installed: npx and node must be on PATH.` |
 | The Install dialog | `Node.js <V> is too old: <agent> needs Node.js <V> or newer.` |
 

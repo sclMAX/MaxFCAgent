@@ -7,6 +7,7 @@ sources:
   - freecad/maxfcagent/bridge.py
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/custom_agents.py
+  - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/chat/api_providers.py
   - freecad/maxfcagent/chat/api_client.py
   - freecad/maxfcagent/chat/keyring_store.py
@@ -19,7 +20,7 @@ sources:
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
   - tools/update-translations.sh
-verified: ad6c96c
+verified: 176e049
 status: current
 ---
 
@@ -47,9 +48,10 @@ The tools follow a change in the folders at once. The sandbox takes it from the 
 
 | Preference | Type | Default | Effect | Set by | Read in |
 |---|---|---|---|---|---|
-| `Provider` | String: a provider id | Empty: `custom` if offered, else the first one offered | The agent the chat starts with | The chat, when the user picks one | `chat/providers.py` |
+| `Provider` | String: a provider id | Empty: `custom` if offered, else the first one offered | The agent the chat shows when it opens | The chat, when the user connects | `chat/providers.py` |
 | `ConfigPicks` | JSON object: provider id → option → value | None | The model and effort sent to a new session | The chat, once the agent confirms a pick | `chat/providers.py` |
 | `WebClaude`, `WebCodex`, `WebGemini` | Bool | `true` | Keeps that agent's own web tools on | The user: the **Web** switch in the chat's settings | `chat/providers.py` |
+| `Consents` | JSON list of strings | None | The services the user accepted. Empty it to be asked again | The chat, on **Connect** | `chat/consent.py` |
 | `HiddenAgents` | JSON list of provider ids | None | Agents of the list that the user took out of the chat | The user: **Remove** and **Add back** in the settings | `chat/providers.py` |
 | `CustomAgents` | JSON list of `{"id", "name", "command"}` | None | The agents the user added | The user: **Add agent…** in the settings | `chat/custom_agents.py` |
 | `AgentCommand` | String: a command line | Empty | One custom agent, from before `CustomAgents` | The user, by hand. MaxFCAgent empties it when that agent is edited or removed | `chat/providers.py` |
@@ -111,12 +113,12 @@ FreeCAD's own workbench code, which the tools call, reads its own preferences to
 
 | Variable | Default when unset | Effect | Set by | Secret? | Read in |
 |---|---|---|---|---|---|
-| `MAXFCAGENT_BRIDGE_FILE` | The next row | Path of the [bridge file](../features/bridge-mcp/data.md#bridge-file). FreeCAD and the MCP server must agree on it | The user; `--headless` and the chat, for the MCP server they start | The path no, the file's token **yes** | `freecad/maxfcagent/bridge.py`, `mcp/maxfcagent_mcp.py` |
-| `XDG_RUNTIME_DIR` | `maxfcagent-<uid>` in the temporary folder for the bridge file, `/tmp/freecad-agents-<uid>` for the lock | Folder of the bridge file and of the shared FreeCAD lock. The sandbox hides it from the agent | The desktop session | No | The same two, `chat/sandbox.py`, `tools/freecadcmd-locked`, `tools/freecad-dev.py` |
+| `MAXFCAGENT_BRIDGE_FILE` | The next row | Path of the [bridge file](../features/bridge-mcp/data.md#bridge-file). FreeCAD and the MCP server must agree on it. On Windows, use only a folder that other users cannot read: MaxFCAgent cannot check it | The user; `--headless` and the chat, for the MCP server they start | The path no, the file's token **yes** | `freecad/maxfcagent/bridge.py`, `mcp/maxfcagent_mcp.py` |
+| `XDG_RUNTIME_DIR` | `maxfcagent-<uid>` in the temporary folder (on Windows, `maxfcagent` in `%LOCALAPPDATA%`) for the bridge file, `/tmp/freecad-agents-<uid>` for the lock | Folder of the bridge file (not on Windows) and of the shared FreeCAD lock. The sandbox hides it from the agent | The desktop session | No | The same two, `chat/sandbox.py`, `tools/freecadcmd-locked`, `tools/freecad-dev.py` |
 | `MAXFCAGENT_LOCK_STATE_FILE` | No state is written | File where the launcher says `waiting` or `locked` | The MCP server with `--headless`. Not for users | No | `tools/freecadcmd-locked` |
 | `PATH` | — | Where the agents, `npx`, `node`, `bwrap`, `xdg-dbus-proxy`, `secret-tool` and `python3` are looked for | The system | No | `shutil.which`, in several modules |
 | `HOME` | The user's home | Which folders the sandbox opens and hides. The session folders go in `~/MaxFCAgent` | The system | No | `chat/sandbox.py`, `chat/controller.py` |
-| `TMPDIR` and the others Python's `tempfile` takes | The system's temporary folder | Temporary files of the exports, FEM runs and captures, and the bridge file without `XDG_RUNTIME_DIR` | The system | No | `tempfile`, in several modules |
+| `TMPDIR` and the others Python's `tempfile` takes | The system's temporary folder | Temporary files of the exports, FEM runs and captures, and the bridge file without `XDG_RUNTIME_DIR`, except on Windows | The system | No | `tempfile`, in several modules |
 | `DBUS_SESSION_BUS_ADDRESS` | `$XDG_RUNTIME_DIR/bus` | Session bus for Antigravity's keyring proxy, and for `secret-tool` | The desktop session | No | `chat/sandbox.py`, `chat/keyring_store.py` |
 | `XAUTHORITY` | None | The X cookie file, hidden from the agent | The desktop session | The file **yes** | `chat/sandbox.py` |
 | `CODEX_CONFIG` | None | JSON settings for Codex. The chat keeps them and turns the ChatGPT apps off | The user | It may hold secrets | `chat/agent_env.py` |

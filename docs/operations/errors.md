@@ -23,7 +23,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -146,7 +146,7 @@ These have a class in the code instead of a code. The user sees only the text.
 
 | Class | Main causes | Where the user sees it | Retry | Raised in |
 |---|---|---|---|---|
-| `ChatError` | No agent found, a custom command that is not valid, the sandbox cannot start | The conversation, or the dialog that adds an agent | After fixing it, with **New chat** | `chat/providers.py`, `chat/custom_agents.py`, `chat/sandbox.py` |
+| `ChatError` | No agent found, a service not accepted yet, a custom command that is not valid, the sandbox cannot start | The conversation, or the dialog that adds an agent | After fixing it, with **New chat** | `chat/providers.py`, `chat/custom_agents.py`, `chat/sandbox.py` |
 | `AcpError` | No `python3` for the fallback MCP server; a request without a session or on a closed connection | The conversation | After fixing it, with **New chat** | `acp/client.py`, `chat/api_agent.py` |
 | `AgentError` | The registry cannot be read; no build for this platform; a download that fails, is too slow or has a wrong sha256; an archive that is not safe; a removal that fails | The Install or Update dialog, or a message box | Network failures: yes, with **Try again**. A wrong sha256 or an unsafe archive: do not go around it | `chat/agents.py` |
 | `InstallCancelled` | The user cancelled | Nothing: the dialog closes | Yes | `chat/agents.py` |

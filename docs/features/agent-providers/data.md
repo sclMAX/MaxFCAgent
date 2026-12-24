@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/chat/agents.py
   - freecad/maxfcagent/chat/custom_agents.py
   - freecad/maxfcagent/chat/sandbox.py
-verified: e2ad000
+verified: 176e049
 status: current
 ---
 
@@ -73,6 +73,7 @@ All are in the group `User parameter:BaseApp/Preferences/Mod/MaxFCAgent` (`provi
 | `AgentCommand` | string | The user's single command, from before `CustomAgents` | Empty: not offered | The user by hand; `custom_agents` empties it when that agent is edited or removed |
 | `CustomAgents` | JSON list | The user's agents: `{"id", "name", "command"}` | None | `custom_agents.save`, `custom_agents.remove` |
 | `HiddenAgents` | JSON list of provider ids | Curated agents taken out of the chat | None | `providers.set_hidden` |
+| `Consents` | JSON list | The services the user accepted before connecting | None | `consent.give`, of the [chat](../chat/README.md) |
 | `ConfigPicks` | JSON object | `{provider id: {config id: value}}`, the model and effort picks | None | `providers.save_pick`, `providers.forget` |
 | `WebClaude`, `WebCodex`, `WebGemini` | bool | Whether the agent's web tools are on | On | `providers.save_web` |
 | `AgentSandbox` | bool | Whether to use the sandbox (Linux) | On | `sandbox.set_enabled` |
