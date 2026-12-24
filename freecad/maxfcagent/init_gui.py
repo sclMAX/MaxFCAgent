@@ -17,6 +17,7 @@ from freecad.maxfcagent.i18n import translate
 Gui.addLanguagePath(os.path.join(os.path.dirname(os.path.abspath(commands.__file__)), "translations"))
 Gui.updateLocale()
 
+ICONS = os.path.join(os.path.dirname(os.path.abspath(commands.__file__)), "icons")
 GLOBAL_TOOLBARS = "User parameter:BaseApp/Workbench/Global/Toolbar"
 TOOLBAR = "MaxFCAgent"
 # Set once the toolbar has been created or migrated; from then on the toolbar is the user's.
@@ -32,6 +33,7 @@ OLD_DEFAULTS = [
 ]
 
 commands.register()
+Gui.addIconPath(ICONS)  # preferences-maxfcagent.svg is the icon of the preferences page
 # Edit > Preferences > MaxFCAgent: the folders the tools may use (S3a, path_policy)
 Gui.addPreferencePage(preferences.AllowedFoldersPage, "MaxFCAgent")
 
@@ -69,6 +71,7 @@ _ensure_global_toolbar()
 
 class MaxFCAgentWorkbench(Gui.Workbench):
     MenuText = "MaxFCAgent"
+    Icon = os.path.join(ICONS, "maxfcagent.svg")
     ToolTip = translate("MaxFCAgent", "Let an AI agent drive FreeCAD through the MaxFCAgent bridge (MCP)")
 
     def GetClassName(self):

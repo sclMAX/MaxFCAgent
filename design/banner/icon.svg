@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="top" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8be0ff"/><stop offset="1" stop-color="#38b2f0"/></linearGradient>
+    <linearGradient id="left" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2684e0"/><stop offset="1" stop-color="#1a56b0"/></linearGradient>
+    <linearGradient id="right" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b4a99"/><stop offset="1" stop-color="#122f6b"/></linearGradient>
+  </defs>
+  <!-- An isometric solid that is also a speech bubble: its tail is at the lower left -->
+  <g stroke="#0b1733" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M32 4L58 18.5L32 33L6 18.5z" fill="url(#top)"/>
+    <path d="M6 18.5L32 33V60L22 54.4L11 61.5L12.2 49L6 45.5z" fill="url(#left)"/>
+    <path d="M58 18.5L32 33V60L58 45.5z" fill="url(#right)"/>
+  </g>
+  <!-- The bore of the part: its far wall catches the light -->
+  <ellipse cx="32" cy="18.5" rx="11.5" ry="6.4" fill="#0b1733"/>
+  <path d="M22.2 17.800a9.8 5.2 0 0 1 19.6 0a9.8 4.3 0 0 0-19.6 0z" fill="#2f86d6"/>
+  <!-- The spark of the agent, on the right face -->
+  <path d="M45 28C46.3 34.5 48.3 36.3 55 34.500C49 39 46.8 42.5 45 51.500C43.7 45 41.7 43.2 35 45C41 40.5 43.2 37 45 28z" fill="#ffd34d" stroke="#ffd34d" stroke-width="1" stroke-linejoin="round"/>
+</svg>
