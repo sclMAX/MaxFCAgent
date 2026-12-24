@@ -1002,6 +1002,10 @@
         <translation>Não é possível iniciar o agente no seu sandbox: o xdg-dbus-proxy, que dá ao Antigravity o seu keyring, não arrancou (%s). Desative o sandbox em Editar &gt; Preferências &gt; MaxFCAgent.</translation>
     </message>
     <message>
+        <source>The agent runs without a sandbox: there is none on this system. It can write wherever your user can.</source>
+        <translation>O agente é executado sem sandbox: neste sistema não há um. Pode gravar em qualquer lugar onde o usuário possa.</translation>
+    </message>
+    <message>
         <source>The agent runs without a sandbox: it can write wherever your user can. The sandbox is turned off in Edit &gt; Preferences &gt; MaxFCAgent.</source>
         <translation>O agente é executado sem sandbox: pode gravar onde o seu usuário puder. O sandbox está desativado em Editar &gt; Preferências &gt; MaxFCAgent.</translation>
     </message>
@@ -1252,6 +1256,10 @@
     <message>
         <source>%s, a service of %s, gets this:</source>
         <translation>%s, um serviço da %s, recebe isto:</translation>
+    </message>
+    <message>
+        <source>Careful: there is no sandbox on this system, so the agent can write wherever your user can.</source>
+        <translation>Atenção: neste sistema não há sandbox, por isso o agente pode gravar em qualquer lugar onde o usuário possa.</translation>
     </message>
     <message>
         <source>your messages, and the files and images you attach;</source>

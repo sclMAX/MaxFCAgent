@@ -24,6 +24,7 @@ from freecad.maxfcagent.chat import sandbox, web_switch  # noqa: E402
 from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
 
 AGENT = ["/usr/bin/claude-agent-acp"]
+NO_SANDBOX = "The agent runs without a sandbox: there is none on this system. It can write wherever your user can."
 BWRAP = "/usr/bin/bwrap"
 HEAD = [BWRAP, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
         "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]
@@ -241,11 +242,11 @@ class HomeFixture(unittest.TestCase):
 
 
 class PrepareTests(HomeFixture):
-    def test_off_linux_the_agent_starts_as_it_is_without_a_line(self):
+    def test_off_linux_the_agent_starts_as_it_is_and_the_line_says_there_is_no_sandbox(self):
         for platform in ("darwin", "win32"):
             with self.subTest(platform):
-                self.assertEqual(self.prepare(platform=platform), (AGENT, None))
-                self.assertEqual(self.prepare(platform=platform, which=lambda name: None), (AGENT, None))
+                self.assertEqual(self.prepare(platform=platform), (AGENT, NO_SANDBOX))
+                self.assertEqual(self.prepare(platform=platform, which=lambda name: None), (AGENT, NO_SANDBOX))
 
     def test_turned_off_on_linux_starts_unsandboxed_and_says_so(self):
         self.assertEqual(self.prepare(enabled=False, which=lambda name: None), (AGENT, OFF))
@@ -780,7 +781,7 @@ class KeyringProxyTests(HomeFixture):
                 self.assertNotIn("keyring", line)
 
     def test_off_linux_or_with_the_sandbox_off_antigravity_starts_no_proxy(self):
-        self.assertEqual(self.start(platform="darwin"), (AGENT, None, None))
+        self.assertEqual(self.start(platform="darwin"), (AGENT, NO_SANDBOX, None))
         self.assertEqual(self.start(enabled=False), (AGENT, OFF, None))
         self.assertEqual(self.proxies, [])
 

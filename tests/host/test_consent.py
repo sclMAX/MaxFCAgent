@@ -71,6 +71,16 @@ class ConsentTests(unittest.TestCase):
                          "terms"):
                 self.assertIn(part, text)
 
+    def test_it_says_when_the_agent_will_run_without_a_sandbox(self):
+        """There is none on Windows and macOS. An API has no process of its own."""
+        said = "there is no sandbox on this system, so the agent can write wherever your user can"
+        for platform, provider, expected in (("win32", CLAUDE, True), ("darwin", CUSTOM, True),
+                                             ("linux", CLAUDE, False),
+                                             ("win32", api("https://a.example"), False)):
+            with self.subTest(platform=platform, provider=provider["id"]), \
+                    mock.patch.object(consent.sandbox.sys, "platform", platform):
+                self.assertEqual(said in consent.question(provider), expected)
+
     def test_every_curated_agent_has_its_company(self):
         self.assertEqual(set(consent.COMPANIES), {entry["provider"] for entry in agents.CURATED})
 
