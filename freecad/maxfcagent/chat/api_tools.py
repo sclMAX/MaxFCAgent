@@ -14,7 +14,8 @@ from ..bridge_core import BridgeProtocol, make_methods
 
 SCREENSHOT_TOOL = "screenshot"  # of the MCP server
 SCREENSHOT_COMMAND = "view.screenshot"  # of the registry
-_TOKEN = "in-process"  # what BridgeProtocol asks for; no other program can reach this one
+# Audited: not a secret, both ends of this protocol are in this process and nothing listens (added nosec B105)
+_TOKEN = "in-process"  # what BridgeProtocol asks for; no other program can reach this one  # nosec B105
 
 
 class InProcessBridge:

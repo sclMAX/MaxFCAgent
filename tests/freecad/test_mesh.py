@@ -6,7 +6,8 @@ project, curve_on_mesh, boundary, remesh_gmsh, unwrap, unwrap_face and the netge
 import json
 import math
 import os
-import subprocess
+# Audited: imported for TimeoutExpired and to replace run with a fake, it runs nothing (added nosec B404)
+import subprocess  # nosec B404
 from unittest import mock
 
 import FreeCAD as App

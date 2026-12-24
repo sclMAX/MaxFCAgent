@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """S3: every MaxFCAgent command has an SVG icon with explicit colours, with stubbed FreeCAD and FreeCADGui."""
 
+# Audited: the XML parsed is this repository's own icons (added nosec B314 B405)
 import importlib
 import os
 import sys
 import types
 import unittest
-import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET  # nosec B405
 from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -45,7 +46,7 @@ class CommandIconsTest(unittest.TestCase):
                 self.assertTrue(pixmap.endswith(".svg") and os.path.isfile(pixmap), pixmap)
                 with open(pixmap, encoding="utf-8") as fh:
                     text = fh.read()
-                self.assertEqual(ET.fromstring(text).tag, "{http://www.w3.org/2000/svg}svg")
+                self.assertEqual(ET.fromstring(text).tag, "{http://www.w3.org/2000/svg}svg")  # nosec B314
                 self.assertNotIn("currentColor", text)
                 self.assertIn("SPDX-License-Identifier: LGPL-3.0-only", text)
                 pixmaps.add(pixmap)

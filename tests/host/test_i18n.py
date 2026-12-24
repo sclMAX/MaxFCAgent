@@ -1,6 +1,7 @@
 """S1 UI text goes through FreeCAD's translator (freecad/maxfcagent/i18n.py): each chat module's labels, tooltips
 and messages are translated, and without FreeCAD.Qt (the host, a bare freecadcmd stub) the English text stays."""
 
+# Audited: a folder name to show, an npx plan shows none and nothing is written there (added nosec B108)
 import importlib
 import os
 import sys
@@ -124,11 +125,11 @@ class ModuleTextTests(unittest.TestCase):
         self.assertEqual(dialog.SIGN_IN_NOTE, "‹The agent may ask you to sign in on first use.›")
         self.assertEqual(dialog.READING, "‹Reading the ACP registry…›")
         plan = {"kind": "npx", "title": "Gemini CLI", "version": "1.0", "package": "@google/gemini-cli", "node": None}
-        self.assertEqual(dialog.rows(plan, "/tmp"), [
+        self.assertEqual(dialog.rows(plan, "/tmp"), [  # nosec B108
             ("‹Agent›", "Gemini CLI 1.0"),
             ("‹From›", "‹npm package @google/gemini-cli, run with npx (it downloads the package on first start)›"),
             ("Node.js", "‹not found›")])
-        self.assertIn(("‹Installed version›", "0.9"), dialog.rows(plan, "/tmp", "0.9"))
+        self.assertIn(("‹Installed version›", "0.9"), dialog.rows(plan, "/tmp", "0.9"))  # nosec B108
 
     def test_api_dialog(self):
         dialog = load_translated("api_dialog")

@@ -1,12 +1,14 @@
 """S12: tools/run_eval.py transcript parsing and summary.json on checker failures (host python, no FreeCAD, no Claude)."""
 
+# Audited: subprocess is only for its classes and to replace run, it runs nothing; "pass" is the key of a verdict, not a
+# password (added nosec B105 B404)
 import contextlib
 import importlib.util
 import io
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import tempfile
 import unittest
 from unittest import mock
@@ -29,7 +31,8 @@ def completed(stdout, returncode=0, stderr=""):
     return subprocess.CompletedProcess(args=["checker"], returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-GOOD_VERDICT = {"part": "P1", "pass": True, "checks": [{"name": "file", "expected": "x", "actual": "x", "pass": True}]}
+GOOD_VERDICT = {"part": "P1", "pass": True, "checks": [  # nosec B105
+    {"name": "file", "expected": "x", "actual": "x", "pass": True}]}  # nosec B105
 
 
 class CollectTest(unittest.TestCase):
@@ -70,7 +73,7 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(verdict["part"], "P1")
         self.assertIs(verdict["pass"], False)
         self.assertEqual(verdict["checks"], [
-            {"name": "checker", "expected": "one JSON verdict line", "actual": actual, "pass": False}])
+            {"name": "checker", "expected": "one JSON verdict line", "actual": actual, "pass": False}])  # nosec B105
 
     def test_good_verdict_passes_through(self):
         (code, verdict), fake = self.check(return_value=completed("noise\n" + json.dumps(GOOD_VERDICT) + "\n"))

@@ -2,10 +2,11 @@
 """S6 (odd/tasks/release-0.1.md): the tools and the question to the user before one uses a folder. The tools run with
 ``App.GuiUp`` set and the answers scripted; the dialog runs with its real Qt, offscreen, in FreeCAD's own Python."""
 
+# Audited: runs FreeCAD's own Python on the DIALOG script below, no shell (added nosec B404 B603)
 import json
 import os
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import unittest
@@ -205,7 +206,8 @@ class DialogTest(unittest.TestCase):
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         for name in ("PYTHONHOME", "PYTHONPATH"):
             env.pop(name, None)
-        done = subprocess.run([python, "-c", DIALOG, REPO], capture_output=True, text=True, timeout=60, env=env)
+        done = subprocess.run([python, "-c", DIALOG, REPO], capture_output=True, text=True, timeout=60,  # nosec B603
+                              env=env)
         self.assertEqual(done.returncode, 0, done.stderr)
         result = json.loads(done.stdout.splitlines()[-1])
         answers, seen = result["answers"], result["seen"]

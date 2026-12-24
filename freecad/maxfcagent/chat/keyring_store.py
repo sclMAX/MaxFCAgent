@@ -18,7 +18,9 @@ import ctypes
 import os
 import re
 import shutil
-import subprocess
+# Audited: only runs secret-tool or security, found on PATH, with an argument list and no shell; ids are checked and the
+# key goes through stdin (added nosec B404)
+import subprocess  # nosec B404
 import sys
 import urllib.parse
 

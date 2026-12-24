@@ -1,0 +1,4 @@
+# The settings of the public FreeCAD Addon Report. Run it with: uvx bandit==1.9.4 -c bandit.yaml -r .
+# .freecad-test (the extracted FreeCAD) and .worktrees (other checkouts) exist only in a developer's checkout.
+exclude_dirs: ["./.venv", "./.freecad-test", "./.worktrees"]
+skips: ["B101", "B110"]

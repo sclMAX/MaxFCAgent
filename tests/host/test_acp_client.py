@@ -1,9 +1,11 @@
 """S3 ACP v1 client core (freecad/maxfcagent/acp): host python, no FreeCAD, no Qt."""
 
+# Audited: runs this repository's MCP server and fake agent, no shell; the /tmp paths are only text in messages, never
+# opened (added nosec B108 B404 B603)
 import json
 import os
 import queue
-import subprocess
+import subprocess  # nosec B404
 import sys
 import threading
 import unittest
@@ -173,7 +175,8 @@ class InitializeTests(Base):
 class SessionTests(Base):
     def test_new_session_sends_cwd_and_mcp_servers_and_stores_id(self):
         self.initialized()
-        server = maxfcagent_mcp_server("/tmp/bridge.json", python="/usr/bin/python3", script="/opt/mcp/m.py")
+        server = maxfcagent_mcp_server("/tmp/bridge.json", python="/usr/bin/python3",  # nosec B108
+                                       script="/opt/mcp/m.py")
         self.client.new_session(CWD, [server])
         msg = self.wire.last()
         self.assertEqual(msg["method"], "session/new")
@@ -666,7 +669,7 @@ class McpServerEntryTests(unittest.TestCase):
         request = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
                    "params": {"protocolVersion": "2025-06-18", "capabilities": {},
                               "clientInfo": {"name": "test", "version": "0"}}}
-        proc = subprocess.run([entry["command"], *entry["args"]], input=json.dumps(request) + "\n",
+        proc = subprocess.run([entry["command"], *entry["args"]], input=json.dumps(request) + "\n",  # nosec B603
                               capture_output=True, text=True, env=env, timeout=30)
         reply = json.loads(proc.stdout.splitlines()[0])
         self.assertEqual(reply["id"], 1)
@@ -693,7 +696,7 @@ class AgentProcess:
     """tests/host/fake_acp_agent.py as a real subprocess, its stdout fed to the client in this thread."""
 
     def __init__(self, *args):
-        self.proc = subprocess.Popen([sys.executable, FAKE_AGENT, *args],
+        self.proc = subprocess.Popen([sys.executable, FAKE_AGENT, *args],  # nosec B603
                                      stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.chunks = queue.Queue()
         self.stderr = []
@@ -763,7 +766,7 @@ class EndToEndTests(unittest.TestCase):
         agent = self.agent
         self.client.initialize()
         agent.pump(self.client, self.has("initialized"))
-        server = maxfcagent_mcp_server("/tmp/maxfcagent-bridge.json")
+        server = maxfcagent_mcp_server("/tmp/maxfcagent-bridge.json")  # nosec B108
         self.client.new_session(REPO, [server])
         agent.pump(self.client, self.has("session"))
         self.assertEqual(self.client.session_id, "sess_fake_1")

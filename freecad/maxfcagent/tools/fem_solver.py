@@ -20,7 +20,8 @@ import importlib.metadata
 import os
 import re
 import shutil
-import subprocess
+# Audited: only asks a solver program its version, with an argument list and no shell (added nosec B404)
+import subprocess  # nosec B404
 import tempfile
 
 import FreeCAD as App
@@ -207,8 +208,10 @@ def _version(name, path):
     flag, pattern = _VERSIONS[name]
     try:  # in a new empty directory, removed afterwards: whatever the program writes never lands in FreeCAD's cwd
         with tempfile.TemporaryDirectory(prefix="maxfcagent-version-") as folder:
-            done = subprocess.run([path, flag], cwd=folder, capture_output=True, text=True, errors="replace",
-                                  timeout=_VERSION_TIMEOUT, stdin=subprocess.DEVNULL)  # fmt: skip
+            # Audited: path is what fem_common.find_binary found, flag is a constant of _VERSIONS, no shell
+            # (added nosec B603)
+            done = subprocess.run([path, flag], cwd=folder, capture_output=True, text=True,  # nosec B603
+                                  errors="replace", timeout=_VERSION_TIMEOUT, stdin=subprocess.DEVNULL)  # fmt: skip
     except (OSError, subprocess.TimeoutExpired):
         return None
     match = re.search(pattern, done.stdout + done.stderr, re.M)

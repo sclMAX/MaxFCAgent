@@ -5,10 +5,12 @@
 it sets, never for a time. Every test that ends a turn sends another prompt (``history``): what that request carries is
 the conversation, which must be valid for a strict server."""
 
+# Audited: runs this Python on the test's own code, no shell; ApiAgent ignores the folder it is given, "/tmp" is never
+# used (added nosec B108 B404 B603)
 import io
 import json
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import threading
 import unittest
@@ -149,7 +151,7 @@ class AgentTestCase(unittest.TestCase):
         self.addCleanup(self.agent.close)
         self.agent.initialize()
         self.agent.poll()
-        self.agent.new_session("/tmp", [], "You are in FreeCAD.")
+        self.agent.new_session("/tmp", [], "You are in FreeCAD.")  # nosec B108
         self.agent.poll()
         self.listener.events.clear()
         return self.agent
@@ -230,7 +232,7 @@ class SessionTests(AgentTestCase):
         [(kind, result)] = self.listener.events
         self.assertEqual((kind, result["agentCapabilities"]), ("initialized", {
             "promptCapabilities": {}, "sessionCapabilities": {"systemPrompt": {}}}))
-        agent.new_session("/tmp", [], "You are in FreeCAD.", None)
+        agent.new_session("/tmp", [], "You are in FreeCAD.", None)  # nosec B108
         agent.poll()
         option = {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "m1",
                   "options": [{"value": "m2", "name": "m2"}, {"value": "m1", "name": "m1"}]}
@@ -861,7 +863,8 @@ class CloseTests(AgentTestCase):
                 "agent.initialize(); agent.new_session('/tmp', []); agent.prompt('hi'); agent.poll()\n"
                 "assert reached.wait(20)\n"
                 "agent.close(); print('end')\n") % REPO
-        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=PATIENCE * 2)
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,  # nosec B603
+                              timeout=PATIENCE * 2)
         self.assertEqual((done.stdout, done.returncode), ("end\n", 0), done.stderr)
 
 
@@ -878,7 +881,7 @@ class LoopbackTests(loopback.ApiTestCase):
         agent = ApiAgent(self.client(server), "m1", TOOLS, None, listener, images=True, pdfs=True)
         self.addCleanup(agent.close)
         agent.initialize()
-        agent.new_session("/tmp", [], "You are in FreeCAD.")
+        agent.new_session("/tmp", [], "You are in FreeCAD.")  # nosec B108
         image, pdf = ("A" * (-(-size // 3) * 4) for size in (IMAGE_MAX_BYTES, PDF_MAX_BYTES))
         agent.prompt("hi", [dict(PNG, data=image), {"type": "resource", "resource": dict(PDF["resource"], blob=pdf)}])
         for _ in range(1000):
@@ -907,7 +910,7 @@ class LoopbackTests(loopback.ApiTestCase):
                          lambda name, arguments: ran.append((name, arguments)) or ok("result ñ"), listener)
         self.addCleanup(agent.close)
         agent.initialize()
-        agent.new_session("/tmp", [], "You are in FreeCAD.")
+        agent.new_session("/tmp", [], "You are in FreeCAD.")  # nosec B108
         agent.prompt("hi")
         for _ in range(1000):
             agent.poll()

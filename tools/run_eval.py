@@ -13,7 +13,8 @@ MCP headless start timeout (90 s) includes the lock wait. Host python3, stdlib o
 import argparse
 import json
 import os
-import subprocess
+# Audited: a developer's tool; runs flock, claude and the checker with argument lists and no shell (added nosec B404)
+import subprocess  # nosec B404
 import sys
 import time
 
@@ -24,7 +25,8 @@ def lock_path(environ):
     """The shared FreeCAD lock (S10), as in tools/freecadcmd-locked."""
     if environ.get("XDG_RUNTIME_DIR"):
         return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
-    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()
+    # Audited: a lock file, no data is read from it or written to it; its folder is made 0700 (added nosec B108)
+    return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()  # nosec B108
 
 
 LOCK = lock_path(os.environ)
@@ -59,7 +61,9 @@ def wait_for_lock():
         raise SystemExit("cannot open the shared FreeCAD lock %s: %s; not starting the run" % (LOCK, exc))
 
     def flock(*args):
-        proc = subprocess.run(["flock", *args, "-E", str(LOCK_BUSY), LOCK, "true"], capture_output=True, text=True)
+        # Audited: flock comes from the developer's own PATH, no shell and no outside input (added nosec B603 B607)
+        proc = subprocess.run(["flock", *args, "-E", str(LOCK_BUSY), LOCK, "true"],  # nosec B603 B607
+                              capture_output=True, text=True)
         if proc.returncode not in (0, LOCK_BUSY):
             raise SystemExit("cannot open the shared FreeCAD lock %s (flock exit %d: %s); not starting the run"
                              % (LOCK, proc.returncode, proc.stderr.strip()))
@@ -107,18 +111,23 @@ def run_claude(run_dir, prompt, config):
         json.dump(cmd, fh, indent=2)
     start = time.time()
     with open(os.path.join(run_dir, "transcript.jsonl"), "wb") as out, open(os.path.join(run_dir, "stderr.log"), "wb") as err:
-        code = subprocess.run(cmd, cwd=run_dir, stdout=out, stderr=err, stdin=subprocess.DEVNULL).returncode
+        # Audited: claude comes from the developer's own PATH and the prompt is one argument of a list, no shell
+        # (added nosec B603)
+        code = subprocess.run(cmd, cwd=run_dir, stdout=out, stderr=err,  # nosec B603
+                              stdin=subprocess.DEVNULL).returncode
     return code, time.time() - start
 
 
 def run_checker(part, run_dir):
     path = os.path.join(run_dir, "part.FCStd")
     if not os.path.exists(path):
-        verdict = {"part": part, "pass": False, "checks": [
-            {"name": "file", "expected": "part.FCStd saved", "actual": "no file", "pass": False}]}
+        # Audited: "pass" is the key of a verdict, not a password (added nosec B105)
+        verdict = {"part": part, "pass": False, "checks": [  # nosec B105
+            {"name": "file", "expected": "part.FCStd saved", "actual": "no file", "pass": False}]}  # nosec B105
         return None, verdict
     try:
-        proc = subprocess.run([LOCKED, os.path.join(REPO, "tools", "check_part.py"), part, path],
+        # Audited: this repository's launcher and checker, no shell (added nosec B603)
+        proc = subprocess.run([LOCKED, os.path.join(REPO, "tools", "check_part.py"), part, path],  # nosec B603
                               capture_output=True, text=True, errors="replace", timeout=1900)
     except subprocess.TimeoutExpired as exc:
         output = _text(exc.stdout) + _text(exc.stderr)
@@ -146,8 +155,9 @@ def _text(output):
 
 def _checker_failure(part, actual, output):
     """A failing verdict that records why the checker gave no usable verdict."""
-    return {"part": part, "pass": False, "checks": [
-        {"name": "checker", "expected": "one JSON verdict line", "actual": actual, "pass": False}],
+    # Audited: "pass" is the key of a verdict, not a password (added nosec B105)
+    return {"part": part, "pass": False, "checks": [  # nosec B105
+        {"name": "checker", "expected": "one JSON verdict line", "actual": actual, "pass": False}],  # nosec B105
         "checker_output": output[-2000:]}
 
 

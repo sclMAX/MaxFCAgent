@@ -83,7 +83,8 @@ def mcp_post(server, msg):
     headers.update({"Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
     request = urllib.request.Request(server["url"], json.dumps(msg).encode("utf-8"), headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=30) as resp:
+        # Audited: the URL is the loopback MCP server the test gives to this fake agent (added nosec B310)
+        with urllib.request.urlopen(request, timeout=30) as resp:  # nosec B310
             status, body = resp.status, resp.read()
     except urllib.error.HTTPError as exc:
         status, body = exc.code, exc.read()

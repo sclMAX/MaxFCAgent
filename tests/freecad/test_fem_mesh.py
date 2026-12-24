@@ -262,7 +262,7 @@ class NetgenTest(MeshTestCase):
         self.addCleanup(shutil.rmtree, folder, True)
         with open(os.path.join(folder, "python3"), "w", encoding="utf-8") as script:
             script.write("#!/bin/sh\nexit 0\n")
-        os.chmod(os.path.join(folder, "python3"), 0o755)
+        os.chmod(os.path.join(folder, "python3"), 0o700)
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = folder

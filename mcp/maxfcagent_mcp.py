@@ -25,7 +25,8 @@ import shutil
 import signal
 import socket
 import stat
-import subprocess
+# Audited: only runs the FreeCAD program of --headless, with an argument list and no shell (added nosec B404)
+import subprocess  # nosec B404
 import tempfile
 import threading
 import time
@@ -544,7 +545,9 @@ def start_headless(freecadcmd):
     env = dict(os.environ, MAXFCAGENT_BRIDGE_FILE=bridge_file, MAXFCAGENT_LOCK_STATE_FILE=lock_state_file)
     log("starting headless FreeCAD: %s %s" % (freecadcmd, HEADLESS_SCRIPT))
     try:
-        child = subprocess.Popen(
+        # Audited: the user who starts the server names the program in --headless, the script is ours, no shell
+        # (added nosec B603)
+        child = subprocess.Popen(  # nosec B603
             [freecadcmd, HEADLESS_SCRIPT],
             stdin=subprocess.DEVNULL,
             stdout=sys.stderr.fileno(),  # FreeCAD console output must never reach the MCP stdout

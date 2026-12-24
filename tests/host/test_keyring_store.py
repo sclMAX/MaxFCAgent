@@ -4,9 +4,11 @@
 Every program and the Windows DLL are fakes that keep their entries in a dict. No real one may run: ``subprocess`` is
 blocked for the whole module, so a test that reached the user's keyring would fail."""
 
+# Audited: subprocess is replaced by fakes, it runs nothing; the constants are an error message and invented environment
+# values (added nosec B105 B108 B404)
 import ctypes
 import os
-import subprocess
+import subprocess  # nosec B404
 import sys
 import traceback
 import types
@@ -27,12 +29,13 @@ URL = "https://api.deepseek.com/v1"
 KEY = 'sk-"quo\\ted" $HOME `x` \'1\''  # every character a shell or `security` could read as syntax
 NEW_KEY = "sk-second-key"
 SESSION_ONLY = "The key could not be saved in the system keyring (%s). It is kept in memory only, until FreeCAD closes."
-NO_SECRET_TOOL = ("secret-tool was not found; install it: the package is libsecret-tools on Debian and Ubuntu, "
-                  "usually libsecret elsewhere")
+NO_SECRET_TOOL = ("secret-tool was not found; install it: the package is libsecret-tools on Debian and "  # nosec B105
+                  "Ubuntu, usually libsecret elsewhere")
 NOT_READ_BACK = "the saved key could not be read back"
 ENVIRON = {"PATH": "/usr/bin", "HOME": "/home/u", "LANG": "es_AR.UTF-8", "LC_ALL": "C.UTF-8",
            "XDG_RUNTIME_DIR": "/run/user/1000", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus"}
-DROPPED = {"DEEPSEEK_API_KEY": KEY, "LD_LIBRARY_PATH": "/tmp/.mount/usr/lib", "PYTHONHOME": "/tmp/.mount/usr",
+DROPPED = {"DEEPSEEK_API_KEY": KEY, "LD_LIBRARY_PATH": "/tmp/.mount/usr/lib",  # nosec B108
+           "PYTHONHOME": "/tmp/.mount/usr",  # nosec B108
            "SSH_AUTH_SOCK": "/run/ssh"}
 _BLOCKED = []
 

@@ -1,5 +1,7 @@
 """S4-S8 chat controller (freecad/maxfcagent/chat/controller.py): host python, no FreeCAD, no Qt."""
 
+# Audited: runs this repository's fake agent, no shell; the environment values are invented, no real secret and no path
+# that is opened (added nosec B105 B108 B404 B603)
 import base64
 import contextlib
 import datetime
@@ -9,7 +11,7 @@ import pathlib
 import queue
 import socket
 import shutil
-import subprocess
+import subprocess  # nosec B404
 import sys
 import tempfile
 import threading
@@ -2212,7 +2214,7 @@ class AgentEnvironmentStartTests(Base):
     """S4b: the agent process gets only the allowlisted environment of its provider."""
 
     ENVIRON = {"PATH": "/usr/bin", "HOME": "/home/u", "ANTHROPIC_API_KEY": "a", "OPENAI_API_KEY": "o",
-               "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}
+               "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}  # nosec B105 B108
 
     def start_with(self, offered):
         providers = FakeProviders(offered) if offered is not None else None
@@ -2383,7 +2385,7 @@ class PopenTransport:
         self.readers = []
 
     def start(self, program, args, cwd, env):
-        self.proc = subprocess.Popen([program, *args], cwd=cwd, env=env, stdin=subprocess.PIPE,
+        self.proc = subprocess.Popen([program, *args], cwd=cwd, env=env, stdin=subprocess.PIPE,  # nosec B603
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.readers = [threading.Thread(target=self._read, args=(self.proc.stdout, "out"), daemon=True),
                         threading.Thread(target=self._read, args=(self.proc.stderr, "err"), daemon=True)]

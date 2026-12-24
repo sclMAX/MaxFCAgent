@@ -111,7 +111,8 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(self.rec.calls, [])
 
     def test_unauthorized_wins_over_unknown_method_and_bad_params(self):
-        self.assertError(self.send(self.req(token="x", method="nope", params=[])), "unauthorized")
+        # Audited: a wrong token on purpose (added nosec B106)
+        self.assertError(self.send(self.req(token="x", method="nope", params=[])), "unauthorized")  # nosec B106
 
     def test_bad_json_is_bad_request(self):
         for raw in (b"{not json", b"\xff\xfe", b"[1, 2]", b'"ping"', b"null"):
