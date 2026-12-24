@@ -61,6 +61,8 @@ class BridgeFileTest(unittest.TestCase):
         with mock.patch.object(os, "getuid"):
             del os.getuid
             self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local}), path)
+            self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local, "XDG_RUNTIME_DIR": self.tmp}), path,
+                             "a folder others may read, and there is no owner to check")
             self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local, "MAXFCAGENT_BRIDGE_FILE": "b"}), "b")
             self.assertEqual(bridge.bridge_file_path({}),
                              os.path.join(os.path.expanduser("~"), "AppData", "Local", "maxfcagent", "bridge.json"))

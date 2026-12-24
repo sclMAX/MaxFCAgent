@@ -211,5 +211,16 @@ class StopFemSolversTest(unittest.TestCase):
         self.assertEqual(killed, [True], "the FEM solvers were not killed")
 
 
+class WindowsTest(unittest.TestCase):
+    def test_a_start_without_prctl_goes_on(self):
+        """On Windows ctypes.CDLL(None) raises TypeError: there is no prctl, and the bridge still starts."""
+        spec = importlib.util.spec_from_file_location("maxfcagent_headless_serve_nt", SERVE)
+        serve = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(serve)
+        with mock.patch("ctypes.CDLL", side_effect=TypeError("argument of type 'NoneType' is not iterable")) as cdll:
+            serve._term_on_parent_death()
+        cdll.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

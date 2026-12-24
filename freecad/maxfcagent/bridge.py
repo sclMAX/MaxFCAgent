@@ -57,16 +57,16 @@ REFUSAL_LINGER = 1.0  # seconds a refused connection is drained before it is clo
 
 
 def bridge_file_path(environ=None):
-    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR, then a per-user temp dir. On Windows, which has no
-    ``os.getuid``, the last one is in ``%LOCALAPPDATA%``: a folder of this user, that others cannot write in."""
+    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR, then a per-user temp dir. Windows has no
+    ``os.getuid`` to check the owner of those two: there it is ``%LOCALAPPDATA%``, by default closed to other users."""
     environ = os.environ if environ is None else environ
     if environ.get("MAXFCAGENT_BRIDGE_FILE"):
         return environ["MAXFCAGENT_BRIDGE_FILE"]
-    if environ.get("XDG_RUNTIME_DIR"):
-        return os.path.join(environ["XDG_RUNTIME_DIR"], "maxfcagent", "bridge.json")
     if not hasattr(os, "getuid"):
         local = environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.join(local, "maxfcagent", "bridge.json")
+    if environ.get("XDG_RUNTIME_DIR"):
+        return os.path.join(environ["XDG_RUNTIME_DIR"], "maxfcagent", "bridge.json")
     return os.path.join(tempfile.gettempdir(), "maxfcagent-%d" % os.getuid(), "bridge.json")
 
 

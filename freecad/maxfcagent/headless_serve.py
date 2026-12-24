@@ -33,7 +33,7 @@ def _term_on_parent_death():
         import ctypes
 
         ctypes.CDLL(None, use_errno=True).prctl(PR_SET_PDEATHSIG, signal.SIGTERM, 0, 0, 0)
-    except (OSError, AttributeError):
+    except (OSError, AttributeError, TypeError):  # TypeError: Windows' CDLL takes no None
         pass  # not Linux: SIGTERM and stdin EOF still stop the bridge
 
 

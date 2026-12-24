@@ -85,19 +85,20 @@ def log(msg):
 
 
 def bridge_file_path():
-    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR, then per-user temp dir."""
+    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR (not on Windows), then the per-user fallback. Same as in
+    freecad/maxfcagent/bridge.py."""
     env = os.environ.get("MAXFCAGENT_BRIDGE_FILE")
     if env:
         return env
     runtime = os.environ.get("XDG_RUNTIME_DIR")
-    if runtime:
+    if runtime and hasattr(os, "getuid"):
         return os.path.join(runtime, "maxfcagent", "bridge.json")
     return fallback_bridge_file()
 
 
 def fallback_bridge_file():
-    """The per-user temp dir bridge file; it sits in a directory other users can also create. On Windows, which has
-    no ``os.getuid``, the one in ``%LOCALAPPDATA%``, where they cannot. Same as in freecad/maxfcagent/bridge.py."""
+    """The per-user temp dir bridge file; it sits in a directory other users can also create. Windows has no
+    ``os.getuid`` to check its owner: there it is in ``%LOCALAPPDATA%``, by default closed to other users."""
     if not hasattr(os, "getuid"):
         local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
         return os.path.join(local, "maxfcagent", "bridge.json")

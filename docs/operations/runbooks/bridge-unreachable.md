@@ -64,7 +64,7 @@ EOF
 ### Fix
 
 1. **Start the bridge**, or stop it and start it again: **MaxFCAgent > Stop agent bridge**, then **Start agent bridge**. This writes a new file. The MCP server reads the file on every call, so it does not need a restart. After a stop, a chat that is open also needs the bridge started again.
-2. **Make both sides use the same path.** The path comes from `MAXFCAGENT_BRIDGE_FILE`, else `XDG_RUNTIME_DIR`, else the temporary folder ([the order](../../features/bridge-mcp/data.md#bridge-file)). The usual difference is an agent started without `XDG_RUNTIME_DIR`. Give the agent's MCP server the variable `MAXFCAGENT_BRIDGE_FILE` with the path of the report view.
+2. **Make both sides use the same path.** The path comes from `MAXFCAGENT_BRIDGE_FILE`, else `XDG_RUNTIME_DIR`, else the temporary folder; on Windows, else `%LOCALAPPDATA%` ([the order](../../features/bridge-mcp/data.md#bridge-file)). The usual difference is an agent started without `XDG_RUNTIME_DIR`. Give the agent's MCP server the variable `MAXFCAGENT_BRIDGE_FILE` with the path of the report view.
 3. **Do not trust a file that another user could have written.** Give both sides an `XDG_RUNTIME_DIR` of your own. If the reason is only `has mode ..., not 0700` and the folder is yours, `chmod 700 <folder>` is enough.
 
 With two FreeCAD windows, the last bridge to start owns the file, and the tools act on that FreeCAD. Restart the bridge in the one you want.
@@ -122,7 +122,7 @@ If it is busy, close the FreeCAD window opened with `tools/freecad-dev.py`, whic
 
 ## On Windows
 
-Version 0.1.0 from before this fix called `os.getuid()`, which Windows does not have, so neither the bridge nor the MCP server worked. Update the addon and restart FreeCAD and the agent.
+A copy of the addon from before the first release fails with the `getuid` error. Update the addon, then restart FreeCAD and the agent.
 
 The bridge file is now `%LOCALAPPDATA%\maxfcagent\bridge.json`. This was checked by removing `os.getuid` from Python on Linux, not on a real Windows: if it fails there, [escalate](#escalate).
 

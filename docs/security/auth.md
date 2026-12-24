@@ -154,7 +154,7 @@ MaxFCAgent never gives an API key to an agent program. An agent does get the var
 
 Windows has no `os.getuid()`, so there the bridge file's owner is not checked. The file is in `%LOCALAPPDATA%` instead of a shared temporary folder (`bridge.py:bridge_file_path`, `maxfcagent_mcp.py:fallback_bridge_file`).
 
-> Inferred: other users cannot write there, because Windows gives that folder only to its user and the administrators. Not checked on a real Windows. With `MAXFCAGENT_BRIDGE_FILE` the user picks the folder and answers for it.
+> Inferred: other users cannot write there, because Windows gives that folder only to its user and the administrators. Not checked on a real Windows. `XDG_RUNTIME_DIR` is ignored there. With `MAXFCAGENT_BRIDGE_FILE` the user picks the folder and answers for it: in a shared one, another user could read the token.
 
 ## Open questions
 

@@ -91,7 +91,7 @@ The `initialize` answer also carries instructions: how to use these tools, and t
 
 CI runs these tests on Linux only.
 
-- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked. The host tests simulate it on Linux; not run on a real Windows.
+- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked, so `XDG_RUNTIME_DIR` is ignored. A headless bridge does not stop on the end of a piped stdin there, because `select` takes only sockets: started by hand with one, it exits. Ending the MCP server ends its headless FreeCAD at once, and FEM solvers it started go on. The host tests simulate it on Linux; not run on a real Windows.
 - **macOS and other systems without Linux's `prctl`.** A headless bridge does not get the signal sent when its launcher dies. `SIGTERM` and the end of a piped stdin still stop it (`_term_on_parent_death`).
 - **`tools/freecadcmd-locked`** needs `flock` and an extracted Linux copy of FreeCAD in `.freecad-test/26.3/`. `--headless` accepts any other `FreeCADCmd` path.
 

@@ -421,6 +421,10 @@ class FallbackBridgeFileTests(Base):
             os.makedirs(os.path.dirname(path))
             self.bridge = FakeBridge(path).start()
             result = server.run_tool(server.BridgeClient(path), "inspect_document", {})
+            os.environ["XDG_RUNTIME_DIR"] = self.tmp
+            self.assertEqual(server.bridge_file_path(), path)
+            del os.environ["LOCALAPPDATA"]
+            self.assertEqual(server.bridge_file_path(), bridge.bridge_file_path())
         self.assertFalse(result.get("isError", False), result)
         self.assertEqual([r["method"] for r in self.bridge.requests], ["inspect"])
 
