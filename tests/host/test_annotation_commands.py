@@ -9,9 +9,13 @@ import types
 import unittest
 from unittest import mock
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from chat_test_support import fake_settings_widgets  # noqa: E402
 
 MODULES = ("freecad.maxfcagent.annotations", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
            "freecad.maxfcagent.init_gui", "freecad.maxfcagent.preferences")
@@ -111,6 +115,7 @@ class GuiStubTestCase(unittest.TestCase):
         patcher = mock.patch.dict(sys.modules, modules)
         patcher.start()
         self.addCleanup(patcher.stop)
+        fake_settings_widgets(self)
         package = importlib.import_module("freecad.maxfcagent")
         for name in MODULES:
             sys.modules.pop(name, None)

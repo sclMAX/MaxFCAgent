@@ -1,8 +1,26 @@
 """Shared chat test helpers. Test modules import this next to them, however the suite is invoked."""
 
+import sys
 import threading
+import types
+from unittest import mock
 
+from test_theme import DARK
+
+import freecad.maxfcagent.chat
+from freecad.maxfcagent.chat import theme
 from freecad.maxfcagent.chat.keyring_store import KEYRING, KeyStoreError, url_origin
+
+
+def fake_settings_widgets(case, switch=None, delegate=None):
+    """Put a stub of chat/settings_widgets.py, which paints with Qt, in its place until test ``case`` ends:
+    ``switch`` and ``delegate`` are its two classes."""
+    module = types.SimpleNamespace(Switch=switch, FolderDelegate=delegate, tokens=lambda: theme.tokens(DARK),
+                                   pixmap=lambda name, color, size, ratio: (name, color, size))
+    for patch in (mock.patch.dict(sys.modules, {"freecad.maxfcagent.chat.settings_widgets": module}),
+                  mock.patch.object(freecad.maxfcagent.chat, "settings_widgets", module, create=True)):
+        patch.start()
+        case.addCleanup(patch.stop)
 
 
 class FakeKeyStore:

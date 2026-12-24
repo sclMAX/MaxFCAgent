@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""The chat's agent providers (Claude, Codex, Gemini, Antigravity, a custom command): their launch commands and
+"""The chat's agent providers (Claude, Codex, Gemini, Antigravity, custom commands): their launch commands and
 the saved choice. The providers reached through an API key (``api_providers``) are offered after them.
 
 Only providers whose command resolves on this machine are offered. A curated agent (``agents.CURATED``) resolves
 from PATH first, then from what MaxFCAgent installed in ``install_root()``, then (Claude only) from ``npx``; the
 settings dialog (config_dialog) lists the others and can install them. The user's last choice is the
-``Provider`` string in the addon's preference group; the ``AgentCommand`` string there is the custom command.
+``Provider`` string in the addon's preference group; the ``AgentCommand`` string there is a custom command, and the
+others are those of ``custom_agents``.
 """
 
 import json
@@ -22,6 +23,7 @@ PREF_AGENT_COMMAND = "AgentCommand"
 PREF_PROVIDER = "Provider"
 # S9 (odd/tasks/agent-config.md): provider id -> the bool that keeps its web tools on, True when unset
 PREF_WEB = {"claude": "WebClaude", "codex": "WebCodex", "gemini": "WebGemini"}
+PREF_HIDDEN = "HiddenAgents"  # JSON list of the ids of the curated agents the user took out of the chat
 PREF_PICKS = "ConfigPicks"  # JSON: provider id -> {config id: value}, the saved model and effort picks (S8)
 # The session modes the chat may switch an agent to (S9b of security-followups; S1, S2 of followups-3): Codex stays
 # read-only (its INITIAL_AGENT_MODE), Claude keeps the modes that never approve a call beyond its pre-approved tools.
@@ -75,6 +77,25 @@ def save_web(provider_id, enabled):
     import FreeCAD as App
 
     App.ParamGet(PREF_GROUP).SetBool(PREF_WEB[provider_id], bool(enabled))
+
+
+def hidden():
+    """The ids of the curated agents the user took out of the chat."""
+    import FreeCAD as App
+
+    try:
+        found = json.loads(App.ParamGet(PREF_GROUP).GetString(PREF_HIDDEN, "") or "[]")
+    except ValueError:  # an edited or damaged preference: none
+        return []
+    return [item for item in found if isinstance(item, str)] if isinstance(found, list) else []
+
+
+def set_hidden(provider_id, out):
+    """Take a curated agent ``out`` of the chat, or offer it again."""
+    import FreeCAD as App
+
+    kept = [item for item in hidden() if item != provider_id]
+    App.ParamGet(PREF_GROUP).SetString(PREF_HIDDEN, json.dumps(kept + [provider_id] * out))
 
 
 def _all_picks():
@@ -151,6 +172,23 @@ def resolve_command(preference, which=shutil.which):
                     "or set the agent command in the preference %s." % (DEFAULT_ADAPTER, DEFAULT_PACKAGE, where))
 
 
+def is_custom(provider_id):
+    """Whether it is a command of the user's: the one of ``AgentCommand`` or one of ``custom_agents``."""
+    return provider_id is not None and (provider_id == "custom" or provider_id.startswith("custom:"))
+
+
+def custom_argv(command, which=shutil.which):
+    """The argv of a command of ``custom_agents``, with an absolute program. ChatError, for the user, when it has none."""
+    try:
+        argv = _split(command)
+    except ValueError as exc:
+        raise ChatError(translate("MaxFCAgent", "The command cannot be read: %s") % exc) from None
+    program = which(argv[0]) if argv else None
+    if program is None:
+        raise ChatError(translate("MaxFCAgent", "The program %s was not found.") % (argv[0] if argv else ""))
+    return [os.path.abspath(program), *argv[1:]]
+
+
 def _on_path(which, name, *args):
     program = which(name)
     if program is None:
@@ -201,12 +239,12 @@ def _offered_apis(entries, taken):
     return offered
 
 
-def available_providers(custom_command, which=shutil.which, installed=None, apis=()):
-    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``gemini``,
-    ``antigravity`` and, when ``custom_command`` is not blank, ``custom``; each only when its command resolves. Then
-    ``apis``, which are ``api_providers.entries()``, as ``_offered_apis`` gives them.
-    ``installed`` is ``agents.installed()``. Raises ChatError when there is none: the custom command's problem if one
-    is set, else how to install the Claude adapter."""
+def available_providers(custom_command, which=shutil.which, installed=None, apis=(), customs=(), hidden=()):
+    """The offered providers, in order, as ``{"id", "name", "argv"}``: ``claude``, ``codex``, ``gemini``, ``antigravity``
+    and, when ``custom_command`` is not blank, ``custom``; then ``customs``, which are ``custom_agents.stored()``;
+    each only when its command resolves. Then ``apis``, which are ``api_providers.entries()``, as ``_offered_apis``
+    gives them. ``installed`` is ``agents.installed()`` and ``hidden`` the ids not to offer. Raises ChatError when
+    there is none: the custom command's problem if one is set, else how to install the Claude adapter."""
     installed = installed or {}
 
     def mine(agent_id):
@@ -220,9 +258,14 @@ def available_providers(custom_command, which=shutil.which, installed=None, apis
                                                                 mine("antigravity-acp")))]
     if custom_command.strip():
         candidates.append(("custom", translate("MaxFCAgent", "Custom"), lambda: resolve_command(custom_command, which)))
+    candidates += [(entry["id"], entry["name"], lambda command=entry["command"]: custom_argv(command, which))
+                   for entry in customs]
     offered, problems = [], {}
     for provider_id, name, resolve in candidates:
         try:
+            if provider_id in hidden:
+                raise ChatError(translate(
+                    "MaxFCAgent", "There is no agent to use. Add one in the chat's settings (⚙)."))
             offered.append({"id": provider_id, "name": name, "argv": resolve()})
         except ChatError as exc:
             problems[provider_id] = exc
@@ -234,11 +277,11 @@ def available_providers(custom_command, which=shutil.which, installed=None, apis
 
 def available(which=shutil.which):
     """``available_providers`` with the ``AgentCommand`` preference as the custom command, the agents MaxFCAgent
-    installed and the providers of the ``ApiProviders`` preference."""
-    from . import api_providers  # which uses this module
+    installed, those of ``custom_agents`` and the providers of the ``ApiProviders`` preference."""
+    from . import api_providers, custom_agents  # which use this module
 
     return available_providers(read_agent_preference(), which, agents.installed(install_root()),
-                               api_providers.entries())
+                               api_providers.entries(), custom_agents.stored(), hidden())
 
 
 def session_meta(provider_id, web=True):
