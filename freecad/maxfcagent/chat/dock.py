@@ -13,7 +13,7 @@ import os
 import FreeCADGui as Gui
 from PySide import QtCore, QtWidgets
 
-from .. import gui_bridge, turns
+from .. import gui_bridge, path_policy, turns
 from ..commands import NOTE_COMMAND
 from ..i18n import translate
 from . import agents, api_dialog, api_providers, config_dialog, custom_agents, custom_dialog, install_dialog
@@ -21,7 +21,7 @@ from . import providers, sandbox
 from .composer import Composer, FileDropFilter
 from .controller import ChatController, new_session_folder, read_agent_preference, resolve_command, session_cwd
 from .markup_editor import MarkupEditor
-from .topbar import TopBar, agent_label, context_line
+from .topbar import TopBar, agent_label, context_line, session_state
 from .transcript import Transcript
 
 TERMINATE_WAIT_MS = 3000
@@ -234,7 +234,8 @@ class ChatDock(QtWidgets.QDockWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
-                             on_settings=self._open_settings, on_add_folder=self._add_folder)
+                             on_settings=self._open_settings, on_add_folder=self._add_folder,
+                             listed_folders=self._listed_folders, on_remove_folder=self._remove_folder)
         self.config_dialog = None
         self.install_dialog = None
         self.api_dialog = None
@@ -300,6 +301,27 @@ class ChatDock(QtWidgets.QDockWidget):
         if folder and self.controller.session == session:  # not for a chat that started while the dialog was open
             self.controller.grant_folder(folder)
 
+    @staticmethod
+    def _listed_folders():
+        """The folders of the settings, as (path, read_only)."""
+        return [(folder, False) for folder in path_policy.preference_folders()] + [
+            (folder, True) for folder in path_policy.read_only_folders()]
+
+    def _remove_folder(self, folder):
+        """The ✕ of a folder in the top bar's list: one given to this chat goes at once, one of the settings after
+        asking."""
+        if folder not in self.controller.granted_folders:
+            text = translate("MaxFCAgent", "Take %s off the folders of the settings, for every chat?") % folder
+            if folder in path_policy.read_only_folders():
+                text += "\n\n" + translate("MaxFCAgent", "It is read only: without that mark, MaxFCAgent's tools may "
+                                                         "write in it if a folder they may use holds it.")
+            buttons = QtWidgets.QMessageBox.StandardButton
+            if QtWidgets.QMessageBox.question(self, "MaxFCAgent", text, buttons.Yes | buttons.No,
+                                              buttons.No) != buttons.Yes:
+                return
+            path_policy.remove_preference_folder(folder)
+        self.controller.folder_removed(folder)
+
     def _agent_rows(self):
         programs = [provider for provider in self.controller.providers if "argv" in provider]  # not the APIs
         return config_dialog.agent_rows(programs, agents.installed(providers.install_root()),
@@ -322,6 +344,7 @@ class ChatDock(QtWidgets.QDockWidget):
     def _config_dialog_closed(self, dialog):
         if self.config_dialog is dialog:
             self.config_dialog = None
+        self.state_changed()  # its folders may be others
 
     def _install_agent(self, provider_id):
         """An Install… button of the settings was clicked: the Install dialog says what it would install; nothing
@@ -605,6 +628,7 @@ class ChatDock(QtWidgets.QDockWidget):
         self.transcript.set_busy_since(controller.busy_since)
         self.topbar.set_providers(controller.providers, controller.provider)
         self.topbar.set_grants(controller.can_attach, controller.granted_folders)
+        self.topbar.set_state(session_state(controller.running, controller.can_attach, controller.can_stop))
         if self.config_dialog is not None:  # an agent installed or removed from it shows so
             self.config_dialog.set_agents(self._agent_rows())
             self.config_dialog.set_apis(self._api_rows())

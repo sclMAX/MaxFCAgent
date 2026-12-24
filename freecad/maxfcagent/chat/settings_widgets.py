@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""What the settings paint themselves: the switch (a check box drawn as a sliding one) and the rows of the folder list,
-each with its read-only switch. Used by the chat's settings (config_dialog) and the page of Edit > Preferences.
+"""What the settings and the chat's top bar paint themselves: the switch (a check box drawn as a sliding one), the rows
+of the folder list, each with its read-only switch, the selectors, the texts cut in the middle and the avatars.
 
 The colors are theme.tokens of the application's palette, read when painting: a theme switch repaints every widget.
 """
@@ -35,6 +35,18 @@ def pixmap(name, color, size, ratio):
     return icon_pixmap(name, color, size, ratio)
 
 
+def show_below(popup, button):
+    """Show the window ``popup`` under ``button``, their right sides aligned, inside the screen."""
+    popup.adjustSize()
+    area, corner = button.screen().availableGeometry(), button.mapToGlobal(button.rect().bottomRight())
+    x = max(area.left(), min(corner.x(), area.right()) - popup.width())
+    y = corner.y() + 4
+    if y + popup.height() > area.bottom():
+        y = button.mapToGlobal(button.rect().topLeft()).y() - popup.height() - 4
+    popup.move(x, y)
+    popup.show()
+
+
 def paint_switch(painter, rect, checked, focused, t):
     """A switch filling ``rect`` (a QRectF)."""
     painter.save()
@@ -58,6 +70,87 @@ def _track(rect, margin):
     """Where the switch goes in ``rect``: at its right."""
     return QtCore.QRectF(rect.right() - margin - TRACK_WIDTH, rect.center().y() - TRACK_HEIGHT / 2 + 0.5,
                          TRACK_WIDTH, TRACK_HEIGHT)
+
+
+def avatar(letter, color, size, ratio):
+    """A pixmap with ``letter`` on a rounded square of the RGB ``color``, as the avatars of the settings."""
+    image = QtGui.QPixmap(round(size * ratio), round(size * ratio))
+    image.setDevicePixelRatio(ratio)
+    image.fill(QtCore.Qt.GlobalColor.transparent)
+    painter = QtGui.QPainter(image)
+    try:
+        painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        painter.setPen(QtCore.Qt.PenStyle.NoPen)
+        painter.setBrush(QtGui.QColor(*color, 60))
+        rect = QtCore.QRectF(0, 0, size, size)
+        painter.drawRoundedRect(rect, size * 0.28, size * 0.28)
+        font = QtGui.QFont(QtWidgets.QApplication.font())
+        font.setBold(True)
+        font.setPixelSize(round(size * 0.62))
+        painter.setFont(font)
+        painter.setPen(QtGui.QColor(*color))
+        painter.drawText(rect, QtCore.Qt.AlignmentFlag.AlignCenter, letter)
+    finally:
+        painter.end()
+    return image
+
+
+class Combo(QtWidgets.QComboBox):
+    """A selector with an arrow in the theme's color, its text cut when it does not fit, and a list as wide as its
+    longest entry."""
+
+    def showPopup(self):  # noqa: N802
+        view = self.view()
+        view.setMinimumWidth(view.sizeHintForColumn(0) + 28)  # its margins and scroll bar
+        super().showPopup()
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QtWidgets.QStylePainter(self)
+        try:
+            option = QtWidgets.QStyleOptionComboBox()
+            self.initStyleOption(option)
+            painter.drawComplexControl(QtWidgets.QStyle.ComplexControl.CC_ComboBox, option)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+            t, left, middle = tokens(), 8, self.height() / 2
+            icon, size = self.itemIcon(self.currentIndex()), self.iconSize()
+            if not icon.isNull():
+                icon.paint(painter, left, round(middle - size.height() / 2), size.width(), size.height())
+                left += size.width() + 7
+            painter.setPen(QtGui.QColor(t["text"]))
+            painter.drawText(QtCore.QRect(left, 0, self.width() - left - 22, self.height()),
+                             QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                             self._fitted(self.width() - left - 22))
+            pen = QtGui.QPen(QtGui.QColor(t["muted"]), 1.6)
+            pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
+            painter.setPen(pen)
+            x, y = self.width() - 13, middle + 2
+            painter.drawPolyline([QtCore.QPointF(x - 4, y - 4), QtCore.QPointF(x, y), QtCore.QPointF(x + 4, y - 4)])
+        finally:
+            painter.end()
+
+    def _fitted(self, room):
+        """The current text in ``room`` pixels: a model's name goes first without its maker ("deepseek/")."""
+        text, metrics = self.currentText(), self.fontMetrics()
+        if metrics.horizontalAdvance(text) > room:
+            text = text.rsplit("/", 1)[-1]
+        return metrics.elidedText(text, QtCore.Qt.TextElideMode.ElideRight, room)
+
+
+class Elided(QtWidgets.QLabel):
+    """A one-line text, as ``shorten`` gives it, cut in the middle when it does not fit."""
+
+    shorten = staticmethod(lambda text: text)
+
+    def paintEvent(self, event):  # noqa: N802
+        painter = QtGui.QPainter(self)
+        try:
+            painter.setPen(QtGui.QColor(tokens()["muted"]))
+            text = self.fontMetrics().elidedText(self.shorten(self.text()), QtCore.Qt.TextElideMode.ElideMiddle,
+                                                 self.width())
+            painter.drawText(self.rect(), QtCore.Qt.AlignmentFlag.AlignVCenter | QtCore.Qt.AlignmentFlag.AlignLeft,
+                             text)
+        finally:
+            painter.end()
 
 
 class Switch(QtWidgets.QCheckBox):

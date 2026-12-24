@@ -377,6 +377,14 @@ class SessionGrantTest(PolicyTestCase):
                 self.assertOutside(path)
         self.assertEqual(self.saved, [], "nothing goes to the preferences")
 
+    def test_a_revoked_folder_is_refused_again_and_the_others_stay(self):
+        other = self.folder("another")
+        path_policy.grant_session_folder(self.outside)
+        path_policy.grant_session_folder(other)
+        path_policy.revoke_session_folder(self.outside)
+        self.assertEqual(path_policy.session_grants(), [other])
+        self.assertOutside(os.path.join(self.outside, "a.step"))
+
     def test_a_folder_a_mark_covers_is_not_granted(self):
         library, below = self.folder("library"), self.folder("library/bolts")
         self.read_only = [library]

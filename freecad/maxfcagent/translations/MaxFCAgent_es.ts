@@ -92,6 +92,10 @@
         <translation>archivos incrustados</translation>
     </message>
     <message>
+        <source>%s was removed from the folders of MaxFCAgent&apos;s tools.</source>
+        <translation>%s se quitó de las carpetas de las herramientas de MaxFCAgent.</translation>
+    </message>
+    <message>
         <source>this provider&apos;s server takes no PDF files. Attach images of its pages instead</source>
         <translation>el servidor de este proveedor no acepta archivos PDF. Adjuntar imágenes de sus páginas en su lugar</translation>
     </message>
@@ -130,6 +134,10 @@
     <message>
         <source>The agent&apos;s own tools get no new access: the running sandbox stays as it started.</source>
         <translation>Las herramientas propias del agente no obtienen ningún acceso nuevo: el sandbox en ejecución queda como empezó.</translation>
+    </message>
+    <message>
+        <source>The agent&apos;s own tools keep the access they had until the next New chat: the running sandbox stays as it started.</source>
+        <translation>Las herramientas propias del agente conservan el acceso que tenían hasta el próximo Nuevo chat: el sandbox en uso sigue como empezó.</translation>
     </message>
     <message>
         <source>only PDF, PNG and JPEG files can be attached</source>
@@ -224,6 +232,14 @@
     <message>
         <source>Choose a folder for this chat</source>
         <translation>Elegir una carpeta para este chat</translation>
+    </message>
+    <message>
+        <source>Take %s off the folders of the settings, for every chat?</source>
+        <translation>¿Quitar %s de las carpetas de la configuración, para todos los chats?</translation>
+    </message>
+    <message>
+        <source>It is read only: without that mark, MaxFCAgent&apos;s tools may write in it if a folder they may use holds it.</source>
+        <translation>Es de solo lectura: sin esa marca, las herramientas de MaxFCAgent pueden escribir en ella si está dentro de otra carpeta que pueden usar.</translation>
     </message>
     <message>
         <source>Uninstall %s? MaxFCAgent removes the files it installed. The agent&apos;s sign-in is kept.</source>
@@ -734,8 +750,40 @@
         <translation>Configuración: agentes, proveedores por API y carpetas</translation>
     </message>
     <message>
+        <source>Stopped</source>
+        <translation>Detenido</translation>
+    </message>
+    <message>
+        <source>Starting…</source>
+        <translation>Iniciando…</translation>
+    </message>
+    <message>
+        <source>Working…</source>
+        <translation>Trabajando…</translation>
+    </message>
+    <message>
+        <source>(the chat&apos;s folder)</source>
+        <translation>(la carpeta del chat)</translation>
+    </message>
+    <message>
+        <source>(read only)</source>
+        <translation>(solo lectura)</translation>
+    </message>
+    <message>
+        <source>(this chat only)</source>
+        <translation>(solo este chat)</translation>
+    </message>
+    <message>
         <source>Folders given to this chat:</source>
         <translation>Carpetas dadas a este chat:</translation>
+    </message>
+    <message>
+        <source>Folders this chat may use</source>
+        <translation>Carpetas que puede usar este chat</translation>
+    </message>
+    <message>
+        <source>Open %s</source>
+        <translation>Abrir %s</translation>
     </message>
     <message>
         <source>tool call</source>

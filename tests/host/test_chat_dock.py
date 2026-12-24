@@ -606,7 +606,7 @@ class ChatDockTest(unittest.TestCase):
         home_patch.start()
         self.addCleanup(home_patch.stop)
         qtcore = types.SimpleNamespace(QProcess=QProcess, QProcessEnvironment=QProcessEnvironment, Qt=self.qt,
-                                       QTimer=QTimer, QPointF=QPointF,
+                                       QTimer=QTimer, QPointF=QPointF, QSize=mock.MagicMock(),
                                        QBuffer=QBuffer, QByteArray=QByteArray, QIODevice=mock.MagicMock(),
                                        QEvent=mock.MagicMock(name="QEvent"),
                                        QCoreApplication=types.SimpleNamespace(instance=lambda: app))
@@ -627,7 +627,7 @@ class ChatDockTest(unittest.TestCase):
         self.saved_bools = {"AgentSandbox": False}
         self.run_command = mock.MagicMock(name="runCommand")
         params = types.SimpleNamespace(GetString=lambda key, default="": self.saved_params.get(
-                                           key, sys.executable + " fake-agent.py"),
+                                           key, sys.executable + " fake-agent.py" if key == "AgentCommand" else default),
                                        SetString=lambda key, value: self.saved_params.update({key: value}),
                                        GetBool=lambda key, default=False: self.saved_bools.get(key, default))
         self.user_data = "/home/u/.local/share/FreeCAD/"
@@ -1434,11 +1434,73 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(labels.count("The web cannot be turned off here"), 1, "Antigravity")
         self.assertEqual(list(dialog.install_buttons), ["gemini", "antigravity"])
 
+    def folder_rows(self, dock):
+        """Click the folder button; the texts of the list it shows."""
+        dock.topbar.folder_button.clicked.emit()
+        return [row.args[0] for row, _ in dock.topbar.folder_rows]
+
+    def test_with_folders_given_the_button_lists_them_adds_more_and_takes_them_back(self):
+        path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
+        self.addCleanup(path_policy.set_session_folder, None)
+        folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-dock-given-"))
+        self.addCleanup(shutil.rmtree, folder, True)
+        dock, proc = self.ready()
+        QFileDialog.folder = folder
+        self.assertEqual((self.folder_rows(dock), len(QFileDialog.calls)), ([], 1), "with none given it picks one")
+        self.assertEqual(self.folder_rows(dock), ["~" + proc.cwd[len(self.home):] + " (the chat's folder)",
+                                                  folder + " (this chat only)", "Add folder…"])
+        self.assertEqual(len(QFileDialog.calls), 1, "showing the list picks nothing")
+        [_, (given, remove), (add, _)] = dock.topbar.folder_rows
+        self.assertEqual([button is None for _, button in dock.topbar.folder_rows], [True, False, True])
+        with mock.patch.object(sys.modules["freecad.maxfcagent.chat.topbar"], "open_folder") as opened:
+            given.clicked.emit()
+        opened.assert_called_once_with(folder)
+        add.clicked.emit()
+        self.assertEqual(len(QFileDialog.calls), 2)
+        remove.clicked.emit()
+        self.assertEqual((path_policy.session_grants(), QMessageBox.questions), ([], []))
+        self.assertEqual(dock.controller.transcript[-1]["text"],
+                         "%s was removed from the folders of MaxFCAgent's tools." % folder)
+        dock.topbar.folder_button.setText.assert_called_with("")
+
+    def test_the_folders_of_the_settings_are_listed_and_removed_after_asking(self):
+        dock, proc = self.ready()
+        self.saved_params.update(AllowedFolders="/data/images", ReadOnlyFolders="/data/library")
+        self.send(dock)  # any change of state counts them again
+        dock.topbar.folder_button.setText.assert_called_with("2")
+        self.assertEqual(self.folder_rows(dock)[1:], ["/data/images", "/data/library (read only)", "Add folder…"])
+        self.assertEqual(QFileDialog.calls, [])
+        saved = dict(self.saved_params)
+        for row, warned in ((1, False), (2, True)):
+            dock.topbar.folder_rows[row][1].clicked.emit()
+            self.assertEqual("may write in it" in QMessageBox.questions[-1][2], warned)
+        self.assertEqual(self.saved_params, saved, "No keeps them")
+        QMessageBox.answer = QMessageBox.StandardButton.Yes
+        dock.topbar.folder_rows[2][1].clicked.emit()
+        self.assertEqual((self.saved_params["AllowedFolders"], self.saved_params["ReadOnlyFolders"]),
+                         ("/data/images", ""))
+        self.folder_rows(dock)
+        dock.topbar.folder_rows[1][1].clicked.emit()
+        self.assertEqual(self.saved_params["AllowedFolders"], "")
+
+    def test_the_status_dot_follows_the_session(self):
+        dock, proc = self.open()
+        said = dock.topbar.status.setToolTip
+        said.assert_called_with("Starting…")
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
+        proc.out({"id": proc.messages()[-1]["id"], "result": {"sessionId": "sess_1"}})
+        said.assert_called_with("Ready")
+        self.send(dock)
+        said.assert_called_with("Working…")
+        dock.controller.close()
+        dock.state_changed()
+        said.assert_called_with("Stopped")
+
     def test_the_gear_button_opens_the_settings(self):
         dock, proc = self.ready()
         gear = dock.topbar.settings_button
-        self.assertEqual(gear.args, ("⚙",))
-        gear.setObjectName.assert_called_once_with("topButton")
+        self.assertEqual(gear.args, ("",), "an icon")
+        gear.setObjectName.assert_called_once_with("iconButton")
         gear.setToolTip.assert_called_once_with("Settings: agents, API providers and folders")
         gear.setAccessibleName.assert_called_once_with("Settings: agents, API providers and folders")
         gear.clicked.emit()
@@ -1455,9 +1517,9 @@ class ChatDockTest(unittest.TestCase):
         dock, proc = self.open()
         button, tooltip = dock.topbar.folder_button, dock.topbar.context.setToolTip
         text = "Let MaxFCAgent's tools read and write in another folder, for this chat only"
-        self.assertEqual(button.args, ("Add folder…",))
-        button.setToolTip.assert_called_once_with(text)
-        button.setAccessibleName.assert_called_once_with(text)
+        self.assertEqual(button.args, ("",), "an icon")
+        button.setToolTip.assert_called_once_with("Add folder…\n" + text)
+        button.setAccessibleName.assert_called_once_with("Add folder…")
         button.setEnabled.assert_called_with(False)
         proc.out({"id": proc.messages()[-1]["id"], "result": {"protocolVersion": 1}})
         button.setEnabled.assert_called_with(False)
@@ -1470,12 +1532,14 @@ class ChatDockTest(unittest.TestCase):
         QFileDialog.folder = folder
         button.clicked.emit()
         self.assertEqual(path_policy.session_grants(), [folder])
+        button.setText.assert_called_with("1")
         self.assertEqual(len(dock.controller.transcript), len(before) + 1)
         tooltip.assert_called_with("%s\nFolders given to this chat:\n%s" % (proc.cwd, folder))
         dock.topbar.context.setText.assert_called_with(proc.cwd)
         self.assertEqual(self.saved_params, {}, "nothing goes to the preferences")
         dock.topbar.new_button.clicked.emit()
         button.setEnabled.assert_called_with(False)
+        button.setText.assert_called_with("")
         self.assertEqual(path_policy.session_grants(), [])
         tooltip.assert_called_with(QProcess.instances[-1].cwd)
 

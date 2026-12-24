@@ -14,9 +14,13 @@ from freecad.maxfcagent.chat.keyring_store import KEYRING, KeyStoreError, url_or
 
 def fake_settings_widgets(case, switch=None, delegate=None):
     """Put a stub of chat/settings_widgets.py, which paints with Qt, in its place until test ``case`` ends:
-    ``switch`` and ``delegate`` are its two classes."""
+    ``switch`` and ``delegate`` are two of its classes; the others are the stubs of the Qt ones they extend."""
+    widgets = getattr(sys.modules.get("PySide"), "QtWidgets", None)
     module = types.SimpleNamespace(Switch=switch, FolderDelegate=delegate, tokens=lambda: theme.tokens(DARK),
-                                   pixmap=lambda name, color, size, ratio: (name, color, size))
+                                   pixmap=lambda name, color, size, ratio: (name, color, size),
+                                   avatar=lambda letter, color, size, ratio: (letter, color),
+                                   show_below=lambda popup, button: popup.show(),
+                                   Combo=getattr(widgets, "QComboBox", None), Elided=getattr(widgets, "QLabel", None))
     for patch in (mock.patch.dict(sys.modules, {"freecad.maxfcagent.chat.settings_widgets": module}),
                   mock.patch.object(freecad.maxfcagent.chat, "settings_widgets", module, create=True)):
         patch.start()

@@ -75,6 +75,11 @@ def grant_session_folder(folder):
     return real, None
 
 
+def revoke_session_folder(folder):
+    """Take back a folder of ``session_grants``."""
+    _session["grants"] = tuple(granted for granted in _session["grants"] if granted != folder)
+
+
 def parse_folders(text):
     """The folders of a folder list preference's text, stripped, without empty entries or repeats."""
     folders = []
@@ -128,6 +133,12 @@ def set_preference_folders(folders, read_only=()):
     group = App.ParamGet(PREFERENCES)
     group.SetString(READ_ONLY_FOLDERS, serialize_folders(dict.fromkeys(map(real_folder, read_only))))
     group.SetString(ALLOWED_FOLDERS, serialize_folders(_without(folders, read_only)))
+
+
+def remove_preference_folder(folder):
+    """Take ``folder``, as listed, off the preferences. Without its mark an allowed folder above it decides."""
+    set_preference_folders([item for item in preference_folders() if item != folder],
+                           [item for item in read_only_folders() if item != folder])
 
 
 def _document_folder():

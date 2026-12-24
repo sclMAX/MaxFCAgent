@@ -2091,6 +2091,17 @@ class FolderGrantTests(Base):
         self.read_only = self.folder
         self.assertEqual(self.prompt_texts(t, "hola"), ["hola"])
 
+    def test_a_grant_taken_back_is_refused_and_the_agent_is_not_told_of_it(self):
+        transport = self.ready()
+        self.ctl.grant_folder(self.folder)
+        self.ctl.folder_removed(self.folder)
+        self.assertEqual(self.ctl.granted_folders, [])
+        with self.assertRaises(chat.ToolError):
+            self.allowed()
+        self.assertEqual(self.texts("info")[-1],
+                         "%s was removed from the folders of MaxFCAgent's tools." % self.folder)
+        self.assertEqual(self.prompt_texts(transport, "hola"), ["hola"])
+
     def test_the_next_session_is_not_told_of_an_ended_grant(self):
         self.ready()
         self.ctl.grant_folder(self.folder)
