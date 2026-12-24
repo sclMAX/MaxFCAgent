@@ -8,6 +8,14 @@
   <tag>mcp</tag>
   <tag>parametric</tag>
   <tag>automation</tag>
+  <tag>llm</tag>
+  <tag>claude</tag>
+  <tag>codex</tag>
+  <tag>gemini</tag>
+  <tag>cad</tag>
+  <tag>fem</tag>
+  <tag>cam</tag>
+  <tag>bim</tag>
   <version>0.1.0</version>
   <date>2026-12-24</date>
   <maintainer email="maxi.indumatics@gmail.com">sclMAX</maintainer>
