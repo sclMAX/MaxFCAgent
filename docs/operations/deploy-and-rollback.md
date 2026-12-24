@@ -1,0 +1,100 @@
+---
+title: Deploy and rollback
+owner: sclMAX
+sources:
+  - package.xml
+  - .github/workflows/ci.yml
+  - freecad/maxfcagent/__init__.py
+  - freecad/maxfcagent/chat/providers.py
+  - mcp/maxfcagent_mcp.py
+verified: e2ad000
+status: draft
+---
+
+# Deploy and rollback
+
+MaxFCAgent has never been released, and nobody has written or approved a release procedure. This page separates what exists, what the FreeCAD Addon Index asks for, and what is still to decide. **Do not take it as a checklist to release.**
+
+"Deploying" means that users can get the addon folder: see [Deployment](../architecture/deployment.md).
+
+## What is decided
+
+The first release goes out both ways (project owner, 2026-12-24): a tag and a release on GitHub, and the FreeCAD Addon Manager.
+
+## What exists
+
+| Piece | State |
+|---|---|
+| Version | `package.xml` has `<version>` 0.0.1 and `<date>` 2026-12-12 |
+| The same version in the code | `__version__` 0.0.1 in `freecad/maxfcagent/__init__.py`. Nothing keeps the two equal |
+| Another version | The MCP server reports its own `SERVER_VERSION`, 0.1.0, in `mcp/maxfcagent_mcp.py` |
+| Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
+| Tags and GitHub releases | No tags. No workflow makes a release |
+| CI | `.github/workflows/ci.yml` tests every push and pull request on Linux x86_64. It publishes nothing |
+| Build step | None. The compiled translations are in the repository, because the Addon Manager installs from Git (`odd/tasks/i18n-es-pt.md`) |
+
+## What the Addon Index asks for
+
+This is a summary of `odd/tasks/release-0.1.md` on the branch `feat/release-look`, which is not merged. That file names the pages of the index it was taken from, read on 2026-12-24, and what the addon already meets. To read it: `git show feat/release-look:odd/tasks/release-0.1.md`.
+
+Not met yet, according to that file:
+
+| Gap | What is asked |
+|---|---|
+| G1 | Consent inside FreeCAD, for each remote AI service, before anything is sent to it |
+| G2 | No remote service selected by default |
+| G3 | Approval for tools that read or write files at paths the model chooses. Whether the allowed folders are enough has to be asked in the review |
+| G4 | Commands, toolbars and menus only in the addon's own workbench |
+| G5 | A warning inside FreeCAD, when the bridge starts, about what connected agents can do |
+| G6 | A repository at least 30 days old, which that file dates to 2027-01-12, and evidence of tests by users |
+| G7 | A `release` branch for the index to follow, with `<version>` and `<date>` raised at each release and the `branch` of the repository URL naming it |
+| G8 | The GitHub topics `freecad` and `addon` |
+
+G7 is a recommendation of the index ("Best Practices" in its [Qualities](https://github.com/FreeCAD/Addon-Academy/blob/main/Source/Topics/Addon-Index/Index/Qualities.md) page, read on 2026-12-24). What it requires is that the `branch` in `package.xml` names the branch the file is on.
+
+After that, the addition is asked for with an "Addon - Addition" issue in the `FreeCAD/Addons` repository on GitHub. The file records that working on these gaps is not authorized yet.
+
+## Release
+
+TBD (owner: sclMAX). What the facts above already imply:
+
+- `<version>` and `<date>` in `package.xml` change at each release (G7).
+- The version is written in three places, listed in [What exists](#what-exists). Raising only one leaves them different.
+- The index follows a branch and the GitHub release uses a tag. Both should point to the same commit.
+  > Inferred: nobody has decided how to keep them equal.
+
+## Verify
+
+There is no verification procedure for a release. These checks exist today:
+
+1. **Before:** both CI jobs pass on the commit. The `freecad` job fails if any test skips.
+2. **After installing it:** choose **MaxFCAgent > Start agent bridge**. The report view prints the path of the bridge file, and the `version` field of that file is the installed `__version__`. The file also holds a secret token: do not share it.
+
+What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI covers Linux x86_64 only, and the bridge does not start on Windows with its default settings: see [Windows](runbooks/bridge-unreachable.md#on-windows).
+
+## Roll back
+
+There is no earlier release to go back to, and no procedure. What is certain from the code:
+
+- **The addon is only its folder.** It has no database and no migration step.
+- **A user's data is outside that folder**, so replacing the folder does not touch it: the preferences are in FreeCAD's user parameters, the installed agents in `<FreeCAD user data dir>/MaxFCAgent/agents`, the API keys in the system keyring, and the session folders in `~/MaxFCAgent`.
+- **A copy linked to a Git checkout**, as `tools/freecad-dev.py` makes, goes back by checking out the earlier commit and restarting FreeCAD.
+
+Not known:
+
+- **Preferences written by a newer version** and read by an older one. Nothing in them says which version wrote them, and no test covers it.
+- **Documents saved with a newer version.** No test covers opening them with an older one.
+
+### For the maintainer
+
+How to withdraw a bad release (a new version, moving the `release` branch back, deleting the GitHub release): TBD (owner: sclMAX).
+
+## Open questions
+
+- What number does the first release get? The branch's file is titled "First release (0.1.0 beta)", and `package.xml` says 0.0.1. TBD (owner: sclMAX)
+- Which of G1 to G8 will be done, and does the GitHub release wait for them? TBD (owner: sclMAX)
+- Who makes a release, and with which steps? Will a workflow do it? TBD (owner: sclMAX)
+- What does the GitHub release contain: only Git's source archive, or a package without `tests/`, `odd/` and `design/`? TBD (owner: sclMAX)
+- Should one place hold the version? TBD (owner: sclMAX)
+- How does a user of the Addon Manager, or of the GitHub release, go back to an earlier version? TBD (owner: sclMAX)
+- Will the first release say that Windows does not work yet, or be fixed before? TBD (owner: sclMAX)
