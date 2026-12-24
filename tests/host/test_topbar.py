@@ -119,6 +119,46 @@ class ContextLineTest(unittest.TestCase):
                          "a.FCStd · /p\nFolders given to this chat:\n/x\n/y")
 
 
+class ShortContextTest(unittest.TestCase):
+    def test_the_home_folder_is_a_tilde(self):
+        for text, shown in (("a.FCStd · /home/max/placas", "a.FCStd · ~/placas"), ("/home/max", "~"),
+                            ("/home/maxim/placas", "/home/maxim/placas"), ("/data/home/max/x", "/data/home/max/x"),
+                            ("", "")):
+            with self.subTest(text):
+                self.assertEqual(topbar.short_context(text, "/home/max"), shown)
+
+
+class FolderEntriesTest(unittest.TestCase):
+    def test_the_chats_folder_then_those_of_the_settings_then_the_given_ones(self):
+        listed = [("/home/max/lib", True), ("/home/max/img", False)]
+        self.assertEqual(topbar.folder_entries("a.FCStd · /home/max/p", listed, ["/data/R&D"], "/home/max"), [
+            ("~/p (the chat's folder)", "/home/max/p", False), ("~/lib (read only)", "/home/max/lib", True),
+            ("~/img", "/home/max/img", True), ("/data/R&&D (this chat only)", "/data/R&D", True)])
+
+    def test_the_chats_folder_is_not_repeated(self):
+        self.assertEqual(topbar.folder_entries("/p", [("/p", False)], [], "/home/max"),
+                         [("/p (the chat's folder)", "/p", False)])
+
+    def test_a_given_folder_that_is_in_the_settings_too_is_not_repeated(self):
+        self.assertEqual(topbar.folder_entries("", [("/x", False)], ["/x"], "/home/max"), [("/x", "/x", True)])
+
+    def test_only_the_given_ones_without_a_folder_in_the_context_line(self):
+        self.assertEqual(topbar.folder_entries("a.FCStd", [], ["/x"], "/home/max"),
+                         [("/x (this chat only)", "/x", True)])
+
+    def test_a_long_path_is_cut_in_the_middle(self):
+        [(text, path, _)] = topbar.folder_entries("", [("/" + "a" * 50 + "/" + "b" * 50, False)], [], "/home/max")
+        self.assertEqual((len(text), text[:3], text[-3:], len(path)), (topbar.PATH_LENGTH, "/aa", "bbb", 102))
+
+
+class SessionStateTest(unittest.TestCase):
+    def test_what_the_status_dot_says(self):
+        for running, up, busy, state in ((False, False, False, "stopped"), (True, False, False, "starting"),
+                                         (True, True, False, "ready"), (True, True, True, "working")):
+            self.assertEqual(topbar.session_state(running, up, busy), state)
+        self.assertEqual(set(topbar.STATES), {"stopped", "starting", "ready", "working"})
+
+
 class TextsTest(unittest.TestCase):
     def test_buttons_and_the_provider_tooltip(self):
         self.assertEqual(topbar.NEW_CHAT, "New chat")

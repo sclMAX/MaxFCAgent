@@ -86,7 +86,8 @@ class ConfigDialogCase(unittest.TestCase):
             QStackedWidget=StackedWidget, QDialog=Dialog, QAbstractItemView=mock.MagicMock())
         freecad = types.SimpleNamespace(ParamGet=lambda path: self.params)
         patch = mock.patch.dict(sys.modules, {
-            "FreeCAD": freecad, "PySide": types.SimpleNamespace(QtWidgets=widgets, QtCore=QTCORE_STUB),
+            "FreeCAD": freecad, "PySide": types.SimpleNamespace(
+                QtWidgets=widgets, QtCore=QTCORE_STUB, QtGui=mock.MagicMock()),
             "PySide.QtWidgets": widgets})
         patch.start()
         self.addCleanup(patch.stop)

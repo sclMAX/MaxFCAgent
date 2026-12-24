@@ -2091,6 +2091,32 @@ class FolderGrantTests(Base):
         self.read_only = self.folder
         self.assertEqual(self.prompt_texts(t, "hola"), ["hola"])
 
+    def test_a_grant_taken_back_is_refused_and_the_agent_is_not_told_of_it(self):
+        transport = self.ready()
+        self.ctl.grant_folder(self.folder)
+        self.ctl.folder_removed(self.folder)
+        self.assertEqual(self.ctl.granted_folders, [])
+        with self.assertRaises(chat.ToolError):
+            self.allowed()
+        self.assertEqual(self.texts("info")[-1],
+                         "%s was removed from the folders of MaxFCAgent's tools." % self.folder)
+        self.assertEqual(self.prompt_texts(transport, "hola"), ["hola"])
+
+    def test_removing_a_folder_of_the_settings_says_when_the_agent_keeps_its_access(self):
+        """Its running sandbox could write there from the start; in a folder given to the chat it never could."""
+        kept = " The agent's own tools keep the access they had until the next New chat: the running sandbox stays " \
+               "as it started."
+        for provider, sandboxed, granted, said in ((GEMINI, True, False, True), (GEMINI, True, True, False),
+                                                   (GEMINI, False, False, False), (CLAUDE, True, False, False)):
+            with self.subTest(provider=provider["id"], sandboxed=sandboxed, granted=granted):
+                self.ready()
+                self.ctl.provider, self.ctl._sandboxed = provider["id"], sandboxed
+                if granted:
+                    self.ctl.grant_folder(self.folder)
+                self.ctl.folder_removed(self.folder)
+                self.assertEqual(self.texts("info")[-1], "%s was removed from the folders of MaxFCAgent's tools.%s"
+                                 % (self.folder, kept if said else ""))
+
     def test_the_next_session_is_not_told_of_an_ended_grant(self):
         self.ready()
         self.ctl.grant_folder(self.folder)

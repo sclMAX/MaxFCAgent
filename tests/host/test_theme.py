@@ -41,6 +41,14 @@ def parse(hex_color):
     return tuple(int(hex_color[i:i + 2], 16) for i in (1, 3, 5))
 
 
+class ProviderColorTest(unittest.TestCase):
+    def test_each_agent_has_its_own_and_the_others_one_by_kind(self):
+        ids = ("claude", "codex", "gemini", "antigravity", "api:1", "custom")
+        self.assertEqual(len({theme.provider_color(i) for i in ids}), len(ids))
+        self.assertEqual(theme.provider_color("api:1"), theme.provider_color("api:2"))
+        self.assertEqual(theme.provider_color("custom"), theme.provider_color("custom:1"))
+
+
 class ThemeTokensTest(unittest.TestCase):
     def test_dark_and_light_palettes_are_detected_from_the_base_color(self):
         self.assertTrue(theme.tokens(DARK)["is_dark"])

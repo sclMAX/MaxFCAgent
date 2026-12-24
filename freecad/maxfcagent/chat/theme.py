@@ -31,6 +31,15 @@ _TINTS = {
 }
 
 
+_PROVIDER_COLORS = {"claude": (217, 119, 87), "codex": (16, 163, 127), "gemini": (76, 141, 246),
+                    "antigravity": (139, 92, 246)}
+
+
+def provider_color(provider_id):
+    """The RGB color of a provider's avatar: one for each curated agent, one for the APIs, one for the custom ones."""
+    return _PROVIDER_COLORS.get(provider_id, (14, 165, 190) if provider_id.startswith("api:") else (217, 160, 40))
+
+
 def blend(a, b, t):
     """The color t of the way from a to b (t=0 is a, t=1 is b)."""
     return tuple(round(x + (y - x) * t) for x, y in zip(a, b))

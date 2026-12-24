@@ -17,16 +17,12 @@ from PySide import QtCore, QtWidgets
 
 from .. import preferences
 from ..i18n import translate
-from . import agents, providers, settings_widgets
+from . import agents, providers, settings_widgets, theme
 from .api_client import ApiClient
 from .topbar import elided
 
 API_TEXT_LENGTH = 40  # characters of a name, a server or a model shown in a card of the API tab
 AVATAR = 36  # pixels
-AVATAR_COLORS = {"claude": (217, 119, 87), "codex": (16, 163, 127), "gemini": (76, 141, 246),
-                 "antigravity": (139, 92, 246)}
-API_COLOR = (14, 165, 190)  # of every provider with a key
-CUSTOM_COLOR = (217, 160, 40)  # of every custom agent
 COMMAND_LENGTH = 70  # characters of a custom agent's command shown in its card
 
 # Qt-free decisions
@@ -355,7 +351,7 @@ class ConfigDialog(QtWidgets.QDialog):
         middle = QtCore.Qt.AlignmentFlag.AlignVCenter
         for row in rows:
             provider_id = row["id"]
-            card, top, details = self._card(row["name"], AVATAR_COLORS.get(provider_id, CUSTOM_COLOR))
+            card, top, details = self._card(row["name"], theme.provider_color(provider_id))
             if row["ready"]:
                 top.addWidget(self._label(translate("MaxFCAgent", "Ready"), "ready"), 0, middle)
             removed = row.get("hidden", False)
@@ -404,7 +400,7 @@ class ConfigDialog(QtWidgets.QDialog):
         self._apis, cards = self._page()
         self.edit_buttons, self.remove_buttons = {}, {}  # provider id -> its button
         for row in rows:
-            card, top, details = self._card(row["name"], API_COLOR)
+            card, top, details = self._card(row["name"], theme.provider_color(row["id"]))
             # The end of a server is its domain, whose owner gets the key: a long start must not hide it
             server = self._label(elided(row["server"], API_TEXT_LENGTH, True), "detail")
             server.setToolTip("<p>%s</p>" % html.escape(row["server"]))

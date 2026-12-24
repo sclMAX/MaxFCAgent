@@ -441,6 +441,19 @@ class ChatController(AcpListener):
         self._view.state_changed()
         return True
 
+    def folder_removed(self, folder):
+        """The user took ``folder`` back from this chat or off the settings: say what it changes for this chat."""
+        granted = folder in path_policy.session_grants()
+        path_policy.revoke_session_folder(folder)
+        self._untold_grants = [item for item in self._untold_grants if item != folder]
+        if self.can_attach:
+            line = translate("MaxFCAgent", "%s was removed from the folders of MaxFCAgent's tools.") % folder
+            if not granted and self._sandboxed and self.provider not in READING_PROVIDERS:
+                line += " " + translate("MaxFCAgent", "The agent's own tools keep the access they had until the next "
+                                                      "New chat: the running sandbox stays as it started.")
+            self._add("info", line)
+        self._view.state_changed()
+
     def add_image(self, name, data):
         """Attach PNG or JPEG bytes as ``name``. False, with the reason in the transcript, if refused."""
         return self._accepts(name, "image") and self._attach(name, "image", data)
