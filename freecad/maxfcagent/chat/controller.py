@@ -37,6 +37,8 @@ answers, inside FreeCAD, without a process, the sandbox, the bridge or an MCP se
 ``make_api_agent(provider, listener)`` returns the ``ApiAgent`` of that entry, or raises (a ChatError, a KeyStoreError
 or an ApiError says why). ``make_api_transport(agent)`` returns what runs it: ``start()``, and ``terminate()``, which
 closes the agent. It must call the agent only on this thread, and never inside another tool call.
+
+``may_start(provider)`` is asked at every start, whoever asked for it: False starts nothing, and the transcript says so.
 """
 
 import base64
@@ -195,10 +197,11 @@ class ChatController(AcpListener):
 
     def __init__(self, view, make_transport, start_bridge, agent_command, session_cwd, selection, turns, capture,
                  providers=None, new_session_folder=new_session_folder, sandbox=None, make_api_agent=None,
-                 make_api_transport=None):
+                 make_api_transport=None, may_start=None):
         self._view = view
         self._sandbox = sandbox
         self._make_api_agent, self._make_api_transport = make_api_agent, make_api_transport
+        self._may_start = may_start
         self._api_provider = None  # the entry of the provider in use when it is an API, else None
         self._new_session_folder = new_session_folder
         self.session_folder = None  # the folder new_session_folder made for this session; None: the document's
@@ -290,6 +293,15 @@ class ChatController(AcpListener):
         return summarize_selection(self._selection())
 
     # Actions
+
+    def look(self):
+        """Re-read the offered providers without starting anything. With none, the transcript says why."""
+        try:
+            self.providers = self._provider_source.available()
+        except ChatError as exc:
+            self.providers = []
+            self._add("error", str(exc))
+        self._view.state_changed()
 
     def start(self):
         """Start a fresh agent process and session (New chat), dropping the current one."""
@@ -763,6 +775,9 @@ class ChatController(AcpListener):
             current = choose_provider(offered, self._provider_source.saved())
         self.provider = current
         chosen = next(p for p in offered if p["id"] == current)
+        if self._may_start is not None and not self._may_start(chosen):
+            raise ChatError(translate("MaxFCAgent", "%s is not accepted yet: click Connect to see what it gets.")
+                            % chosen["name"])
         if chosen.get("kind") == "api":
             self._api_provider = chosen
             return None
