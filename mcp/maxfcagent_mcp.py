@@ -96,7 +96,11 @@ def bridge_file_path():
 
 
 def fallback_bridge_file():
-    """The per-user temp dir bridge file; it sits in a directory other users can also create."""
+    """The per-user temp dir bridge file; it sits in a directory other users can also create. On Windows, which has
+    no ``os.getuid``, the one in ``%LOCALAPPDATA%``, where they cannot. Same as in freecad/maxfcagent/bridge.py."""
+    if not hasattr(os, "getuid"):
+        local = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(local, "maxfcagent", "bridge.json")
     return os.path.join(tempfile.gettempdir(), "maxfcagent-%d" % os.getuid(), "bridge.json")
 
 
@@ -200,7 +204,7 @@ class BridgeClient:
         raise self.unavailable("refusing to trust bridge file %s: %s" % (self.bridge_file, problem))
 
     def _read_file(self):
-        if self.bridge_file == fallback_bridge_file():
+        if hasattr(os, "getuid") and self.bridge_file == fallback_bridge_file():
             self._check_private()
         try:
             with open(self.bridge_file, encoding="utf-8") as fh:

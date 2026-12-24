@@ -63,16 +63,11 @@ Linux, Windows and macOS are supported platforms (decision of the project owner,
 |---|---|---|---|
 | Tested in CI | x86_64 only (`ci/targets.json`) | no | no |
 | Sandbox for chat agents | yes, bubblewrap | no | no |
-| Bridge with default settings | yes | **no, see below** | not tested |
+| Bridge with default settings | yes | simulated on Linux only | not tested |
 
-**Windows gap.** The bridge and the MCP server call `os.getuid()`, which Python does not have on Windows:
-
-- `bridge_file_path` in `freecad/maxfcagent/bridge.py`, when neither `MAXFCAGENT_BRIDGE_FILE` nor `XDG_RUNTIME_DIR` is set, so the bridge does not start;
-- `fallback_bridge_file` in `mcp/maxfcagent_mcp.py`, on every read of the bridge file, so setting those variables does not help.
-
-The agent programs the chat starts, and the agents outside FreeCAD, need both. MaxFCAgent's own API agent needs neither. This comes from reading the code; nobody has run it on Windows.
+**Windows.** The bridge keeps its file in the user's own `%LOCALAPPDATA%`, because Windows has no `os.getuid()` to check an owner with. Host tests check this by removing `os.getuid` from Python on Linux; nobody has run it on a real Windows.
 
 ## Open questions
 
-- Will the Windows gap be fixed before the first release, or will the release notes exclude Windows? (owner: sclMAX)
+- Who will try the addon on a real Windows and a real macOS, and when? (owner: sclMAX)
 - Which Linux architectures are supported besides x86_64? (owner: sclMAX)

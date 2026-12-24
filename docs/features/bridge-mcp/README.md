@@ -91,8 +91,7 @@ The `initialize` answer also carries instructions: how to use these tools, and t
 
 CI runs these tests on Linux only.
 
-- **Windows.**
-  > Inferred: the bridge and both MCP servers do not work there. `bridge_file_path`, `write_bridge_file` and `fallback_bridge_file` call `os.getuid()`, which Python has only on Unix. `BridgeClient._read_file` calls `fallback_bridge_file()` on every request, so setting `MAXFCAGENT_BRIDGE_FILE` does not avoid it. Not run on Windows.
+- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked. The host tests simulate it on Linux; not run on a real Windows.
 - **macOS and other systems without Linux's `prctl`.** A headless bridge does not get the signal sent when its launcher dies. `SIGTERM` and the end of a piped stdin still stop it (`_term_on_parent_death`).
 - **`tools/freecadcmd-locked`** needs `flock` and an extracted Linux copy of FreeCAD in `.freecad-test/26.3/`. `--headless` accepts any other `FreeCADCmd` path.
 
@@ -105,7 +104,6 @@ CI runs these tests on Linux only.
 
 ## Open questions
 
-- How should the bridge check file ownership on Windows, which is an officially supported platform? TBD (owner: sclMAX)
 - Which version should the MCP server report? TBD (owner: sclMAX)
 
 ## See also

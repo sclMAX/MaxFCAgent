@@ -49,7 +49,7 @@ A JSON file that tells clients where the bridge is. Its path is the first of the
 
 1. `MAXFCAGENT_BRIDGE_FILE`
 2. `$XDG_RUNTIME_DIR/maxfcagent/bridge.json`
-3. `maxfcagent-<uid>/bridge.json` in the system's temporary folder
+3. `maxfcagent-<uid>/bridge.json` in the system's temporary folder; on Windows, `maxfcagent\bridge.json` in `%LOCALAPPDATA%`
 
 | Field | Type | Meaning |
 |---|---|---|

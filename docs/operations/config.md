@@ -112,7 +112,7 @@ FreeCAD's own workbench code, which the tools call, reads its own preferences to
 | Variable | Default when unset | Effect | Set by | Secret? | Read in |
 |---|---|---|---|---|---|
 | `MAXFCAGENT_BRIDGE_FILE` | The next row | Path of the [bridge file](../features/bridge-mcp/data.md#bridge-file). FreeCAD and the MCP server must agree on it | The user; `--headless` and the chat, for the MCP server they start | The path no, the file's token **yes** | `freecad/maxfcagent/bridge.py`, `mcp/maxfcagent_mcp.py` |
-| `XDG_RUNTIME_DIR` | `maxfcagent-<uid>` in the temporary folder for the bridge file, `/tmp/freecad-agents-<uid>` for the lock | Folder of the bridge file and of the shared FreeCAD lock. The sandbox hides it from the agent | The desktop session | No | The same two, `chat/sandbox.py`, `tools/freecadcmd-locked`, `tools/freecad-dev.py` |
+| `XDG_RUNTIME_DIR` | `maxfcagent-<uid>` in the temporary folder (on Windows, `maxfcagent` in `%LOCALAPPDATA%`) for the bridge file, `/tmp/freecad-agents-<uid>` for the lock | Folder of the bridge file and of the shared FreeCAD lock. The sandbox hides it from the agent | The desktop session | No | The same two, `chat/sandbox.py`, `tools/freecadcmd-locked`, `tools/freecad-dev.py` |
 | `MAXFCAGENT_LOCK_STATE_FILE` | No state is written | File where the launcher says `waiting` or `locked` | The MCP server with `--headless`. Not for users | No | `tools/freecadcmd-locked` |
 | `PATH` | — | Where the agents, `npx`, `node`, `bwrap`, `xdg-dbus-proxy`, `secret-tool` and `python3` are looked for | The system | No | `shutil.which`, in several modules |
 | `HOME` | The user's home | Which folders the sandbox opens and hides. The session folders go in `~/MaxFCAgent` | The system | No | `chat/sandbox.py`, `chat/controller.py` |

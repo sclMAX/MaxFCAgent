@@ -71,7 +71,7 @@ There is no verification procedure for a release. These checks exist today:
 1. **Before:** both CI jobs pass on the commit. The `freecad` job fails if any test skips.
 2. **After installing it:** choose **MaxFCAgent > Start agent bridge**. The report view prints the path of the bridge file, and the `version` field of that file is the installed `__version__`. The file also holds a secret token: do not share it.
 
-What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI covers Linux x86_64 only, and the bridge does not start on Windows with its default settings: see [Windows](runbooks/bridge-unreachable.md#on-windows).
+What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI covers Linux x86_64 only, and nobody has tried the addon on a real Windows or macOS.
 
 ## Roll back
 
@@ -98,4 +98,3 @@ How to withdraw a bad release (a new version, moving the `release` branch back, 
 - What does the GitHub release contain: only Git's source archive, or a package without `tests/`, `odd/` and `design/`? TBD (owner: sclMAX)
 - Should one place hold the version? TBD (owner: sclMAX)
 - How does a user of the Addon Manager, or of the GitHub release, go back to an earlier version? TBD (owner: sclMAX)
-- Will the first release say that Windows does not work yet, or be fixed before? TBD (owner: sclMAX)

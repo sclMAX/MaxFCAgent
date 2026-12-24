@@ -122,15 +122,9 @@ If it is busy, close the FreeCAD window opened with `tools/freecad-dev.py`, whic
 
 ## On Windows
 
-The bridge cannot start on Windows with its default settings, and there is no complete workaround. The code calls `os.getuid()`, which Python does not have there:
+Version 0.1.0 from before this fix called `os.getuid()`, which Windows does not have, so neither the bridge nor the MCP server worked. Update the addon and restart FreeCAD and the agent.
 
-- `bridge_file_path` in `freecad/maxfcagent/bridge.py`, to choose the default path;
-- `write_bridge_file` in the same file, when the folder already exists;
-- `fallback_bridge_file` in `mcp/maxfcagent_mcp.py`, on every call. So the MCP server fails also when `MAXFCAGENT_BRIDGE_FILE` lets the bridge start.
-
-This affects the agents outside FreeCAD and those the chat starts as a program. It was checked by removing `os.getuid` from Python on Linux, not on a real Windows.
-
-> Inferred: a [model through an API key](../../chat.md#use-a-model-through-an-api-key) is the way left, since that agent uses no bridge. Nobody has tried it on Windows.
+The bridge file is now `%LOCALAPPDATA%\maxfcagent\bridge.json`. This was checked by removing `os.getuid` from Python on Linux, not on a real Windows: if it fails there, [escalate](#escalate).
 
 ## Escalate
 
@@ -141,7 +135,3 @@ Open an issue at https://github.com/sclMAX/MaxFCAgent/issues with:
 - the FreeCAD version, the system and the agent.
 
 Leave out the contents of the bridge file.
-
-## Open questions
-
-- When will Windows, a supported platform, get a bridge that starts? TBD (owner: sclMAX)

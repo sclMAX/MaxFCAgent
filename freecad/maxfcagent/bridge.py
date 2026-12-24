@@ -57,12 +57,16 @@ REFUSAL_LINGER = 1.0  # seconds a refused connection is drained before it is clo
 
 
 def bridge_file_path(environ=None):
-    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR, then a per-user temp dir."""
+    """Bridge file lookup (S8): env, then XDG_RUNTIME_DIR, then a per-user temp dir. On Windows, which has no
+    ``os.getuid``, the last one is in ``%LOCALAPPDATA%``: a folder of this user, that others cannot write in."""
     environ = os.environ if environ is None else environ
     if environ.get("MAXFCAGENT_BRIDGE_FILE"):
         return environ["MAXFCAGENT_BRIDGE_FILE"]
     if environ.get("XDG_RUNTIME_DIR"):
         return os.path.join(environ["XDG_RUNTIME_DIR"], "maxfcagent", "bridge.json")
+    if not hasattr(os, "getuid"):
+        local = environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(local, "maxfcagent", "bridge.json")
     return os.path.join(tempfile.gettempdir(), "maxfcagent-%d" % os.getuid(), "bridge.json")
 
 
@@ -72,8 +76,8 @@ def write_bridge_file(path, info):
     try:
         os.makedirs(directory, mode=0o700)
     except FileExistsError:
-        st = os.lstat(directory)
-        if not os.path.isdir(directory) or os.path.islink(directory) or st.st_uid != os.getuid():
+        mine = not hasattr(os, "getuid") or os.lstat(directory).st_uid == os.getuid()  # Windows gives no owner
+        if not os.path.isdir(directory) or os.path.islink(directory) or not mine:
             raise RuntimeError("bridge directory %s is not a directory owned by this user" % directory) from None
     handle, tmp = tempfile.mkstemp(dir=directory, prefix=".bridge-", suffix=".tmp")  # mode 0600
     try:

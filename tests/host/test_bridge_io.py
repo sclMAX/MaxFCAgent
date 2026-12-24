@@ -53,6 +53,24 @@ class BridgeFileTest(unittest.TestCase):
             self.assertEqual(json.load(fh)["port"], 99)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
 
+    def test_windows_keeps_the_file_in_the_users_own_app_data(self):
+        """Windows has no os.getuid; %LOCALAPPDATA% is the user's own, so no owner has to be checked there."""
+        local = os.path.join(self.tmp, "Local")
+        path = os.path.join(local, "maxfcagent", "bridge.json")
+        info = {"port": 1, "token": "t", "pid": 1, "version": "v"}
+        with mock.patch.object(os, "getuid"):
+            del os.getuid
+            self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local}), path)
+            self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local, "MAXFCAGENT_BRIDGE_FILE": "b"}), "b")
+            self.assertEqual(bridge.bridge_file_path({}),
+                             os.path.join(os.path.expanduser("~"), "AppData", "Local", "maxfcagent", "bridge.json"))
+            for port in (1, 2):  # the second write finds the folder there
+                bridge.write_bridge_file(path, dict(info, port=port))
+                with open(path) as fh:
+                    self.assertEqual(json.load(fh)["port"], port)
+            with self.assertRaisesRegex(RuntimeError, "is not a directory owned by this user"):
+                bridge.write_bridge_file(os.path.join(path, "bridge.json"), info)
+
     def test_remove_only_removes_own_file(self):
         path = os.path.join(self.tmp, "bridge.json")
         bridge.write_bridge_file(path, {"port": 1, "token": "other", "pid": 1, "version": "v"})
