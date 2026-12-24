@@ -1,3 +1,21 @@
+---
+title: Security
+owner: sclMAX
+sources:
+  - freecad/maxfcagent/path_policy.py
+  - freecad/maxfcagent/preferences.py
+  - freecad/maxfcagent/tools/safe_write.py
+  - freecad/maxfcagent/tools/limits.py
+  - freecad/maxfcagent/chat/agent_env.py
+  - freecad/maxfcagent/chat/sandbox.py
+  - freecad/maxfcagent/chat/web_switch.py
+  - freecad/maxfcagent/chat/providers.py
+  - freecad/maxfcagent/chat/keyring_store.py
+  - freecad/maxfcagent/chat/gemini-no-web.toml
+verified: e2ad000
+status: current
+---
+
 # Security
 
 ## Folders the tools may use
@@ -68,7 +86,7 @@ On Linux the chat runs the agent inside [bubblewrap](https://github.com/containe
 - do not see the system daemons' sockets: `/run/dbus`, `/run/libvirt`, `/run/podman`, `/run/containerd`, `/var/run/docker`, LXD's `/var/lib/lxd`, `/var/snap/lxd/common/lxd` and `/run/lxd`, and Incus' `/var/lib/incus` and `/run/incus` show empty, and `/run/docker.sock` and their `unix.socket` files cannot be opened, so membership in groups such as `libvirt`, `docker`, `lxd` or `incus` gives the agent nothing. `/run/systemd/resolve` stays, so DNS works;
 - run in their own user, process, IPC and host-name namespaces, and stop when FreeCAD does.
 
-`~/.claude.json` stays read-only: Claude writes it through a temporary file next to it, in the read-only home folder, so its updates (counters, per-project state) are dropped while the sandbox is on. A sandboxed Claude session still signs in and works. Only Claude has been checked inside the sandbox so far; Codex runs its own sandbox for its commands, and whether that nests inside bwrap is not yet tested.
+`~/.claude.json` stays read-only: Claude writes it through a temporary file next to it, in the read-only home folder, so its updates (counters, per-project state) are dropped while the sandbox is on. A sandboxed Claude session still signs in and works. Codex and Antigravity were also checked to start inside the sandbox; Gemini has not been. Codex runs its own sandbox for its commands, and whether that nests inside bwrap is not yet tested.
 
 The chat says so when it starts: "The agent runs in a sandbox (bwrap): it can write only in <folders>, in its own settings folders and in a private /tmp." A read-only folder is not named there; with no writable folder left it says "The agent runs in a sandbox (bwrap): it can write only in its own settings folders and in a private /tmp." A read-only folder inside a writable one that does not exist or cannot be examined at that moment cannot be protected, and the line adds: "These read-only folders were not found or cannot be examined, so the agent may write there until the next New chat: <folders>."
 

@@ -65,7 +65,12 @@ Linux, Windows and macOS are supported platforms (decision of the project owner,
 | Sandbox for chat agents | yes, bubblewrap | no | no |
 | Bridge with default settings | yes | **no, see below** | not tested |
 
-**Windows gap.** `bridge_file_path` in `freecad/maxfcagent/bridge.py` and `fallback_bridge_file` in `mcp/maxfcagent_mcp.py` call `os.getuid()`, which Python does not have on Windows. Without `XDG_RUNTIME_DIR` or `MAXFCAGENT_BRIDGE_FILE` the bridge cannot work out its file path, and the agents the chat starts, like those outside FreeCAD, reach the tools through the bridge. This comes from reading the code; nobody has run it on Windows.
+**Windows gap.** The bridge and the MCP server call `os.getuid()`, which Python does not have on Windows:
+
+- `bridge_file_path` in `freecad/maxfcagent/bridge.py`, when neither `MAXFCAGENT_BRIDGE_FILE` nor `XDG_RUNTIME_DIR` is set, so the bridge does not start;
+- `fallback_bridge_file` in `mcp/maxfcagent_mcp.py`, on every read of the bridge file, so setting those variables does not help.
+
+The agent programs the chat starts, and the agents outside FreeCAD, need both. MaxFCAgent's own API agent needs neither. This comes from reading the code; nobody has run it on Windows.
 
 ## Open questions
 
