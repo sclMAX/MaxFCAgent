@@ -244,7 +244,7 @@ def available_providers(custom_command, which=shutil.which, installed=None, apis
     and, when ``custom_command`` is not blank, ``custom``; then ``customs``, which are ``custom_agents.stored()``;
     each only when its command resolves. Then ``apis``, which are ``api_providers.entries()``, as ``_offered_apis``
     gives them. ``installed`` is ``agents.installed()`` and ``hidden`` the ids not to offer. Raises ChatError when
-    there is none: the custom command's problem if one is set, else how to install the Claude adapter."""
+    there is none: the custom command's problem if one is set, else where to add an agent."""
     installed = installed or {}
 
     def mine(agent_id):
@@ -263,15 +263,14 @@ def available_providers(custom_command, which=shutil.which, installed=None, apis
     offered, problems = [], {}
     for provider_id, name, resolve in candidates:
         try:
-            if provider_id in hidden:
-                raise ChatError(translate(
-                    "MaxFCAgent", "There is no agent to use. Add one in the chat's settings (⚙)."))
-            offered.append({"id": provider_id, "name": name, "argv": resolve()})
+            if provider_id not in hidden:
+                offered.append({"id": provider_id, "name": name, "argv": resolve()})
         except ChatError as exc:
             problems[provider_id] = exc
     offered += _offered_apis(apis, [provider["name"] for provider in offered])
     if not offered:
-        raise problems.get("custom", problems["claude"])
+        raise problems.get("custom") or ChatError(translate(
+            "MaxFCAgent", "There is no agent to use. Add one in the chat's settings (⚙)."))
     return offered
 
 

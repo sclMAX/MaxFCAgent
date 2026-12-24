@@ -109,13 +109,10 @@ class AvailableProvidersTests(unittest.TestCase):
         offered = providers.available_providers("", which=which({"codex-acp": "bin/codex-acp"}))
         self.assertEqual(offered[0]["argv"], [os.path.abspath("bin/codex-acp")])
 
-    def test_nothing_offered_raises_the_default_install_hint(self):
+    def test_nothing_offered_says_where_to_add_an_agent(self):
         with self.assertRaises(ChatError) as cm:
             providers.available_providers("", which=which({}))
-        self.assertEqual(str(cm.exception),
-                         "Cannot find the agent: neither claude-agent-acp nor npx is on PATH. Install it with "
-                         "\"npm install -g @agentclientprotocol/claude-agent-acp@0.100.0\" or set the agent command "
-                         "in the preference User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
+        self.assertEqual(str(cm.exception), "There is no agent to use. Add one in the chat's settings (⚙).")
 
     def test_nothing_offered_with_a_custom_command_raises_its_problem(self):
         with self.assertRaises(ChatError) as cm:

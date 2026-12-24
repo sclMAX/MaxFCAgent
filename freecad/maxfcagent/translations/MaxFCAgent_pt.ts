@@ -778,6 +778,10 @@
         <translation>Pastas dadas a este chat:</translation>
     </message>
     <message>
+        <source>No agent</source>
+        <translation>Sem agente</translation>
+    </message>
+    <message>
         <source>Folders this chat may use</source>
         <translation>Pastas que este chat pode usar</translation>
     </message>

@@ -14,6 +14,7 @@ The look of the repository for the first release, and what the Addon Index asks 
 
 - [x] T1 (S2, S4): addon icon, `package.xml` metadata, `.github/FUNDING.yml`.
 - [x] T2 (S1, S3): real captures and GIF, banner, README.
+- [x] T4: 0.1.0: clean install, version, changelog, issue forms (see L2).
 - [ ] T3 (S5): the gaps below, not authorized yet.
 
 ## Addon Index: what it asks for
@@ -40,3 +41,4 @@ Then: an "Addon - Addition" issue at https://github.com/FreeCAD/Addons.
 ## Log
 
 - L1 (2026-12-24): the user, verbatim: S1-S4 in one message, then S5.
+- L2 (2026-12-24): clean install on Linux, FreeCAD 26.3, a new profile, no agent and no Node.js on `PATH`. The Addon Manager's own installer took the addon from the GitHub zip; the chat installed Claude (session ready in 34 s) and made the README's plate (47 s; 100 x 60 x 8, four Ø6 holes, 46,408.5 mm³), and one undo emptied the document. Corrected on the way: the first message without an agent spoke of npm and a preference, the empty selector said nothing, and the Install dialog cut the checksum and the folder. An agent under `/tmp` does not start in the sandbox, which has its own `/tmp`; FreeCAD's data folder is not there.

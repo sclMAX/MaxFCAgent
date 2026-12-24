@@ -204,6 +204,7 @@ class TopBar(QtWidgets.QWidget):
         selectors.setContentsMargins(2, 2, 2, 2)
         selectors.setSpacing(2)
         self.provider_combo = self._combo("provider", PROVIDER_TOOLTIP)
+        self.provider_combo.setPlaceholderText(translate("MaxFCAgent", "No agent"))
         self.provider_combo.currentIndexChanged.connect(self._provider_picked)
         self.model_combo = self._combo("model", MODEL_TOOLTIP)
         self.effort_combo = self._combo("effort", EFFORT_TOOLTIP)
