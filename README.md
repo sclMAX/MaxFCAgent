@@ -52,7 +52,7 @@ What is protected, and what is not, is in [Security](https://github.com/sclMAX/M
 
 ## Get started
 
-1. In FreeCAD 26.3 or later, open **Edit > Preferences > Addon Manager** and add the custom repository `https://github.com/sclMAX/MaxFCAgent` with the branch `main`.
+1. In FreeCAD 26.3 or later, open **Edit > Preferences > Addon Manager** and add the custom repository `https://github.com/sclMAX/MaxFCAgent` with the branch `release`.
 2. Install **MaxFCAgent** from **Tools > Addon manager** and restart FreeCAD.
 3. Click the chat button in the toolbar, or choose **MaxFCAgent > Agent chat**, pick your agent and click **Connect**. If none is found, **Add…** installs one.
 

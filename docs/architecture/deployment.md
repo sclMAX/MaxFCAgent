@@ -20,10 +20,12 @@ flowchart LR
     dev["Developer"] -->|"push, pull request"| gh["GitHub repository"]
     gh --> host["CI: host suite<br/>Python 3.11"]
     gh --> fc["CI: FreeCAD 26.3 suite<br/>Linux x86_64"]
-    gh -.->|"planned"| rel["GitHub Release"]
-    gh -.->|"planned"| am["FreeCAD Addon Manager"]
-    rel -.-> mod["User's FreeCAD Mod folder"]
-    am -.-> mod
+    gh -->|"branch release, tag"| rel["GitHub Release"]
+    gh -->|"branch release"| am["FreeCAD Addon Manager<br/>custom repository"]
+    gh -.->|"planned"| idx["FreeCAD Addon Index"]
+    rel --> mod["User's FreeCAD Mod folder"]
+    am --> mod
+    idx -.-> am
 ```
 
 Dotted lines are decided but not built yet.
@@ -49,7 +51,7 @@ CI builds and publishes nothing.
 
 ## Distribution
 
-Decided by the project owner on 2026-12-24: the first release goes out both as a **GitHub Release** (tag and download) and through the **FreeCAD Addon Manager**. Neither exists yet: the repository has no tags and no release workflow. Until then the README tells users to add the repository to FreeCAD's Addon Manager by hand, as a custom repository on the branch `main`, so each merge to `main` can reach them. The steps are in [Deploy and rollback](../operations/deploy-and-rollback.md).
+Decided by the project owner on 2026-12-24: the first release goes out both as a **GitHub Release** (tag and download) and through the **FreeCAD Addon Manager**. Users get the branch `release`, never `main`: it holds the last published version, and each version has a tag and a GitHub release on it. Until the addon is in the index of the Addon Manager, the README tells users to add the repository there by hand, with that branch.
 
 ## Open questions
 

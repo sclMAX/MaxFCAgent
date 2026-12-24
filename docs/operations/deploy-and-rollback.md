@@ -13,7 +13,7 @@ status: draft
 
 # Deploy and rollback
 
-MaxFCAgent has never been released, and nobody has written or approved a release procedure. This page separates what exists, what the FreeCAD Addon Index asks for, and what is still to decide. **Do not take it as a checklist to release.**
+How a version reaches the users, what the FreeCAD Addon Index asks for, and what is still to decide.
 
 "Deploying" means that users can get the addon folder: see [Deployment](../architecture/deployment.md).
 
@@ -29,8 +29,8 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 | The same version in the code | `__version__` 0.1.0 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
 | Another version | The MCP server reports its own `SERVER_VERSION`, also 0.1.0 today, in `mcp/maxfcagent_mcp.py` |
 | Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
-| Repository address | `package.xml` names the branch `main`, and the README tells users to install from it as a custom repository |
-| Tags and GitHub releases | No tags. No workflow makes a release |
+| Repository address | On `release`, `package.xml` names the branch `release`; on `main`, `main`. The index asks that it names the branch the file is on. The README tells users to install from `release` as a custom repository |
+| Tags and GitHub releases | `v0.1.0`, a beta, on `release`. No workflow makes a release |
 | CI | `.github/workflows/ci.yml` tests every push and pull request on Linux x86_64. It publishes nothing |
 | Build step | None. The compiled translations are in the repository, because the Addon Manager installs from Git (`odd/tasks/i18n-es-pt.md`) |
 
@@ -48,7 +48,7 @@ Not met yet when it was read, with what has changed since:
 | G4 | Commands, toolbars and menus only in the addon's own workbench |
 | G5 | A warning inside FreeCAD, when the bridge starts, about what connected agents can do |
 | G6 | A repository at least 30 days old, which that file dates to 2027-01-12, and evidence of tests by users |
-| G7 | A `release` branch for the index to follow, with `<version>` and `<date>` raised at each release and the `branch` of the repository URL naming it |
+| G7 | Done: a `release` branch for the index to follow, with `<version>` and `<date>` raised at each release and the `branch` of the repository URL naming it |
 | G8 | The GitHub topics `freecad` and `addon` |
 
 G7 is a recommendation of the index ("Best Practices" in its [Qualities](https://github.com/FreeCAD/Addon-Academy/blob/main/Source/Topics/Addon-Index/Index/Qualities.md) page, read on 2026-12-24). What it requires is that the `branch` in `package.xml` names the branch the file is on.
@@ -57,12 +57,14 @@ After that, the addition is asked for with an "Addon - Addition" issue in the `F
 
 ## Release
 
-TBD (owner: sclMAX). What the facts above already imply:
+The steps of `v0.1.0`, the first one:
 
-- `<version>` and `<date>` in `package.xml` change at each release (G7).
-- The version is written in three places, listed in [What exists](#what-exists). Raising only one leaves them different.
-- The index follows a branch and the GitHub release uses a tag. Both should point to the same commit.
-  > Inferred: nobody has decided how to keep them equal.
+1. On `main`: raise `<version>` and `<date>` in `package.xml`, `__version__`, and add the version to `CHANGELOG.md`. A test keeps them equal. Raise `SERVER_VERSION` too, which no test checks.
+2. Merge `main` into the branch `release`. There, `package.xml` keeps `branch="release"`: it is the only difference between the two.
+3. Push `release`, and wait for both CI jobs.
+4. Make the tag `v<version>` on that commit, and publish the GitHub release from it.
+
+Nothing goes to `release` before it is a new version: users get each push to it.
 
 ## Verify
 
@@ -75,7 +77,7 @@ What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI cov
 
 ## Roll back
 
-There is no earlier release to go back to, and no procedure. What is certain from the code:
+There is no procedure. What is certain from the code:
 
 - **The addon is only its folder.** It has no database and no migration step.
 - **A user's data is outside that folder**, so replacing the folder does not touch it: the preferences are in FreeCAD's user parameters, the installed agents in `<FreeCAD user data dir>/MaxFCAgent/agents`, the API keys in the system keyring, and the session folders in `~/MaxFCAgent`.
@@ -92,8 +94,8 @@ How to withdraw a bad release (a new version, moving the `release` branch back, 
 
 ## Open questions
 
-- Which of G1 to G8 will be done, and does the GitHub release wait for them? TBD (owner: sclMAX)
-- Who makes a release, and with which steps? Will a workflow do it? TBD (owner: sclMAX)
+- Which of the gaps left will be done, and when? TBD (owner: sclMAX)
+- Will a workflow make the releases? TBD (owner: sclMAX)
 - What does the GitHub release contain: only Git's source archive, or a package without `tests/`, `odd/` and `design/`? TBD (owner: sclMAX)
 - Should the MCP server report the version of the addon? TBD (owner: sclMAX)
 - How does a user of the Addon Manager, or of the GitHub release, go back to an earlier version? TBD (owner: sclMAX)
