@@ -513,6 +513,28 @@ class EditTests(DialogCase):
         self.assertEqual(self.key_store.saved, {"api:1": ("https://api.example.com:443", NEW_KEY)})
         self.assertEqual([entry["url"] for entry in self.entries()], ["https://api.example.com/v1"])
 
+    def test_a_new_chat_asks_again_when_the_one_in_use_moved_to_another_server(self):
+        """Its id is the same, but its data would go to a service the user never accepted."""
+        self.store(DEEPSEEK, key=KEY)
+        self.saved_params["Provider"] = "api:1"
+        dock = self.dock_module.open_chat()
+        self.connect(dock)
+        client = dock.controller._client
+        dialog = self.edit(dock)
+        self.fill(dialog, url="https://openrouter.ai/api/v1", key=NEW_KEY)
+        dialog.save_button.clicked.emit()
+        self.settle(dialog)
+        moved = lambda provider: "openrouter" in provider.get("url", "")  # noqa: E731
+        with mock.patch.object(self.dock_module.consent, "needed", moved):
+            stubs.QMessageBox.answer, stubs.QMessageBox.questions = stubs.QMessageBox.StandardButton.No, []
+            dock.topbar.new_button.clicked.emit()
+            self.assertIn("gets this at openrouter.ai:", stubs.QMessageBox.questions[0][2])
+            self.assertIs(dock.controller._client, client, "No keeps the chat")
+            dock.controller.start()  # whoever calls it
+            self.assertFalse(dock.controller.running)
+            self.assertEqual(dock.controller.transcript[-1]["text"],
+                             "DeepSeek is not accepted yet: click Connect to see what it gets.")
+
     def test_the_one_in_use_goes_on_until_the_next_new_chat(self):
         self.store(DEEPSEEK, key=KEY)
         self.saved_params["Provider"] = "api:1"

@@ -194,6 +194,10 @@
         <translation>O servidor MCP via HTTP não pôde iniciar (%s); usando o servidor MCP via stdio, que requer python3.</translation>
     </message>
     <message>
+        <source>%s is not accepted yet: click Connect to see what it gets.</source>
+        <translation>%s ainda não foi aceito: Conectar mostra o que ele recebe.</translation>
+    </message>
+    <message>
         <source>&quot;%s&quot; is off for this provider. If the model takes images, check that box in the chat&apos;s settings (⚙), on the API tab, with Edit…, and start a New chat</source>
         <translation>&quot;%s&quot; está desativado para este provedor. Se o modelo aceitar imagens, marcar essa caixa nas configurações do chat (⚙), no separador API, com Editar…, e iniciar um Novo chat</translation>
     </message>

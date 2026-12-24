@@ -233,7 +233,7 @@ class ChatDock(QtWidgets.QDockWidget):
         layout = QtWidgets.QVBoxLayout(body)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self.controller.start(),
+        self.topbar = TopBar(self._pick_provider, self._pick_config, lambda: self._connect(new_chat=True),
                              on_settings=self._open_settings, on_add_folder=self._add_folder,
                              listed_folders=self._listed_folders, on_remove_folder=self._remove_folder,
                              on_connect=self._connect, on_disconnect=self._disconnect)
@@ -270,7 +270,8 @@ class ChatDock(QtWidgets.QDockWidget):
             agent_command=lambda: resolve_command(read_agent_preference()), session_cwd=self._session_cwd,
             selection=lambda: Gui.Selection.getSelectionEx(), turns=turns, capture=lambda: capture_current_view(),
             providers=providers, new_session_folder=self._new_session_folder, sandbox=sandbox.for_chat,
-            make_api_agent=make_api_agent, make_api_transport=PollTransport)
+            make_api_agent=make_api_agent, make_api_transport=PollTransport,
+            may_start=lambda provider: not consent.needed(provider))
         self.state_changed()
         self.config_changed()
 
@@ -322,18 +323,18 @@ class ChatDock(QtWidgets.QDockWidget):
         """Whether the provider shown is still to be connected."""
         return not self.controller.running or self._pick() != self.controller.provider
 
-    def _connect(self, then_send=False):
-        """Connect or a message was sent: ask what has to be asked, then start a chat with the provider picked."""
+    def _connect(self, then_send=False, new_chat=False):
+        """Connect, New chat, or a message without a connection: ask what has to be asked, then start a chat with the
+        provider shown. New chat asks only for a service not accepted yet: the one in use may have been edited."""
         controller = self.controller
         self._send_when_ready = False
-        self._refresh_providers()  # a program or a folder may have changed since
         picked = self._pick()
-        if picked is None:
-            controller.look()  # says why
+        controller.look()  # its program or its server may have changed; with no provider this says why
+        if picked is None or picked != self._pick():  # gone: another one is shown now, and the user has not chosen it
             return
         provider = next(item for item in controller.providers if item["id"] == picked)
         texts = [consent.question(provider)] if consent.needed(provider) else []
-        if controller.running:
+        if controller.running and (texts or not new_chat):
             texts.append(translate("MaxFCAgent", "The current chat ends."))
         if texts:
             texts.append(translate("MaxFCAgent", "Connect to %s?") % provider["name"])
@@ -345,7 +346,8 @@ class ChatDock(QtWidgets.QDockWidget):
         if picked != providers.choose_provider(controller.providers, providers.saved()):
             providers.save(picked)
         self._picked = None
-        self._restart()
+        controller.provider = picked
+        controller.start()
         self._send_when_ready = then_send and controller.running  # else the transcript says why
         self._send_waiting()
 
@@ -440,15 +442,10 @@ class ChatDock(QtWidgets.QDockWidget):
     def _agent_installed(self, provider_id):
         """Show the agent just installed, ready to connect. A chat that already uses it starts again with it."""
         if self.controller.running and provider_id == self.controller.provider:
-            self._restart()
+            self.controller.start()
             return
         self._picked = provider_id
         self._refresh_providers()
-
-    def _restart(self):
-        """A new chat with the saved provider or, when it is not found any more, the next one."""
-        self.controller.provider = None  # start() then takes the saved choice from the refreshed providers
-        self.controller.start()
 
     def _refresh_providers(self):
         """Offer what is found now, without touching the running chat."""
@@ -461,7 +458,7 @@ class ChatDock(QtWidgets.QDockWidget):
     def _agent_updated(self, provider_id):
         """Use the new version, in a new chat only when this agent is the one in use, then remove the older ones."""
         if self.controller.running and provider_id == self.controller.provider:
-            self._restart()
+            self.controller.start()
         else:
             self._refresh_providers()
         root, agent_id = providers.install_root(), agents.curated(provider_id)["id"]

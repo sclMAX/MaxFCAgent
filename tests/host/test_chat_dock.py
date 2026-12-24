@@ -1604,9 +1604,26 @@ class ChatDockTest(unittest.TestCase):
                 run_event_loop()
                 dock.composer.send.assert_not_called()
 
+    def test_a_new_chat_with_an_accepted_agent_asks_nothing(self):
+        dock, proc = self.ready()
+        dock.topbar.new_button.clicked.emit()
+        self.assertEqual((len(QProcess.instances), QMessageBox.questions), (2, []))
+
+    def test_connect_starts_only_the_agent_it_showed(self):
+        """Its program went away meanwhile: the next one is shown, not started."""
+        self.saved_params["Provider"] = "codex"
+        dock = self.dock_module.open_chat()
+        self.assertEqual(dock.topbar.provider_combo.current(), "Codex")
+        with mock.patch.dict(ADAPTERS):
+            del ADAPTERS["codex-acp"]
+            self.connect(dock)
+            self.assertEqual((QProcess.instances, dock.topbar.provider_combo.current()), ([], "Custom"))
+            self.connect(dock)
+        self.assertEqual(len(QProcess.instances), 1)
+
     def test_nothing_starts_until_what_is_sent_is_accepted(self):
         dock = self.dock_module.open_chat()
-        with mock.patch.object(self.dock_module.consent, "needed", lambda provider: True):
+        with mock.patch.object(self.dock_module.consent, "needed", lambda provider: provider not in self.consents):
             dock.topbar.connect_button.clicked.emit()  # No
             self.assertEqual((QProcess.instances, self.bridge_starts, self.consents), ([], 0, []))
             text = QMessageBox.questions[0][2]
