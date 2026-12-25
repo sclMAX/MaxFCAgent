@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

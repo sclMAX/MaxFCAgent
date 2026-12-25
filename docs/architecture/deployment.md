@@ -3,11 +3,12 @@ title: Deployment
 owner: sclMAX
 sources:
   - .github/workflows/ci.yml
+  - bandit.yaml
   - ci/**
   - package.xml
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -19,6 +20,7 @@ MaxFCAgent has no servers to deploy. "Deployed" means that the addon folder is i
 flowchart LR
     dev["Developer"] -->|"push, pull request"| gh["GitHub repository"]
     gh --> host["CI: host suite<br/>Python 3.11"]
+    gh --> ban["CI: Bandit<br/>security check"]
     gh --> fc["CI: FreeCAD 26.3 suite<br/>Linux x86_64"]
     gh -->|"branch release, tag"| rel["GitHub Release"]
     gh -->|"branch release"| am["FreeCAD Addon Manager<br/>custom repository"]
@@ -43,6 +45,7 @@ Dotted lines are decided but not built yet.
 | Job | What it proves | Skips |
 |---|---|---|
 | `host` | The code outside FreeCAD works on Python 3.11 | Tests that need FreeCAD skip here |
+| `bandit` | Bandit 1.9.4 finds nothing, with the settings of `bandit.yaml` ([how to run it](../development.md#tests)). Any finding fails the job | Does not apply: it runs no tests |
 | `freecad` | The FreeCAD suite, then the host suite against a real FreeCAD, with MaxProFrame at a pinned commit | Any skip fails the job |
 
 The `freecad` job stops after 30 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.

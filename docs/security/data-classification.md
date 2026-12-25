@@ -15,7 +15,7 @@ sources:
   - freecad/maxfcagent/tools/fem_common.py
   - freecad/maxfcagent/tools/fem_run.py
   - freecad/maxfcagent/tools/gui.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

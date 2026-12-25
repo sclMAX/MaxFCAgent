@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/adapters.py
   - mcp/maxfcagent_mcp.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

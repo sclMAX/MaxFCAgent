@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/turns.py
   - freecad/maxfcagent/tools/gui.py
   - freecad/maxfcagent/init_gui.py
-verified: 176e049
+verified: 6479ff1
 status: current
 ---
 

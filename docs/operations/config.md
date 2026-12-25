@@ -20,7 +20,7 @@ sources:
   - tools/freecad-dev.py
   - tools/freecadcmd-locked
   - tools/update-translations.sh
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -66,7 +66,7 @@ What is written, validated and forgotten, and when, is in the [data of the agent
 |---|---|---|---|---|---|
 | `ApiProviders` | JSON list of `{"id", "name", "url", "models", "images"}` | None | The providers of the **API** tab, without their keys | The user: the **API** tab | `chat/api_providers.py` |
 | `ApiProvidersDamaged` | String | Empty | A copy of the first `ApiProviders` text that was not a list, for the user to recover | MaxFCAgent | `chat/api_providers.py`, only to know if there is a copy |
-| `ApiKeysToRemove` | JSON list of provider ids | None | Keys still to delete from the keyring, tried again when the chat opens after a restart | MaxFCAgent | `chat/api_providers.py` |
+| `ApiKeysToRemove` | JSON list of provider ids | None | Keys still to delete from the keyring, tried again when the chat or its settings open after a restart | MaxFCAgent | `chat/api_providers.py` |
 
 The fields and their limits are in the [data of the API agent](../features/api-agent/data.md#provider-record).
 

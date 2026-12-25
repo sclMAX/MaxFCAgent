@@ -13,7 +13,7 @@ sources:
   - freecad/maxfcagent/chat/providers.py
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/chat/gemini-no-web.toml
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -133,7 +133,7 @@ Each provider's key is kept in your system's keyring, never in FreeCAD's prefere
 
 The key is given to those programs through their standard input, not in their arguments, which other programs can see. It is kept with the scheme, host and port of the provider's address and used only for them: after a change of server the key has to be entered again.
 
-The key is read from the keyring at the first message of a chat, not when FreeCAD or the chat starts, when you edit the provider, and when you click **Fetch list** without typing a key. It then stays in FreeCAD's memory until FreeCAD closes, and is read again after the server refuses it (error 401) or after you save another key. It goes only to the provider's server, in the request's `Authorization` header, and it is removed from the errors the chat shows. **Remove** deletes it from the keyring together with the provider; if the keyring fails, the provider goes anyway, a message says that the key could not be removed, and MaxFCAgent does not try again: remove the entry named above with your keyring's own program. Quitting FreeCAD does not wait for the keyring: until it answers, the provider's id (never the key) is kept in the preference `ApiKeysToRemove`, and MaxFCAgent tries once more when you open the chat after the next start, with a message if it fails.
+The key is read from the keyring at the first message of a chat, not when FreeCAD or the chat starts, when you edit the provider, and when you click **Fetch list** without typing a key. It then stays in FreeCAD's memory until FreeCAD closes, and is read again after the server refuses it (error 401) or after you save another key. It goes only to the provider's server, in the request's `Authorization` header, and it is removed from the errors the chat shows. **Remove** deletes it from the keyring together with the provider; if the keyring fails, the provider goes anyway, a message says that the key could not be removed, and MaxFCAgent does not try again: remove the entry named above with your keyring's own program. Quitting FreeCAD does not wait for the keyring: until it answers, the provider's id (never the key) is kept in the preference `ApiKeysToRemove`, and MaxFCAgent tries once more when you open the chat or its settings after the next start, with a message if it fails.
 
 **Without a keyring** (the program is missing, no keyring service runs, it stays locked or refuses, the key is too long for it, or it does not answer within 120 seconds) the key stays in FreeCAD's memory only, until FreeCAD closes: "The key could not be saved in the system keyring (<reason>). It is kept in memory only, until FreeCAD closes." An earlier key of that provider may then still be in the keyring, and it is used again after FreeCAD restarts, or after the new key is removed from memory but the keyring fails to remove the old one, which MaxFCAgent reports. Once a later save reaches the keyring, the copy in memory goes.
 
