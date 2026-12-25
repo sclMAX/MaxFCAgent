@@ -16,8 +16,8 @@
   <tag>fem</tag>
   <tag>cam</tag>
   <tag>bim</tag>
-  <version>0.2.1</version>
-  <date>2026-12-24</date>
+  <version>0.3.0</version>
+  <date>2026-12-25</date>
   <maintainer email="maxi.indumatics@gmail.com">sclMAX</maintainer>
   <author email="maxi.indumatics@gmail.com">sclMAX</author>
   <license file="LICENSE">LGPL-3.0-only</license>
@@ -28,10 +28,10 @@
   <icon>freecad/maxfcagent/icons/maxfcagent.svg</icon>
   <freecadmin>26.3.0</freecadmin>
   <content>
-    <workbench>
+    <other>
       <name>MaxFCAgent</name>
-      <classname>MaxFCAgentWorkbench</classname>
+      <icon>freecad/maxfcagent/icons/maxfcagent.svg</icon>
       <subdirectory>./</subdirectory>
-    </workbench>
+    </other>
   </content>
 </package>

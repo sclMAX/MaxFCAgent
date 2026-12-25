@@ -32,7 +32,7 @@ How the parts connect is in [Bridge and MCP](../../features/bridge-mcp/README.md
 
 ### Check
 
-1. **Is the bridge running?** It never starts on its own. In the **MaxFCAgent** workbench, **MaxFCAgent > Start agent bridge** can be clicked only when it is stopped.
+1. **Is the bridge running?** It never starts on its own. **Tools > MaxFCAgent > Start agent bridge** can be clicked only when it is stopped.
 2. **Which file does it use?** When it starts, FreeCAD's report view prints:
 
    ```text
@@ -63,7 +63,7 @@ EOF
 
 ### Fix
 
-1. **Start the bridge**, or stop it and start it again: **MaxFCAgent > Stop agent bridge**, then **Start agent bridge**. This writes a new file. The MCP server reads the file on every call, so it does not need a restart. After a stop, a chat that is open also needs the bridge started again.
+1. **Start the bridge**, or stop it and start it again: **Tools > MaxFCAgent > Stop agent bridge**, then **Start agent bridge**. This writes a new file. The MCP server reads the file on every call, so it does not need a restart. After a stop, a chat that is open also needs the bridge started again.
 2. **Make both sides use the same path.** The path comes from `MAXFCAGENT_BRIDGE_FILE`, else `XDG_RUNTIME_DIR`, else the temporary folder. On Windows it is `MAXFCAGENT_BRIDGE_FILE`, else `%LOCALAPPDATA%`, and `XDG_RUNTIME_DIR` does nothing ([the order](../../features/bridge-mcp/data.md#bridge-file)). The usual difference is an agent started without `XDG_RUNTIME_DIR`. Give the agent's MCP server the variable `MAXFCAGENT_BRIDGE_FILE` with the path of the report view.
 3. **Do not trust a file that another user could have written.** Give both sides an `XDG_RUNTIME_DIR` of your own. If the reason is only `has mode ..., not 0700` and the folder is yours, `chmod 700 <folder>` is enough.
 

@@ -43,6 +43,7 @@ MaxFCAgent is a FreeCAD addon that lets an AI agent inspect and change CAD model
 | [0003](adr/0003-sandbox-the-agent-process.md) | accepted | Run the agent process in a sandbox |
 | [0004](adr/0004-api-keys-in-the-system-keyring.md) | accepted | Keep API keys in the system keyring |
 | [0005](adr/0005-own-agent-for-api-models.md) | accepted | Use an agent of our own for models behind an API |
+| [0006](adr/0006-no-workbench.md) | accepted | Add a toolbar and a menu instead of a workbench |
 
 The plan, decisions and evidence of each piece of work are in `odd/tasks/`.
 

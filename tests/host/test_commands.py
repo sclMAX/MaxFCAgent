@@ -34,7 +34,7 @@ class StartBridgeTest(test_annotation_commands.GuiStubTestCase):
     def test_it_says_what_a_program_can_do_and_starts_only_on_yes(self):
         self.commands.StartBridge().Activated()
         parent, title, text, choices, default = self.questions[0]
-        self.assertEqual((parent, title, choices, default), ("main window", "MaxFCAgent", "yes|no", "no"))
+        self.assertEqual((parent, title, choices, default), (self.main_window, "MaxFCAgent", "yes|no", "no"))
         for words in ("Any agent or program of your user", "inspect and change the open documents",
                       "read and write files in the allowed folders", "Start"):
             self.assertIn(words, text)

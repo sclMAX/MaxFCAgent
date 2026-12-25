@@ -1681,6 +1681,45 @@ class ChatDockTest(unittest.TestCase):
         dock.config_dialog.open.assert_called_once_with()
         self.assertEqual(len(QProcess.instances), 1)
 
+    # Tools > MaxFCAgent > Settings… (S8 of odd/tasks/no-workbench.md)
+
+    def run_settings(self):
+        importlib.import_module("freecad.maxfcagent.commands").OpenSettings().Activated()
+        return self.dock_module._state["dock"]
+
+    def test_the_settings_command_opens_the_dialog_without_showing_the_chat(self):
+        dock = self.run_settings()
+        dock.config_dialog.open.assert_called_once_with()
+        self.assertEqual(list(dock.config_dialog.install_buttons), ["gemini", "antigravity"], "the agents were looked for")
+        dock.show.assert_not_called()
+        dock.hide.assert_called_once_with()  # else Qt shows a dock that is added to a window
+        self.main_window.addDockWidget.assert_called_once()
+        self.assertEqual((QProcess.instances, self.bridge_starts, self.observers), ([], 0, []))
+        dock.config_dialog.accept()
+        self.assertIsNone(dock.config_dialog)
+        dock.show.assert_not_called()
+        self.assertIs(self.dock_module.open_chat(), dock)
+        dock.show.assert_called_once_with()
+        self.main_window.addDockWidget.assert_called_once()
+
+    def test_the_settings_command_uses_the_chat_that_is_open(self):
+        """The same dialog as the ⚙ button, on the same dock: the chat goes on, and it follows what is saved."""
+        dock, proc = self.ready()
+        offered = dock.controller.providers
+        dock.hide.reset_mock()
+        self.assertIs(self.run_settings(), dock)
+        dialog = dock.config_dialog
+        self.assertIs(dialog.args[-1], dock)
+        dialog.open.assert_called_once_with()
+        dock.hide.assert_not_called()
+        self.assertIs(dock.controller.providers, offered)
+        with mock.patch.object(dock.topbar, "set_grants") as set_grants:
+            dialog.accept()
+        set_grants.assert_called_once()  # its folders may be others
+        self.assertIsNone(dock.config_dialog)
+        self.assertTrue(dock.controller.can_send)
+        self.assertEqual((len(QProcess.instances), self.bridge_starts), (1, 1))
+
     # A folder for this chat only (S5 of odd/tasks/agent-config.md)
 
     def test_the_folder_button_gives_the_picked_folder_to_this_chat(self):
@@ -2294,187 +2333,13 @@ class ChatDockTest(unittest.TestCase):
         commands.register()
         self.assertEqual(sorted(added), sorted(commands.COMMANDS))
         self.assertEqual(commands.COMMANDS, ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge",
-                                             "MaxFCAgent_StopBridge", "MaxFCAgent_AddNote"])
+                                             "MaxFCAgent_StopBridge", "MaxFCAgent_AddNote", "MaxFCAgent_Settings"])
         self.assertIsInstance(added["MaxFCAgent_StartBridge"], commands.StartBridge)
         self.assertIsInstance(added["MaxFCAgent_StopBridge"], commands.StopBridge)
         self.assertIsInstance(added["MaxFCAgent_AddNote"], commands.AddNote)
         added["MaxFCAgent_OpenChat"].Activated()
         self.main_window.addDockWidget.assert_called_once()
         self.assertEqual((QProcess.instances, self.bridge_starts), ([], 0), "opening the chat starts nothing")
-
-
-class ParamGroup:
-    """A FreeCAD ParameterGrp: string and bool entries in insertion order, and subgroups."""
-
-    def __init__(self):
-        self.strings, self.bools, self.groups = {}, {}, {}
-
-    def GetGroups(self):
-        return list(self.groups)
-
-    def GetGroup(self, name):
-        return self.groups.setdefault(name, ParamGroup())
-
-    def GetStrings(self):
-        return list(self.strings)
-
-    def SetString(self, name, value):
-        self.strings[name] = value
-
-    def RemString(self, name):
-        self.strings.pop(name, None)
-
-    def SetBool(self, name, value):
-        self.bools[name] = value
-
-    def GetBool(self, name, default=False):
-        return self.bools.get(name, default)
-
-
-class GlobalToolbarTest(unittest.TestCase):
-    """init_gui's MaxFCAgent toolbar in the user's global toolbars, with stubbed FreeCAD and FreeCADGui."""
-
-    def setUp(self):
-        self.params = {}
-        self.language_calls = []
-        self.preference_pages = []
-        qtcore = types.SimpleNamespace(QTimer=QTimer)
-        qtwidgets = types.SimpleNamespace()
-        modules = {
-            "FreeCAD": types.SimpleNamespace(ParamGet=lambda path: self.params.setdefault(path, ParamGroup()),
-                                             Console=mock.MagicMock()),
-            "FreeCADGui": types.SimpleNamespace(
-                addCommand=lambda name, command: self.language_calls.append("command"),
-                addWorkbench=lambda workbench: None, Workbench=object,
-                addIconPath=lambda path: None,
-                addLanguagePath=lambda path: self.language_calls.append(("path", path)),
-                updateLocale=lambda: self.language_calls.append("locale"),
-                addPreferencePage=lambda page, group: self.preference_pages.append((page, group))),
-            "PySide": types.SimpleNamespace(QtCore=qtcore, QtWidgets=qtwidgets),
-            "PySide.QtCore": qtcore,
-            "PySide.QtWidgets": qtwidgets,
-        }
-        patcher = mock.patch.dict(sys.modules, modules)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        fake_settings_widgets(self)
-        package = vars(importlib.import_module("freecad.maxfcagent"))
-        for name in ("freecad.maxfcagent.init_gui", "freecad.maxfcagent.commands", "freecad.maxfcagent.gui_bridge",
-                     "freecad.maxfcagent.preferences"):
-            sys.modules.pop(name, None)
-            self.addCleanup(sys.modules.pop, name, None)
-            # "from freecad.maxfcagent import commands" takes the package attribute an earlier test left; the
-            # attribute is put back afterwards, so the stub-bound module does not leak into later tests either
-            attribute = name.rsplit(".", 1)[1]
-            if attribute in package:
-                self.addCleanup(package.__setitem__, attribute, package[attribute])
-            else:
-                self.addCleanup(package.pop, attribute, None)
-            package.pop(attribute, None)
-
-    def toolbars(self):
-        return self.params.setdefault("User parameter:BaseApp/Workbench/Global/Toolbar", ParamGroup())
-
-    def load(self):
-        importlib.import_module("freecad.maxfcagent.init_gui")
-        return self.toolbars().groups["MaxFCAgent"]
-
-    def test_the_allowed_folders_page_is_in_the_preferences(self):
-        """S3a: Edit > Preferences > MaxFCAgent lists the folders the tools may use."""
-        self.load()
-        from freecad.maxfcagent import preferences
-
-        self.assertEqual(self.preference_pages, [(preferences.AllowedFoldersPage, "MaxFCAgent")])
-
-    def test_translations_load_before_the_commands_register(self):
-        """S1, S3: FreeCAD loads MaxFCAgent_<locale>.qm from the package's translations folder."""
-        self.load()
-        folder = os.path.join(REPO, "freecad", "maxfcagent", "translations")
-        self.assertEqual(self.language_calls[:2], [("path", folder), "locale"])
-        self.assertIn("command", self.language_calls[2:])
-
-    def test_new_profile_gets_a_toolbar_with_only_the_chat_command(self):
-        group = self.load()
-        self.assertEqual(group.strings, {"Name": "MaxFCAgent", "MaxFCAgent_OpenChat": "FreeCAD"})
-        self.assertEqual(group.bools, {"Active": True})
-
-    def old_toolbar(self, *commands_, active=False):
-        old = self.toolbars().GetGroup("MaxFCAgent")
-        old.strings = {"Name": "MaxFCAgent", **{name: "FreeCAD" for name in commands_}}
-        old.bools = {"Active": active}
-        return old
-
-    def test_toolbar_with_the_old_default_set_is_reduced_to_the_chat_command(self):
-        self.old_toolbar("MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge",
-                         "MaxFCAgent_AddNote")
-        other = self.toolbars().GetGroup("Custom_1")
-        other.strings = {"Name": "Mine", "Std_Open": "Std"}
-        group = self.load()
-        self.assertEqual(list(group.strings.items()), [("Name", "MaxFCAgent"), ("MaxFCAgent_OpenChat", "FreeCAD")])
-        self.assertEqual(group.bools, {"Active": False})
-        self.assertEqual((other.strings, other.bools), ({"Name": "Mine", "Std_Open": "Std"}, {}))
-        self.assertEqual(self.toolbars().GetGroups(), ["MaxFCAgent", "Custom_1"])
-
-    def test_toolbars_with_the_earlier_bridge_defaults_are_reduced_to_the_chat_command(self):
-        for old in (("MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"),
-                    ("MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", "MaxFCAgent_OpenChat")):
-            with self.subTest(old=old):
-                self.setUp()
-                self.old_toolbar(*old, active=True)
-                group = self.load()
-                self.assertEqual(list(group.strings.items()),
-                                 [("Name", "MaxFCAgent"), ("MaxFCAgent_OpenChat", "FreeCAD")])
-                self.assertEqual(group.bools, {"Active": True})
-
-    def test_customized_toolbar_is_left_alone(self):
-        for strings in ({"Name": "MaxFCAgent", "MaxFCAgent_OpenChat": "FreeCAD", "Std_New": "Std"},
-                        {"Name": "MaxFCAgent", "MaxFCAgent_AddNote": "FreeCAD"},
-                        {"Name": "MaxFCAgent", "MaxFCAgent_StartBridge": "FreeCAD", "Std_New": "Std"},
-                        {"Name": "Agent", "MaxFCAgent_OpenChat": "Mine", "MaxFCAgent_StartBridge": "FreeCAD",
-                         "MaxFCAgent_StopBridge": "FreeCAD", "MaxFCAgent_AddNote": "FreeCAD", "Std_New": "Std"}):
-            with self.subTest(strings=strings):
-                self.setUp()
-                old = self.toolbars().GetGroup("MaxFCAgent")
-                old.strings, old.bools = dict(strings), {"Active": False}
-                group = self.load()
-                self.assertEqual(list(group.strings.items()), list(strings.items()))
-                self.assertEqual(group.bools, {"Active": False})
-
-    def restart(self):
-        sys.modules.pop("freecad.maxfcagent.init_gui")
-        return self.load()
-
-    def test_a_removed_chat_button_is_not_re_added(self):
-        for old in ((), ("MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge",
-                         "MaxFCAgent_AddNote")):
-            with self.subTest(old=old):
-                self.setUp()
-                if old:
-                    self.old_toolbar(*old)
-                group = self.load()
-                group.RemString("MaxFCAgent_OpenChat")  # the user removes the chat button
-                group = self.restart()
-                self.assertEqual(list(group.strings.items()), [("Name", "MaxFCAgent")])
-                self.assertEqual(self.toolbars().GetGroups(), ["MaxFCAgent"])
-
-    def test_the_migration_runs_once(self):
-        # After the first start, a toolbar the user rebuilds into an earlier default set is theirs to keep.
-        for rebuilt in (("MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge"),
-                        ("MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge")):
-            with self.subTest(rebuilt=rebuilt):
-                self.setUp()
-                self.load()
-                group = self.old_toolbar(*rebuilt, active=True)
-                group = self.restart()
-                self.assertEqual(list(group.strings.items()),
-                                 [("Name", "MaxFCAgent")] + [(name, "FreeCAD") for name in rebuilt])
-
-    def test_a_deleted_toolbar_is_not_recreated(self):
-        self.load()
-        del self.toolbars().groups["MaxFCAgent"]  # the user deletes the toolbar
-        sys.modules.pop("freecad.maxfcagent.init_gui")
-        importlib.import_module("freecad.maxfcagent.init_gui")
-        self.assertEqual(self.toolbars().GetGroups(), [])
 
 
 if __name__ == "__main__":

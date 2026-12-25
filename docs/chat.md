@@ -23,8 +23,10 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 
 ## Open the chat
 
-- Switch to the **MaxFCAgent** workbench and choose **MaxFCAgent > Agent chat**.
-- The MaxFCAgent toolbar, shown in every workbench, has the **Agent chat** button and nothing else; the bridge and Add note commands are in the workbench menu. A toolbar from an earlier version that still holds the old default buttons is reduced to Agent chat at the next start; a toolbar you customized is left as it is, and a button you remove stays removed.
+- Click the **Agent chat** button of the MaxFCAgent toolbar, or choose **Tools > MaxFCAgent > Agent chat**. Both are in every workbench: MaxFCAgent has none of its own.
+- **Tools > MaxFCAgent** also has **Start agent bridge**, **Stop agent bridge**, **Add note** and **Settings…**, which opens the chat's settings without opening the chat.
+- Hide the toolbar as any other, with **View > Toolbars > MaxFCAgent**. It stays hidden.
+- Versions before 0.3.0 wrote a toolbar in your FreeCAD settings. The new one takes its place at the first start, hidden if you had hidden or deleted the old one. If you had changed the buttons of the old one, it stays as it is, and the new one is not added while the old one has **Agent chat**. If it does not have it and is still named MaxFCAgent, the button shows in it.
 
 Opening the chat starts nothing: it shows the agent you used last and a **Connect** button (see [Connect](#connect)). Connecting starts the agent bridge if it is not running, then the agent and a session. The session's working directory is the folder of the active document if it was saved. Otherwise each session (and each **New chat**) gets a new folder `~/MaxFCAgent/<date-time>`, for example `~/MaxFCAgent/2026-12-20_09-05-07` (local time; `-2`, `-3`... when that name is taken); what the agent exports ends up there. What the agent's own tools may do there depends on the provider and on the sandbox, which is on by default on Linux; see [Security](security.md#the-agents-own-tools).
 
@@ -63,7 +65,7 @@ App.ParamGet("User parameter:BaseApp/Preferences/Mod/MaxFCAgent").SetString("Age
 
 After them come, by name, the providers you added with an API key. When a name is used twice, the server tells them apart, for example "DeepSeek (api.deepseek.com)". One provider alone, of any kind, is enough for the chat to start.
 
-The last entry is always **Add…**. It opens the chat's settings, as the **⚙** button at the right of the selectors does, and leaves the provider in use as it was. With no provider found, **Add…** is the only entry.
+The last entry is always **Add…**. It opens the chat's settings, as the **⚙** button at the right of the selectors and **Tools > MaxFCAgent > Settings…** do, and leaves the provider in use as it was. With no provider found, **Add…** is the only entry.
 
 The settings have three tabs, picked in the bar at the left:
 

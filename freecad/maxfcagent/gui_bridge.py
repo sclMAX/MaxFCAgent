@@ -109,7 +109,7 @@ def _poll_failed(error):
     if _errors["failures"] >= MAX_CONSECUTIVE_FAILURES:
         App.Console.PrintError(
             "MaxFCAgent bridge stopped after %d consecutive poll failures (last: %s). "
-            "Start it again with MaxFCAgent > Start agent bridge, in the MaxFCAgent workbench.\n"
+            "Start it again with Tools > MaxFCAgent > Start agent bridge.\n"
             % (_errors["failures"], error)
         )
         _state["stop_requested"] = True

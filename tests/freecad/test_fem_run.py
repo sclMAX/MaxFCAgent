@@ -57,10 +57,10 @@ def children():
 
 
 def alive(pid):
-    """True while ``pid`` exists and is not a zombie."""
+    """True while ``pid`` exists and has not exited: neither a zombie (Z) nor, as it is reaped, dead (X)."""
     try:
         with open("/proc/%d/stat" % pid, encoding="ascii", errors="replace") as stat:
-            return stat.read().rsplit(")", 1)[1].split()[0] != "Z"
+            return stat.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
     except (FileNotFoundError, ProcessLookupError):  # gone between open and read (CI, L18)
         return False
 

@@ -80,7 +80,8 @@ flowchart TB
 | Component | Responsibility | Code |
 |---|---|---|
 | `OpenChat` | The **Agent chat** command. Imports the dock only when it runs, so PySide widgets load late | `freecad/maxfcagent/commands.py` |
-| `init_gui` | Loads the translations, registers the commands, the preferences page, the workbench and, once, the global toolbar | `freecad/maxfcagent/init_gui.py` |
+| `OpenSettings`, `open_settings` | The **Settings…** command: the same dialog as the ⚙ button, over the dock, which is made hidden if there is none | `freecad/maxfcagent/commands.py`, `freecad/maxfcagent/chat/dock.py` |
+| `init_gui` | Loads the translations, registers the commands and the preferences page, and adds the toolbar and the **Tools > MaxFCAgent** submenu to every workbench ([ADR 0006](../../adr/0006-no-workbench.md)). Once, retires the global toolbar of earlier versions | `freecad/maxfcagent/init_gui.py` |
 | `open_chat`, `ChatDock` | One dock per FreeCAD. Wires widget callbacks to the controller and implements the view interface; opens the dialogs | `freecad/maxfcagent/chat/dock.py` |
 | `consent` | What the user accepts before the first connection to each service, and the memory of it (`Consents`), without Qt | `freecad/maxfcagent/chat/consent.py` |
 | `QProcessTransport` | Runs one agent process, with exactly the environment it is given | `freecad/maxfcagent/chat/dock.py` |

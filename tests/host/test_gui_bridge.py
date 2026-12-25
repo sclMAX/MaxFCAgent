@@ -258,8 +258,7 @@ class GuiBridgeTest(unittest.TestCase):
         self.assertEqual((bridge.stops, timer.active), (1, False))
         self.assertEqual(self.console.errors[-1],
                          "MaxFCAgent bridge stopped after %d consecutive poll failures (last: OSError: socket "
-                         "trouble). Start it again with MaxFCAgent > Start agent bridge, in the MaxFCAgent "
-                         "workbench.\n" % self.gui.MAX_CONSECUTIVE_FAILURES)
+                         "trouble). Start it again with Tools > MaxFCAgent > Start agent bridge.\n" % self.gui.MAX_CONSECUTIVE_FAILURES)
 
 
 if __name__ == "__main__":

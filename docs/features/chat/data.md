@@ -140,7 +140,7 @@ These fields of `ChatController` last as long as one agent, except where noted.
 |---|---|---|
 | Session folder | `~/MaxFCAgent/<YYYY-MM-DD_HH-MM-SS>` in local time, with `-2`, `-3`... when taken; only when the active document has no saved file | `new_session_folder` |
 | Capture of a 3D view | A `maxfcagent-*.png` file in the system's temporary folder | `_save_png` in `tools/gui.py` |
-| Toolbar set-up mark | `ToolbarSetUp` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent` | `_ensure_global_toolbar` |
+| Mark of the toolbar of versions before 0.3.0 | `ToolbarSetUp` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent` | `_retire_global_toolbar` |
 | Accepted services | `Consents`, a JSON list in the same preference group. A custom command is kept as a digest, since it may hold a key | `consent.give` |
 | Provider choice, model and effort picks | The same preference group; see [agent-providers](../agent-providers/README.md) | `providers.save`, `providers.save_pick` |
 
