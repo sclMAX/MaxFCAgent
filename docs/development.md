@@ -7,7 +7,7 @@ sources:
   - ci/**
   - .github/workflows/ci.yml
   - bandit.yaml
-verified: ad6c96c
+verified: 6479ff1
 status: current
 ---
 

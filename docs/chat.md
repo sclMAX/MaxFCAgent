@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/acp/**
   - freecad/maxfcagent/turns.py
   - freecad/maxfcagent/translations/**
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -146,7 +146,7 @@ MaxFCAgent's own agent works with any model behind an OpenAI-compatible API (Cha
 
 **Edit…** changes any of this. Leave the key empty to keep the saved one. If the address changes to another server, the key has to be entered again, since the saved one is never sent there. When the chat is using the provider, the changes apply from the next **New chat**.
 
-**Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and the next provider found is shown, ready to connect. If the keyring fails to remove the key, the provider is removed anyway, a message says so, and MaxFCAgent does not try again: remove it with your keyring's own program (see [Security](security.md#api-keys)). If you quit FreeCAD before the keyring answers, MaxFCAgent tries again when you open the chat after the next start, and says so if that fails.
+**Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and the next provider found is shown, ready to connect. If the keyring fails to remove the key, the provider is removed anyway, a message says so, and MaxFCAgent does not try again: remove it with your keyring's own program (see [Security](security.md#api-keys)). If you quit FreeCAD before the keyring answers, MaxFCAgent tries again when you open the chat or its settings after the next start, and says so if that fails.
 
 The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, without their keys. If you edit it by hand, an entry that is not valid is not offered and stays there as you wrote it. A name is cut at 60 characters; an address over 500 characters or a model name over 200 is not valid. The settings and the selector show the first 39 characters of a longer name. If the whole text is not a JSON list, a copy of it is kept in the string `ApiProvidersDamaged` before the next change replaces it; an earlier copy is not replaced.
 

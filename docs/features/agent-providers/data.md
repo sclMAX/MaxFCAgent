@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/chat/agents.py
   - freecad/maxfcagent/chat/custom_agents.py
   - freecad/maxfcagent/chat/sandbox.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

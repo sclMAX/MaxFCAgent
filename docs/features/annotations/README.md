@@ -5,7 +5,7 @@ sources:
   - freecad/maxfcagent/annotations.py
   - freecad/maxfcagent/tools/annotations.py
   - freecad/maxfcagent/commands.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

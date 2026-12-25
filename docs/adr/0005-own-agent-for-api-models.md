@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/chat/api_client.py
   - freecad/maxfcagent/chat/api_tools.py
   - freecad/maxfcagent/chat/api_providers.py
-verified: e2ad000
+verified: 6479ff1
 status: current
 ---
 

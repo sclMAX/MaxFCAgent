@@ -11,7 +11,7 @@ sources:
   - freecad/maxfcagent/chat/sandbox.py
   - freecad/maxfcagent/chat/web_switch.py
   - freecad/maxfcagent/chat/gemini-no-web.toml
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

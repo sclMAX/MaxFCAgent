@@ -17,7 +17,7 @@ sources:
   - freecad/maxfcagent/tools/document.py
   - freecad/maxfcagent/tools/limits.py
   - freecad/maxfcagent/tools/safe_write.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

@@ -10,7 +10,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/chat/controller.py
   - freecad/maxfcagent/chat/dock.py
-verified: 176e049
+verified: 6479ff1
 status: current
 ---
 

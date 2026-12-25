@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/__init__.py
   - freecad/maxfcagent/chat/providers.py
   - mcp/maxfcagent_mcp.py
-verified: 578f314
+verified: 6479ff1
 status: draft
 ---
 
@@ -31,7 +31,7 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 | Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
 | Repository address | On `release`, `package.xml` names the branch `release`; on `main`, `main`. The index asks that it names the branch the file is on. The README tells users to install from `release` as a custom repository |
 | Tags and GitHub releases | `v0.1.0`, `v0.2.0`, `v0.2.1` and `v0.3.0`, betas, on `release`. No workflow makes a release |
-| CI | `.github/workflows/ci.yml` tests every push and pull request on Linux x86_64. It publishes nothing |
+| CI | `.github/workflows/ci.yml` tests every push and pull request on Linux x86_64, and checks its security with Bandit. It publishes nothing |
 | Build step | None. The compiled translations are in the repository, because the Addon Manager installs from Git (`odd/tasks/i18n-es-pt.md`) |
 
 ## What the Addon Index asks for
