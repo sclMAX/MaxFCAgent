@@ -43,4 +43,4 @@ Up to 0.2.1 MaxFCAgent was a workbench with a menu and nothing else, plus a glob
 - **Bad:** a manipulator that fails says so only in the report view.
 - **Bad:** FreeCAD's empty workbench (`NoneWorkbench`, disabled by default) gets neither: it has no **Tools** menu, and it is the first one FreeCAD activates, before its window shows. A toolbar in it would be saved as hidden.
 - **Bad:** a Python group command has no separators. MaxFCAgent turns an empty entry into one after the menu is made.
-- **Open:** the FreeCAD Addon Index asks addons to keep toolbars and menus in their own workbench. How that applies to an addon without one is asked in the forum.
+- **Open:** the FreeCAD Addon Index asks addons to keep toolbars and menus in their own workbench. How that applies to an addon without one is not known yet.
