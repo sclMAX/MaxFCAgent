@@ -28,10 +28,10 @@
   <icon>freecad/maxfcagent/icons/maxfcagent.svg</icon>
   <freecadmin>26.3.0</freecadmin>
   <content>
-    <workbench>
+    <other>
       <name>MaxFCAgent</name>
-      <classname>MaxFCAgentWorkbench</classname>
+      <icon>freecad/maxfcagent/icons/maxfcagent.svg</icon>
       <subdirectory>./</subdirectory>
-    </workbench>
+    </other>
   </content>
 </package>

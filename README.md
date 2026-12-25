@@ -54,7 +54,7 @@ What is protected, and what is not, is in [Security](https://github.com/sclMAX/M
 
 1. In FreeCAD 26.3 or later, open **Edit > Preferences > Addon Manager** and add the custom repository `https://github.com/sclMAX/MaxFCAgent` with the branch `release`.
 2. Install **MaxFCAgent** from **Tools > Addon manager** and restart FreeCAD.
-3. Click the chat button in the toolbar, or choose **MaxFCAgent > Agent chat**, pick your agent and click **Connect**. If none is found, **Add…** installs one.
+3. Click the chat button in the toolbar, or choose **Tools > MaxFCAgent > Agent chat**, pick your agent and click **Connect**. If none is found, **Add…** installs one.
 
 Save your document first, so the agent works in its folder. Then try:
 
@@ -68,7 +68,7 @@ The agents and models are third-party services. Your messages, your selection, w
 
 ## Use it from outside FreeCAD
 
-The same tools are an MCP server for the agent you already run in a terminal. Choose **MaxFCAgent > Start agent bridge** in the **MaxFCAgent** workbench, then, for example:
+The same tools are an MCP server for the agent you already run in a terminal. Choose **Tools > MaxFCAgent > Start agent bridge**, then, for example:
 
 ```sh
 claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py

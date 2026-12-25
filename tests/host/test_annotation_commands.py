@@ -78,7 +78,8 @@ class GuiStubTestCase(unittest.TestCase):
         self.dialog = ("", False)
         self.dialog_calls = []
         self.added = {}
-        self.workbenches = []
+        self.manipulators = []
+        self.main_window = types.SimpleNamespace(workbenchActivated=mock.MagicMock())
         self.app = types.SimpleNamespace(ActiveDocument=None, GuiUp=True, Console=mock.MagicMock(),
                                          ParamGet=lambda path: mock.MagicMock())
 
@@ -89,23 +90,15 @@ class GuiStubTestCase(unittest.TestCase):
         qtwidgets = types.SimpleNamespace(QInputDialog=types.SimpleNamespace(getMultiLineText=get_text))
         qtcore = types.SimpleNamespace(QTimer=mock.MagicMock())
 
-        class Workbench:
-            def __init__(wb):
-                wb.menus = []
-
-            def appendMenu(wb, name, commands):
-                wb.menus.append((name, list(commands)))
-
         modules = {
             "FreeCAD": self.app,
             "FreeCADGui": types.SimpleNamespace(
                 addCommand=lambda name, command: self.added.update({name: command}),
-                addWorkbench=self.workbenches.append,
+                addWorkbenchManipulator=self.manipulators.append,
                 addLanguagePath=lambda path: None, addIconPath=lambda path: None,
                 updateLocale=lambda: None,
                 addPreferencePage=lambda page, group: None,
-                Workbench=Workbench,
-                getMainWindow=lambda: "main window",
+                getMainWindow=lambda: self.main_window,
                 Selection=types.SimpleNamespace(getSelectionEx=lambda: list(self.selection)),
             ),
             "PySide": types.SimpleNamespace(QtCore=qtcore, QtWidgets=qtwidgets),
@@ -177,7 +170,7 @@ class AddNoteTest(GuiStubTestCase):
         with mock.patch.object(self.annotations, "make_note") as make_note:
             command.Activated()
         make_note.assert_called_once_with(doc, "redondear", doc.objects["Pad"], ["Face6"], author="user")
-        self.assertEqual(self.dialog_calls[0][0], "main window")
+        self.assertIs(self.dialog_calls[0][0], self.main_window)
 
     def test_cancelled_dialog_makes_no_note(self):
         doc = FakeDoc("Doc", "Pad")
@@ -191,14 +184,10 @@ class AddNoteTest(GuiStubTestCase):
     def test_command_is_inactive_without_a_document(self):
         self.assertFalse(self.commands.AddNote().IsActive())
 
-    def test_gui_registers_the_command_in_the_workbench_menu(self):
+    def test_gui_registers_the_command(self):
         importlib.import_module("freecad.maxfcagent.init_gui")
         self.assertIsInstance(self.added[self.commands.NOTE_COMMAND], self.commands.AddNote)
         self.assertEqual(self.commands.NOTE_COMMAND, "MaxFCAgent_AddNote")
-        workbench = self.workbenches[0]
-        workbench.Initialize()
-        self.assertEqual(workbench.menus, [("MaxFCAgent", self.commands.COMMANDS)])
-        self.assertIn("MaxFCAgent_AddNote", self.commands.COMMANDS)
 
     def test_register_adds_every_command(self):
         self.commands.register()

@@ -720,17 +720,32 @@ class ChatDock(QtWidgets.QDockWidget):
         super().closeEvent(event)
 
 
-def open_chat():
-    """Show the chat dock. It starts no agent and no bridge: the user connects."""
+def _chat_dock():
+    """The chat dock, made hidden the first time."""
     dock = _state["dock"]
     if dock is None:
         dock = ChatDock(Gui.getMainWindow(), api_providers.make_agent)
+        dock.hide()  # else Qt shows it when it is added
         Gui.getMainWindow().addDockWidget(QtCore.Qt.DockWidgetArea.RightDockWidgetArea, dock)
         _state["dock"] = dock
         dock.retry_removals()
     if not _state["quit_hooked"]:
         QtCore.QCoreApplication.instance().aboutToQuit.connect(_quit)
         _state["quit_hooked"] = True
+    return dock
+
+
+def open_settings():
+    """Open the chat's settings dialog, without showing the dock if it is not. It starts no agent and no bridge."""
+    dock = _chat_dock()
+    if not dock.controller.running:
+        dock._refresh_providers()
+    dock._open_settings()
+
+
+def open_chat():
+    """Show the chat dock. It starts no agent and no bridge: the user connects."""
+    dock = _chat_dock()
     dock.show()
     dock.raise_()
     dock.observe_selection()

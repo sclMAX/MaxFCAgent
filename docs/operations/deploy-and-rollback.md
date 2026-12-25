@@ -45,7 +45,7 @@ Not met yet when it was read, with what has changed since:
 | G1 | Done: consent inside FreeCAD, for each remote AI service, before anything is sent to it |
 | G2 | In part: no remote service selected by default. Nothing connects by itself, but the selector shows the first agent found |
 | G3 | Done: approval for tools that read or write files at paths the model chooses. FreeCAD asks for each folder, in each chat |
-| G4 | Kept as it is by the owner's decision: commands, toolbars and menus only in the addon's own workbench. The chat button shows in all of them |
+| G4 | Not met, by the owner's decision: commands, toolbars and menus only in the addon's own workbench. From 0.3.0 the addon has none, and its button and menu show in all of them ([ADR 0006](../adr/0006-no-workbench.md)). How the rule applies then is asked in the forum |
 | G5 | Done: a warning inside FreeCAD, when the bridge starts, about what connected agents can do |
 | G6 | A repository at least 30 days old, which that file dates to 2027-01-12, and evidence of tests by users |
 | G7 | Done: a `release` branch for the index to follow, with `<version>` and `<date>` raised at each release and the `branch` of the repository URL naming it |
@@ -71,7 +71,7 @@ Nothing goes to `release` before it is a new version: users get each push to it.
 There is no verification procedure for a release. These checks exist today:
 
 1. **Before:** the CI jobs pass on the commit. The `freecad` job fails if any test skips.
-2. **After installing it:** choose **MaxFCAgent > Start agent bridge**. The report view prints the path of the bridge file, and the `version` field of that file is the installed `__version__`. The file also holds a secret token: do not share it.
+2. **After installing it:** choose **Tools > MaxFCAgent > Start agent bridge**. The report view prints the path of the bridge file, and the `version` field of that file is the installed `__version__`. The file also holds a secret token: do not share it.
 
 What to check by hand, on which systems and by whom: TBD (owner: sclMAX). CI covers Linux x86_64 only, and nobody has tried the addon on a real Windows or macOS.
 

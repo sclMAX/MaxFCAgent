@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: LGPL-3.0-only
-"""GUI commands: open the agent chat, start and stop the agent bridge, add a note to the selection."""
+"""GUI commands: open the agent chat, start and stop the agent bridge, add a note to the selection, open the settings."""
 
 import os
 
@@ -10,7 +10,8 @@ from . import annotations, gui_bridge  # annotations: imported at GUI start-up, 
 from .i18n import QT_TRANSLATE_NOOP, translate
 
 NOTE_COMMAND = "MaxFCAgent_AddNote"
-COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", NOTE_COMMAND]
+COMMANDS = ["MaxFCAgent_OpenChat", "MaxFCAgent_StartBridge", "MaxFCAgent_StopBridge", NOTE_COMMAND,
+            "MaxFCAgent_Settings"]
 ICON_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "icons")
 
 
@@ -131,8 +132,26 @@ class AddNote:
             add_note(doc, selection, text)
 
 
+class OpenSettings:
+    def GetResources(self):
+        return {
+            "Pixmap": icon("settings"),
+            "MenuText": QT_TRANSLATE_NOOP("MaxFCAgent_Settings", "Settings…"),
+            "ToolTip": QT_TRANSLATE_NOOP("MaxFCAgent_Settings", "Settings: agents, API providers and folders"),
+        }
+
+    def IsActive(self):
+        return True
+
+    def Activated(self):
+        from .chat import dock
+
+        dock.open_settings()
+
+
 def register():
     Gui.addCommand("MaxFCAgent_OpenChat", OpenChat())
     Gui.addCommand("MaxFCAgent_StartBridge", StartBridge())
     Gui.addCommand("MaxFCAgent_StopBridge", StopBridge())
     Gui.addCommand(NOTE_COMMAND, AddNote())
+    Gui.addCommand("MaxFCAgent_Settings", OpenSettings())

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 (not released yet), beta
+
+- **MaxFCAgent is no longer a workbench**: the button of the chat is on a toolbar in every workbench, and all the commands are in **Tools > MaxFCAgent**. Shortcuts keep working.
+- If you update, you see one button, not two. If you had hidden or deleted the MaxFCAgent toolbar, it stays hidden. If you had changed its buttons, it is left as it is.
+- **Settings…** in that menu opens the settings without opening the chat.
+- When the addon is removed, its button and its menu go too.
+
 ## 0.2.1 (2026-12-24), beta
 
 The addon works the same as 0.2.0.

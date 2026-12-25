@@ -74,9 +74,9 @@ The fields and their limits are in the [data of the API agent](../features/api-a
 
 | Preference | Type | Default | Effect | Set by | Read in |
 |---|---|---|---|---|---|
-| `ToolbarSetUp` | Bool | `false` | `true` means that the toolbar was made or updated once. From then on MaxFCAgent leaves it alone | MaxFCAgent, on the first start | `init_gui.py` |
+| `ToolbarSetUp` | Bool | None | `true`: a version before 0.3.0 wrote its global toolbar. `false`: this version has dealt with that toolbar, and does not look at it again. A new installation has none | MaxFCAgent, on the first start after an update | `init_gui.py` |
 
-On that first start `init_gui.py` also writes FreeCAD's group `User parameter:BaseApp/Workbench/Global/Toolbar/MaxFCAgent`: `Name`, `Active` and one entry for the **Agent chat** command. It is the user's to customize afterwards.
+On that start `init_gui.py` removes FreeCAD's group `User parameter:BaseApp/Workbench/Global/Toolbar/MaxFCAgent`, which those versions wrote, if it has one of their default sets of commands. If the toolbar was hidden or deleted, it writes `MaxFCAgent` as `false` in `User parameter:BaseApp/MainWindow/Toolbars`, where FreeCAD keeps which toolbars are shown. The toolbar of this version is not in the parameters: see [ADR 0006](../adr/0006-no-workbench.md).
 
 ### Change one by hand
 
