@@ -79,7 +79,7 @@ Errors sent before a request is parsed have a null `id`. For them the MCP server
 |---|---|
 | `MaxFCAgent bridge: closing the connection from <peer>: <reason>` | A client was dropped by one of the time limits above |
 | `MaxFCAgent bridge: <error>` | Serving failed once. The bridge goes on |
-| `MaxFCAgent bridge stopped after 100 consecutive poll failures (last: ...)` | The bridge stopped. Start it again with **MaxFCAgent > Start agent bridge** |
+| `MaxFCAgent bridge stopped after 100 consecutive poll failures (last: ...)` | The bridge stopped. Start it again with **Tools > MaxFCAgent > Start agent bridge** |
 | `MaxFCAgent: reading <path> was not allowed: <reason>` (or `writing`) | A tool was refused because the question about its folder got no answer: nobody answered in time, or the question could not be completed |
 | `Any agent or program of your user that connects to the MaxFCAgent bridge can ...` | Not an error: said each time the bridge starts |
 | `MaxFCAgent bridge: stop deferred until the current request ends` | A tool is still running |

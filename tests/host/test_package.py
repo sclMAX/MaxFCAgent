@@ -26,6 +26,13 @@ class PackageTest(unittest.TestCase):
     def test_the_icon_exists(self):
         self.assertTrue(os.path.isfile(os.path.join(REPO, self.package.findtext("{*}icon"))))
 
+    def test_the_content_is_not_a_workbench(self):
+        """S1 (odd/tasks/no-workbench.md)"""
+        (item,) = self.package.find("{*}content")
+        self.assertEqual(item.tag.rsplit("}", 1)[1], "other")
+        self.assertEqual({child.tag.rsplit("}", 1)[1]: child.text for child in item},
+                         {"name": "MaxFCAgent", "icon": self.package.findtext("{*}icon"), "subdirectory": "./"})
+
 
 if __name__ == "__main__":
     unittest.main()

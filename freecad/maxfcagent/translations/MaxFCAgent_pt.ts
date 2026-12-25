@@ -874,10 +874,6 @@
         <translation>Texto da nota:</translation>
     </message>
     <message>
-        <source>Let an AI agent drive FreeCAD through the MaxFCAgent bridge (MCP)</source>
-        <translation>Permite que um agente de IA controle o FreeCAD pela ponte do MaxFCAgent (MCP)</translation>
-    </message>
-    <message>
         <source>Custom</source>
         <translation>Personalizado</translation>
     </message>
@@ -1334,6 +1330,17 @@
     <message>
         <source>Open the chat dock: talk to an ACP agent (Claude by default) that drives this FreeCAD. Starts the agent bridge if it is not running.</source>
         <translation>Abrir o painel de chat: converse com um agente ACP (Claude por padrão) que controla este FreeCAD. Inicia a ponte do agente se ela não estiver em execução.</translation>
+    </message>
+</context>
+<context>
+    <name>MaxFCAgent_Settings</name>
+    <message>
+        <source>Settings…</source>
+        <translation>Configurações…</translation>
+    </message>
+    <message>
+        <source>Settings: agents, API providers and folders</source>
+        <translation>Configurações: agentes, provedores por API e pastas</translation>
     </message>
 </context>
 <context>

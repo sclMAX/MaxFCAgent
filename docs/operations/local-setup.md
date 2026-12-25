@@ -106,7 +106,7 @@ Close the FreeCAD of step 4 first. It holds the shared lock while it is open, an
 
 1. The host suite ends in `OK`.
 2. The FreeCAD suite prints `MAXFCAGENT TESTS: ran=N failures=0 errors=0 skipped=N -> OK`.
-3. In the window of step 4, choose **MaxFCAgent > Start agent bridge** in the **MaxFCAgent** workbench. The report view prints `MaxFCAgent bridge listening on 127.0.0.1:<port>. Bridge file: <path>`.
+3. In the window of step 4, choose **Tools > MaxFCAgent > Start agent bridge**. The report view prints `MaxFCAgent bridge listening on 127.0.0.1:<port>. Bridge file: <path>`.
 
 Next:
 

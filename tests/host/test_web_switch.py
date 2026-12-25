@@ -43,9 +43,9 @@ class PolicyFileTests(unittest.TestCase):
                 {"toolName": ["google_web_search", "web_fetch"], "decision": "deny", "priority": 999}]})
 
     def test_it_is_the_file_given_to_gemini_and_inside_what_the_addon_installs(self):
-        """The addon manager installs the repository, whose workbench is the folder package.xml names."""
+        """The addon manager installs the repository, whose content is the folder package.xml names."""
         self.assertEqual(web_switch.GEMINI_POLICY, os.path.realpath(POLICY))
-        folder = ET.parse(os.path.join(REPO, "package.xml")).find(".//{*}workbench/{*}subdirectory").text  # nosec B314
+        folder = ET.parse(os.path.join(REPO, "package.xml")).find(".//{*}content/{*}other/{*}subdirectory").text  # nosec B314
         installed = os.path.realpath(os.path.join(REPO, folder))
         self.assertEqual(os.path.commonpath([installed, web_switch.GEMINI_POLICY]), installed)
 

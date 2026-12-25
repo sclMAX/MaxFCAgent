@@ -22,7 +22,7 @@ A note is a document object (`Note`, `Note001`, ...) in the tree. Its properties
 ## Add a note
 
 1. Select the object, or the face, edge or vertex, the note is about. Select nothing for a loose note.
-2. Choose **MaxFCAgent > Add note** in the **MaxFCAgent** workbench menu (add it to any toolbar with Tools > Customize if you use it often). It needs an open document.
+2. Choose **Tools > MaxFCAgent > Add note** (add it to any toolbar with Tools > Customize if you use it often). It needs an open document.
 3. Type the text and press OK.
 
 The note is anchored to the first selected object of the active document and the subelements you selected on it. Its author is `user`. Adding it is one undo step; Cancel or a blank text adds nothing.
