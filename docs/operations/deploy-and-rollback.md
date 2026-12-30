@@ -43,9 +43,9 @@ Not met yet when it was read, with what has changed since:
 | Gap | What is asked |
 |---|---|
 | G1 | Done: consent inside FreeCAD, for each remote AI service, before anything is sent to it |
-| G2 | In part: no remote service selected by default. Nothing connects by itself, but the selector shows the first agent found |
+| G2 | Done: no remote service selected by default. The user picks the agent, and nothing connects by itself |
 | G3 | Done: approval for tools that read or write files at paths the model chooses. FreeCAD asks for each folder, in each chat |
-| G4 | Not met, by the owner's decision: commands, toolbars and menus only in the addon's own workbench. From 0.3.0 the addon has none, and its button and menu show in all of them ([ADR 0006](../adr/0006-no-workbench.md)). How the rule applies then is asked in the forum |
+| G4 | Not met, by the owner's decision: commands, toolbars and menus only in the addon's own workbench. From 0.3.0 the addon has none, and its button and menu show in all of them ([ADR 0006](../adr/0006-no-workbench.md)). |
 | G5 | Done: a warning inside FreeCAD, when the bridge starts, about what connected agents can do |
 | G6 | A repository at least 30 days old, which that file dates to 2027-01-12, and evidence of tests by users |
 | G7 | Done: a `release` branch for the index to follow, with `<version>` and `<date>` raised at each release and the `branch` of the repository URL naming it |

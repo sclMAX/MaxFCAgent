@@ -40,7 +40,7 @@ Met: typed tools only, no tool runs code the model writes; the listeners bind to
 Not met yet:
 
 - G1 (done, `chat/consent.py` and the Connect button): ask for consent inside FreeCAD before anything reaches a remote AI service, per service, naming the service and every kind of data sent; ask again when they change.
-- G2 (in part): no remote service selected by default. Nothing is connected until the user clicks Connect, but the selector shows the first agent found.
+- G2 (done): no remote service selected by default. Nothing is connected until the user clicks Connect, and the user picks the agent.
 - G3 (done, L4 to L6; Claude still reads in the session's folder without asking, by its own default): "Tools that read or write files at paths the model chooses also need approval", and an addon that launches an agent must not approve its file tools automatically. `CLAUDE_PREAPPROVED` approves every MaxFCAgent tool and Claude's `Read`, `Glob`, `Grep`, `WebSearch` and `WebFetch`. Whether the allowed folders are enough has to be asked in the review.
 - G4 (kept on purpose, L4: the user wants the chat button in every workbench): commands, toolbars and menus confined to the addon's own workbench. The MaxFCAgent toolbar shows in every workbench.
 - G5 (done, S8): the bridge warns inside FreeCAD, when it starts, what connected agents can do.

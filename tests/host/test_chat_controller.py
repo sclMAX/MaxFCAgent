@@ -1373,7 +1373,7 @@ class ConfigTests(Base):
 class ProviderTests(Base):
     """S7 providers: the agent command comes from the chosen provider."""
 
-    def make(self, offered, saved_id=""):
+    def make(self, offered, saved_id=None):
         def no_agent_command():
             raise AssertionError("the provider's command is used")
 
@@ -1609,7 +1609,7 @@ class ProviderTests(Base):
         self.assertFalse(self.ctl.set_provider("claude"))
         self.assertEqual(len(FakeTransport.instances), 1)
 
-    def test_start_runs_the_default_provider(self):
+    def test_start_runs_the_saved_provider(self):
         self.make([CLAUDE, CODEX])
         self.assertEqual((self.ctl.providers, self.ctl.provider), ([], None), "resolved when the chat starts")
         self.ctl.start()
@@ -1618,16 +1618,26 @@ class ProviderTests(Base):
         self.assertEqual(self.ctl.providers, [CLAUDE, CODEX])
         self.assertEqual(self.providers.saves, [])
 
-    def test_saved_choice_else_custom_else_the_first(self):
+    def test_saved_choice_else_custom(self):
         for offered, saved_id, expected in (([CLAUDE, CODEX, CUSTOM], "codex", CODEX),
-                                            ([CLAUDE, CODEX, CUSTOM], "", CUSTOM),
-                                            ([CLAUDE, CODEX], "custom", CLAUDE)):
+                                            ([CLAUDE, CODEX, CUSTOM], "", CUSTOM)):
             with self.subTest(saved_id=saved_id):
                 self.setUp()
                 self.make(offered, saved_id)
                 self.ctl.start()
                 self.assertEqual(self.ctl.provider, expected["id"])
                 self.assertEqual([self.transport.started[0], *self.transport.started[1]], expected["argv"])
+
+    def test_nothing_starts_until_one_is_picked(self):
+        for saved_id in ("", "gemini"):  # none, or one no longer offered
+            with self.subTest(saved_id=saved_id):
+                self.setUp()
+                self.make([CLAUDE, CODEX], saved_id)
+                self.ctl.start()
+                self.assertEqual(FakeTransport.instances, [])
+                self.assertEqual(self.texts("error"), ["Pick an agent first."])
+                self.assertEqual((self.ctl.providers, self.ctl.provider), ([CLAUDE, CODEX], None))
+                self.assertEqual(self.providers.saves, [])
 
     def test_no_provider_available_is_shown_and_nothing_starts(self):
         self.make(ChatError("Cannot find the agent: install it"))

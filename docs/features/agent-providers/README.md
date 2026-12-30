@@ -91,7 +91,7 @@ The settings dialog that lists the agents (`config_dialog.py`) and the code that
 
 - An id in `HiddenAgents` is not offered.
 - The API providers come last.
-- `choose_provider` takes the saved choice when it is offered, else `custom`, else the first one offered.
+- `choose_provider` takes the saved choice when it is offered, else `custom`, which the user set. Otherwise none: the user has to pick one, and **Connect** opens the list.
 - Picking one starts nothing: the [chat](../chat/README.md) starts it on **Connect**, once the user accepted its service.
 - With nothing to offer, `available_providers` raises a `ChatError`: the problem of the `AgentCommand` command if there is one, else that an agent can be added in the settings.
 

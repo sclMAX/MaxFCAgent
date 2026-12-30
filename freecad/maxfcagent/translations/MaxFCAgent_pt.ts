@@ -194,6 +194,10 @@
         <translation>O servidor MCP via HTTP não pôde iniciar (%s); usando o servidor MCP via stdio, que requer python3.</translation>
     </message>
     <message>
+        <source>Pick an agent first.</source>
+        <translation>Primeiro é preciso escolher um agente.</translation>
+    </message>
+    <message>
         <source>%s is not accepted yet: click Connect to see what it gets.</source>
         <translation>%s ainda não foi aceito: Conectar mostra o que ele recebe.</translation>
     </message>
@@ -800,6 +804,10 @@
     <message>
         <source>Folders given to this chat:</source>
         <translation>Pastas dadas a este chat:</translation>
+    </message>
+    <message>
+        <source>Pick an agent</source>
+        <translation>Escolher um agente</translation>
     </message>
     <message>
         <source>No agent</source>
