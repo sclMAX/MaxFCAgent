@@ -12,9 +12,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import native  # noqa: E402
 from freecad.maxfcagent.chat import agents, controller  # noqa: E402
 from freecad.maxfcagent.chat import providers  # noqa: E402
 from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
@@ -67,18 +69,19 @@ class FreeCADStub:
 
 class AvailableProvidersTests(unittest.TestCase):
     def test_every_resolvable_provider_is_offered_in_order_with_its_argv(self):
-        offered = providers.available_providers("my-agent --x 'a b'", which=which(ALL))
+        offered = providers.available_providers('my-agent --x "a b"', which=which(ALL))
         self.assertEqual(offered, [
-            {"id": "claude", "name": "Claude", "argv": ["/usr/bin/claude-agent-acp"]},
-            {"id": "codex", "name": "Codex", "argv": ["/usr/bin/codex-acp"]},
-            {"id": "antigravity", "name": "Antigravity", "argv": ["/home/u/.local/bin/agy", "acp"]},
-            {"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent", "--x", "a b"]},
+            {"id": "claude", "name": "Claude", "argv": [native("/usr/bin/claude-agent-acp")]},
+            {"id": "codex", "name": "Codex", "argv": [native("/usr/bin/codex-acp")]},
+            {"id": "antigravity", "name": "Antigravity", "argv": [native("/home/u/.local/bin/agy"), "acp"]},
+            {"id": "custom", "name": "Custom", "argv": [native("/opt/bin/my-agent"), "--x", "a b"]},
         ])
 
     def test_claude_falls_back_to_npx(self):
         offered = providers.available_providers("", which=which({"npx": "/usr/bin/npx"}))
         self.assertEqual(offered, [{"id": "claude", "name": "Claude",
-                                    "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"]}])
+                                    "argv": [native("/usr/bin/npx"), "-y",
+                                             "@agentclientprotocol/claude-agent-acp@0.100.0"]}])
 
     def test_claude_npx_fallback_pins_a_concrete_version(self):
         [claude] = providers.available_providers("", which=which({"npx": "/usr/bin/npx"}))
@@ -91,7 +94,7 @@ class AvailableProvidersTests(unittest.TestCase):
             "no codex, no custom": ("", {"claude-agent-acp": "/usr/bin/claude-agent-acp"}, ["claude"]),
             "blank custom": ("   ", {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
             "custom not found": ("missing-agent", {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
-            "custom unparsable": ("agent 'open", {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
+            "custom unparsable": ('agent "open', {"codex-acp": "/usr/bin/codex-acp"}, ["codex"]),
             "only custom": ("my-agent", {"my-agent": "/opt/bin/my-agent"}, ["custom"]),
             "only antigravity": ("", {"agy": "/home/u/.local/bin/agy"}, ["antigravity"]),
         }
@@ -120,6 +123,14 @@ class AvailableProvidersTests(unittest.TestCase):
         self.assertEqual(str(cm.exception),
                          "Cannot find the agent command 'missing-agent' set in the preference "
                          "User parameter:BaseApp/Preferences/Mod/MaxFCAgent/AgentCommand.")
+
+
+NPX = native("/usr/bin/npx")
+
+
+def installed(agent_id, *cmd):
+    """The program of an installed binary agent, by the parts of its ``cmd``."""
+    return os.path.join("/data/MaxFCAgent/agents/%s/1.0.0" % agent_id, *cmd)
 
 
 def binary(agent_id, cmd, *args):
@@ -155,28 +166,29 @@ class CuratedAgentTests(unittest.TestCase):
                                                                          "my-agent": "/opt/bin/my-agent"}),
                                                 installed=INSTALLED)
         self.assertEqual(offered, [
-            {"id": "claude", "name": "Claude", "argv": ["/data/MaxFCAgent/agents/claude-acp/1.0.0/claude-agent-acp"]},
-            {"id": "codex", "name": "Codex", "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/codex-acp@2.16.0"]},
-            {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"]},
+            {"id": "claude", "name": "Claude", "argv": [installed("claude-acp", "claude-agent-acp")]},
+            {"id": "codex", "name": "Codex", "argv": [NPX, "-y", "@agentclientprotocol/codex-acp@2.16.0"]},
+            {"id": "gemini", "name": "Gemini", "argv": [NPX, "-y", "@google/gemini-cli@0.73.0", "--acp"]},
             {"id": "antigravity", "name": "Antigravity",
-             "argv": ["/data/MaxFCAgent/agents/antigravity-acp/1.0.0/antigravity", "acp", "--process-per-session"]},
-            {"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent"]},
+             "argv": [installed("antigravity-acp", "antigravity"), "acp", "--process-per-session"]},
+            {"id": "custom", "name": "Custom", "argv": [native("/opt/bin/my-agent")]},
         ])
 
     def test_on_path_wins_over_installed(self):
-        for provider_id, argv in (("claude", ["/usr/bin/claude-agent-acp"]), ("codex", ["/usr/bin/codex-acp"]),
-                                  ("antigravity", ["/home/u/.local/bin/agy", "acp"])):
+        for provider_id, argv in (("claude", [native("/usr/bin/claude-agent-acp")]),
+                                  ("codex", [native("/usr/bin/codex-acp")]),
+                                  ("antigravity", [native("/home/u/.local/bin/agy"), "acp"])):
             with self.subTest(provider_id):
                 self.assertEqual(self.argv(provider_id, ALL, INSTALLED), argv)
 
     def test_installed_wins_over_claude_pinned_npx(self):
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, INSTALLED),
-                         ["/data/MaxFCAgent/agents/claude-acp/1.0.0/claude-agent-acp"])
+                         [installed("claude-acp", "claude-agent-acp")])
         pinned = {"claude-acp": npx("claude-acp", "@agentclientprotocol/claude-agent-acp@0.118.0")}
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, pinned),
-                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.118.0"])
+                         [NPX, "-y", "@agentclientprotocol/claude-agent-acp@0.118.0"])
         self.assertEqual(self.argv("claude", {"npx": "/usr/bin/npx"}, {}),
-                         ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
+                         [NPX, "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
 
     def test_an_npx_install_without_npx_is_not_offered(self):
         offered = providers.available_providers("", which=which({"claude-agent-acp": "/usr/bin/claude-agent-acp"}),
@@ -186,7 +198,7 @@ class CuratedAgentTests(unittest.TestCase):
     def test_gemini_is_offered_only_when_installed(self):
         self.assertIsNone(self.argv("gemini", ALL, {}))
         self.assertEqual(self.argv("gemini", ALL, {"gemini": binary("gemini", "bin/gemini", "--acp")}),
-                         ["/data/MaxFCAgent/agents/gemini/1.0.0/bin/gemini", "--acp"])
+                         [installed("gemini", "bin", "gemini"), "--acp"])
 
     def test_install_root_is_in_the_freecad_user_data_dir(self):
         with FreeCADStub(user_data="/home/u/.local/share/FreeCAD/"):
@@ -204,8 +216,8 @@ class CuratedAgentTests(unittest.TestCase):
             offered = providers.available(which=which({"npx": "/usr/bin/npx"}))
         self.assertEqual(offered, [
             {"id": "claude", "name": "Claude",
-             "argv": ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"]},
-            {"id": "gemini", "name": "Gemini", "argv": ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"]}])
+             "argv": [NPX, "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"]},
+            {"id": "gemini", "name": "Gemini", "argv": [NPX, "-y", "@google/gemini-cli@0.73.0", "--acp"]}])
 
 
 class ChooseProviderTests(unittest.TestCase):
@@ -264,7 +276,7 @@ class PreferenceTests(unittest.TestCase):
     def test_available_uses_the_agent_command_preference(self):
         with FreeCADStub({"AgentCommand": "my-agent --y"}):
             offered = providers.available(which=which({"my-agent": "/opt/bin/my-agent"}))
-        self.assertEqual(offered, [{"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent", "--y"]}])
+        self.assertEqual(offered, [{"id": "custom", "name": "Custom", "argv": [native("/opt/bin/my-agent"), "--y"]}])
 
     def test_claude_sessions_get_only_read_search_and_web_tools_and_no_user_settings(self):
         """S2, S2a: Claude keeps the MCP tools plus Read, Glob, Grep, WebSearch and WebFetch; no shell, no writes.

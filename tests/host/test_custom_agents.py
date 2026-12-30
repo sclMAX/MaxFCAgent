@@ -15,6 +15,7 @@ for path in (REPO, HERE):  # HERE: the shared helpers, however the suite is invo
         sys.path.insert(0, path)
 
 import test_chat_dock as stubs  # noqa: E402 (its Qt and FreeCAD)
+from host_os import native  # noqa: E402
 from test_providers import ALL, FreeCADStub, which  # noqa: E402
 from freecad.maxfcagent.chat import custom_agents, providers  # noqa: E402
 
@@ -36,7 +37,7 @@ class CustomAgentsTests(unittest.TestCase):
         with FreeCADStub({"CustomAgents": json.dumps([GOOSE])}) as freecad:
             for change, reason in (({"name": " "}, "Enter a name."), ({"command": " "}, "Enter the command."),
                                    ({"command": "missing --x"}, "The program missing was not found."),
-                                   ({"command": "my-agent 'open"}, "The command cannot be read: No closing quotation"),
+                                   ({"command": 'my-agent "open'}, "The command cannot be read: No closing quotation"),
                                    ({"name": "a\tb"}, "The name has a character that cannot be shown."),
                                    ({"command": "my-agent\u00a0--acp"},
                                     "The command has a character that cannot be shown."),
@@ -76,8 +77,9 @@ class CustomAgentsTests(unittest.TestCase):
         gone = dict(GOOSE, id="custom:2", name="Gone", command="missing")
         with FreeCADStub({"AgentCommand": "my-agent", "CustomAgents": json.dumps([GOOSE, gone])}):
             offered = providers.available(which({"codex-acp": "/usr/bin/codex-acp", "my-agent": "/opt/bin/my-agent"}))
-        self.assertEqual(offered[1:], [{"id": "custom", "name": "Custom", "argv": ["/opt/bin/my-agent"]},
-                                       {"id": "custom:1", "name": "Goose", "argv": ["/opt/bin/my-agent", "--acp"]}])
+        self.assertEqual(offered[1:], [{"id": "custom", "name": "Custom", "argv": [native("/opt/bin/my-agent")]},
+                                       {"id": "custom:1", "name": "Goose",
+                                        "argv": [native("/opt/bin/my-agent"), "--acp"]}])
 
     def test_a_hidden_agent_is_not_offered_until_it_is_shown_again(self):
         found = which({"codex-acp": "/usr/bin/codex-acp", "agy": "/usr/bin/agy"})

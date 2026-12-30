@@ -12,10 +12,13 @@ import types
 import unittest
 from unittest import mock
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import WINDOWS  # noqa: E402
 from freecad.maxfcagent import path_policy  # noqa: E402
 from freecad.maxfcagent.errors import ToolError  # noqa: E402
 
@@ -62,7 +65,7 @@ class PolicyTestCase(unittest.TestCase):
         self.addCleanup(path_policy.set_session_folder, None)
 
     def folder(self, name):
-        path = os.path.join(self.root, name)
+        path = os.path.join(self.root, *name.split("/"))
         os.makedirs(path)
         return path
 
@@ -291,7 +294,10 @@ class ReadOnlyFoldersTest(PolicyTestCase):
         self.assertWritable(os.path.join(drawings, "a.step"))
 
     def test_a_mark_whose_real_path_the_list_cannot_hold_is_saved_as_given(self):
-        for index, name in enumerate(("lib%srary" % os.pathsep, "library ", "library\n")):
+        names = ["lib%srary" % os.pathsep]
+        if not WINDOWS:  # which has no name that ends so
+            names += ["library ", "library\n"]
+        for index, name in enumerate(names):
             with self.subTest(name=name):
                 alias = os.path.join(self.root, "alias%d" % index)
                 os.symlink(self.folder(name), alias)
@@ -424,6 +430,8 @@ class SessionGrantTest(PolicyTestCase):
         self.assertWritable(os.path.join(self.outside, "a.step"))
 
     def test_a_missing_folder_a_file_and_a_relative_path_are_not_granted(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.root)  # a relative path does not lead to another drive of Windows
         for folder in (os.path.join(self.root, "gone"), self.file(self.outside, "a.txt"),
                        os.path.relpath(self.outside), "", self.outside + "\x00"):
             with self.subTest(folder=folder):

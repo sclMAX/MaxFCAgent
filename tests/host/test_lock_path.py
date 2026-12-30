@@ -3,7 +3,6 @@
 # Audited: runs this repository's launcher with a fake flock, no shell; the /tmp folder is the one the launcher must
 # use, and the test checks its owner and mode (added nosec B108 B404 B603)
 import contextlib
-import fcntl
 import importlib.util
 import io
 import os
@@ -17,11 +16,17 @@ import time
 import unittest
 from unittest import mock
 
+try:
+    import fcntl
+except ImportError:  # Windows
+    raise unittest.SkipTest("tools/freecadcmd-locked, freecad-dev.py and run_eval.py use flock and /tmp") from None
+
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TOOLS = os.path.join(REPO, "tools")
 LOCKED = os.path.join(TOOLS, "freecadcmd-locked")
 FREECADCMD = os.path.join(REPO, ".freecad-test", "26.3", "squashfs-root", "usr", "bin", "freecadcmd")
 UID = os.getuid()
+LINUX = sys.platform.startswith("linux")
 FALLBACK_DIR = "/tmp/freecad-agents-%d" % UID  # nosec B108
 FALLBACK = FALLBACK_DIR + "/freecad-agents.lock"
 # Records its arguments; a leading ``-n`` (a probe) exits $FAKE_PROBE_CODE, anything else $FAKE_CODE.
@@ -139,6 +144,7 @@ class FreecadcmdLockedTest(FakeFlockTest):
         self.assert_fallback_refused(link[len("/tmp/freecad-agents-"):])  # nosec B108
 
     @unittest.skipIf(UID == 0, "root owns /usr")
+    @unittest.skipUnless(LINUX, "it leaves /tmp through \"..\", and macOS's /tmp is a link to another folder")
     def test_a_fallback_folder_of_another_user_is_refused(self):
         base = tempfile.mkdtemp(prefix="freecad-agents-test-", dir="/tmp")  # nosec B108
         self.addCleanup(os.rmdir, base)
@@ -464,6 +470,7 @@ class FreecadDevTest(FakeFlockTest):
                       err)
 
 
+@unittest.skipUnless(LINUX, "run_eval.py runs the program flock, which only Linux has")
 class RunEvalLockTest(unittest.TestCase):
     def setUp(self):
         self.eval = load("run_eval.py")

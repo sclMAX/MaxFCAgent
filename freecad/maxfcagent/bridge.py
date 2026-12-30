@@ -53,6 +53,9 @@ AUTH_DEADLINE = 5.0  # seconds from accept to the first complete line with a val
 READ_PAUSE_OUTPUT = 1024 * 1024  # unwritten response bytes above which a connection is not read
 MAX_UNAUTH_PENDING_OUTPUT = 64 * 1024  # unwritten bytes that drop a connection not yet authenticated
 OUTPUT_STALL_TIMEOUT = 30.0  # seconds pending output may go without any byte written before a drop
+# Bytes given to one send(). Windows takes the whole of a send while the socket has little waiting, however large it is:
+# a big response would seem written with the client not reading, and neither the pause nor the stall drop would act.
+MAX_SEND = 1024 * 1024
 REFUSAL_LINGER = 1.0  # seconds a refused connection is drained before it is closed
 
 
@@ -399,13 +402,15 @@ class Bridge:
         try:
             while state.out:
                 head = state.out[0]
-                sent = conn.send(memoryview(head)[state.out_offset:])
+                piece = memoryview(head)[state.out_offset:state.out_offset + MAX_SEND]
+                sent = conn.send(piece)
                 state.pending -= sent
                 state.out_offset += sent
-                if state.out_offset < len(head):
+                if sent < len(piece):
                     break
-                state.out.popleft()
-                state.out_offset = 0
+                if state.out_offset == len(head):
+                    state.out.popleft()
+                    state.out_offset = 0
         except BlockingIOError:
             pass
         except OSError:

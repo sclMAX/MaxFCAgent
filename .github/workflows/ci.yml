@@ -1,8 +1,8 @@
 # S13: host suite and headless FreeCAD 26.3 suite. No Claude, no eval, no secrets.
 #
 # A pull request into main runs only what its changes need (ci/changes.py); one into another branch, main, release,
-# the tags and a run by hand run everything. The slow suites run in parts at the same time (ci/shard.py). "Host suite" and "FreeCAD 26.3 suite", the
-# checks main requires, say whether all the parts passed.
+# the tags and a run by hand run everything. The slow suites run in parts at the same time (ci/shard.py). "Host suite"
+# and "FreeCAD 26.3 suite", the checks main requires, say whether all the parts passed.
 name: CI
 
 on:
@@ -183,6 +183,31 @@ jobs:
             "success true success" | "success false skipped") ;;
             *) exit 1 ;;
           esac
+
+  # The host suite on the systems nobody has tried the addon on yet, without FreeCAD: the tests that need it skip.
+  host-other-systems:
+    name: Host on ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.host == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.11'
+
+      - name: Run the host suite
+        run: python -m unittest discover -s tests/host -v
 
   bandit:
     name: Bandit

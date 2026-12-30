@@ -5,6 +5,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -74,7 +75,8 @@ class AgentEnvironmentTests(unittest.TestCase):
                 self.assertNotIn("INITIAL_AGENT_MODE", agent_environment(environ, provider_id))
 
     def test_prefixes_and_names_match_case_sensitively(self):
-        env = agent_environment({"path": "/x", "lc_all": "C", "Anthropic_Api_Key": "a", "PATHX": "/y"}, "claude")
+        with mock.patch.object(os, "name", "posix"):
+            env = agent_environment({"path": "/x", "lc_all": "C", "Anthropic_Api_Key": "a", "PATHX": "/y"}, "claude")
         self.assertEqual(env, {})
 
     def test_windows_gets_its_own_system_variables_case_insensitively(self):
