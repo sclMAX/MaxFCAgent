@@ -755,18 +755,20 @@ class CancelTests(ApiTestCase):
         self.cancelled(ApiClient("https://127.0.0.1:%d" % server.port, KEY), server.reached)
 
     def test_while_the_request_is_sent(self):
-        left = threading.Event()
-
-        def reply(server, connection):
-            connection.recv(65536)
-            server.reached.set()
-            left.wait(PATIENCE)  # it reads no more, so that the rest of the request waits in the client
-
-        server = self.serve(reply)
-        self.addCleanup(left.set)
         body = dict(BODY, messages=[{"role": "user", "content": "x" * 30_000_000}])
-        with mock.patch.dict(BODY, body):
-            self.cancelled(self.client(server), server.reached)
+        # Also when the cancel ends the send but not a read after it, as Windows does now and then
+        for shut in (socket.SHUT_RDWR, socket.SHUT_WR):
+            left = threading.Event()
+
+            def reply(server, connection, left=left):
+                connection.recv(65536)
+                server.reached.set()
+                left.wait(PATIENCE)  # it reads no more, so that the rest of the request waits in the client
+
+            server = self.serve(reply)
+            self.addCleanup(left.set)
+            with self.subTest(shut=shut), mock.patch.dict(BODY, body), mock.patch.object(socket, "SHUT_RDWR", shut):
+                self.cancelled(self.client(server), server.reached)
 
     def test_while_waiting_for_the_headers(self):
         server = self.serve(hold(b""))

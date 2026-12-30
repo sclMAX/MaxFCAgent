@@ -3,6 +3,7 @@
 ## 1.0.1 (2026-12-30)
 
 - **Windows**: a program connected to the agent bridge that stopped reading a large answer was never disconnected, and kept one of its 16 connections. Now it is, as on Linux.
+- **Windows**: with a model behind an API key, stopping the agent while a long message was still being sent could take up to 15 seconds. Now it stops at once.
 - The tests that do not need FreeCAD now run on real Windows and macOS machines for each change to the code. Nobody has reported trying the addon itself there yet: it is still experimental on both.
 
 ## 1.0.0 (2026-12-30)
