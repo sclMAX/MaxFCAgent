@@ -73,3 +73,4 @@ status: current
 |---|---|
 | Wave | One stage of the workbench coverage plan (`odd/tasks/workbench-coverage.md`) |
 | `S1`, `T1`, `L1` in the code's comments | A specification, a task or a log entry of the `odd/tasks` file named nearby |
+
