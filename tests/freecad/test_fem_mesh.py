@@ -266,10 +266,14 @@ class NetgenTest(MeshTestCase):
         path = os.environ.get("PATH", "")
         self.addCleanup(os.environ.__setitem__, "PATH", path)
         os.environ["PATH"] = folder
-        before, files = tree(App.ParamGet(ROOT)), temp_entries()
+
+        def preferences():  # without the empty groups: the import opens its own unless an earlier test did
+            return {group: entries for group, entries in tree(App.ParamGet(ROOT)).items() if entries}
+
+        before, files = preferences(), temp_entries()
         err = self.failed("fem.mesh_netgen", {"shape": "Box", "engine": "python"})
         self.assertIn("Netgen made no mesh", err.message)
-        self.assertEqual(tree(App.ParamGet(ROOT)), before)
+        self.assertEqual(preferences(), before)
         self.assertEqual(temp_entries() - files, set())
 
     def test_a_failed_builtin_remesh_is_not_reported_as_success(self):
