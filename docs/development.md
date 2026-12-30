@@ -39,17 +39,17 @@ claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <re
 
 `.github/workflows/ci.yml` runs with read-only permissions and no secrets; it never runs Claude or the eval. It runs on pull requests, on the branches `main` and `release`, on the tags `v*` and by hand (**Run workflow** in GitHub's Actions tab). A push to another branch runs nothing until it has a pull request, and a new push to a pull request stops its earlier run.
 
-A pull request runs only what its changes need. `ci/changes.py` has the rules:
+A pull request into `main` runs only what its changes need. `ci/changes.py` has the rules:
 
 | Changed | Runs |
 |---|---|
-| `docs/`, `odd/`, `design/`, the README, the license, issue forms | Nothing (Bandit for a `.py`) |
+| `docs/`, `odd/`, `design/`, other `.md` files of the root, `LICENSE`, `.gitignore`, issue forms, `FUNDING.yml` | Nothing (Bandit for a `.py`) |
 | `CHANGELOG.md`, `package.xml` | Host suite |
-| `tests/host/`, `mcp/` | Host suite, Bandit |
+| `tests/host/` | Host suite, Bandit |
 | `tests/freecad/` | FreeCAD suite, Bandit |
-| Anything else: the addon, `ci/`, `tools/`, the workflow, a new kind of file | Everything |
+| Anything else: the addon, `mcp/`, `ci/`, `tools/`, the workflow, a new kind of file | Everything |
 
-`main`, `release`, the tags and a run by hand always run everything.
+`main`, `release`, the tags and a run by hand always run everything. So does a pull request into another branch: its checks stay when its base changes to `main`, so they must cover the other branch too.
 
 - **Host 1/3 to 3/3**: the host suite on Python 3.11, with FreeCAD extracted (end-to-end over MCP included).
 - **FreeCAD 1/4 to 4/4**: `tests/freecad/run_tests.py` with the extracted `freecadcmd` and MaxProFrame at a pinned commit, installed as a FreeCAD user Mod (so the MaxProFrame pilot and P4 checker tests run).

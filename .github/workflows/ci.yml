@@ -1,7 +1,7 @@
 # S13: host suite and headless FreeCAD 26.3 suite. No Claude, no eval, no secrets.
 #
-# A pull request runs only what its changes need (ci/changes.py); main, release, the tags and a run by hand run
-# everything. The slow suites run in parts at the same time (ci/shard.py). "Host suite" and "FreeCAD 26.3 suite", the
+# A pull request into main runs only what its changes need (ci/changes.py); one into another branch, main, release,
+# the tags and a run by hand run everything. The slow suites run in parts at the same time (ci/shard.py). "Host suite" and "FreeCAD 26.3 suite", the
 # checks main requires, say whether all the parts passed.
 name: CI
 
@@ -40,7 +40,9 @@ jobs:
         id: suites
         shell: bash
         run: |
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+          # Only against main: a pull request on top of another keeps its checks when its base changes to main, so
+          # they have to cover also what comes from the other one.
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_BASE_REF" = main ]; then
             git diff --name-only --no-renames HEAD^1 HEAD | tee /dev/stderr | python3 ci/changes.py | tee -a "$GITHUB_OUTPUT"
           else
             printf 'host=true\nfreecad=true\nbandit=true\n' | tee -a "$GITHUB_OUTPUT"

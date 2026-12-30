@@ -61,9 +61,9 @@ class ChangesTest(unittest.TestCase):
             (["CHANGELOG.md"], {"host"}),
             (["package.xml", "docs/chat.md"], {"host"}),
             (["tests/host/test_theme.py"], {"host", "bandit"}),
-            (["mcp/maxfcagent_mcp.py"], {"host", "bandit"}),
+            (["mcp/maxfcagent_mcp.py"], everything),  # freecad/maxfcagent/mcp_http.py loads it in FreeCAD
             (["tests/freecad/test_tools.py"], {"freecad", "bandit"}),
-            (["tests/freecad/test_tools.py", "mcp/maxfcagent_mcp.py"], everything),
+            (["tests/freecad/test_tools.py", "tests/host/test_theme.py"], everything),
             (["freecad/maxfcagent/chat/dock.py"], everything),
             (["freecad/maxfcagent/skills/fem.md"], everything),  # the tests run its examples
             (["ci/targets.json"], everything),
