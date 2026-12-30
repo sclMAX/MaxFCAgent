@@ -144,6 +144,10 @@ unknown name is refused with the closest ones.
   one has no fields to choose from. For independent filters, first `object.set` `{"object":
   "SolverCalculiXResult", "property": "Mode", "value": "Parallel"}`. Read a filter with
   `fem.results {result: <filter>}`.
+- **`fem.show_result`** `{field, component?, result?}` (GUI only): colours the result in the 3D view by that field,
+  e.g. `{"field": "von Mises Stress"}` or `{"field": "Displacement", "component": "Z"}`. It hides the mesh and the
+  shape it meshes (`hidden`), which would cover it, and leaves the result's other post objects as outlines. Call it
+  before `view.screenshot`, and for a new filter, which shows as an outline until then.
 - **`fem.results_purge`** `{analysis?}` removes the results (one undo step). **`fem.result_export`** `{path, frame?,
   fields?, overwrite?}`: one frame as `.csv` or binary `.vtk`, absolute path; an existing file only with
   `overwrite: true`.
@@ -161,7 +165,7 @@ unknown name is refused with the closest ones.
 ## Out of scope
 
 The legacy CalculiX ccxtools solver (the new CalculiX solver covers it), the material editor dialog (use card and
-values), the solver control task panel (`fem.write_input` and `fem.solve`), clipping planes, result colouring and
+values), the solver control task panel (`fem.write_input` and `fem.solve`), clipping planes and
 the line plot, histogram and table views (display only), and the FEM examples.
 
 ## Worked example
@@ -211,4 +215,4 @@ The mesh has about 6600 nodes and 3600 second-order tetrahedra. Then, outside th
    stress about 149 MPa at the fixed end (beam theory M c / I = 150 MPa).
 5. `fem.result_values` `{"point": [100, 10, 20], "fields": ["von Mises Stress"]}`: about 75 MPa at mid-span on
    top, half the root value. For a picture, `fem.result_filter` `{"kind": "warp", "settings": {"Factor": 50}}`
-   and, in the GUI, `view.screenshot`.
+   and, in the GUI, `fem.show_result` `{"result": "Warp", "field": "von Mises Stress"}` and `view.screenshot`.

@@ -14,7 +14,10 @@ holds its output for the pipeline's current frame. Values are the solver's own (
   Serial pipeline (FreeCAD's default) a filter reads the previous filter's output; in a Parallel one, the pipeline's.
 - ``fem.results_purge`` is FEM_ResultsPurge (``femresult.resulttools.purge_results``) on an analysis.
 - ``fem.result_export`` writes one frame as CSV (a row per point) or legacy VTK, through the wave 5 safe-write rules.
-Display-only parts (colouring, plots, histograms, tables, clipping planes) stay out (L2)."""
+- ``fem.show_result`` picks the field a result is coloured by in the 3D view (GUI only). In 26.3 a new filter shows as
+  an outline, which offers no field; the meshed shape and the mesh cover the result; hiding a pipeline hides its
+  filters, so a pipeline that would cover its filter becomes an outline.
+Other display-only parts (plots, histograms, tables, clipping planes) stay out (L2)."""
 
 import csv
 import math
@@ -22,7 +25,7 @@ import math
 import FreeCAD as App
 
 from .. import fmt, refs
-from ..errors import BAD_REFERENCE, EXECUTION_ERROR, INVALID_PARAMS, ToolError, closest
+from ..errors import BAD_REFERENCE, EXECUTION_ERROR, GUI_REQUIRED, INVALID_PARAMS, ToolError, closest
 from . import fem_common as fc
 from . import fem_solver
 from .partdesign import _with_example
@@ -386,6 +389,63 @@ def result_filter(params):
     return result
 
 
+# --- the 3D view ---------------------------------------------------------------------------------------------------
+
+
+def _view_object(obj):
+    return obj.ViewObject
+
+
+def _covering(pipeline):
+    """The visible meshes of the analysis of ``pipeline`` and the shapes they mesh: they are drawn over a result."""
+    analysis = next((o for o in pipeline.InListRecursive if o.isDerivedFrom("Fem::FemAnalysis")), None)
+    meshes = [o for o in analysis.Group if o.isDerivedFrom("Fem::FemMeshObject")] if analysis is not None else []
+    shapes = [mesh.Shape for mesh in meshes if isinstance(getattr(mesh, "Shape", None), App.DocumentObject)]
+    return [o for o in dict.fromkeys(meshes + shapes) if o.Visibility]
+
+
+def show_result(params):
+    doc = refs.find_document(params.get("document"))
+    obj = find_post(doc, params.get("result"))
+    if not App.GuiUp:
+        raise ToolError(GUI_REQUIRED, "fem.show_result needs the FreeCAD GUI: headless FreeCADCmd has no 3D view, so "
+                        "nothing was changed. fem.results reads the values without the GUI")  # fmt: skip
+    pipeline = _pipeline_of(obj)
+    outlined, hidden = [], []
+    if pipeline is not None:
+        for other in (pipeline, *pipeline.getFilter()):
+            if other is not obj and _view_object(other).DisplayMode != "Outline":
+                _view_object(other).DisplayMode = "Outline"
+                outlined.append(other.Name)
+        pipeline.Visibility = True
+        for other in _covering(pipeline):
+            other.Visibility = False
+            hidden.append(other.Name)
+    obj.Visibility = True
+    view, field = _view_object(obj), params["field"]
+    # last: the 3D view has one legend, with the range of the last post object that changed
+    if view.DisplayMode == "Outline":
+        view.DisplayMode = "Surface"
+    fields = [name for name in view.getEnumerationsOfProperty("Field") if name != "None"]
+    if field not in fields:
+        near = closest(field, fields)
+        raise ToolError(INVALID_PARAMS, "params.field: %s cannot show %r; closest: %s; its fields are %s"
+                        % (obj.Name, field, ", ".join(near) or "none", ", ".join(fields) or "none"),
+                        {"path": "params.field", "closest": near, "options": fields})  # fmt: skip
+    view.Field = field
+    components = view.getEnumerationsOfProperty("Component")
+    components = components if "Magnitude" in components else []  # else its only entry is "Not a vector"
+    component = params.get("component", "Magnitude" if components else None)
+    if component is not None:
+        if component not in components:
+            raise ToolError(INVALID_PARAMS, "params.component: %s has %s" % (
+                field, "the components %s, not %r" % (", ".join(components), component) if components else
+                "no components: leave it out"), {"path": "params.component", "options": components})  # fmt: skip
+        view.Component = component
+    return {"result": obj.Name, "field": view.Field, "component": component, "display_mode": view.DisplayMode,
+            "outlined": outlined, "hidden": hidden}  # fmt: skip
+
+
 # --- purge ---------------------------------------------------------------------------------------------------------
 
 
@@ -496,6 +556,17 @@ _TOOLS = (
                                            _SETTINGS, description="e.g. PlaneOrigin, PlaneNormal; SphereCenter, "
                                            "SphereRadius; BoxCenter, BoxLength, BoxWidth, BoxHeight; "
                                            "CylinderCenter, CylinderAxis, CylinderRadius.")}}})),
+    ("fem.show_result", show_result, True,
+     ("Choose the field that colours a FEM result (pipeline or filter) in the 3D view, e.g. before view.screenshot. "
+      "It shows the result and hides the analysis's mesh and the shape it meshes, which would cover it (listed in "
+      "hidden; show them again with object.set Visibility); the result's other post objects become outlines "
+      "(outlined). A pipeline shows its current frame. Needs the FreeCAD GUI: without it the call fails with "
+      "gui_required and nothing is changed.", {"field": "von Mises Stress"}),
+     fc.schema(["field"], {"result": _RESULT,
+                           "field": {"type": "string", "description": "A field of the result, as fem.results names "
+                                     "it."},
+                           "component": {"type": "string", "description": "For a vector, Magnitude (default), X, Y or "
+                                         "Z; for a tensor, Magnitude (default), XX, YY, ZZ, XY, YZ or ZX."}})),
     ("fem.results_purge", results_purge, True,
      ("Purge the results of a FEM analysis (FEM_ResultsPurge): its result objects, result meshes, text outputs, "
       "result pipelines with their filters, and post visualizations. One undo step.", {}),

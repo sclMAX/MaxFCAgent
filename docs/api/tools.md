@@ -2,7 +2,7 @@
 
 # Tool catalog
 
-The 385 core tools an agent can call, by group. The tools of [workbench adapters](../features/workbench-adapters/README.md) are not here: they depend on the workbenches installed.
+The 386 core tools an agent can call, by group. The tools of [workbench adapters](../features/workbench-adapters/README.md) are not here: they depend on the workbenches installed.
 
 - **Changes** says whether the registry runs the tool inside one transaction with one undo step (`mutating` in the registry). A tool with "no" can still write a file, or handle documents on its own, as `batch`, `document.create` and `document.undo` do.
 - **Parameters** in bold are required.
@@ -282,6 +282,7 @@ To regenerate this file, run `tools/freecadcmd-locked tools/dump_tools.py` from 
 | `fem.result_values` | no | Values of a FEM result at a point or at evenly spaced samples along a line (VTK probe, as FreeCAD's data at point and data along line filters). | `document`, `result`, `frame`, `fields`, `point`, `line` |
 | `fem.results` | no | Read a FEM result: per frame (time step or eigenmode), each field's minimum and maximum with where they are (a vector's magnitude, plus each component's range; a tensor's component ranges): displacement, stress, von Mises, principal stresses, strain, temperature, heat flux and any other field present. | `document`, `result`, `frame`, `fields` |
 | `fem.results_purge` | yes | Purge the results of a FEM analysis (FEM_ResultsPurge): its result objects, result meshes, text outputs, result pipelines with their filters, and post visualizations. | `document`, `analysis` |
+| `fem.show_result` | yes | Choose the field that colours a FEM result (pipeline or filter) in the 3D view, e.g. before view.screenshot. | **`field`**, `document`, `result`, `component` |
 | `fem.solve` | no | Run a FEM solver asynchronously: writes its input into a new directory under the system temp dir, starts the solver program(s) and returns a run id at once. | `document`, `solver` |
 | `fem.solver` | yes | FEM solver in the analysis: CalculiX (analysis_type static, frequency, thermomech, check, buckling, electromagnetic), Elmer (add equations with fem.equation; settings.SimulationType Steady State, Transient or Scanning), Z88 (static or test) or Mystran (static), with its settings, e.g. | **`kind`**, `document`, `name`, `analysis`, `analysis_type`, `settings` |
 | `fem.solvers` | no | The programs each FEM solver needs (ccx; ElmerGrid and ElmerSolver; z88r; mystran and pyNastran), looked up in the FEM preferences, FreeCAD's bin and PATH: found or not, path, version (when the program reports one) and, if missing, what to install. | none |
