@@ -40,15 +40,15 @@ Dotted lines are decided but not built yet.
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets.
+`.github/workflows/ci.yml` runs with read-only permissions and no secrets: what its changes need on a pull request, everything on `main`, `release` and the tags ([when and what](../development.md#ci)).
 
 | Job | What it proves | Skips |
 |---|---|---|
-| `host` | The code outside FreeCAD works on Python 3.11 | Tests that need FreeCAD skip here |
+| `host-parts`, in 3 parts | The host suite on Python 3.11, against a real FreeCAD | Any skip fails the job |
 | `bandit` | Bandit 1.9.4 finds nothing, with the settings of `bandit.yaml` ([how to run it](../development.md#tests)). Any finding fails the job | Does not apply: it runs no tests |
-| `freecad` | The FreeCAD suite, then the host suite against a real FreeCAD, with MaxProFrame at a pinned commit | Any skip fails the job |
+| `freecad-parts`, in 4 parts | The FreeCAD suite, with MaxProFrame at a pinned commit | Any skip fails the job |
 
-The `freecad` job stops after 30 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.
+Each part stops after 15 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.
 
 CI builds and publishes nothing.
 

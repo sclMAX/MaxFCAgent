@@ -1,0 +1,56 @@
+# FreeCAD 26.3 extracted in .freecad-test/26.3, for the jobs of .github/workflows/ci.yml that need it.
+name: Set up FreeCAD
+description: Download (or take from the cache), verify and extract the pinned FreeCAD AppImage
+runs:
+  using: composite
+  steps:
+    # ci/targets.json pins the AppImage URL, its sha256 and the expected FreeCAD and Python versions.
+    - name: Read the pinned FreeCAD target
+      id: target
+      shell: bash
+      run: |
+        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        import json
+
+        with open("ci/targets.json", encoding="utf-8") as fh:
+            target = json.load(fh)
+        print("url=" + target["url"])
+        print("sha256=" + target["sha256"])
+        PY
+
+    - name: Restore the cached AppImage
+      id: appimage-cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/FreeCAD.AppImage
+        key: freecad-appimage-${{ steps.target.outputs.sha256 }}
+
+    - name: Download the AppImage
+      if: steps.appimage-cache.outputs.cache-hit != 'true'
+      env:
+        URL: ${{ steps.target.outputs.url }}
+      shell: bash
+      run: curl -fL -o "$RUNNER_TEMP/FreeCAD.AppImage" "$URL"
+
+    # Runs on cache hits too; a mismatch fails the job, so the file is never cached.
+    - name: Verify the AppImage sha256
+      env:
+        SHA256: ${{ steps.target.outputs.sha256 }}
+      shell: bash
+      run: echo "$SHA256  $RUNNER_TEMP/FreeCAD.AppImage" | sha256sum -c -
+
+    # --appimage-extract needs no FUSE. tools/freecadcmd-locked and tests/host/test_e2e_headless.py
+    # use .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd, so extract it there.
+    - name: Extract the AppImage
+      shell: bash
+      run: |
+        chmod +x "$RUNNER_TEMP/FreeCAD.AppImage"
+        mkdir -p .freecad-test/26.3
+        cd .freecad-test/26.3
+        "$RUNNER_TEMP/FreeCAD.AppImage" --appimage-extract > /dev/null
+
+    - name: Check the FreeCAD and Python versions
+      shell: bash
+      run: |
+        .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd --version
+        .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd ci/check_runtime.py
