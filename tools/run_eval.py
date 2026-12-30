@@ -13,6 +13,7 @@ MCP headless start timeout (90 s) includes the lock wait. Host python3, stdlib o
 import argparse
 import json
 import os
+import stat
 # Audited: a developer's tool; runs flock, claude and the checker with argument lists and no shell (added nosec B404)
 import subprocess  # nosec B404
 import sys
@@ -27,6 +28,16 @@ def lock_path(environ):
         return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
     # Audited: a lock file, no data is read from it or written to it; its folder is made 0700 (added nosec B108)
     return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()  # nosec B108
+
+
+def make_lock_dir(environ, lock):
+    """Make the folder of ``lock``. The fallback in /tmp must be this user's: anyone can make it first."""
+    folder = os.path.dirname(lock)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if not environ.get("XDG_RUNTIME_DIR"):
+        info = os.lstat(folder)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise PermissionError("%s is not a folder of yours" % folder)
 
 
 LOCK = lock_path(os.environ)
@@ -56,7 +67,7 @@ def our_freecad_processes():
 def wait_for_lock():
     """Block until the shared FreeCAD lock is free (it is released at once: never held while idle)."""
     try:
-        os.makedirs(os.path.dirname(LOCK), mode=0o700, exist_ok=True)
+        make_lock_dir(os.environ, LOCK)
     except OSError as exc:
         raise SystemExit("cannot open the shared FreeCAD lock %s: %s; not starting the run" % (LOCK, exc))
 
