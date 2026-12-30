@@ -224,6 +224,7 @@ class _Exchange:
         try:
             connection.request(method, path, data, headers)
         except OSError:
+            self._cancel._check()  # else it would wait for an answer: on Windows the cancel may not end that wait
             # The server may have refused the request without reading it all: its answer, if any, is already here
             connection.sock.settimeout(CONNECT_TIMEOUT)
         self.response = connection.getresponse()
