@@ -90,16 +90,16 @@ The `initialize` answer also carries instructions: how to use these tools, and t
 
 ## Platforms
 
-CI runs these tests on Linux only.
+CI runs the host tests on Linux, Windows and macOS, and those inside FreeCAD on Linux only.
 
-- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked, so `XDG_RUNTIME_DIR` is ignored. A headless bridge does not stop on the end of a piped stdin there, because `select` takes only sockets: started by hand with one, it exits. Ending the MCP server ends its headless FreeCAD at once, and FEM solvers it started go on. The host tests simulate it on Linux; not run on a real Windows.
+- **Windows** has no `os.getuid()`. The bridge file is in `%LOCALAPPDATA%\maxfcagent`, a folder of the user, and no owner is checked, so `XDG_RUNTIME_DIR` is ignored. A headless bridge does not stop on the end of a piped stdin there, because `select` takes only sockets: started by hand with one, it exits. Ending the MCP server ends its headless FreeCAD at once, and FEM solvers it started go on. CI runs the host tests on Windows, without FreeCAD; nobody has run the addon on a real one.
 - **macOS and other systems without Linux's `prctl`.** A headless bridge does not get the signal sent when its launcher dies. `SIGTERM` and the end of a piped stdin still stop it (`_term_on_parent_death`).
 - **`tools/freecadcmd-locked`** needs `flock` and an extracted Linux copy of FreeCAD in `.freecad-test/26.3/`. `--headless` accepts any other `FreeCADCmd` path.
 
 ## Findings
 
 - The MCP `screenshot` tool offers the view `back`, but `view.screenshot` accepts `rear`. An agent that asks for `back` gets `invalid_params`. The tool also declares a minimum size of 1 pixel, and the registry needs at least 16.
-- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `1.0.0` today, and no test compares them.
+- The MCP server has a version of its own (`SERVER_VERSION`), apart from `__version__`. Both are `1.0.1` today, and no test compares them.
 - Two FreeCAD processes that use the same bridge file path do not stop each other. The last one to start replaces the file, so new clients reach only that one.
 - `Mcp-Session-Id` is only sent. The HTTP server does not check it, and `DELETE` answers 200 without ending anything. The secret is what controls access.
 

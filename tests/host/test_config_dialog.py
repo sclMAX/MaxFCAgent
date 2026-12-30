@@ -16,6 +16,7 @@ for path in (REPO, HERE):  # HERE: test_preferences' widget stubs, however the s
         sys.path.insert(0, path)
 
 from chat_test_support import fake_settings_widgets  # noqa: E402
+from host_os import native  # noqa: E402
 from test_preferences import CHECK, CheckBox, ListWidget, Params, Widget  # noqa: E402
 from test_theme import DARK, LIGHT  # noqa: E402
 
@@ -130,8 +131,8 @@ class AgentRowsTest(ConfigDialogCase):
     def test_on_path_names_the_program_also_when_one_is_installed(self):
         rows = self.rows({"claude-agent-acp": "/opt/bin/claude-agent-acp", "agy": "/opt/bin/agy"},
                          {"claude-acp": CLAUDE})
-        self.assertEqual(rows["claude"], ("On PATH: /opt/bin/claude-agent-acp", False))
-        self.assertEqual(rows["antigravity"], ("On PATH: /opt/bin/agy", False))
+        self.assertEqual(rows["claude"], ("On PATH: " + native("/opt/bin/claude-agent-acp"), False))
+        self.assertEqual(rows["antigravity"], ("On PATH: " + native("/opt/bin/agy"), False))
 
     def test_an_agent_that_is_not_offered_can_be_installed(self):
         self.assertEqual(set(self.rows({}, {}).values()), {("Not installed", True)})
@@ -168,7 +169,7 @@ class AgentRowsTest(ConfigDialogCase):
                                       which(found))
         self.assertEqual({r["id"]: r["installed"] for r in rows},
                          {"claude": True, "codex": False, "gemini": True, "antigravity": False})
-        self.assertEqual(rows[0]["state"], "On PATH: /opt/bin/claude-agent-acp")
+        self.assertEqual(rows[0]["state"], "On PATH: " + native("/opt/bin/claude-agent-acp"))
 
     def test_an_agent_is_ready_when_the_chat_can_run_it(self):
         installed = {"gemini": GEMINI}
@@ -418,7 +419,7 @@ class ConfigDialogTest(ConfigDialogCase):
         """S6: the Folders tab marks a folder read-only, as the preference page does."""
         self.dialog.folders_page.folders.items[0].setCheckState(CHECK.Checked)
         self.dialog.ok_button.clicked.emit()
-        self.assertEqual(self.params.strings, {"AllowedFolders": "", "ReadOnlyFolders": "/data/a"})
+        self.assertEqual(self.params.strings, {"AllowedFolders": "", "ReadOnlyFolders": native("/data/a")})
 
     def test_cancel_saves_nothing(self):
         self.edit_folders()

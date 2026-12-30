@@ -160,5 +160,5 @@ Not fixed:
 - Codex, Gemini and Antigravity may try to save a setting in their read-only settings files (for example a chosen sign-in method); inside the sandbox that write fails. A sandboxed Codex session was checked to start normally.
 - `document.save` and the Materials library's own save are FreeCAD's C++ code writing by path: only the up-front checks apply to them, so an agent with a shell racing them could swap a folder for a symbolic link in between. (`document.save` is not moved to a private folder because FreeCAD stores linked files' paths relative to where the document is saved.) A symbolic link already inside an allowed folder that points elsewhere inside it is followed. On Windows files are placed by path, as before.
 - `~/.npmrc` is blanked inside the sandbox, so npx there does not use a private registry or token set in it.
-- Windows and macOS have no sandbox. The Windows environment allowlist and drive handling are tested only by simulation on Linux.
+- Windows and macOS have no sandbox. The host tests, among them those of the Windows environment allowlist and drive handling, run in CI on Windows and macOS too, without FreeCAD or a real agent.
 - A custom command keeps its agent's own tools; only bwrap limits it (the chat says so when it starts).

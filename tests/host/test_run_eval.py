@@ -13,6 +13,9 @@ import tempfile
 import unittest
 from unittest import mock
 
+if not hasattr(os, "getuid"):  # Windows
+    raise unittest.SkipTest("tools/run_eval.py uses flock and a private folder in /tmp")
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 FIXTURE_RUN = os.path.join(HERE, "fixtures", "eval_run")

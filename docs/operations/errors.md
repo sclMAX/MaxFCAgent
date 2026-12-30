@@ -190,6 +190,8 @@ MaxFCAgent answers the agent with -32601 for a method it does not offer, -32602 
 | A proxy that is not `http://` | `MaxFCAgent cannot use the system's proxy: ...` | After changing the proxy |
 | A name, address or model that is not valid | `Enter a name.`, `The provider's address must start with https://; ...` | After correcting it |
 
+On Windows a cut answer can hide a refusal: when a server refuses a request (for example with 413) and closes without reading the rest of it, Windows drops the refusal, and the chat says that the connection ended. A server that keeps the connection open for its answer does not have this problem.
+
 The exact retry rules are in [Retries and time limits](../features/api-agent/flows.md#retries-and-time-limits).
 
 ## Findings

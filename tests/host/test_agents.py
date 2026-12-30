@@ -25,9 +25,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import WINDOWS, native  # noqa: E402
 from freecad.maxfcagent.chat import agents  # noqa: E402
 from freecad.maxfcagent.chat.agents import AgentError, InstallCancelled  # noqa: E402
 
@@ -851,7 +853,7 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.server.requests, [])
         self.assertEqual(agents.installed(self.root), {"gemini": manifest})
         self.assertEqual(agents.launch_argv(manifest, which({"npx": "/usr/bin/npx"})),
-                         ["/usr/bin/npx", "-y", "@google/gemini-cli@0.73.0", "--acp"])
+                         [native("/usr/bin/npx"), "-y", "@google/gemini-cli@0.73.0", "--acp"])
         self.assertIsNone(agents.launch_argv(manifest, which({})), "without npx it cannot start")
 
 
@@ -901,7 +903,8 @@ class InstalledTests(unittest.TestCase):
         self.put("claude-acp", "1.0.0", self.binary("codex-acp", "1.0.0"))  # id does not match its folder
         self.put("codex-acp", "1.0.0", self.binary("codex-acp", "2.0.0"))  # version does not match
         self.put("gemini", "1.0.0", self.binary("gemini", "1.0.0", cmd="../agent"))  # cmd outside
-        self.put("antigravity-acp", "1.0.0", self.binary("antigravity-acp", "1.0.0"), mode=0o644)  # not executable
+        if not WINDOWS:  # where every file is executable
+            self.put("antigravity-acp", "1.0.0", self.binary("antigravity-acp", "1.0.0"), mode=0o644)
         os.makedirs(os.path.join(self.root, "agents", "dimcode", "1.0.0"))  # not curated
         os.makedirs(os.path.join(self.root, "agents", ".partial-x"))  # a staging folder
         folder = os.path.join(self.root, "agents", "claude-acp", "2.0.0")
@@ -1056,7 +1059,8 @@ class InstallDialogLogicTests(unittest.TestCase):
             ("From", plan["url"]),
             ("Size", "117.4 MB"),
             ("SHA-256", plan["sha256"] + " (checked before anything is unpacked)"),
-            ("Installs to", "/home/u/.local/share/FreeCAD/MaxFCAgent/agents/antigravity-acp/1.5.29"),
+            ("Installs to", os.path.join("/home/u/.local/share/FreeCAD/MaxFCAgent", "agents", "antigravity-acp",
+                                         "1.5.29")),
         ])
         self.assertEqual(self.dialog.rows(dict(plan, size=None), "/r")[2], ("Size", "unknown"))
 

@@ -109,7 +109,7 @@ Every agent also gets the common variables (`agent_env.COMMON_NAMES` and `COMMON
 
 ## On each operating system
 
-Linux, Windows and macOS are supported. The protection is not the same on the three, and only Linux x86_64 is tested in CI.
+Linux, Windows and macOS are supported. The protection is not the same on the three, and CI runs the addon inside FreeCAD only on Linux x86_64; on Windows and macOS it runs the host tests.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
@@ -124,7 +124,7 @@ Linux, Windows and macOS are supported. The protection is not the same on the th
 ## Known gaps
 
 - **No sandbox on Windows and macOS.** `sandbox.prepare` returns the command unchanged when the platform is not Linux. The agent runs with all the permissions of the user, limited only by its own tools. For Gemini, Antigravity and a custom command that means MaxFCAgent sets no limit on what they read, write or run.
-- **No CI on Windows and macOS.** Their branches are tested only by simulation on Linux, for example `test_off_linux_the_agent_starts_as_it_is_and_the_line_says_there_is_no_sandbox` in `tests/host/test_sandbox.py`.
+- **No FreeCAD in the CI of Windows and macOS.** It runs the host tests there, without starting a real agent. Tests that name a system run on all of them, for example `test_off_linux_the_agent_starts_as_it_is_and_the_line_says_there_is_no_sandbox` in `tests/host/test_sandbox.py`.
 
 The other limits are in [Security](../../security.md#known-limits).
 

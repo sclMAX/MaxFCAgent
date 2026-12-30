@@ -99,7 +99,7 @@ What the sandbox shows, hides and leaves open is in [The agent's sandbox](../sec
 
 **No sandbox on Windows and macOS.** `sandbox.prepare` returns the command unchanged. The user is told before the first connection to each agent (`consent.question`) and at the start of every chat.
 
-The bridge now works on Windows in the simulated tests, so agent programs with MCP over HTTP are expected to start there, without a sandbox.
+The bridge now works on Windows in the host tests, so agent programs with MCP over HTTP are expected to start there, without a sandbox.
 
 ## Model and document content to the agent
 

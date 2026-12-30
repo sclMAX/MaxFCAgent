@@ -99,7 +99,7 @@ The agent is the same on the three systems. Only the keyring changes:
 
 The sandbox is not a gap here, on any system: this agent has no process and no tools of its own.
 
-CI tests Linux x86_64 only. The host tests use fakes for the three keyrings (`tests/host/test_keyring_store.py`).
+CI runs the host tests on Linux, Windows and macOS. They use fakes for the three keyrings (`tests/host/test_keyring_store.py`).
 
 ## Depends on / used by
 

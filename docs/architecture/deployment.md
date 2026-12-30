@@ -35,20 +35,21 @@ Dotted lines are decided but not built yet.
 | Environment | Where it runs | FreeCAD | Profile |
 |---|---|---|---|
 | Development | The developer's computer, `python3 tools/freecad-dev.py` | 26.3 extracted in `.freecad-test/26.3/` | `.freecad-test/26.3-profile/`, apart from the user's |
-| CI | GitHub Actions, `ubuntu-latest` | The AppImage pinned in `ci/targets.json` | The runner's |
+| CI | GitHub Actions, `ubuntu-latest`; one job on `windows-latest` and `macos-latest` | The AppImage pinned in `ci/targets.json`; none on Windows and macOS | The runner's |
 | User | The user's computer | 26.3 or later | The user's |
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push and pull request, with read-only permissions and no secrets.
+`.github/workflows/ci.yml` runs with read-only permissions and no secrets: what its changes need on a pull request into `main`; everything on a pull request into another branch, on `main`, `release` and the tags ([when and what](../development.md#ci)).
 
 | Job | What it proves | Skips |
 |---|---|---|
-| `host` | The code outside FreeCAD works on Python 3.11 | Tests that need FreeCAD skip here |
+| `host-parts`, in 3 parts | The host suite on Python 3.11, against a real FreeCAD | Any skip fails the job |
+| `host-other-systems`, on Windows and on macOS | The host suite on Python 3.11, without FreeCAD. It does not prove the window, the sign-in of an agent or the addon inside FreeCAD | Allowed: the tests that need FreeCAD, or a feature only Linux has, skip |
 | `bandit` | Bandit 1.9.4 finds nothing, with the settings of `bandit.yaml` ([how to run it](../development.md#tests)). Any finding fails the job | Does not apply: it runs no tests |
-| `freecad` | The FreeCAD suite, then the host suite against a real FreeCAD, with MaxProFrame at a pinned commit | Any skip fails the job |
+| `freecad-parts`, in 4 parts | The FreeCAD suite, with MaxProFrame at a pinned commit | Any skip fails the job |
 
-The `freecad` job stops after 30 minutes. It checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.
+Each part stops after 15 minutes. One that uses FreeCAD checks the AppImage's sha256 on every run, also when it comes from the cache. To move to another FreeCAD version, update all four fields of `ci/targets.json`.
 
 CI builds and publishes nothing.
 
@@ -59,4 +60,4 @@ Decided by the project owner on 2026-12-24: the first release goes out both as a
 ## Open questions
 
 - Which files go into the download? The repository also holds `tests/`, `odd/`, `design/` and `ci/`. (owner: sclMAX)
-- Will there be CI for Windows and macOS before they are announced as supported? See [Supported platforms](c4-context.md#supported-platforms). (owner: sclMAX)
+- Will CI run FreeCAD on Windows and macOS before they are announced as supported? Today it runs only the host suite there. See [Supported platforms](c4-context.md#supported-platforms). (owner: sclMAX)

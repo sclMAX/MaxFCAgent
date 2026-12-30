@@ -143,7 +143,8 @@ class CodexTests(SwitchCase):
         self.assertEqual(self.config(self.start(acp.CODEX, False, {"CODEX_CONFIG": '{"features": "x"}'})), NO_APPS)
 
     def test_an_unusable_config_is_replaced_and_the_chat_says_so(self):
-        for inherited in ("[1, 2]", '"text"', "null", "{not json", "web_search = 'live'", "[" * 100000):
+        # the last one nests too deep for the parser; Windows takes no variable over 32767 characters
+        for inherited in ("[1, 2]", '"text"', "null", "{not json", "web_search = 'live'", "[" * 30000):
             for off, config, said in ((False, NO_APPS, [("info", CONFIG_LOST)]),
                                       (True, dict(NO_APPS, web_search="disabled"),
                                        [("info", CONFIG_LOST), ("info", OFF)])):

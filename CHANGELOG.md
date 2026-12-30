@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.1 (2026-12-30)
+
+- **Windows**: a program connected to the agent bridge that stopped reading a large answer was never disconnected, and kept one of its 16 connections. Now it is, as on Linux.
+- The tests that do not need FreeCAD now run on real Windows and macOS machines for each change to the code. Nobody has reported trying the addon itself there yet: it is still experimental on both.
+
 ## 1.0.0 (2026-12-30)
 
 The first stable version, on Linux. On Windows and macOS MaxFCAgent is still experimental: it has not been tried on real machines, and the agent has no sandbox there.

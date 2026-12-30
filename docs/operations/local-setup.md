@@ -46,7 +46,7 @@ cd MaxFCAgent
 
 ### 2. Get the pinned FreeCAD
 
-No script does this. These commands follow the `freecad` job of `.github/workflows/ci.yml`. The folder `.freecad-test/` is ignored by Git.
+No script does this. These commands follow the action `.github/actions/setup-freecad` of the CI. The folder `.freecad-test/` is ignored by Git.
 
 ```sh
 mkdir -p .freecad-test/26.3
