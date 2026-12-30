@@ -155,11 +155,14 @@ jobs:
       - name: Check the parts
         env:
           CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.host }}
           PARTS: ${{ needs.host-parts.result }}
         run: |
-          echo "changes: $CHANGES, parts: $PARTS"
-          # skipped: the change does not need this suite
-          test "$CHANGES" = success && { test "$PARTS" = success || test "$PARTS" = skipped; }
+          echo "changes: $CHANGES, needed: $NEEDED, parts: $PARTS"
+          case "$CHANGES $NEEDED $PARTS" in
+            "success true success" | "success false skipped") ;;
+            *) exit 1 ;;
+          esac
 
   freecad:
     name: FreeCAD 26.3 suite
@@ -170,11 +173,14 @@ jobs:
       - name: Check the parts
         env:
           CHANGES: ${{ needs.changes.result }}
+          NEEDED: ${{ needs.changes.outputs.freecad }}
           PARTS: ${{ needs.freecad-parts.result }}
         run: |
-          echo "changes: $CHANGES, parts: $PARTS"
-          # skipped: the change does not need this suite
-          test "$CHANGES" = success && { test "$PARTS" = success || test "$PARTS" = skipped; }
+          echo "changes: $CHANGES, needed: $NEEDED, parts: $PARTS"
+          case "$CHANGES $NEEDED $PARTS" in
+            "success true success" | "success false skipped") ;;
+            *) exit 1 ;;
+          esac
 
   bandit:
     name: Bandit

@@ -14,6 +14,7 @@ RULES = (
     (r"tests/host/|mcp/", {"host", "bandit"}),
     (r"tests/freecad/", {"freecad", "bandit"}),
     (r"CHANGELOG\.md$|package\.xml$", {"host"}),  # tests/host/test_package.py reads them
+    (r"(docs|odd|design)/.*\.py$", {"bandit"}),  # it reads the whole repository
     (r"docs/|odd/|design/|[^/]+\.md$|LICENSE$|\.gitignore$|\.github/(ISSUE_TEMPLATE/|FUNDING\.yml$)", set()),
 )
 

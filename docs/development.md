@@ -43,7 +43,7 @@ A pull request runs only what its changes need. `ci/changes.py` has the rules:
 
 | Changed | Runs |
 |---|---|
-| `docs/`, `odd/`, `design/`, the README, the license, issue forms | Nothing |
+| `docs/`, `odd/`, `design/`, the README, the license, issue forms | Nothing (Bandit for a `.py`) |
 | `CHANGELOG.md`, `package.xml` | Host suite |
 | `tests/host/`, `mcp/` | Host suite, Bandit |
 | `tests/freecad/` | FreeCAD suite, Bandit |

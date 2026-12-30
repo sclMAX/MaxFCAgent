@@ -57,6 +57,7 @@ class ChangesTest(unittest.TestCase):
         for paths, suites in (
             (["docs/chat.md", "odd/tasks/x.md", "README.md", "design/kofi-cover/cover.png", "LICENSE",
               ".github/ISSUE_TEMPLATE/bug.yml", ".github/FUNDING.yml"], set()),
+            (["docs/example.py"], {"bandit"}),
             (["CHANGELOG.md"], {"host"}),
             (["package.xml", "docs/chat.md"], {"host"}),
             (["tests/host/test_theme.py"], {"host", "bandit"}),
