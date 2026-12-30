@@ -1,9 +1,15 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 """ci/shard.py and ci/changes.py: no test is lost between the parts, and no change skips a suite it needs."""
 
+# Audited: runs this repository's ci/changes.py with this Python, no shell (added nosec B404 B603)
+import contextlib
 import importlib.util
+import io
 import os
+import subprocess  # nosec B404
+import sys
 import unittest
+from unittest import mock
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -49,8 +55,23 @@ class ShardTest(unittest.TestCase):
             with self.subTest(spec=spec), self.assertRaises(ValueError):
                 self.shard.part(suite_of(1), spec)
 
+    def test_the_exit_code_says_whether_the_part_ran_and_passed(self):
+        failing = type("Failing", (unittest.TestCase,), {"test_it": lambda self: self.fail()})
+        for suite, code in ((suite_of(1), 0), (unittest.TestSuite([failing("test_it")]), 1), (suite_of(), 1)):
+            with self.subTest(code=code), contextlib.redirect_stderr(io.StringIO()), \
+                    mock.patch.object(unittest.defaultTestLoader, "discover", return_value=suite):
+                self.assertEqual(self.shard.main("1/1"), code)
+
 
 class ChangesTest(unittest.TestCase):
+    def test_as_a_script_it_prints_one_line_for_each_suite(self):
+        for paths, lines in (("docs/chat.md\ntests/host/test_ci.py\n", ["bandit=true", "freecad=false", "host=true"]),
+                             ("", ["bandit=false", "freecad=false", "host=false"])):
+            with self.subTest(paths=paths):
+                done = subprocess.run([sys.executable, os.path.join(REPO, "ci", "changes.py")],  # nosec B603
+                                      input=paths, capture_output=True, text=True, timeout=30)
+                self.assertEqual((done.returncode, done.stdout.splitlines(), done.stderr), (0, lines, ""))
+
     def test_what_each_change_needs(self):
         needed = load("changes").needed
         everything = {"host", "freecad", "bandit"}

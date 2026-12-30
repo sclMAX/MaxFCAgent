@@ -28,6 +28,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
 
 from chat_test_support import FakeProviders, FakeTurns  # noqa: E402
 from fake_bridge import DEFAULT_RESULTS, FakeBridge  # noqa: E402
+from host_os import home_environ, native  # noqa: E402
 from freecad.maxfcagent import path_policy  # noqa: E402
 from freecad.maxfcagent.chat import controller as chat  # noqa: E402
 from freecad.maxfcagent.chat.controller import ChatController, ChatError  # noqa: E402
@@ -1762,8 +1763,8 @@ class CommandTests(unittest.TestCase):
         return lambda name: found.get(name)
 
     def test_preference_command_is_split_and_resolved(self):
-        argv = chat.resolve_command("my-agent --flag 'a b'", which=self.which({"my-agent": "/opt/bin/my-agent"}))
-        self.assertEqual(argv, ["/opt/bin/my-agent", "--flag", "a b"])
+        argv = chat.resolve_command('my-agent --flag "a b"', which=self.which({"my-agent": "/opt/bin/my-agent"}))
+        self.assertEqual(argv, [native("/opt/bin/my-agent"), "--flag", "a b"])
 
     def test_posix_preference_split_is_unchanged(self):
         seen = []
@@ -1775,7 +1776,7 @@ class CommandTests(unittest.TestCase):
         with mock.patch.object(chat.os, "name", "posix"):
             argv = chat.resolve_command(r"""my\ agent --name 'a b' "c d" back\\slash 'it''s'""", which=which)
         self.assertEqual(seen, ["my agent"])
-        self.assertEqual(argv, ["/opt/bin/my-agent", "--name", "a b", "c d", "back\\slash", "its"])
+        self.assertEqual(argv, [native("/opt/bin/my-agent"), "--name", "a b", "c d", "back\\slash", "its"])
 
     def test_windows_preference_keeps_backslash_paths_and_strips_surrounding_quotes(self):
         cases = {
@@ -1798,13 +1799,13 @@ class CommandTests(unittest.TestCase):
                 with mock.patch.object(chat.os, "name", "nt"):
                     argv = chat.resolve_command(preference, which=which)
                 self.assertEqual(seen, [program])
-                self.assertEqual(argv, ["/opt/agent", *args])
+                self.assertEqual(argv, [native("/opt/agent"), *args])
 
     def test_windows_keeps_quoted_value_inside_an_argument(self):
         with mock.patch.object(chat.os, "name", "nt"):
             argv = chat.resolve_command(r'C:\agent.exe --name="a b" --dir="C:\Program Files\x"',
                                         which=lambda n: "/opt/agent")
-        self.assertEqual(argv, ["/opt/agent", "--name=a b", r"--dir=C:\Program Files\x"])
+        self.assertEqual(argv, [native("/opt/agent"), "--name=a b", r"--dir=C:\Program Files\x"])
 
     def test_windows_unparsable_preference(self):
         with mock.patch.object(chat.os, "name", "nt"), self.assertRaises(ChatError) as cm:
@@ -1821,11 +1822,11 @@ class CommandTests(unittest.TestCase):
     def test_default_adapter_on_path(self):
         argv = chat.resolve_command("", which=self.which({"claude-agent-acp": "/usr/bin/claude-agent-acp",
                                                           "npx": "/usr/bin/npx"}))
-        self.assertEqual(argv, ["/usr/bin/claude-agent-acp"])
+        self.assertEqual(argv, [native("/usr/bin/claude-agent-acp")])
 
     def test_default_falls_back_to_npx(self):
         argv = chat.resolve_command("  ", which=self.which({"npx": "/usr/bin/npx"}))
-        self.assertEqual(argv, ["/usr/bin/npx", "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
+        self.assertEqual(argv, [native("/usr/bin/npx"), "-y", "@agentclientprotocol/claude-agent-acp@0.100.0"])
 
     def test_default_missing(self):
         with self.assertRaises(ChatError) as cm:
@@ -1837,7 +1838,7 @@ class CommandTests(unittest.TestCase):
 
     def test_unparsable_preference(self):
         with self.assertRaises(ChatError) as cm:
-            chat.resolve_command("agent 'open", which=self.which({}))
+            chat.resolve_command('agent "open', which=self.which({}))
         self.assertIn("Cannot parse the agent command preference", str(cm.exception))
 
     def test_resolved_program_is_absolute(self):
@@ -1865,7 +1866,7 @@ class CwdTests(unittest.TestCase):
 
     def test_saved_document_folder(self):
         doc = types.SimpleNamespace(FileName="/home/u/parts/p1.FCStd")
-        self.assertEqual(self.cwd_with(doc), "/home/u/parts")
+        self.assertEqual(self.cwd_with(doc), native("/home/u/parts"))
 
     def test_unsaved_document_or_none_has_no_folder(self):
         self.assertIsNone(self.cwd_with(types.SimpleNamespace(FileName="")))
@@ -1899,13 +1900,14 @@ class SessionFolderTests(unittest.TestCase):
 
     def test_an_existing_root_is_reused_as_it_is(self):
         os.mkdir(self.root, 0o750)
+        mode = os.stat(self.root).st_mode  # Windows has no such modes
         open(os.path.join(self.root, "keep.txt"), "w").close()
         chat.new_session_folder(self.home, clock(2026, 1, 2, 3, 4, 5))
-        self.assertEqual(os.stat(self.root).st_mode & 0o777, 0o750)
+        self.assertEqual(os.stat(self.root).st_mode, mode)
         self.assertEqual(sorted(os.listdir(self.root)), ["2026-01-02_03-04-05", "keep.txt"])
 
     def test_the_default_home_is_the_user_home(self):
-        with mock.patch.dict(os.environ, {"HOME": self.home}):
+        with mock.patch.dict(os.environ, home_environ(self.home)):
             folder = chat.new_session_folder(now=clock(2026, 1, 2, 3, 4, 5))
         self.assertEqual(folder, os.path.join(self.root, "2026-01-02_03-04-05"))
 
@@ -2003,7 +2005,8 @@ class FolderGrantTests(Base):
 
     def told(self, *folders):
         return ("The user gave this chat access to these folders; the maxfcagent tools may now read and write in "
-                "them until the chat ends:\n" + "\n".join('- "%s"' % folder for folder in folders))
+                "them until the chat ends:\n" + "\n".join(
+                    "- " + json.dumps(folder, ensure_ascii=False) for folder in folders))
 
     def test_without_a_live_session_nothing_is_granted(self):
         self.assertFalse(self.ctl.grant_folder(self.folder))

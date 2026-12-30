@@ -9,10 +9,13 @@ import types
 import unittest
 from unittest import mock
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import native  # noqa: E402
 from freecad.maxfcagent.chat import theme  # noqa: E402
 
 
@@ -121,19 +124,21 @@ class ContextLineTest(unittest.TestCase):
 
 class ShortContextTest(unittest.TestCase):
     def test_the_home_folder_is_a_tilde(self):
-        for text, shown in (("a.FCStd · /home/max/placas", "a.FCStd · ~/placas"), ("/home/max", "~"),
-                            ("/home/maxim/placas", "/home/maxim/placas"), ("/data/home/max/x", "/data/home/max/x"),
-                            ("", "")):
+        placas, maxim, data = native("/home/max/placas"), native("/home/maxim/placas"), native("/data/home/max/x")
+        for text, shown in (("a.FCStd · " + placas, "a.FCStd · " + os.path.join("~", "placas")),
+                            (native("/home/max"), "~"), (maxim, maxim), (data, data), ("", "")):
             with self.subTest(text):
-                self.assertEqual(topbar.short_context(text, "/home/max"), shown)
+                self.assertEqual(topbar.short_context(text, native("/home/max")), shown)
 
 
 class FolderEntriesTest(unittest.TestCase):
     def test_the_chats_folder_then_those_of_the_settings_then_the_given_ones(self):
-        listed = [("/home/max/lib", True), ("/home/max/img", False)]
-        self.assertEqual(topbar.folder_entries("a.FCStd · /home/max/p", listed, ["/data/R&D"], "/home/max"), [
-            ("~/p (the chat's folder)", "/home/max/p", False), ("~/lib (read only)", "/home/max/lib", True),
-            ("~/img", "/home/max/img", True), ("/data/R&&D (this chat only)", "/data/R&D", True)])
+        home, given = native("/home/max"), native("/data/R&D")
+        own, lib, img = (os.path.join(home, name) for name in ("p", "lib", "img"))
+        self.assertEqual(topbar.folder_entries("a.FCStd · " + own, [(lib, True), (img, False)], [given], home), [
+            (os.path.join("~", "p") + " (the chat's folder)", own, False),
+            (os.path.join("~", "lib") + " (read only)", lib, True), (os.path.join("~", "img"), img, True),
+            (native("/data/R&&D") + " (this chat only)", given, True)])
 
     def test_the_chats_folder_is_not_repeated(self):
         self.assertEqual(topbar.folder_entries("/p", [("/p", False)], [], "/home/max"),

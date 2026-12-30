@@ -575,11 +575,15 @@ class ErrorTests(ApiTestCase):
 
     def test_a_refusal_sent_before_the_whole_request_is_read(self):
         refusal = full({"error": "too big"}, "413 Content Too Large")
-        self.assertEqual(self.early(refusal, True), ("The server answered with error 413: too big", 413))
         self.assertEqual(self.early(b"", True), (CUT, None))
         with mock.patch.object(api_client, "READ_TIMEOUT", 0.3), mock.patch.object(api_client, "CONNECT_TIMEOUT", 0.3):
             self.assertEqual(self.early(refusal, False), ("The server answered with error 413: too big", 413))
             self.assertEqual(self.early(b"", False), ("The server sent nothing for 0 seconds.", None))
+
+    def test_a_refusal_of_a_server_that_leaves_at_once(self):
+        """It closes with the rest of the request unread, which resets the connection: the answer is already here."""
+        refusal = full({"error": "too big"}, "413 Content Too Large")
+        self.assertEqual(self.early(refusal, True), ("The server answered with error 413: too big", 413))
 
     def test_a_silent_server_times_out(self):
         with mock.patch.object(api_client, "READ_TIMEOUT", 0.1):

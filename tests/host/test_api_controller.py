@@ -3,6 +3,7 @@
 python, no FreeCAD, no Qt. The tests poll in the place of the dock's timer."""
 
 import base64
+import json
 import os
 import shutil
 import sys
@@ -344,7 +345,7 @@ class SessionTests(Base):
         self.ctl.send("hi")
         self.finish()
         self.assertEqual(client.bodies[0]["messages"][1]["content"],
-                         chat.GRANT_CONTEXT + '- "%s"\n\nhi' % self.given)
+                         chat.GRANT_CONTEXT + "- %s\n\nhi" % json.dumps(self.given))
         self.ctl.close()
         self.assertEqual(self.ctl.granted_folders, [])
 

@@ -6,6 +6,7 @@ The last class runs the real bwrap, when it is installed, on a temporary home, p
 # Audited: runs bwrap, xdg-dbus-proxy and this Python with argument lists, no shell; the /tmp and /var/tmp paths are
 # expected arguments, or the parent of a new private folder made by mkdtemp (added nosec B108 B404 B603)
 import os
+import posixpath
 import shutil
 import signal
 import socket
@@ -19,15 +20,19 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import WINDOWS  # noqa: E402
 from freecad.maxfcagent.chat import sandbox, web_switch  # noqa: E402
 from freecad.maxfcagent.chat.providers import ChatError  # noqa: E402
 
 AGENT = ["/usr/bin/claude-agent-acp"]
 NO_SANDBOX = "The agent runs without a sandbox: there is none on this system. It can write wherever your user can."
 BWRAP = "/usr/bin/bwrap"
+NO_SOCKETS = "the sandbox is only for Linux, and Python has no Unix sockets here"
+NO_DRIVES = "the sandbox is only for Linux, and it compares its /dev and /tmp with folders that have a drive here"
 HEAD = [BWRAP, "--die-with-parent", "--new-session", "--unshare-user", "--unshare-pid", "--unshare-ipc",
         "--unshare-uts", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp"]  # nosec B108
 GROUP = "User parameter:BaseApp/Preferences/Mod/MaxFCAgent"
@@ -98,6 +103,11 @@ class FakeProxy:
 
 
 class SandboxArgvTests(unittest.TestCase):
+    def setUp(self):
+        patch = mock.patch.object(sandbox.os, "path", posixpath)  # bwrap's paths, on any system
+        patch.start()
+        self.addCleanup(patch.stop)
+
     def test_the_minimal_sandbox_binds_only_the_cwd_writable(self):
         self.assertEqual(sandbox.sandbox_argv(AGENT, cwd="/p", bwrap=BWRAP),
                          HEAD + ["--bind", "/p", "/p", "--chdir", "/p", "--", *AGENT])
@@ -202,12 +212,15 @@ class HomeFixture(unittest.TestCase):
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def mkdir(self, *parts):
-        path = os.path.join(self.root, *parts)
+        path = os.path.normpath(os.path.join(self.root, *parts))
         os.makedirs(path, exist_ok=True)
         return path
 
+    def home_path(self, rel):
+        return os.path.normpath(os.path.join(self.home, rel))
+
     def touch(self, *parts):
-        path = os.path.join(self.root, *parts)
+        path = os.path.normpath(os.path.join(self.root, *parts))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w").close()
         return path
@@ -299,9 +312,9 @@ class PrepareTests(HomeFixture):
         """The home is read-only inside, so an agent that never ran (no ~/.claude, no ~/.npm for npx) could not create
         them there: they are created first, private, and bound like existing ones."""
         argv, _ = self.prepare("claude")
-        state = [os.path.join(self.home, rel) for rel in sandbox.STATE_PATHS["claude"]]
+        state = [self.home_path(rel) for rel in sandbox.STATE_PATHS["claude"]]
         self.assertEqual([argv[i + 1] for i, arg in enumerate(argv) if arg == "--bind"], [self.project] + state)
-        for path in state:
+        for path in () if WINDOWS else state:  # it has no such modes
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o700, path)
 
     def test_a_custom_command_creates_no_state_folders(self):
@@ -325,7 +338,7 @@ class PrepareTests(HomeFixture):
         files = [self.touch("home", rel) for rel in (".netrc", ".git-credentials", ".npmrc", ".pypirc", ".Xauthority")]
         argv, _ = self.prepare("custom")
         tail = argv[argv.index("--bind") + 3:argv.index("--chdir")]
-        self.assertEqual(tail, [arg for rel in dirs for arg in ("--tmpfs", os.path.join(self.home, rel))]
+        self.assertEqual(tail, [arg for rel in dirs for arg in ("--tmpfs", self.home_path(rel))]
                          + [arg for path in files for arg in ("--ro-bind", "/dev/null", path)])
 
     def test_the_x_authority_file_the_environment_names_is_blanked(self):
@@ -373,8 +386,7 @@ class PrepareTests(HomeFixture):
                 argv, _, _ = self.launch(provider_id)  # no xdg-dbus-proxy: Antigravity starts no proxy
                 last_bind = max(i for i, arg in enumerate(argv) if arg == "--bind")
                 self.assertEqual(argv[last_bind + 3:argv.index("--chdir")],
-                                 [arg for rel in want for arg in ("--ro-bind", os.path.join(self.home, rel),
-                                                                  os.path.join(self.home, rel))])
+                                 [arg for rel in want for arg in ("--ro-bind", self.home_path(rel), self.home_path(rel))])
 
     def test_missing_settings_are_neither_created_nor_bound(self):
         argv, _ = self.prepare("claude")
@@ -407,6 +419,7 @@ class PrepareTests(HomeFixture):
         self.assertNotIn(link, argv)
         self.assertIn("only in %s, in its own" % real, note)
 
+    @unittest.skipIf(WINDOWS, NO_SOCKETS)
     def test_existing_system_daemon_sockets_are_hidden_once_each(self):
         """The system D-Bus, libvirt, podman, containerd and docker sockets: their folders emptied, the docker socket
         file blanked; missing ones, and a symbolic link to one already listed, are skipped."""
@@ -428,7 +441,8 @@ class PrepareTests(HomeFixture):
         """The project folder is bound writable: the home folder (or /) would let the agent write anywhere in it."""
         link = os.path.join(self.root, "home-link")
         os.symlink(self.home, link)
-        for cwd in (self.home, self.home + "/", link, self.root, "/"):
+        top = os.path.join(os.path.splitdrive(self.root)[0], os.sep)
+        for cwd in (self.home, self.home + "/", link, self.root, top):
             with self.subTest(cwd), self.assertRaises(ChatError) as caught:
                 self.prepare(cwd=cwd)
             self.assertEqual(str(caught.exception), HOME_REFUSED)
@@ -454,6 +468,7 @@ class PrepareTests(HomeFixture):
         return [(arg, argv[i + 1]) for i, arg in enumerate(argv)
                 if arg in ("--bind", "--ro-bind") and i >= len(HEAD) and argv[i + 1] != self.bridge_dir]
 
+    @unittest.skipIf(WINDOWS, NO_DRIVES)
     def test_marked_folders_are_bound_read_only_and_not_named(self):
         """S6: inside a writable folder, around one, and in both lists (read-only wins)."""
         inner, library, mine = self.mkdir("project", "inner"), self.mkdir("library"), self.mkdir("library", "mine")
@@ -466,6 +481,7 @@ class PrepareTests(HomeFixture):
         self.assertEqual(note, "The agent runs in a sandbox (bwrap): it can write only in %s, %s, in its own settings "
                                "folders and in a private /tmp." % (self.project, mine))
 
+    @unittest.skipIf(WINDOWS, NO_DRIVES)
     def test_a_marked_session_folder_is_read_only_and_the_line_names_no_folder(self):
         """S6 (L12): marked itself, or below a marked folder; an allowed folder in between lifts the mark."""
         below = self.mkdir("project", "sub")
@@ -482,6 +498,7 @@ class PrepareTests(HomeFixture):
         self.assertEqual(self.folder_binds(argv), [("--ro-bind", self.project), ("--bind", below),
                                                    ("--bind", os.path.join(below, "deep"))])
 
+    @unittest.skipIf(WINDOWS, NO_DRIVES)
     def test_a_mark_that_cannot_be_bound_in_a_writable_folder_is_named(self):
         """(b): it does not exist or cannot be examined when the chat starts."""
         gone, state = os.path.join(self.project, "x", "gone"), self.mkdir("home", ".claude")
@@ -495,6 +512,7 @@ class PrepareTests(HomeFixture):
                         note)
         self.assertNotIn("until the next New chat", self.prepare("custom", read_only=others)[1])
 
+    @unittest.skipIf(WINDOWS, NO_DRIVES)
     def test_the_settings_and_the_hidden_paths_come_after_a_marked_folder(self):
         settings, ssh = self.touch("home", ".claude", "settings.json"), self.mkdir("home", ".ssh")
         state = os.path.join(self.home, ".claude")
@@ -566,6 +584,7 @@ class PrepareTests(HomeFixture):
         self.assertNotIn(self.runtime, argv)
 
 
+@unittest.skipIf(WINDOWS, NO_SOCKETS)
 class KeyringProxyTests(HomeFixture):
     """S2 (odd/tasks/antigravity-keyring.md): Antigravity alone reaches the keyring through a filtered D-Bus proxy
     started outside the sandbox; its socket is bound at $XDG_RUNTIME_DIR/bus inside."""

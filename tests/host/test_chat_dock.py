@@ -28,6 +28,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
         sys.path.insert(0, path)
 
 from chat_test_support import FakeKeyStore, FakeTurns, fake_settings_widgets  # noqa: E402
+from host_os import WINDOWS, home_environ, native  # noqa: E402
 from freecad.maxfcagent.chat import api_providers, controller, theme  # noqa: E402,F401 (for good, not under the stubs)
 
 
@@ -608,9 +609,10 @@ class ChatDockTest(unittest.TestCase):
         self.about_to_quit = Signal()
         app = types.SimpleNamespace(aboutToQuit=self.about_to_quit)
         self.qt = mock.MagicMock(name="Qt")
-        self.home = tempfile.mkdtemp(prefix="maxfcagent-dock-home-")  # the session folders go here, not in ~
+        # the session folders go here, not in ~; its real path, which macOS and Windows may not give
+        self.home = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-dock-home-"))
         self.addCleanup(shutil.rmtree, self.home, True)
-        home_patch = mock.patch.dict(os.environ, {"HOME": self.home})
+        home_patch = mock.patch.dict(os.environ, home_environ(self.home))
         home_patch.start()
         self.addCleanup(home_patch.stop)
         qtcore = types.SimpleNamespace(QProcess=QProcess, QProcessEnvironment=QProcessEnvironment, Qt=self.qt,
@@ -763,20 +765,21 @@ class ChatDockTest(unittest.TestCase):
     def test_context_line_shows_the_document_and_the_session_folder(self):
         self.freecad.ActiveDocument = types.SimpleNamespace(FileName="/home/max/placas/Placa.FCStd", Label="Placa")
         dock, proc = self.open()
-        self.assertEqual(proc.cwd, "/home/max/placas")
-        dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
+        self.assertEqual(proc.cwd, native("/home/max/placas"))
+        dock.topbar.context.setText.assert_called_with("Placa.FCStd · " + native("/home/max/placas"))
         self.assertIsNone(dock.controller.session_folder)
         self.assertFalse(os.path.exists(os.path.join(self.home, "MaxFCAgent")), "no session folder is made")
 
     def test_the_agent_process_gets_only_the_allowlisted_environment(self):
         environ = {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8", "ANTHROPIC_API_KEY": "a",
                    "OPENAI_API_KEY": "o", "GITHUB_TOKEN": "gh", "PYTHONHOME": "/tmp/.mount/usr"}  # nosec B105 B108
+        own = {"USERPROFILE": self.home} if WINDOWS else {}  # a variable of its own, which passes there
         self.saved_params["Provider"] = "claude"
-        with mock.patch.dict(os.environ, environ, clear=True):
+        with mock.patch.dict(os.environ, {**environ, **own}, clear=True):
             dock, proc = self.open()
         self.assertEqual(dock.controller.provider, "claude")
         self.assertEqual(proc.environment, {"PATH": "/usr/bin", "HOME": self.home, "LC_ALL": "C.UTF-8",
-                                            "ANTHROPIC_API_KEY": "a"})
+                                            "ANTHROPIC_API_KEY": "a", **own})
 
     def open_on_linux(self, bwrap):
         """open() with the sandbox module seeing Linux and ``bwrap`` (or None) as the bwrap found on PATH."""
@@ -833,7 +836,7 @@ class ChatDockTest(unittest.TestCase):
         dock.controller.start()
         shutil.rmtree(earlier, ignore_errors=True)
         dock.state_changed()
-        dock.topbar.context.setText.assert_called_with("Placa.FCStd · /home/max/placas")
+        dock.topbar.context.setText.assert_called_with("Placa.FCStd · " + native("/home/max/placas"))
 
     def test_with_the_sandbox_off_the_agent_runs_as_it_is_and_the_transcript_says_so(self):
         dock, proc = self.open_on_linux("/usr/bin/bwrap")
@@ -1302,7 +1305,8 @@ class ChatDockTest(unittest.TestCase):
         return paths
 
     def test_attach_offers_pdf_png_jpg_and_shows_chips_and_thumbnails_with_remove(self):
-        paths = self.files(("<b>plano &amp;.pdf", b"%PDF-1.7"), ("foto.JPG", b"\xff\xd8\xff\xe0"))
+        name = "plano &amp;.pdf" if WINDOWS else "<b>plano &amp;.pdf"  # no name has a "<" there
+        paths = self.files((name, b"%PDF-1.7"), ("foto.JPG", b"\xff\xd8\xff\xe0"))
         dock, proc = self.ready({"image": True, "embeddedContext": True})
         QFileDialog.picked = paths
         dock.composer.on_attach()
@@ -1311,7 +1315,7 @@ class ChatDockTest(unittest.TestCase):
         for pattern in ("*.pdf", "*.png", "*.jpg", "*.jpeg", "*.PDF", "*.PNG", "*.JPG", "*.JPEG"):
             self.assertIn(pattern, filters)
         self.assertEqual(self.shown(dock), [
-            {"name": "<b>plano &amp;.pdf", "mimeType": "application/pdf", "png": None, "size": 8},
+            {"name": name, "mimeType": "application/pdf", "png": None, "size": 8},
             {"name": "foto.JPG", "mimeType": "image/jpeg", "png": b"\xff\xd8\xff\xe0", "size": 4}])
         dock.composer.on_remove_attachment(0)
         self.assertEqual([a["name"] for a in dock.controller.attachments], ["foto.JPG"])
@@ -1394,7 +1398,7 @@ class ChatDockTest(unittest.TestCase):
         self.connect(dock)
         self.assertEqual(self.saved_params, {"Provider": "codex"})
         self.assertIn("terminate", proc.calls)
-        self.assertEqual(QProcess.instances[-1].program, "/opt/bin/codex-acp")
+        self.assertEqual(QProcess.instances[-1].program, native("/opt/bin/codex-acp"))
         self.assertEqual(dock.controller.provider, "codex")
         self.assertEqual(combo.current(), "Codex")
         dock.transcript.set_agent_label.assert_called_with("Codex")
@@ -1463,7 +1467,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual((len(QProcess.instances), dock.controller.provider, self.saved_params), (1, "custom", {}))
         self.assertNotIn("terminate", proc.calls)
         labels = self.row_labels(since)
-        self.assertIn("On PATH: /opt/bin/claude-agent-acp", labels)
+        self.assertIn("On PATH: " + native("/opt/bin/claude-agent-acp"), labels)
         self.assertEqual([text for text in labels if text.startswith("Not installed")],
                          ["Not installed", "Not installed"], "Gemini, Antigravity")
         self.assertEqual(labels.count("The web cannot be turned off here"), 1, "Antigravity")
@@ -1474,6 +1478,10 @@ class ChatDockTest(unittest.TestCase):
         dock.topbar.folder_button.clicked.emit()
         return [row.args[0] for row, _ in dock.topbar.folder_rows]
 
+    def as_listed(self, folder):
+        """``folder`` as the list writes it: cut in the middle where the temporary folder's path is long."""
+        return sys.modules["freecad.maxfcagent.chat.topbar"]._path_text(folder, self.home)
+
     def test_with_folders_given_the_button_lists_them_adds_more_and_takes_them_back(self):
         path_policy = importlib.import_module("freecad.maxfcagent.path_policy")
         self.addCleanup(path_policy.set_session_folder, None)
@@ -1483,7 +1491,7 @@ class ChatDockTest(unittest.TestCase):
         QFileDialog.folder = folder
         self.assertEqual((self.folder_rows(dock), len(QFileDialog.calls)), ([], 1), "with none given it picks one")
         self.assertEqual(self.folder_rows(dock), ["~" + proc.cwd[len(self.home):] + " (the chat's folder)",
-                                                  folder + " (this chat only)", "Add folder…"])
+                                                  self.as_listed(folder) + " (this chat only)", "Add folder…"])
         self.assertEqual(len(QFileDialog.calls), 1, "showing the list picks nothing")
         [_, (given, remove), (add, _)] = dock.topbar.folder_rows
         self.assertEqual([button is None for _, button in dock.topbar.folder_rows], [True, False, True])
@@ -1507,7 +1515,7 @@ class ChatDockTest(unittest.TestCase):
         QFileDialog.folder = folder
         dock.topbar.folder_button.clicked.emit()
         self.saved_params["AllowedFolders"] = folder
-        self.assertEqual(self.folder_rows(dock)[1:], [folder, "Add folder…"])
+        self.assertEqual(self.folder_rows(dock)[1:], [self.as_listed(folder), "Add folder…"])
         dock.topbar.folder_button.setText.assert_called_with("1")
         QMessageBox.answer = QMessageBox.StandardButton.Yes
         dock.topbar.folder_rows[1][1].clicked.emit()
@@ -1932,7 +1940,7 @@ class ChatDockTest(unittest.TestCase):
         self.assertEqual(self.saved_params, {"Provider": "gemini"})
         self.assertIn("terminate", proc.calls)
         self.assertEqual((QProcess.instances[-1].program, QProcess.instances[-1].arguments),
-                         ("/data/MaxFCAgent/agents/gemini/0.73.0/gemini", ["--acp"]))
+                         (os.path.join("/data/MaxFCAgent/agents/gemini/0.73.0", "gemini"), ["--acp"]))
         self.assertEqual(dock.controller.provider, "gemini")
         combo = dock.topbar.provider_combo
         self.assertEqual(combo.current(), "Gemini")
@@ -2079,12 +2087,12 @@ class ChatDockTest(unittest.TestCase):
 
     def test_updating_the_agent_in_use_starts_a_new_chat_then_removes_the_older_versions(self):
         dock, proc, dialog, calls, removed = self.pick_update("gemini")
-        self.assertEqual(proc.program, "/data/MaxFCAgent/agents/gemini/0.72.0/gemini")
+        self.assertEqual(proc.program, os.path.join("/data/MaxFCAgent/agents/gemini/0.72.0", "gemini"))
         run_event_loop()
         dialog.install_button.clicked.emit()
         run_event_loop()
         self.assertIn("terminate", proc.calls)
-        self.assertEqual(QProcess.instances[-1].program, "/data/MaxFCAgent/agents/gemini/0.73.0/gemini")
+        self.assertEqual(QProcess.instances[-1].program, os.path.join("/data/MaxFCAgent/agents/gemini/0.73.0", "gemini"))
         self.assertEqual(dock.controller.provider, "gemini")
         self.assertEqual(removed, [(self.ROOT, "gemini", "0.73.0", 2)])
         dialog.accept.assert_called_once_with()

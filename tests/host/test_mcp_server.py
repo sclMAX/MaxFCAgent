@@ -25,9 +25,11 @@ if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
 from fake_bridge import PNG_B64, FakeBridge  # noqa: E402
+from host_os import WINDOWS, without_getuid  # noqa: E402
 
 from freecad.maxfcagent import bridge  # noqa: E402
 
+NEEDS_OWNERS = unittest.skipIf(WINDOWS, "needs POSIX owners and modes; Windows uses %LOCALAPPDATA%")
 TOOL_NAMES = {"find_commands", "call_command", "inspect_document", "screenshot"}
 
 
@@ -384,13 +386,15 @@ class FallbackBridgeFileTests(Base):
         super().setUp()
         self.env = {k: v for k, v in os.environ.items() if k not in ("MAXFCAGENT_BRIDGE_FILE", "XDG_RUNTIME_DIR")}
         self.env["TMPDIR"] = self.tmp
-        self.dir = os.path.join(self.tmp, "maxfcagent-%d" % os.getuid())
-        self.bridge_file = os.path.join(self.dir, "bridge.json")
+        if not WINDOWS:
+            self.dir = os.path.join(self.tmp, "maxfcagent-%d" % os.getuid())
+            self.bridge_file = os.path.join(self.dir, "bridge.json")
 
     def make_dir(self, mode):
         os.mkdir(self.dir)
         os.chmod(self.dir, mode)
 
+    @NEEDS_OWNERS
     def test_directory_open_to_others_is_refused(self):
         self.make_dir(0o755)
         mcp = self.start()
@@ -400,6 +404,7 @@ class FallbackBridgeFileTests(Base):
                       % (self.bridge_file, self.dir), self.result_text(resp))
         self.assertEqual(self.bridge.requests, [], "nothing was sent to the untrusted bridge")
 
+    @NEEDS_OWNERS
     def test_private_directory_is_used(self):
         self.make_dir(0o700)
         mcp = self.start()
@@ -407,6 +412,7 @@ class FallbackBridgeFileTests(Base):
         self.assertFalse(resp["result"].get("isError", False), resp)
         self.assertEqual(self.bridge.requests[-1]["method"], "inspect")
 
+    @NEEDS_OWNERS
     def test_bridge_file_or_directory_of_another_user_is_refused(self):
         self.make_dir(0o700)
         self.bridge = FakeBridge(self.bridge_file).start()
@@ -427,8 +433,7 @@ class FallbackBridgeFileTests(Base):
         """Windows has no os.getuid: the server looks where the bridge writes, %LOCALAPPDATA%, and calls it."""
         env = dict(self.env, LOCALAPPDATA=os.path.join(self.tmp, "Local"))
         server = load_server_module()
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(os, "getuid"):
-            del os.getuid
+        with mock.patch.dict(os.environ, env, clear=True), without_getuid():
             path = server.bridge_file_path()
             self.assertEqual(path, os.path.join(self.tmp, "Local", "maxfcagent", "bridge.json"))
             self.assertEqual(path, bridge.bridge_file_path(), "the bridge writes it there")
@@ -483,9 +488,24 @@ class ConcurrencyTests(Base):
         self.assertEqual([r["params"]["tool"] for r in self.bridge.requests], ["c1", "c2"])
 
 
+# Python imports sitecustomize before the script it was given, here headless_serve.py.
+FAKE_IN_PYTHON = """import os, runpy, sys
+if os.path.basename(sys.orig_argv[-1]) == "headless_serve.py":
+    sys.argv = sys.orig_argv
+    runpy.run_path(%r, run_name="__main__")
+    os._exit(0)
+""" % os.path.join(HERE, "fake_bridge.py")
+
+
 class HeadlessTests(Base):
     def fake_freecadcmd(self, **env):
         log = os.path.join(self.tmp, "fake.log")
+        if WINDOWS:  # it runs no script as a program: this Python is FreeCADCmd, and turns into the fake as it starts
+            with open(os.path.join(self.tmp, "sitecustomize.py"), "w", encoding="utf-8") as fh:
+                fh.write(FAKE_IN_PYTHON)
+            env = dict(os.environ, MAXFCAGENT_FAKE_LOG=log, PYTHONPATH=self.tmp, **env)
+            env.pop("MAXFCAGENT_BRIDGE_FILE", None)
+            return sys.executable, env, log
         fake_cmd = os.path.join(self.tmp, "FreeCADCmd")
         with open(fake_cmd, "w") as fh:
             fh.write('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (sys.executable, os.path.join(HERE, "fake_bridge.py")))
@@ -538,7 +558,8 @@ class HeadlessTests(Base):
         start = entries[0]
         self.assertEqual(start["argv"], [os.path.join(REPO, "freecad", "maxfcagent", "headless_serve.py")])
         bridge_dir = os.path.dirname(start["bridge_file"])
-        self.assertEqual(stat.S_IMODE(os.stat(bridge_dir).st_mode), 0o700)
+        if not WINDOWS:  # which has no such modes
+            self.assertEqual(stat.S_IMODE(os.stat(bridge_dir).st_mode), 0o700)
         self.assertNotEqual(start["bridge_file"], self.bridge_file)
         self.assertEqual(entries[-1]["request"]["method"], "find")
 
@@ -572,6 +593,7 @@ exec "%s" "%s" "$@"
 """ % (sys.executable, os.path.join(HERE, "fake_bridge.py"))
 
 
+@unittest.skipIf(WINDOWS, "only tools/freecadcmd-locked, a Linux shell script, waits for the shared lock")
 class HeadlessLockWaitTests(Base):
     """S9: time queued on the shared FreeCAD lock does not count against the start-up budget."""
 
@@ -690,6 +712,17 @@ class BridgeClientLockStateTests(unittest.TestCase):
 
 
 def _alive(pid):
+    if WINDOWS:  # os.kill(pid, 0) would send it a Ctrl+C there
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        handle = ctypes.c_void_p(kernel32.OpenProcess(0x00100000, False, pid))  # SYNCHRONIZE
+        try:
+            return bool(handle) and kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT
+        finally:
+            if handle:
+                kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:

@@ -18,6 +18,7 @@ for path in (REPO, HERE):  # HERE: chat_test_support, however the suite is invok
         sys.path.insert(0, path)
 
 from chat_test_support import fake_settings_widgets  # noqa: E402
+from host_os import native  # noqa: E402
 
 import freecad.maxfcagent  # noqa: E402,F401
 
@@ -225,20 +226,21 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.assertTrue(any("read-only" in text for text in self.labels), self.labels)
 
     def test_checking_a_folder_saves_it_as_read_only_and_a_new_one_is_writable(self):
-        self.params.strings["AllowedFolders"] = "/data/a"  # as today's version saved it
+        a, b = native("/data/a"), native("/data/b")
+        self.params.strings["AllowedFolders"] = a  # as today's version saved it
         self.page.loadSettings()
         self.assertEqual(self.marked(), [])
-        self.picked = "/data/b"
+        self.picked = b
         self.add.clicked.emit()
         self.assertEqual(self.marked(), [])
         self.page.folders.items[0].setCheckState(CHECK.Checked)
         self.page.saveSettings()
-        self.assertEqual(self.params.strings, {"AllowedFolders": "/data/b", "ReadOnlyFolders": "/data/a"})
+        self.assertEqual(self.params.strings, {"AllowedFolders": b, "ReadOnlyFolders": a})
         self.page.loadSettings()
-        self.assertEqual((self.listed(), self.marked()), (["/data/b", "/data/a"], ["/data/a"]))
+        self.assertEqual((self.listed(), self.marked()), ([b, a], [a]))
         self.page.folders.items[1].setCheckState(CHECK.Unchecked)
         self.page.saveSettings()
-        self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join(["/data/b", "/data/a"]),
+        self.assertEqual(self.params.strings, {"AllowedFolders": os.pathsep.join([b, a]),
                                                "ReadOnlyFolders": ""})
 
     def test_an_empty_list_says_so(self):
@@ -280,11 +282,12 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.assertEqual(set(self.groups), {GROUP})
 
     def test_add_remove_and_save_round_trip(self):
-        self.params.strings["AllowedFolders"] = os.pathsep.join(["/data/a", "/data/b"])
+        a, b, c = native("/data/a"), native("/data/b"), native("/data/c")
+        self.params.strings["AllowedFolders"] = os.pathsep.join([a, b])
         self.page.loadSettings()
-        self.picked = "/data/c"
+        self.picked = c
         self.add.clicked.emit()
-        self.picked = "/data/a"  # already listed
+        self.picked = a  # already listed
         self.add.clicked.emit()
         self.assertEqual(self.warnings, [], "only a folder holding the separator is warned about")
         self.picked = ""  # Cancel
@@ -293,10 +296,10 @@ class AllowedFoldersPageTests(unittest.TestCase):
         self.remove.clicked.emit()
         self.page.use_sandbox.setChecked(False)
         self.page.saveSettings()
-        self.assertEqual(self.params.strings["AllowedFolders"], os.pathsep.join(["/data/a", "/data/c"]))
+        self.assertEqual(self.params.strings["AllowedFolders"], os.pathsep.join([a, c]))
         self.assertIs(self.params.bools["AgentSandbox"], False)
         self.page.loadSettings()
-        self.assertEqual((self.listed(), self.page.use_sandbox.isChecked()), (["/data/a", "/data/c"], False))
+        self.assertEqual((self.listed(), self.page.use_sandbox.isChecked()), ([a, c], False))
 
     def test_a_folder_holding_the_list_separator_is_not_added(self):
         """The preference joins folders with os.pathsep: such a folder would read back as two."""
