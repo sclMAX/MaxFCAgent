@@ -25,12 +25,12 @@ The first release goes out both ways (project owner, 2026-12-24): a tag and a re
 
 | Piece | State |
 |---|---|
-| Version | `package.xml` has `<version>` 1.0.0 and `<date>` 2026-12-30 |
-| The same version in the code | `__version__` 1.0.0 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
-| Another version | The MCP server reports its own `SERVER_VERSION`, also 1.0.0 today, in `mcp/maxfcagent_mcp.py` |
+| Version | `package.xml` has `<version>` 1.0.1 and `<date>` 2026-12-30 |
+| The same version in the code | `__version__` 1.0.1 in `freecad/maxfcagent/__init__.py`. `tests/host/test_package.py` keeps it, `package.xml` and `CHANGELOG.md` equal |
+| Another version | The MCP server reports its own `SERVER_VERSION`, also 1.0.1 today, in `mcp/maxfcagent_mcp.py` |
 | Minimum FreeCAD | `<freecadmin>` 26.3.0 in `package.xml` |
 | Repository address | On `release`, `package.xml` names the branch `release`; on `main`, `main`. The index asks that it names the branch the file is on. The README tells users to install from `release` as a custom repository |
-| Tags and GitHub releases | `v0.1.0`, `v0.2.0`, `v0.2.1` and `v0.3.0`, betas, and `v1.0.0`, the first stable one, on `release`. No workflow makes a release |
+| Tags and GitHub releases | `v0.1.0`, `v0.2.0`, `v0.2.1` and `v0.3.0`, betas, and `v1.0.0`, the first stable one, and `v1.0.1`, on `release`. No workflow makes a release |
 | CI | `.github/workflows/ci.yml` tests what each pull request into `main` changes, and everything on a pull request into another branch, on `main`, `release` and the tags, on Linux x86_64, and checks its security with Bandit. On Windows and macOS it runs only the host suite, without FreeCAD. It publishes nothing |
 | Build step | None. The compiled translations are in the repository, because the Addon Manager installs from Git (`odd/tasks/i18n-es-pt.md`) |
 

@@ -124,7 +124,7 @@ If it is busy, close the FreeCAD window opened with `tools/freecad-dev.py`, whic
 
 A copy of the addon from before the first release fails with the `getuid` error. Update the addon, then restart FreeCAD and the agent.
 
-The bridge file is now `%LOCALAPPDATA%\maxfcagent\bridge.json`. This was checked by removing `os.getuid` from Python on Linux, not on a real Windows: if it fails there, [escalate](#escalate).
+The bridge file is now `%LOCALAPPDATA%\maxfcagent\bridge.json`. The host tests check this on a Windows machine, without FreeCAD: if it fails there, [escalate](#escalate).
 
 ## Escalate
 
