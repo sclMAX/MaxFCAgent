@@ -117,6 +117,14 @@ A single response has no size limit.
 
 Both transports carry JSON-RPC 2.0. The server accepts the protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`, and answers `2025-06-18` to any other. It handles `initialize`, `ping`, `tools/list` and `tools/call`, and never answers notifications.
 
+`tools/list` gives each tool its MCP annotations. They are hints for the client, which decides whether to ask the user; MaxFCAgent does not rely on them.
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+|---|---|---|---|---|
+| `find_commands`, `inspect_document` | true | false | true | false |
+| `screenshot`, which moves the user's camera | false | false | true | false |
+| `call_command`, since some commands delete or overwrite | false | true | false | false |
+
 | JSON-RPC code | Meaning |
 |---|---|
 | -32700 | The message is not JSON |
