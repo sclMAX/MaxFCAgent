@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0 (2026-12-30)
+
+The first stable version, on Linux. On Windows and macOS MaxFCAgent is still experimental: it has not been tried on real machines, and the agent has no sandbox there.
+
+- **You pick the agent**: the chat no longer shows the first one it finds. If you update and never picked one, you pick it once; the one you used last is still shown.
+- **See any FEM result in colour**: ask for the von Mises stress, a displacement along Z or a cut, and the agent shows that field in the 3D view, without the part and the mesh that cover it.
+- **For other MCP clients**: the tools say which ones only read and which can change or delete, so a client can ask you when it matters.
+
 ## 0.3.0 (2026-12-25), beta
 
 - **MaxFCAgent is no longer a workbench**: the button of the chat is on a toolbar in every workbench, and all the commands are in **Tools > MaxFCAgent**. Shortcuts keep working.
