@@ -52,7 +52,7 @@ A pull request into `main` runs only what its changes need. `ci/changes.py` has 
 `main`, `release`, the tags and a run by hand always run everything. So does a pull request into another branch: its checks stay when its base changes to `main`, so they must cover the other branch too.
 
 - **Host 1/3 to 3/3**: the host suite on Python 3.11, with FreeCAD extracted (end-to-end over MCP included).
-- **Host on windows-latest** and **Host on macos-latest**: the host suite on Python 3.11, without FreeCAD, so the tests that need it skip, and so do those of what only Linux has (the sandbox, the tools with `flock`). It does not prove the window, the sign-in of an agent or the addon inside FreeCAD.
+- **Host on windows-latest** and **Host on macos-latest**: the host suite on Python 3.11, without FreeCAD, so the tests that need it skip, and so do those of what only Linux has (the sandbox, the tools with `flock`). It does not prove the window, the sign-in of an agent or the addon inside FreeCAD. `main` does not require these two: a failure shows in red, and whoever merges looks at it.
 - **FreeCAD 1/4 to 4/4**: `tests/freecad/run_tests.py` with the extracted `freecadcmd` and MaxProFrame at a pinned commit, installed as a FreeCAD user Mod (so the MaxProFrame pilot and P4 checker tests run).
 - **Bandit**: the Bandit check above, on Python 3.11.
 - **Host suite** and **FreeCAD 26.3 suite**, the checks `main` requires, pass when all their parts passed or the change does not need them.

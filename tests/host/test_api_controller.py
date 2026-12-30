@@ -345,7 +345,7 @@ class SessionTests(Base):
         self.ctl.send("hi")
         self.finish()
         self.assertEqual(client.bodies[0]["messages"][1]["content"],
-                         chat.GRANT_CONTEXT + "- %s\n\nhi" % json.dumps(self.given))
+                         chat.GRANT_CONTEXT + "- %s\n\nhi" % json.dumps(self.given, ensure_ascii=False))
         self.ctl.close()
         self.assertEqual(self.ctl.granted_folders, [])
 
