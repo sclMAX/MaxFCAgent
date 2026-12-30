@@ -8,6 +8,7 @@ tools/freecadcmd-locked runs .freecad-test/26.3/squashfs-root/usr/bin/freecadcmd
 ``flock -w 1800 $XDG_RUNTIME_DIR/freecad-agents.lock nice -n 10`` (without XDG_RUNTIME_DIR the lock is
 /tmp/freecad-agents-<uid>/freecad-agents.lock). CI runs that freecadcmd directly. The exit code is 0 only
 when at least one test ran and all passed.
+With TEST_SHARD=2/4 it runs the second of four parts of the suite (ci/shard.py), as CI does.
 """
 
 import os
@@ -44,6 +45,11 @@ def main():
 
     allowed = _support.allow_test_folder()  # the tools may write only in allowed folders (path_policy)
     suite = unittest.defaultTestLoader.discover(HERE, pattern="test_*.py", top_level_dir=HERE)
+    if os.environ.get("TEST_SHARD"):
+        sys.path.insert(0, os.path.join(ROOT, "ci"))
+        import shard
+
+        suite = shard.part(suite, os.environ["TEST_SHARD"])
     result = unittest.TextTestRunner(stream=sys.stdout, verbosity=2).run(suite)
     print(
         "MAXFCAGENT TESTS: ran=%d failures=%d errors=%d skipped=%d -> %s"
