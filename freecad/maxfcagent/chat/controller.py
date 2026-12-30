@@ -773,6 +773,8 @@ class ChatController(AcpListener):
         self.providers = offered
         if current not in [p["id"] for p in offered]:
             current = choose_provider(offered, self._provider_source.saved())
+        if current is None:
+            raise ChatError(translate("MaxFCAgent", "Pick an agent first."))
         self.provider = current
         chosen = next(p for p in offered if p["id"] == current)
         if self._may_start is not None and not self._may_start(chosen):

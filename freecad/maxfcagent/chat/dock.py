@@ -310,15 +310,15 @@ class ChatDock(QtWidgets.QDockWidget):
         self.config_changed()
 
     def _pick(self):
-        """The id of the provider the top bar shows: the one picked, the one in use, or the last one used. None without
-        any."""
+        """The id of the provider the top bar shows: the one picked, the one in use, or the last one used. None when
+        the user has still to pick one."""
         controller = self.controller
         ids = [provider["id"] for provider in controller.providers]
         if self._picked in ids:
             return self._picked
         if controller.running and controller.provider in ids:
             return controller.provider
-        return providers.choose_provider(controller.providers, providers.saved()) if ids else None
+        return providers.choose_provider(controller.providers, providers.saved())
 
     def _waiting(self):
         """Whether the provider shown is still to be connected."""
@@ -331,7 +331,11 @@ class ChatDock(QtWidgets.QDockWidget):
         self._send_when_ready = False
         picked = self._pick()
         controller.look()  # its program or its server may have changed; with no provider this says why
-        if picked is None or picked != self._pick():  # gone: another one is shown now, and the user has not chosen it
+        if picked is None:
+            if controller.providers:
+                self.topbar.offer_providers()
+            return
+        if picked != self._pick():  # gone: another one is shown now, or none, and the user has not chosen it
             return
         provider = next(item for item in controller.providers if item["id"] == picked)
         texts = [consent.question(provider)] if consent.needed(provider) else []
@@ -467,7 +471,7 @@ class ChatDock(QtWidgets.QDockWidget):
 
     def _uninstall_agent(self, provider_id):
         """An Uninstall button of the settings was clicked: ask, then remove the agent. The one in use is stopped
-        first, and a new chat starts with the next provider found."""
+        first."""
         entry = agents.curated(provider_id)
 
         def uninstall():
