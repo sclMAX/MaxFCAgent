@@ -119,6 +119,31 @@ class FreecadcmdLockedTest(FakeFlockTest):
         self.assertTrue(stat.S_ISDIR(st.st_mode))
         self.assertEqual((st.st_uid, stat.S_IMODE(st.st_mode)), (UID, 0o700))
 
+    def assert_fallback_refused(self, uid):
+        """With an ``id`` that prints ``uid``, the launcher refuses its fallback folder and never calls flock."""
+        fake_id = os.path.join(self.tmp, "bin", "id")
+        with open(fake_id, "w") as fh:
+            fh.write("#!/bin/sh\necho '%s'\n" % uid)
+        os.chmod(fake_id, 0o700)
+        proc = subprocess.run([LOCKED, "x.py"], env=self.env, capture_output=True, text=True, timeout=30)  # nosec B603
+        self.assertEqual(proc.returncode, 1, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertEqual(proc.stderr, "freecadcmd-locked: /tmp/freecad-agents-%s is not a folder of yours; "
+                                      "not starting FreeCAD\n" % uid)
+        self.assertFalse(os.path.exists(self.flock_log), "the lock must not be requested")
+
+    def test_a_fallback_folder_that_is_a_link_is_refused(self):
+        link = tempfile.mktemp(prefix="freecad-agents-test-", dir="/tmp")  # nosec B108 B306
+        os.symlink(self.tmp, link)
+        self.addCleanup(os.remove, link)
+        self.assert_fallback_refused(link[len("/tmp/freecad-agents-"):])  # nosec B108
+
+    @unittest.skipIf(UID == 0, "root owns /usr")
+    def test_a_fallback_folder_of_another_user_is_refused(self):
+        base = tempfile.mkdtemp(prefix="freecad-agents-test-", dir="/tmp")  # nosec B108
+        self.addCleanup(os.rmdir, base)
+        self.assert_fallback_refused(base[len("/tmp/freecad-agents-"):] + "/../../usr")  # nosec B108
+
     def test_exit_code_is_passed_through(self):
         proc = subprocess.run([LOCKED, "x.py"], env=dict(self.env, FAKE_CODE="5"), timeout=30)  # nosec B603
         self.assertEqual(proc.returncode, 5)
@@ -200,6 +225,21 @@ class PythonLaunchersLockPathTest(unittest.TestCase):
                                  "/run/user/4242/freecad-agents.lock")
                 self.assertEqual(module.lock_path({}), FALLBACK)
                 self.assertEqual(module.lock_path({"XDG_RUNTIME_DIR": ""}), FALLBACK)
+
+    @unittest.skipIf(UID == 0, "root owns /usr")
+    def test_a_fallback_folder_that_is_a_link_or_of_another_user_is_refused(self):
+        tmp = tempfile.mkdtemp(prefix="maxfcagent-test-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        link = os.path.join(tmp, "link")
+        os.symlink(tmp, link)
+        for filename in ("freecad-dev.py", "run_eval.py"):
+            module = load(filename)
+            for folder in (link, "/usr"):
+                with self.subTest(filename=filename, folder=folder):
+                    lock = os.path.join(folder, "freecad-agents.lock")
+                    with self.assertRaisesRegex(PermissionError, "%s is not a folder of yours" % folder):
+                        module.make_lock_dir({}, lock)
+                    module.make_lock_dir({"XDG_RUNTIME_DIR": folder}, lock)  # the session's own: not checked
 
 
 class FreecadDevTest(FakeFlockTest):

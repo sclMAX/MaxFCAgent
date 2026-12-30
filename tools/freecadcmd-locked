@@ -17,6 +17,10 @@ if [ -n "$XDG_RUNTIME_DIR" ]; then
 else
     LOCK_DIR="/tmp/freecad-agents-$(id -u)"
     mkdir -p -m 0700 "$LOCK_DIR" || exit 1
+    if [ -L "$LOCK_DIR" ] || [ ! -O "$LOCK_DIR" ]; then  # anyone can make it first in /tmp
+        echo "freecadcmd-locked: $LOCK_DIR is not a folder of yours; not starting FreeCAD" >&2
+        exit 1
+    fi
     LOCK="$LOCK_DIR/freecad-agents.lock"
 fi
 FREECADCMD="$REPO/.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd"
