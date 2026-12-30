@@ -214,7 +214,6 @@ class TopBar(QtWidgets.QWidget):
         selectors.setContentsMargins(2, 2, 2, 2)
         selectors.setSpacing(2)
         self.provider_combo = self._combo("provider", PROVIDER_TOOLTIP)
-        self.provider_combo.setPlaceholderText(translate("MaxFCAgent", "No agent"))
         self.provider_combo.currentIndexChanged.connect(self._provider_picked)
         self.model_combo = self._combo("model", MODEL_TOOLTIP)
         self.effort_combo = self._combo("effort", EFFORT_TOOLTIP)
@@ -262,11 +261,17 @@ class TopBar(QtWidgets.QWidget):
     def set_providers(self, providers, current):
         items, index = provider_items(providers, current)
         self._provider_index = index
+        self.provider_combo.setPlaceholderText(translate("MaxFCAgent", "Pick an agent") if providers else
+                                               translate("MaxFCAgent", "No agent"))
         self._fill(self.provider_combo, items, index)
         for row, (name, provider_id) in enumerate(items):
             if provider_id != ADD_DATA:
                 self.provider_combo.setItemIcon(row, settings_widgets.avatar(
                     name[:1].upper(), theme.provider_color(provider_id), 18, self.devicePixelRatioF()))
+
+    def offer_providers(self):
+        """Open the provider list: the user has to pick one."""
+        self.provider_combo.showPopup()
 
     def set_options(self, model, effort):
         """Show the model and effort config options (``ChatController.config_option``); None hides one."""

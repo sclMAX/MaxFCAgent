@@ -32,7 +32,7 @@ import threading
 import time
 
 SERVER_NAME = "maxfcagent"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "1.0.0"
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 CALL_TIMEOUT = 120.0
 CONNECT_TIMEOUT = 5.0
@@ -286,9 +286,16 @@ class BridgeClient:
 
 # --------------------------------------------------------------------------- MCP tools
 
+def _annotations(read_only, destructive, idempotent):
+    """MCP hints for the client. None reaches the open world: the tools work on the FreeCAD of this computer."""
+    return {"readOnlyHint": read_only, "destructiveHint": destructive, "idempotentHint": idempotent,
+            "openWorldHint": False}
+
+
 TOOLS = [
     {
         "name": "find_commands",
+        "annotations": _annotations(True, False, True),
         "description": (
             "Search the FreeCAD command registry. Always start here: describe what you want to do "
             "(e.g. 'pad sketch', 'fillet edges', 'sketch circle constraint', 'face topology') and get "
@@ -307,6 +314,7 @@ TOOLS = [
     },
     {
         "name": "call_command",
+        "annotations": _annotations(False, True, False),  # some commands delete or overwrite
         "description": (
             "Run one FreeCAD registry command. Use an id returned by find_commands (e.g. "
             "'partdesign.pad') and params that match exactly the params schema find_commands showed; "
@@ -329,6 +337,7 @@ TOOLS = [
     },
     {
         "name": "inspect_document",
+        "annotations": _annotations(True, False, True),
         "description": (
             "Describe the active FreeCAD document: object tree with type, label, placement, bounding "
             "box and validity, and sketches with their degrees of freedom. Use it to orient yourself "
@@ -338,6 +347,7 @@ TOOLS = [
     },
     {
         "name": "screenshot",
+        "annotations": _annotations(False, False, True),  # it moves the user's camera
         "description": (
             "Capture the FreeCAD 3D view as a PNG image to check the model visually. The view is fit "
             "to all objects. Requires the FreeCAD GUI; a headless FreeCAD returns a gui_required error."

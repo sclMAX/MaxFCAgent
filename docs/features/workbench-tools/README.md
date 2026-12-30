@@ -5,7 +5,7 @@ sources:
   - freecad/maxfcagent/tools/*.py
   - freecad/maxfcagent/skills/*.md
   - freecad/maxfcagent/skill_index.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 

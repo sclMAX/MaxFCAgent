@@ -219,9 +219,10 @@ class ChooseProviderTests(unittest.TestCase):
             with self.subTest(saved=saved):
                 self.assertEqual(providers.choose_provider(self.OFFERED, saved), "custom")
 
-    def test_default_is_the_first_offered_without_custom(self):
-        self.assertEqual(providers.choose_provider(self.OFFERED[:2], ""), "claude")
-        self.assertEqual(providers.choose_provider(self.OFFERED[1:2], "custom"), "codex")
+    def test_none_is_picked_for_the_user_without_custom(self):
+        for offered, saved in ((self.OFFERED[:2], ""), (self.OFFERED[1:2], "custom"), ([], "claude")):
+            with self.subTest(offered=offered, saved=saved):
+                self.assertIsNone(providers.choose_provider(offered, saved))
 
 
 class PreferenceTests(unittest.TestCase):

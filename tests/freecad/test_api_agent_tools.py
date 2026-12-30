@@ -56,7 +56,8 @@ class ApiAgentToolsTest(DocTestCase):
         self.addCleanup(path_policy.set_session_folder, path_policy._session["folder"])  # the whole run's
         self.folder = os.path.realpath(tempfile.mkdtemp(prefix="maxfcagent-api-", dir=tempfile.gettempdir()))
         self.client = ScriptedClient()
-        source = types.SimpleNamespace(available=lambda: [PROVIDER], saved=lambda: "", saved_picks=lambda _: {})
+        source = types.SimpleNamespace(available=lambda: [PROVIDER], saved=lambda: PROVIDER["id"],
+                                       saved_picks=lambda _: {})
         transport = types.SimpleNamespace(start=lambda: None, terminate=lambda: self.agent.close())
         self.ctl = chat.ChatController(
             View(), None, start_bridge=None, agent_command=None, session_cwd=lambda: self.folder, selection=list,

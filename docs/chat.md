@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/acp/**
   - freecad/maxfcagent/turns.py
   - freecad/maxfcagent/translations/**
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -28,7 +28,7 @@ The MaxFCAgent chat is a dock inside the FreeCAD GUI. It starts an external agen
 - Hide the toolbar as any other, with **View > Toolbars > MaxFCAgent**. It stays hidden.
 - Versions before 0.3.0 wrote a toolbar in your FreeCAD settings. The new one takes its place at the first start, hidden if you had hidden or deleted the old one. If you had changed the buttons of the old one, it stays as it is, and the new one is not added while the old one has **Agent chat**. If it does not have it and is still named MaxFCAgent, the button shows in it.
 
-Opening the chat starts nothing: it shows the agent you used last and a **Connect** button (see [Connect](#connect)). Connecting starts the agent bridge if it is not running, then the agent and a session. The session's working directory is the folder of the active document if it was saved. Otherwise each session (and each **New chat**) gets a new folder `~/MaxFCAgent/<date-time>`, for example `~/MaxFCAgent/2026-12-20_09-05-07` (local time; `-2`, `-3`... when that name is taken); what the agent exports ends up there. What the agent's own tools may do there depends on the provider and on the sandbox, which is on by default on Linux; see [Security](security.md#the-agents-own-tools).
+Opening the chat starts nothing: it shows the agent you used last, or **Pick an agent** the first time, and a **Connect** button (see [Connect](#connect)). Connecting starts the agent bridge if it is not running, then the agent and a session. The session's working directory is the folder of the active document if it was saved. Otherwise each session (and each **New chat**) gets a new folder `~/MaxFCAgent/<date-time>`, for example `~/MaxFCAgent/2026-12-20_09-05-07` (local time; `-2`, `-3`... when that name is taken); what the agent exports ends up there. What the agent's own tools may do there depends on the provider and on the sandbox, which is on by default on Linux; see [Security](security.md#the-agents-own-tools).
 
 The agent process gets only an allowlisted environment: `PATH`, `HOME`, `LANG`, `LANGUAGE`, `LC_*`, `XDG_*`, `TERM`, the proxies (`http_proxy`, `https_proxy`, `no_proxy`, `all_proxy`, lower and upper case) and the variables of its provider: `ANTHROPIC_*` and `CLAUDE_*` for Claude, `OPENAI_*` and `CODEX_*` for Codex, `GEMINI_*` and `GOOGLE_*` for Gemini, `GOOGLE_*` and `ANTIGRAVITY_*` for Antigravity, and all of them for a custom command. On Windows the system's own variables pass too (`SYSTEMROOT`, `WINDIR`, `SYSTEMDRIVE`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `TEMP`, `TMP`, `COMSPEC`, `PATHEXT`, `PROGRAMDATA`, `PROGRAMFILES*`), and names match without regard to case. Everything else (other tokens, FreeCAD's `PYTHONHOME`, `LD_LIBRARY_PATH`...) does not pass. See [Security](security.md) for what each agent may do.
 
@@ -40,6 +40,7 @@ Closing the dock or quitting FreeCAD stops the agent.
 
 No agent runs, and nothing leaves your computer, until you click **Connect** or send a message.
 
+- No agent is picked for you, unless you set the `AgentCommand` preference. Until you pick one, **Connect** opens the list, and so does sending a message.
 - Picking another agent in the selector connects nothing, and the chat you have goes on. **Connect** then asks before ending it.
 - The first time you connect to a service, the chat names it, lists every kind of data it gets, and asks whether to connect. It asks once for each service: again for another API server or for another command of a custom agent, and again when a new version of MaxFCAgent sends something else. A model server on this computer is not asked for. The answers are the JSON string `Consents` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`; empty it to be asked again.
 - A message you send before connecting waits in the box, connects, and goes once the session is ready. If you say no or the agent does not start, it stays in the box.
@@ -146,7 +147,7 @@ MaxFCAgent's own agent works with any model behind an OpenAI-compatible API (Cha
 
 **Edit…** changes any of this. Leave the key empty to keep the saved one. If the address changes to another server, the key has to be entered again, since the saved one is never sent there. When the chat is using the provider, the changes apply from the next **New chat**.
 
-**Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and the next provider found is shown, ready to connect. If the keyring fails to remove the key, the provider is removed anyway, a message says so, and MaxFCAgent does not try again: remove it with your keyring's own program (see [Security](security.md#api-keys)). If you quit FreeCAD before the keyring answers, MaxFCAgent tries again when you open the chat after the next start, and says so if that fails.
+**Remove** asks first. It removes the provider, its key and its saved model pick. If it is the one in use, its chat ends and the next provider found is shown, ready to connect. If the keyring fails to remove the key, the provider is removed anyway, a message says so, and MaxFCAgent does not try again: remove it with your keyring's own program (see [Security](security.md#api-keys)). If you quit FreeCAD before the keyring answers, MaxFCAgent tries again when you open the chat or its settings after the next start, and says so if that fails.
 
 The providers are the JSON string `ApiProviders` in `User parameter:BaseApp/Preferences/Mod/MaxFCAgent`, without their keys. If you edit it by hand, an entry that is not valid is not offered and stays there as you wrote it. A name is cut at 60 characters; an address over 500 characters or a model name over 200 is not valid. The settings and the selector show the first 39 characters of a longer name. If the whole text is not a JSON list, a copy of it is kept in the string `ApiProvidersDamaged` before the next change replaces it; an earlier copy is not replaced.
 

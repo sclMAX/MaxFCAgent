@@ -305,8 +305,9 @@ def session_meta(provider_id, web=True):
 
 
 def choose_provider(offered, saved_id):
-    """The provider to use: ``saved_id`` when offered, else ``custom`` when offered, else the first offered."""
+    """The provider to use: ``saved_id`` when offered, else ``custom``, which the user set, when offered. Else None: the
+    user has to pick one, no service is picked for them."""
     ids = [p["id"] for p in offered]
     if saved_id in ids:
         return saved_id
-    return "custom" if "custom" in ids else ids[0]
+    return "custom" if "custom" in ids else None

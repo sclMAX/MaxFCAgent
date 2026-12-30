@@ -4,7 +4,7 @@ owner: sclMAX
 sources:
   - freecad/maxfcagent/chat/api_agent.py
   - freecad/maxfcagent/chat/keyring_store.py
-verified: e2ad000
+verified: 6479ff1
 status: current
 ---
 

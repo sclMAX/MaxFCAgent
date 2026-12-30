@@ -4,7 +4,7 @@ owner: sclMAX
 sources:
   - freecad/maxfcagent/init_gui.py
   - package.xml
-verified: 566a882
+verified: 6479ff1
 status: current
 ---
 

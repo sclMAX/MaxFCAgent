@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sclMAX/MaxFCAgent/actions/workflows/ci.yml)
 [![FreeCAD](https://img.shields.io/badge/FreeCAD-%E2%89%A5%2026.3-blue)](https://www.freecad.org)
-[![Status: beta](https://img.shields.io/badge/status-beta-orange)](#status)
+[![Status: stable on Linux](https://img.shields.io/badge/status-stable%20on%20Linux-brightgreen)](#status)
 [![License: LGPL-3.0](https://img.shields.io/badge/license-LGPL--3.0-green)](LICENSE)
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support-ff5e5b?logo=kofi&logoColor=white)](https://ko-fi.com/sclmax)
 [![Cafecito](https://img.shields.io/badge/Cafecito-invitame%20uno-00b5e2)](https://cafecito.app/sclmax)
@@ -78,7 +78,7 @@ It needs Python 3.10 or later. It can also start its own FreeCAD without a windo
 
 ## Status
 
-Beta. It is developed and tested on **Linux** with FreeCAD 26.3. On **Windows and macOS** it has not been tried on real machines, and there is no sandbox there. An agent can misunderstand you: check dimensions, and check any FEM result, before you make a part.
+Stable on **Linux**, where it is developed and tested with FreeCAD 26.3. **Experimental on Windows and macOS**: it has not been tried on real machines, and there is no sandbox there. An agent can misunderstand you: check dimensions, and check any FEM result, before you make a part.
 
 Found a problem or have an idea? [Open an issue](https://github.com/sclMAX/MaxFCAgent/issues) with your FreeCAD version, your system and the agent you used.
 

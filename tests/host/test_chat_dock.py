@@ -84,7 +84,7 @@ class QComboBox(Widget):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.currentIndexChanged = Signal()
-        self.items, self.index, self.blocked, self.visible = [], -1, False, True
+        self.items, self.index, self.blocked, self.visible, self.popups = [], -1, False, True, 0
 
     def blockSignals(self, blocked):
         old, self.blocked = self.blocked, blocked
@@ -113,6 +113,9 @@ class QComboBox(Widget):
 
     def current(self):
         return self.items[self.index][0] if self.index >= 0 else None
+
+    def showPopup(self):
+        self.popups += 1
 
     def show(self):
         self.visible = True
@@ -1553,6 +1556,42 @@ class ChatDockTest(unittest.TestCase):
         dock.topbar.connect_button.clicked.emit()
         self.assertEqual((len(QProcess.instances), self.bridge_starts, QMessageBox.questions), (1, 1, []))
         self.assertEqual(self.connection(dock), (True, False, True))
+
+    def without_custom(self):
+        """Claude and Codex are found, and no custom command is set."""
+        patch = mock.patch.object(self.dock_module.providers, "available", lambda: (
+            self.dock_module.providers.available_providers("", fake_which)))
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_no_agent_is_picked_for_the_user_and_connecting_offers_the_list(self):
+        self.without_custom()
+        dock = self.dock_module.open_chat()
+        combo = dock.topbar.provider_combo
+        self.assertEqual([data for _, data in combo.items], ["claude", "codex", "settings:add"])
+        self.assertIsNone(combo.current())
+        combo.setPlaceholderText.assert_called_with("Pick an agent")
+        dock.topbar.connect_button.clicked.emit()
+        self.assertFalse(dock.composer.on_send("hola"), "it stays in the composer")
+        self.assertEqual((combo.popups, QProcess.instances, self.bridge_starts, self.saved_params, self.consents,
+                          QMessageBox.questions), (2, [], 0, {}, [], []))
+        self.connect(dock, "codex")
+        self.assertEqual((dock.controller.provider, self.saved_params), ("codex", {"Provider": "codex"}))
+
+    def test_the_agent_used_last_is_shown_again(self):
+        self.without_custom()
+        self.saved_params["Provider"] = "codex"
+        dock = self.dock_module.open_chat()
+        self.assertEqual(dock.topbar.provider_combo.current(), "Codex")
+
+    def test_when_the_agent_shown_is_gone_no_other_takes_its_place(self):
+        self.without_custom()
+        self.saved_params["Provider"] = "codex"
+        dock = self.dock_module.open_chat()
+        with mock.patch.dict(ADAPTERS):
+            del ADAPTERS["codex-acp"]
+            self.connect(dock)
+        self.assertEqual((QProcess.instances, dock.topbar.provider_combo.current()), ([], None))
 
     def test_disconnect_stops_the_agent_and_keeps_the_conversation(self):
         dock, proc = self.ready()

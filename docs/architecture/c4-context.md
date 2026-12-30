@@ -9,7 +9,7 @@ sources:
   - freecad/maxfcagent/chat/keyring_store.py
   - freecad/maxfcagent/adapters.py
   - mcp/maxfcagent_mcp.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -57,7 +57,7 @@ flowchart LR
 
 ## Supported platforms
 
-Linux, Windows and macOS are supported platforms (decision of the project owner, 2026-12-24). The project README calls the addon a beta that has not been tried on real Windows or macOS machines. What backs that support today is not equal:
+Linux, Windows and macOS are supported platforms (decision of the project owner, 2026-12-24). The project README calls the addon stable on Linux and experimental on Windows and macOS, where it has not been tried on real machines. What backs that support today is not equal:
 
 | | Linux | Windows | macOS |
 |---|---|---|---|

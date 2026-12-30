@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/mcp_http.py
   - mcp/maxfcagent_mcp.py
   - tools/freecadcmd-locked
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
@@ -116,6 +116,14 @@ A single response has no size limit.
 ## MCP messages
 
 Both transports carry JSON-RPC 2.0. The server accepts the protocol versions `2025-06-18`, `2025-03-26` and `2024-11-05`, and answers `2025-06-18` to any other. It handles `initialize`, `ping`, `tools/list` and `tools/call`, and never answers notifications.
+
+`tools/list` gives each tool its MCP annotations. They are hints for the client, which decides whether to ask the user; MaxFCAgent does not rely on them.
+
+| Tool | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
+|---|---|---|---|---|
+| `find_commands`, `inspect_document` | true | false | true | false |
+| `screenshot`, which moves the user's camera | false | false | true | false |
+| `call_command`, since some commands delete or overwrite | false | true | false | false |
 
 | JSON-RPC code | Meaning |
 |---|---|

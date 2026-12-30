@@ -7,7 +7,7 @@ sources:
   - freecad/maxfcagent/chat/consent.py
   - freecad/maxfcagent/acp/client.py
   - freecad/maxfcagent/turns.py
-verified: 176e049
+verified: 6479ff1
 status: current
 ---
 

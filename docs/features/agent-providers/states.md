@@ -4,7 +4,7 @@ owner: sclMAX
 sources:
   - freecad/maxfcagent/chat/agents.py
   - freecad/maxfcagent/chat/install_dialog.py
-verified: 176e049
+verified: 6479ff1
 status: current
 ---
 

@@ -17,6 +17,7 @@ Output goes to the profile's FreeCAD.log. Start the bridge from Tools > MaxFCAge
 
 import argparse
 import os
+import stat
 # Audited: a developer's tool; runs flock and the extracted FreeCAD with argument lists and no shell (added nosec B404)
 import subprocess  # nosec B404
 import sys
@@ -34,6 +35,16 @@ def lock_path(environ):
         return os.path.join(environ["XDG_RUNTIME_DIR"], "freecad-agents.lock")
     # Audited: a lock file, no data is read from it or written to it; its folder is made 0700 (added nosec B108)
     return "/tmp/freecad-agents-%d/freecad-agents.lock" % os.getuid()  # nosec B108
+
+
+def make_lock_dir(environ, lock):
+    """Make the folder of ``lock``. The fallback in /tmp must be this user's: anyone can make it first."""
+    folder = os.path.dirname(lock)
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    if not environ.get("XDG_RUNTIME_DIR"):
+        info = os.lstat(folder)
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+            raise PermissionError("%s is not a folder of yours" % folder)
 
 
 def check_link(parser, link, target):
@@ -112,7 +123,10 @@ def main():
     log = PROFILE / "FreeCAD.log"
     print(f"FreeCAD 26.3: {log}", flush=True)
     lock = lock_path(os.environ)
-    os.makedirs(os.path.dirname(lock), mode=0o700, exist_ok=True)
+    try:
+        make_lock_dir(os.environ, lock)
+    except OSError as exc:
+        raise SystemExit("cannot open the shared FreeCAD lock %s: %s; not starting FreeCAD" % (lock, exc))
     # Audited: flock comes from the developer's own PATH, no shell and no outside input (added nosec B603 B607)
     if subprocess.run(["flock", "-n", "-E", str(LOCK_BUSY), lock, "true"]).returncode == LOCK_BUSY:  # nosec B603 B607
         print(f"Waiting for the shared FreeCAD lock {lock} (another FreeCAD session holds it; up to 1800 s)...",

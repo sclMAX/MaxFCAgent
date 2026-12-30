@@ -68,11 +68,15 @@ class FakeKeyStore:
 
 class FakeProviders:
     """Stands in for freecad.maxfcagent.chat.providers: ``offered`` is what ``available()`` returns (or an
-    exception it raises), ``saved_id`` the stored choice; ``save`` calls are recorded in ``saves``;
+    exception it raises), ``saved_id`` the stored choice (None: the first offered, unless there is a custom
+    one); ``save`` calls are recorded in ``saves``;
     ``web_off`` holds the ids whose web switch is off."""
 
-    def __init__(self, offered, saved_id=""):
+    def __init__(self, offered, saved_id=None):
         self.offered = offered
+        if saved_id is None:
+            ids = [] if isinstance(offered, Exception) else [p["id"] for p in offered]
+            saved_id = ids[0] if ids and "custom" not in ids else ""
         self.saved_id = saved_id
         self.saves = []
         self.picks = {}

@@ -246,6 +246,18 @@ class ProtocolTests(Base):
         self.assertIn("find_commands", tools["call_command"]["description"])
         self.assertIn("verification", tools["call_command"]["description"])
 
+    def test_tools_list_annotations_say_what_each_tool_does(self):
+        mcp = self.start(with_bridge=False)
+        tools = {t["name"]: t["annotations"] for t in mcp.request("tools/list")["result"]["tools"]}
+        reads = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+        self.assertEqual(tools, {
+            "find_commands": reads,
+            "inspect_document": reads,
+            "screenshot": dict(reads, readOnlyHint=False),  # it moves the user's camera
+            "call_command": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False,
+                             "openWorldHint": False},
+        })
+
 
 class ForwardingTests(Base):
     def test_find_commands_forwards_exact_request(self):

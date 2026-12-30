@@ -7,7 +7,7 @@ sources:
   - ci/**
   - .github/workflows/ci.yml
   - bandit.yaml
-verified: ad6c96c
+verified: 6479ff1
 status: current
 ---
 
@@ -27,7 +27,7 @@ Without a GUI, the MCP server can start its own private headless FreeCAD (no scr
 claude mcp add maxfcagent -- python3 <repo>/mcp/maxfcagent_mcp.py --headless <repo>/tools/freecadcmd-locked
 ```
 
-`tools/freecadcmd-locked` runs `.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd` under the shared FreeCAD lock (`flock -w 1800 $XDG_RUNTIME_DIR/freecad-agents.lock nice -n 10 ...`; without `XDG_RUNTIME_DIR` the lock is `/tmp/freecad-agents-<uid>/freecad-agents.lock`); any other `FreeCADCmd` path works too.
+`tools/freecadcmd-locked` runs `.freecad-test/26.3/squashfs-root/usr/bin/freecadcmd` under the shared FreeCAD lock (`flock -w 1800 $XDG_RUNTIME_DIR/freecad-agents.lock nice -n 10 ...`; without `XDG_RUNTIME_DIR` the lock is `/tmp/freecad-agents-<uid>/freecad-agents.lock`, and nothing starts if that folder is a link or belongs to another user); any other `FreeCADCmd` path works too.
 
 ## Tests
 

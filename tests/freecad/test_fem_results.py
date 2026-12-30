@@ -12,6 +12,11 @@ import os
 import shutil
 import tempfile
 import time
+from unittest import mock
+
+import FreeCAD as App
+
+from freecad.maxfcagent.tools import fem_results
 
 from test_fem_solver import RUN_TIMEOUT, SolverTestCase
 
@@ -304,6 +309,92 @@ class FilterTest(ResultsTestCase):
             with self.subTest(params=params):
                 self.refused("fem.result_filter", params, code, path)
         self.assertEqual(self.doc.getObject(pipeline).Group, [])
+
+
+class FakePostView:
+    """What 26.3's view of a post object does (seen in its GUI): an outline offers no field, a new field brings its own
+    components, and a value that is not offered raises ValueError. The 3D view has one legend: the last view changed
+    writes its range there (``legend``)."""
+
+    legend = None
+
+    COMPONENTS = {"Displacement": ["Magnitude", "X", "Y", "Z"], "von Mises Stress": ["Not a vector"]}
+
+    def __init__(self, mode="Outline"):
+        self.values = {"DisplayMode": mode, "Field": "None", "Component": "Not a vector"}
+
+    def getEnumerationsOfProperty(self, name):
+        if name == "Field":
+            return ["None"] + (list(self.COMPONENTS) if self.values["DisplayMode"] != "Outline" else [])
+        return self.COMPONENTS.get(self.values["Field"], ["Not a vector"])
+
+    def __getattr__(self, name):
+        return self.values[name]
+
+    def __setattr__(self, name, value):
+        if name == "values":
+            return super().__setattr__(name, value)
+        if name != "DisplayMode" and value not in self.getEnumerationsOfProperty(name):
+            raise ValueError(value)
+        self.values[name] = value
+        FakePostView.legend = self
+        if name == "Field":
+            self.values["Component"] = self.getEnumerationsOfProperty("Component")[0]
+        elif name == "DisplayMode" and value == "Outline":
+            self.values.update(Field="None", Component="Not a vector")
+
+
+class ShowTest(ResultsTestCase):
+    def views(self, **modes):
+        views = {name: FakePostView(mode) for name, mode in modes.items()}
+        for patch in (mock.patch.object(App, "GuiUp", 1),
+                      mock.patch.object(fem_results, "_view_object", lambda obj: views[obj.Name])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return views
+
+    def test_shows_a_field_and_hides_the_model_and_mesh_that_cover_it(self):
+        pipeline = self.solved()
+        self.doc.addObject("Part::Box", "Other")
+        view = self.views(**{pipeline: "Surface with Edges"})[pipeline]
+        self.doc.getObject(pipeline).Visibility = False
+        result = self.create("fem.show_result", {"field": "von Mises Stress"})
+        self.assertEqual({k: result[k] for k in ("result", "field", "component", "display_mode")}, {
+            "result": pipeline, "field": "von Mises Stress", "component": None, "display_mode": "Surface with Edges"})
+        self.assertEqual((view.Field, sorted(result["hidden"])), ("von Mises Stress", ["Box", "Mesh"]))
+        self.assertEqual([self.doc.getObject(n).Visibility for n in (pipeline, "Box", "Mesh", "Other")],
+                         [True, False, False, True])
+        again = self.call("fem.show_result", {"field": "Displacement", "component": "Z"})
+        self.assertEqual((view.Field, view.Component, again["component"], again["hidden"]),
+                         ("Displacement", "Z", "Z", []))
+        self.assertEqual(self.call("fem.show_result", {"field": "Displacement"})["component"], "Magnitude")
+
+    def test_a_filter_is_shown_with_its_pipeline_as_an_outline(self):
+        pipeline = self.solved()
+        warp = self.call("fem.result_filter", {"kind": "warp"})["name"]
+        views = self.views(**{pipeline: "Surface", warp: "Outline"})
+        result = self.call("fem.show_result", {"result": warp, "field": "Displacement"})
+        self.assertEqual((result["result"], result["display_mode"], result["outlined"]), (warp, "Surface", [pipeline]))
+        self.assertEqual((views[warp].Field, views[pipeline].DisplayMode), ("Displacement", "Outline"))
+        self.assertTrue(self.doc.getObject(pipeline).Visibility, "hiding it would hide its filters")
+        self.assertIs(FakePostView.legend, views[warp], "the legend is that of the filter shown")
+
+    def test_refusals_change_nothing(self):
+        pipeline = self.solved()
+        before = self.state()
+        error = self.call_error("fem.show_result", {"field": "Displacement"})
+        self.assertEqual(error.code, "gui_required")
+        self.views(**{pipeline: "Surface"})
+        for params, path, options in (
+            ({"field": "von Mises"}, "params.field", "von Mises Stress"),
+            ({"field": "Displacement", "component": "XX"}, "params.component", "Magnitude, X, Y, Z"),
+            ({"field": "von Mises Stress", "component": "X"}, "params.component", "no components"),
+        ):  # fmt: skip
+            with self.subTest(params=params):
+                error = self.call_error("fem.show_result", params)
+                self.assertEqual((error.code, error.details["path"]), ("invalid_params", path))
+                self.assertIn(options, error.message)
+        self.assertEqual(self.state(), before)
 
 
 class PurgeAndExportTest(ResultsTestCase):

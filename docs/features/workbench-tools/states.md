@@ -5,7 +5,7 @@ sources:
   - freecad/maxfcagent/tools/fem_run.py
   - freecad/maxfcagent/tools/fem_solver.py
   - freecad/maxfcagent/headless_serve.py
-verified: 176e049
+verified: 6479ff1
 status: current
 ---
 

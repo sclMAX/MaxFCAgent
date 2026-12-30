@@ -6,7 +6,7 @@ sources:
   - freecad/maxfcagent/acp/client.py
   - freecad/maxfcagent/chat/controller.py
   - mcp/maxfcagent_mcp.py
-verified: 578f314
+verified: 6479ff1
 status: current
 ---
 
