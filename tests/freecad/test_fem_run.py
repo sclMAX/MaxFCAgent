@@ -230,7 +230,8 @@ class CalculiXRunTest(RunTestCase):
         result = self.solve({"solver": name})
         (ccx,) = children() - procs
         deadline = time.monotonic() + RUN_TIMEOUT
-        while alive(ccx):  # exited (a zombie until fem.cancel polls it)
+        # Exited, and left for fem.cancel to collect. Its /proc state is not enough: Z can be only its first thread.
+        while os.waitid(os.P_PID, ccx, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.05)
         before = self.state()
