@@ -61,11 +61,11 @@ Linux, Windows and macOS are supported platforms (decision of the project owner,
 
 | | Linux | Windows | macOS |
 |---|---|---|---|
-| Tested in CI | x86_64 only (`ci/targets.json`) | no | no |
+| Tested in CI | x86_64 (`ci/targets.json`) | host tests, without FreeCAD | host tests, without FreeCAD |
 | Sandbox for chat agents | yes, bubblewrap | no, and the chat says so | no, and the chat says so |
-| Bridge with default settings | yes | simulated on Linux only | not tested |
+| Bridge with default settings | yes | host tests in CI | host tests in CI |
 
-**Windows.** The bridge keeps its file in the user's own `%LOCALAPPDATA%`, because Windows has no `os.getuid()` to check an owner with. Host tests check this by removing `os.getuid` from Python on Linux; nobody has run it on a real Windows.
+**Windows.** The bridge keeps its file in the user's own `%LOCALAPPDATA%`, because Windows has no `os.getuid()` to check an owner with. CI runs the host tests on a Windows machine, without FreeCAD; nobody has run the addon on a real Windows.
 
 ## Open questions
 
