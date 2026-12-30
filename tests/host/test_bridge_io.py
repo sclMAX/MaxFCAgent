@@ -17,10 +17,13 @@ import time
 import unittest
 from unittest import mock
 
-REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if REPO not in sys.path:
-    sys.path.insert(0, REPO)
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
+for path in (REPO, HERE):  # HERE: host_os, however the suite is invoked
+    if path not in sys.path:
+        sys.path.insert(0, path)
 
+from host_os import WINDOWS, without_getuid  # noqa: E402
 from freecad.maxfcagent import bridge  # noqa: E402
 
 BIG = 8 * 1024 * 1024  # bytes of payload in the "big" response
@@ -33,6 +36,11 @@ class BridgeFileTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    def assertMode(self, path, mode):
+        if not WINDOWS:  # which has no such modes: there the folder is private (%LOCALAPPDATA%)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), mode)
+
+    @unittest.skipIf(WINDOWS, "Windows has its own place for the file: the test of %LOCALAPPDATA% checks it")
     def test_lookup_order(self):
         env = {"MAXFCAGENT_BRIDGE_FILE": "/x/b.json", "XDG_RUNTIME_DIR": "/run/user/7"}
         self.assertEqual(bridge.bridge_file_path(env), "/x/b.json")
@@ -45,23 +53,22 @@ class BridgeFileTest(unittest.TestCase):
         path = os.path.join(self.tmp, "maxfcagent", "bridge.json")
         info = {"port": 1234, "token": "t", "pid": 1, "version": "v"}  # nosec B105
         bridge.write_bridge_file(path, info)
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(path)).st_mode), 0o700)
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertMode(os.path.dirname(path), 0o700)
+        self.assertMode(path, 0o600)
         with open(path) as fh:
             self.assertEqual(json.load(fh), info)
         self.assertEqual(os.listdir(os.path.dirname(path)), ["bridge.json"], "no temp file left behind")
         bridge.write_bridge_file(path, dict(info, port=99))  # replaces
         with open(path) as fh:
             self.assertEqual(json.load(fh)["port"], 99)
-        self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
+        self.assertMode(path, 0o600)
 
     def test_windows_keeps_the_file_in_the_users_own_app_data(self):
         """Windows has no os.getuid; %LOCALAPPDATA% is the user's own, so no owner has to be checked there."""
         local = os.path.join(self.tmp, "Local")
         path = os.path.join(local, "maxfcagent", "bridge.json")
         info = {"port": 1, "token": "t", "pid": 1, "version": "v"}  # nosec B105
-        with mock.patch.object(os, "getuid"):
-            del os.getuid
+        with without_getuid():
             self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local}), path)
             self.assertEqual(bridge.bridge_file_path({"LOCALAPPDATA": local, "XDG_RUNTIME_DIR": self.tmp}), path,
                              "a folder others may read, and there is no owner to check")
@@ -199,8 +206,9 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(info["pid"], os.getpid())
         self.assertEqual(info["version"], "test")
         self.assertRegex(info["token"], r"^[0-9a-f]{64}$")
-        self.assertEqual(stat.S_IMODE(os.stat(self.bridge_file).st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.bridge_file)).st_mode), 0o700)
+        if not WINDOWS:  # which has no such modes
+            self.assertEqual(stat.S_IMODE(os.stat(self.bridge_file).st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(os.stat(os.path.dirname(self.bridge_file)).st_mode), 0o700)
 
     def test_listens_on_loopback_only(self):
         self.assertEqual(self.bridge.address[0], "127.0.0.1")
@@ -266,7 +274,7 @@ class ServerTest(unittest.TestCase):
 
         def reset(sock):
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-            os.close(sock.detach())
+            socket.close(sock.detach())  # os.close() is not for the sockets of Windows
 
         for leave in (close, reset):
             with self.subTest(leave.__name__):
@@ -368,6 +376,27 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(logged, ["MaxFCAgent bridge: closing the connection from 127.0.0.1:%d: "
                                   "no response byte could be written for 0.5 s" % port])
         self.assertLess(max(self.poll_times), 1.0, "a poll() blocked on a client that was not reading")
+
+    def test_a_stalled_client_is_dropped_also_when_the_system_takes_a_send_of_any_size(self):
+        """Windows: a socket with nothing waiting takes the whole of a send, however large, and then no more."""
+        real_send, taken = socket.socket.send, {}
+
+        def send(sock, data):
+            sent = real_send(sock, data)
+            return sent if sock in taken else taken.setdefault(sock, len(data))
+
+        def client():
+            sock, reader = self.connect(rcvbuf=4096)
+            with sock, reader:
+                sock.sendall(self.line("big"))
+                time.sleep(1.0)  # not reading, for longer than the stall timeout
+                return reader.read()  # until the bridge closes the connection
+
+        with mock.patch.object(bridge, "OUTPUT_STALL_TIMEOUT", 0.3), mock.patch.object(socket.socket, "send", send):
+            received, logged = self.run_client_logged(client)
+        self.assertLess(len(received), BIG)
+        self.assertEqual(len(logged), 1)
+        self.assertIn("no response byte could be written for 0.3 s", logged[0])
 
     def test_concurrent_connections_are_capped(self):
         def client():
@@ -637,7 +666,7 @@ class ServerTest(unittest.TestCase):
                 started = time.monotonic()
                 data = bytearray()
                 while not data.endswith(b"\n"):
-                    chunk = sock.recv(65536)
+                    chunk = sock.recv(8192)  # 1024 of them at least, each with its sleep: over a second
                     if not chunk:
                         break
                     data += chunk
