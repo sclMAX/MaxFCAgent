@@ -580,6 +580,8 @@ class ErrorTests(ApiTestCase):
             self.assertEqual(self.early(refusal, False), ("The server answered with error 413: too big", 413))
             self.assertEqual(self.early(b"", False), ("The server sent nothing for 0 seconds.", None))
 
+    @unittest.skipIf(sys.platform == "win32", "Windows drops what arrived before a reset: the user sees CUT instead "
+                                              "(docs/operations/errors.md)")
     def test_a_refusal_of_a_server_that_leaves_at_once(self):
         """It closes with the rest of the request unread, which resets the connection: the answer is already here."""
         refusal = full({"error": "too big"}, "413 Content Too Large")
