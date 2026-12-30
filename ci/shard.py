@@ -4,7 +4,7 @@
     python3 ci/shard.py 2/3    # the second of three parts of the host suite
 
 tests/freecad/run_tests.py takes the same "2/3" from the environment variable TEST_SHARD. The test classes are dealt
-out in turn, sorted by name: every class is in exactly one part, whatever is added (tests/host/test_shard.py)."""
+out in turn, sorted by name: every class is in exactly one part, whatever is added (tests/host/test_ci.py)."""
 
 import os
 import re
