@@ -1086,10 +1086,10 @@ class RealBwrapTests(HomeFixture):
 
     @staticmethod
     def alive(pid):
-        """``pid`` runs: it exists and is no zombie waiting for its new parent to reap it."""
+        """``pid`` runs: it exists and is neither a zombie (Z) nor, as its new parent reaps it, dead (X)."""
         try:
             with open("/proc/%d/stat" % pid) as fh:
-                return fh.read().rsplit(")", 1)[1].split()[0] != "Z"
+                return fh.read().rsplit(")", 1)[1].split()[0] not in ("Z", "X")
         except OSError:
             return False
 
