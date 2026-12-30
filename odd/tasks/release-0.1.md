@@ -48,7 +48,7 @@ Not met yet:
 - G7 (done, L3): a `release` branch for the index to track, with `<version>` and `<date>` raised at each release, and the `branch` of the repository URL naming it.
 - G8 (done): GitHub topics `freecad` and `addon`.
 
-Found while recording the demo: no tool sets which field a FEM result shows in the 3D view (it stays on displacement), so the agent has to ask the user to change it.
+Found while recording the demo, and done since (`fem.show_result`): no tool set which field a FEM result shows in the 3D view.
 
 Then: an "Addon - Addition" issue at https://github.com/FreeCAD/Addons.
 
